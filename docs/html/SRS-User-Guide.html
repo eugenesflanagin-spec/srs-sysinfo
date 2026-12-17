@@ -66,7 +66,7 @@ Software's product, used here only to say what SRS is modelled on.</p>
 <p>Other pages:</p>
 <ul>
 <li><a href="#sections-readme">SECTIONS/README.md</a> -
-<strong>Section Reference</strong>: every one of the 569 items, field by
+<strong>Section Reference</strong>: every one of the 570 items, field by
 field, what each value means, what is normal and what is not. Start here
 to <em>learn</em>.</li>
 <li><a href="#cli-reference">CLI-REFERENCE.md</a> - every command-line
@@ -152,7 +152,7 @@ stable (<a href="#user-guide--926-memory-test">9.26</a>).</li>
 topic (processor, memory, sensors ...). For SIV users, the
 <strong>classic view</strong> looks and behaves like SIV, the
 long-running Windows tool, so they feel at home. It has all 538 of SIV
-5.87's report items (569 in total with SRS's own extras):</p>
+5.87's report items (570 in total with SRS's own extras):</p>
 <ul>
 <li><strong>364</strong> show real Linux data.</li>
 <li><strong>136</strong> are hardware most PCs do not have (Itanium,
@@ -654,6 +654,20 @@ operating system pages about packages and services; files outside the
 home folder; GPU tests with ROCm / HIP, CUDA or OpenCL; SRS Burner's
 changes (Try a setting and the four searches: the GPU service is not in
 the snap, and the tab says so).</p>
+<h3 id="user-guide--39-fedora---copr-coming">3.9 Fedora - Copr (coming)</h3>
+<p><strong>In plain words:</strong> Copr is Fedora's service where
+projects build their own packages; with it, <code>dnf</code> installs
+SRS and keeps it updated like any other package.</p>
+<p><strong>Status: coming once the author enables it.</strong> The
+source already has what Copr needs (<code>.copr/Makefile</code> builds
+the source package from the release tag), but the Copr repository does
+not exist yet. When it does:</p>
+<pre><code>sudo dnf copr enable &lt;owner&gt;/srs-sysinfo
+sudo dnf install srs-sysinfo</code></pre>
+<p><code>&lt;owner&gt;</code> will be the author's Fedora account name,
+given in the release notes. Until then, install the Fedora
+<code>.rpm</code> from the release page
+(<code>sudo dnf install ./srs-sysinfo-&lt;version&gt;-1.fc44.x86_64.rpm</code>).</p>
 <h2 id="user-guide--4-first-launch">4. First launch</h2>
 <p>Open your application menu. SRS installs four entries (category
 System / Monitor):</p>
@@ -1021,7 +1035,7 @@ href="#user-guide--10-options">10</a>).</p>
 on them</h3>
 <p>Every page groups the items of one topic. "Item" is SRS's word for
 one table of information, such as <strong>Sensor status</strong> or
-<strong>SMART drives</strong>; there are 569 of them.</p>
+<strong>SMART drives</strong>; there are 570 of them.</p>
 <table>
 <thead>
 <tr>
@@ -1095,8 +1109,9 @@ Blaster (<a href="#user-guide--615-ir-blaster">6.15</a>)</td>
 <td>Linux itself</td>
 <td>General Info (SIV's "Windows" panel; the classic
 <strong>Linux</strong> button), Problems and errors (3.1, <a
-href="#user-guide--617-problems-and-errors-31">6.17</a>), Drivers, Processes,
-Startup programs, Installed software, Environment, Users</td>
+href="#user-guide--617-problems-and-errors-31">6.17</a>), Reset history (4.2.1, <a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">6.18</a>), Drivers,
+Processes, Startup programs, Installed software, Environment, Users</td>
 </tr>
 <tr>
 <td><strong>Benchmarks &amp; Stress</strong></td>
@@ -1321,6 +1336,12 @@ Update interval</strong> sets the rate for all.</td>
 read nothing.</td>
 </tr>
 <tr>
+<td><strong>Log to file...</strong> / <strong>Stop logging</strong></td>
+<td>Sensor status only (4.2.1): write the sensors to a CSV file over
+time, with a summary at the end (<a
+href="#user-guide--the-sensor-log-csv">below</a>).</td>
+</tr>
+<tr>
 <td><strong>Refresh</strong></td>
 <td>Read the item again (<strong>F5</strong>).</td>
 </tr>
@@ -1352,6 +1373,81 @@ alt="Sensors page, dark theme" /></p>
 <p><em>The Sensors page in the dark theme, with the Sensor status tab:
 the same text and colours as the classic Sensors panel, plus the Live
 switch and the Zero and Hide unused buttons.</em></p>
+<h4 id="user-guide--the-sensor-log-csv">The sensor log (CSV)</h4>
+<p><strong>In plain words (4.2.1):</strong> <strong>Log to
+file...</strong> on the Sensor status tab writes what the sensors say to
+a file, one line every second (or as often as you choose), for as long
+as you like. Open the file in a spreadsheet to see how temperatures, fan
+speeds and power changed during a game, a long test or the night, or to
+see what the sensors said just before the PC reset.</p>
+<ol type="1">
+<li>Press <strong>Log to file...</strong>. Choose where to save it (the
+name starts as <code>srs-sensors-DATE-TIME.csv</code> in your Documents
+folder) and, under the file list:
+<ul>
+<li><strong>Every (seconds):</strong> 0.5 to 60 (1 by default).</li>
+<li><strong>Stop after (minutes):</strong> 0 = until you press
+<strong>Stop logging</strong>.</li>
+<li><strong>Only these sensors:</strong> empty = every sensor; or
+patterns such as <code>k10temp*, *fan*, amdgpu*</code> (upper and lower
+case are the same; a pattern can also match a column's key, such as
+<code>nct6799-isa-0290/fan2</code>).</li>
+<li><strong>Add the CPU's PM table values</strong> (off by default;
+needs the <code>ryzen_smu</code> driver, and SRS reads the table at most
+once a second).</li>
+</ul></li>
+<li>Press <strong>Start logging</strong>. A line under the buttons says
+how it is going: <em>Logging 23 sensors every 1 s to
+srs-sensors-....csv, 4:12 so far (252 rows)</em>, and the name of a test
+while one runs.</li>
+<li>Press <strong>Stop logging</strong> (the same button) to end it, or
+let the time run out. The log goes on while you look at other pages, and
+when SRS closes it ends properly with its summary.</li>
+</ol>
+<p><strong>What is in the file:</strong> the first line names the
+columns: <code>time</code> (date and time, with milliseconds and the
+time zone, for example <code>2026-12-17T21:04:05.250-05:00</code>),
+<code>elapsed [s]</code>, <code>run</code>, then one column per sensor
+with its unit in brackets, such as <code>k10temp Tctl [C]</code> or
+<code>nct6799 fan2 [RPM]</code>. The sensors are the ones on the Sensor
+status tab, the zenergy CPU watts (worked out with the careful rule in
+<a href="#user-guide--611-power--cost">Power &amp; Cost</a>), and each AMD graphics
+card's busy %, memory busy % and VRAM used; when the card's firmware
+reports its energy counter, its watts from that counter too (as read:
+unlike Power &amp; Cost, the log does not first check it against the
+driver's power, so compare it with the card's
+<code>amdgpu PPT [W]</code> column).</p>
+<ul>
+<li><strong><code>run</code></strong> names the SRS test running at that
+moment (for example <em>CPU Benchmark</em>, <em>Stress &amp;
+Burnin</em>, <em>Memory Test</em>, <em>Core Cycler</em>), and is empty
+when none runs, so you can find a test's rows.</li>
+<li><strong>A missing reading is an empty cell, never 0</strong> (a
+sensor that went away, a card that is asleep, an energy counter waiting
+for its second value: with a zenergy driver that makes a new value only
+every 1 - 2 s, the first 2 - 3 seconds of its column are empty, then
+each row has the latest watts). The columns are fixed when the log
+starts.</li>
+<li><strong>Numbers always use a dot</strong> as the decimal mark,
+whatever language your desktop uses.</li>
+<li><strong>Each line is saved to the disk as soon as it is
+read</strong>, so a log cut short by a crash or a hard reset keeps every
+line up to that moment. On a slow USB stick this costs a little time per
+line.</li>
+<li><strong>Privacy:</strong> the file has no computer name, user name,
+serial number or folder name in it, only the sensor names (as the
+drivers give them) and their readings, plus the test names. Look it over
+before you share it if you added your own sensor labels.</li>
+</ul>
+<p><strong>The summary:</strong> when the log ends, SRS writes
+<code>FILE.summary.txt</code> beside it: when it started and ended and
+how it ended, the tests it saw, and for every column the number of
+readings, the minimum, the average and the maximum, for the whole log
+and then for each test run on its own.</p>
+<p>The command line has the same log:
+<code>sysreport-search sensors --log FILE</code> (<a
+href="#cli-reference--sensors---sensor-log-the-sensors-to-a-csv-file-over-time-421">CLI
+reference</a>).</p>
 <p>Double-click a line with a PCI or USB ID to look it up (it opens as a
 tab on the Tools page). Right-click the text for Copy, Select All, the
 guide link and the Classic Menu. Click a column heading in a table to
@@ -2124,6 +2220,13 @@ it is readable.</td>
 <td>normal users</td>
 </tr>
 <tr>
+<td>amdgpu <code>gpu_metrics</code> energy counter
+(<code>energy_accumulator</code>)</td>
+<td>the card's own count of the energy it used (4.2.1); used in place of
+PPT once reported, moving and checked (below)</td>
+<td>normal users (a plain file read)</td>
+</tr>
+<tr>
 <td>Intel i915 / xe <code>energy1_input</code>, nouveau
 <code>power1_input</code></td>
 <td>graphics card energy or power</td>
@@ -2152,6 +2255,44 @@ energy is dropped; it goes into the next reading. Sensors &gt; Power
 status, MSR Setup and AMD Telemetry follow the same rule (<a
 href="#sections-sensors--power-status">Power status</a>, <em>Counters
 that hold their value</em>).</p>
+<p><strong>The graphics card's energy counter (4.2.1).</strong> An AMD
+card also keeps a running total of the energy it has used, the
+<strong>energy accumulator</strong> in the driver's
+<code>gpu_metrics</code> file. A total is better than
+<code>power1_average</code>: that is the power at one moment, sampled
+once per reading, so a short burst between two readings is missed; the
+total counts every joule. SRS reads the file (a plain read, nothing is
+written) and uses the counter for the graphics card's watts when:</p>
+<ul>
+<li>the card's firmware fills it in. A firmware that does not leaves it
+all ones (<code>0xFFFF...</code>), which SRS reads as "not reported". On
+RDNA4 cards (Radeon RX 9000) Linux fills it only for SMU 14.0.3 cards
+with power firmware 104.80 or newer; older firmware does not report
+it;</li>
+<li>it is <strong>moving</strong>: it follows the same rules as the CPU
+counters above (the last reading is kept while it holds its value, at
+least 1.5 s per reading, "waiting" rather than 0 W). A counter that has
+not moved for 2.5 s is set aside and the sampled power is used until it
+moves again;</li>
+<li>it <strong>agrees with the sampled power</strong>: for the first 20
+s of a busy card (5 W or more on average) SRS compares the two, and uses
+the counter only when its energy is within half and double of the
+sampled power's. If it is not, SRS keeps the sampled power and says why
+("not used: it read 10.00 times the sampled power during the
+check").</li>
+</ul>
+<p>The counter counts in units of 2^-16 joule (15.26 microjoules), the
+unit Linux states for this field. A counter the firmware keeps in 32
+bits starts again from 0 after 65,536 J (about 3 minutes at 350 W); SRS
+counts that as a wrap, not as a drop.</p>
+<p><strong>Sources</strong> says which is in use for each card:
+<strong>GPU energy counter</strong> (with the file it reads), or
+<strong>sampled power</strong> with the reason the counter is not used
+("not reported by the card's firmware (all ones)", "waiting for its
+first reading", "being checked against the sampled power", "not
+moving"). The line under the big number on <strong>Now</strong> names it
+too: <em>GPU energy counter (amdgpu)</em> or <em>sampled power, amdgpu
+PPT (energy counter: ...)</em>.</p>
 <h4 id="user-guide--recording-sleep-and-restarts">Recording, sleep and restarts</h4>
 <ul>
 <li>Recording writes one row per minute: seconds recorded, estimate with
@@ -2666,7 +2807,10 @@ them.</td>
 <tr>
 <td><strong>GPU Metrics vX.Y</strong></td>
 <td>Every field of the driver's gpu_metrics table, with units, per-core
-arrays and a VCLK / DCLK (video clock) graph.</td>
+arrays and a VCLK / DCLK (video clock) graph. A field the card leaves
+all ones (not supported) is not listed, except the energy counter
+(<code>energy_accumulator</code>), which then says "not reported"
+(4.2.1), as Power &amp; Cost does.</td>
 </tr>
 <tr>
 <td><strong>Throttling Log</strong></td>
@@ -2714,7 +2858,7 @@ it, the way a task manager does. A list on the left picks the page:
 <strong>Processes</strong>, <strong>Startup Apps</strong>,
 <strong>Users</strong> and <strong>Services</strong>. The window follows
 your desktop's light or dark theme; the meters and graphs are dark
-instrument panels (CPU green, kernel time red, memory magenta, CPU power
+instrument panels (CPU green, kernel time red, memory magenta, power
 yellow, temperatures orange, disks green, network and GPU cyan).</p>
 <p>It reads the PC at the <strong>Performance Update Speed</strong>
 (every second by default; <a
@@ -2727,8 +2871,9 @@ Page</strong> in the settings (Summary at first).</p>
 <p>Everything on Summary and Performance is read without root, except
 the CPU package power on PCs where only the root-only RAPL counter
 exists ("n/a (needs root)"; the <code>zenergy</code> driver makes it
-readable). A graphics card that is asleep is not woken: it says
-"Suspended (not woken)".</p>
+readable) and an NVMe drive's own power state (PS0, PS1 ...: only root
+may ask the drive, so SRS says "n/a (needs root)"). A graphics card that
+is asleep is not woken: it says "Suspended (not woken)".</p>
 <p><strong>The pages that change things</strong> - Processes, Startup
 Apps, Users and Services - only act when you click, and ask first for
 anything that ends, stops or turns something off.</p>
@@ -2752,7 +2897,7 @@ processes, threads and applications and shows the up time.
 <p><a id="user-guide--perf-performance"></a></p>
 <h4 id="user-guide--6142-performance">6.14.2 Performance</h4>
 <p>A list of resources with small graphs: <strong>CPU</strong>,
-<strong>Memory</strong>, <strong>CPU Power</strong>,
+<strong>Memory</strong>, <strong>Power Usage</strong>,
 <strong>Thermals</strong>, every disk, every network adapter and every
 graphics card. Pick one for its big meter, graphs and figures.</p>
 <ul>
@@ -2766,8 +2911,36 @@ line (for example 104.0 MHz) says so (2.6.0).</li>
 <li><strong>Memory:</strong> In Use, Available, Committed, Cached, Swap,
 Free, Buffers, Shared, Kernel Slab, Dirty, Memory Stalls, and a swap
 graph.</li>
-<li><strong>CPU Power:</strong> the processor package and each graphics
-card, with a graph and where each figure comes from.</li>
+<li><strong>Power Usage</strong> (4.2.1; called <strong>CPU
+Power</strong> before): what this PC's power really measures, added up.
+Its tile and big meter bar show the <strong>measured total</strong> now:
+the CPU package plus every graphics card SRS could read this time. The
+tile's second line says what is in the total ("CPU + 1 GPU"), and what
+is missing when a part cannot be read ("CPU only (1 GPU not read)" for a
+card that is asleep or unreadable, "1 GPU only (CPU n/a)" when the CPU's
+power is not readable): SRS never shows CPU-only watts as the total
+without saying so, and with nothing measured it says n/a, not 0 W (for
+the first second or two, until the CPU's first reading, it says "Waiting
+for the CPU reading"). The meter bar is scaled the way the CPU bar was:
+against the highest total of the last 60 samples (at least 50 W), never
+as a % of a power limit. The graph shows the CPU package (filled,
+yellow), a <strong>Total (measured)</strong> line (light grey) and one
+line per graphics card (cyan). The figures: Measured Total, CPU Package,
+Graphics Cards, <strong>Included</strong> (what the total holds), CPU
+Source (the driver it comes from), each card's watts and power limit,
+and a note: the rest of the PC (board, drives, RAM, fans, PSU losses) is
+not measured. Each NVMe drive has a <strong>Power State</strong> row as
+text only, never in watts, never in the total or the graph (Linux has no
+live NVMe watts): its NVMe power state is "n/a (needs root)", followed
+by what a normal user can read - its <strong>PCI</strong> power state
+(D0 = on, D3hot = asleep) and <strong>APST</strong> (the drive's own
+idle power saving): "APST allowed (wake-up up to 100000 µs)" when the
+kernel lets the drive use it, "APST off" when the kernel turned it off
+(<code>nvme_core.default_ps_max_latency_us=0</code>), "no APST" when the
+drive does not offer it. For example, on a PC with zenergy and one card
+the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W"; a drive row
+reads
+<code>nvme0 Power State: n/a (needs root) · PCI D0 · APST off</code>.</li>
 <li><strong>Thermals:</strong> every temperature sensor: CPU, GPU
 hotspot and edge, NVMe drives, hard disks.</li>
 <li><strong>Disks</strong> (not loop, RAM, zram, device-mapper, RAID or
@@ -3585,6 +3758,105 @@ serials, MAC and IP addresses and the user name replaced by X.</li>
 </ul>
 <p><a href="#sections-linux-os--problems-and-errors">Section
 Reference</a>.</p>
+<h3 id="user-guide--618-reset-history-why-did-my-pc-restart-421">6.18 Reset history:
+why did my PC restart? (4.2.1)</h3>
+<p><strong>In plain words.</strong> When the PC restarted or switched
+off by itself, this item shows what the PC's own logs say about it. For
+each of the last 20 start-ups: when it started, when its log ends, and
+how it ended - a clean restart, power off or shutdown that the system
+logged, or a log that just stops (<strong>Ended abruptly</strong>: a
+crash, a reset or a power loss). On AMD Ryzen PCs with Linux 6.16 or
+newer it also shows the chipset's <strong>reset reason</strong>, in the
+kernel's own words. It only reads: nothing is changed and nothing is
+sent anywhere.</p>
+<p><strong>Where to find it.</strong> Operating system page -&gt;
+<strong>All N items</strong> -&gt; <strong>Reset history</strong>, or
+type "reset" into the search box (Ctrl+F). From a terminal:
+<code>sysreport-search resets</code> (<a
+href="#cli-reference--resets---reset-history-421">CLI reference</a>).
+In the window the journal is read in the background (the window keeps
+answering): "Reading the systemd journal (read only)..." shows for a
+moment, then the table. Refresh reads it again.</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li>A summary: how many start-ups are shown (of how many the journal
+keeps), how they ended, whether a logged reset reason points at a fault,
+machine checks, and pstore.</li>
+<li>The table, newest first: <strong>Started</strong>,
+<strong>Ended</strong> (the last line the journal kept; <em>running</em>
+for this start-up), <strong>How it ended</strong>, <strong>Reset
+reason</strong>, <strong>Machine checks</strong>,
+<strong>pstore</strong>. Under a row, in grey (red for a fault), the
+reset reason in the kernel's words; and when a shutdown began but the
+log went on for minutes after it, when it began.</li>
+<li><strong>How it ended:</strong>
+<ul>
+<li><em>Clean restart</em>, <em>Clean power off</em>, <em>Clean
+halt</em>, <em>Clean shutdown</em> - the PC logged that it was shutting
+down (systemd-logind's "System is rebooting." or "System is powering
+down.", systemd's shutdown targets, or the journal's own "Journal
+stopped" at the end).</li>
+<li><em>Ended abruptly</em> - the log just stops: nothing logged a
+shutdown.</li>
+<li><em>Shutdown began, log ran on</em> - a shutdown line, then more
+than 5 minutes of log (a shutdown that took long or stalled).</li>
+<li><em>Not known</em> - this user cannot read that start-up's system
+lines (see below), or the shutdown lines could not be read.</li>
+<li><em>Still running</em> - the start-up SRS runs in.</li>
+</ul></li>
+<li><strong>Reset reason</strong> - the value the kernel logged at the
+NEXT start-up ("x86/amd: Previous system reset reason [0x...]"), so each
+row shows what the start-up after it logged. <em>-</em> on the running
+start-up (it comes at the next one), <em>none logged</em> (an Intel PC,
+an older kernel or a virtual machine), <em>not known</em> (no kernel
+lines of that start-up).</li>
+<li><strong>Machine checks</strong> - the CPU's own error reports in
+that start-up's kernel lines: <em>none</em>, <em>N corrected</em> (the
+hardware fixed it), <em>N not corrected</em> (uncorrected, deferred or
+not decoded). The <strong>Machine Checks</strong> item has this
+start-up's details.</li>
+<li><strong>pstore</strong> - crash records the firmware kept
+(<code>/sys/fs/pstore</code>, which only root can list on most PCs: then
+<em>needs root</em>) or that systemd-pstore saved at the next start-up
+(<code>/var/lib/systemd/pstore</code>). They are listed with their date
+and size, never opened or removed. Most PCs keep none unless crash
+capture was turned on.</li>
+</ul>
+<p><strong>How to read it.</strong></p>
+<ul>
+<li><em>Ended abruptly</em> with no reset reason, or one that names no
+fault, usually means the power was cut (a tripped breaker, a power
+supply problem) or a hard hang that the reset button or a watchdog
+ended. SRS cannot tell these apart.</li>
+<li>A reset reason that names a thermal trip, an internal CPU shutdown
+event, the hardware watchdog, a sync flood or a parity error points at
+hardware, overclocking or undervolting. It is shown in red.</li>
+<li>"software wrote 0xE to reset control register 0xCF9" (a restart) and
+"ACPI power state transition occurred" (a power off) are what normal
+restarts and power offs leave, so they show on clean rows too. Other
+words are shown as the kernel logged them; SRS reads nothing more into
+them.</li>
+<li>After a sudden end the last minutes of the log can be missing (the
+journal writes to disk every few minutes), so <em>Ended</em> can be a
+little early.</li>
+</ul>
+<p><strong>Needs.</strong> A systemd journal kept on disk (with a
+journal kept only in memory there is only this start-up). Reading the
+system's lines needs the <code>systemd-journal</code>, <code>adm</code>
+or <code>wheel</code> group (most desktop users are in one of them) or
+root; without it the rows say <em>Not known</em>.</p>
+<p><strong>Words used here.</strong></p>
+<ul>
+<li><strong>Reset reason (FCH)</strong> - why the PC last reset, kept by
+the AMD chipset (the FCH) across the reset; the kernel reads it once at
+start-up and logs it.</li>
+<li><strong>pstore</strong> - a small store (in the firmware's memory)
+where the kernel can write its last messages when it crashes.</li>
+<li><strong>Start-up (boot)</strong> - one run of the PC from switching
+on to switching off.</li>
+</ul>
+<p><a href="#sections-linux-os--reset-history">Section
+Reference</a>.</p>
 <h2 id="user-guide--7-the-panels-and-their-buttons">7. The panels and their
 buttons</h2>
 <p>In the classic view (<a
@@ -3647,6 +3919,9 @@ battery...).</li>
 connected; press again to show them.</li>
 <li>Linux, Sensors, Volumes.</li>
 </ul>
+<p>The sensor log (<strong>Log to file...</strong>, 4.2.1) is on the
+main window's Sensor status tab (<a href="#user-guide--the-sensor-log-csv">6.3</a>),
+not in this panel.</p>
 <p>Some motherboard inputs are not wired to anything and show nonsense
 values (for example 70-88 C, or 0 C). SRS greys them out and labels them
 "not connected". The Section Reference explains why: <a
@@ -8054,60 +8329,82 @@ settings.</li>
 </ol>
 <p><em>How it writes.</em> One change at a time; the kernel's own
 commands in a fixed order - memory clock, core clock offset, voltage
-offset, commit, power limit last (on some cards a commit resets the
-power limit, so the service checks it after the commit and writes it
-back). The driver first <em>stages</em> the three OverDrive values and
-only the commit puts them on the card - and the driver's file shows the
-staged values, not what the card runs. So the service stages and commits
-every value you ask for. If the driver refuses a value before the
-commit, <strong>nothing reached the card</strong>; the service puts the
-staged values back to what they were (without committing; also a refused
-one - the driver can keep part of a refused memory clock), so its values
-do not wait in the driver for somebody else's commit, and tells you if
-that did not work. It puts back exactly what the driver held before,
-even LACT's -121 mV on my card (below the floor): that is only staged,
-never committed, so nothing new reaches the card. Only SRS's own values
-are put back; if another program changed one of them in the meantime,
-putting it back replaces that program's value too, and the answer says
-so. <strong>If the driver reports an error for the commit
-itself</strong>, the change <strong>may have reached the card
-anyway</strong>: the amdgpu driver sends the table to the card first and
-can report an error of the step after that, and its file shows the same
-staged values either way. So SRS treats it as a change that reached the
-card: it puts the earlier values back <strong>with a commit</strong> and
-reads them back (only values inside its limits - LACT's -121 mV would
-not be written back, and the answer says so), keeps the note of how the
-card was, and the answer says that the commit's result is not known. A
-commit can also move the power limit (on my card the driver can put it
-back to its factory value): after putting the values back SRS reads the
-power limit again and writes the earlier one back if it moved - the
-answer says "put back" only when the power limit reads as before too,
-and otherwise says what it reads now. The same holds for a fan commit.
-If the card is asleep (or cannot be read) by then, nothing more is
-written to it and the answer says the earlier values were not put back.
-For the tuning session's <strong>automatic return</strong> "the earlier
-values" would be the values you were trying, so SRS never puts those
-back: while the card still shows your start values staged it commits
-them once more, and if that fails too it writes nothing more and the
-outcome says your start values may or may not have reached the card. If
-the driver refuses a <strong>power limit</strong>, SRS reads the power
-limit again - the driver sets the card's own firmware limit before the
-step that can fail, so it may have moved - and if it moved, SRS writes
-the earlier value back and tells you what the card reads now. Then it
-<strong>reads every value back</strong> (above the factory power limit
-the driver keeps whole percent of the firmware's own limit, which it
-does not show - often the factory limit - so 330 W on a 304 W card can
-read 328 W; up to one such step lower counts as taken, never more than
-asked). If one does not read as written, the change fails ("another
-program may be changing this card") and the earlier values are put back
-- but never a value outside SRS's limits. Example: my card ran at -121
-mV set by LACT, which is below SRS's -110 mV floor; if a change failed,
-SRS would not write -121 mV back, and it says so. <strong>Back to
-factory settings</strong> uses the driver's own reset (which also resets
-the card's OverDrive fan settings) and then the factory power limit; it
-is never undone - if part of it fails, the answer says what the card
-shows. If the service is stopped in the middle of a change, it finishes
-that change first.</p>
+offset, then the power limit, then the commit.</p>
+<p><em>Why the power limit comes before the commit (4.2.1).</em> In
+plain words: on Linux before 7.3.9, raising or changing the power limit
+<strong>after</strong> an undervolt was committed could make the card's
+firmware silently forget the undervolt - the card ran at full voltage
+again while the driver's file still showed the offset, so nothing looked
+wrong (amdgpu issue 5935, fixed in Linux 7.3.9 and 7.4). So since 4.2.1
+SRS's GPU service writes the power limit <strong>before</strong> the
+commit, and stages the card's other values (voltage offset, core clock
+offset, memory clock - as they are) again with it, so the firmware gets
+all of them together. When <strong>only the power limit</strong> changes
+on a card that has a voltage or clock offset, the service does the same:
+the card's values staged again, the power limit, then a commit (a
+<em>re-commit</em>); the answer says so. A card with no offsets gets the
+power limit alone, as before. On some cards a commit puts a raised power
+limit back to the factory one: the service checks it after the commit
+and puts the earlier one back by staging the values again, writing the
+limit and committing once more; only if that does not hold does it write
+the limit alone and say that on an older kernel this can drop the
+undervolt. On a newer kernel either order is fine; the new one costs one
+extra commit at most. <strong>What it cannot prove:</strong> reading the
+values back shows the driver's file, not what the card runs, so after a
+change that leaves an undervolt the answer says that the file's value
+cannot prove the card runs it - <em>Find a safe undervolt</em> measures
+it (see <em>Did the undervolt take effect?</em> below). The driver first
+<em>stages</em> the three OverDrive values and only the commit puts them
+on the card - and the driver's file shows the staged values, not what
+the card runs. So the service stages and commits every value you ask
+for. If the driver refuses a value before the commit, <strong>nothing
+reached the card</strong>; the service puts the staged values back to
+what they were (without committing; also a refused one - the driver can
+keep part of a refused memory clock), so its values do not wait in the
+driver for somebody else's commit, and tells you if that did not work.
+It puts back exactly what the driver held before, even LACT's -121 mV on
+my card (below the floor): that is only staged, never committed, so
+nothing new reaches the card. Only SRS's own values are put back; if
+another program changed one of them in the meantime, putting it back
+replaces that program's value too, and the answer says so. <strong>If
+the driver reports an error for the commit itself</strong>, the change
+<strong>may have reached the card anyway</strong>: the amdgpu driver
+sends the table to the card first and can report an error of the step
+after that, and its file shows the same staged values either way. So SRS
+treats it as a change that reached the card: it puts the earlier values
+back <strong>with a commit</strong> and reads them back (only values
+inside its limits - LACT's -121 mV would not be written back, and the
+answer says so), keeps the note of how the card was, and the answer says
+that the commit's result is not known. A commit can also move the power
+limit (on my card the driver can put it back to its factory value):
+after putting the values back SRS reads the power limit again and writes
+the earlier one back if it moved - the answer says "put back" only when
+the power limit reads as before too, and otherwise says what it reads
+now. The same holds for a fan commit. If the card is asleep (or cannot
+be read) by then, nothing more is written to it and the answer says the
+earlier values were not put back. For the tuning session's
+<strong>automatic return</strong> "the earlier values" would be the
+values you were trying, so SRS never puts those back: while the card
+still shows your start values staged it commits them once more, and if
+that fails too it writes nothing more and the outcome says your start
+values may or may not have reached the card. If the driver refuses a
+<strong>power limit</strong>, SRS reads the power limit again - the
+driver sets the card's own firmware limit before the step that can fail,
+so it may have moved - and if it moved, SRS writes the earlier value
+back and tells you what the card reads now. Then it <strong>reads every
+value back</strong> (above the factory power limit the driver keeps
+whole percent of the firmware's own limit, which it does not show -
+often the factory limit - so 330 W on a 304 W card can read 328 W; up to
+one such step lower counts as taken, never more than asked). If one does
+not read as written, the change fails ("another program may be changing
+this card") and the earlier values are put back - but never a value
+outside SRS's limits. Example: my card ran at -121 mV set by LACT, which
+is below SRS's -110 mV floor; if a change failed, SRS would not write
+-121 mV back, and it says so. <strong>Back to factory settings</strong>
+uses the driver's own reset (which also resets the card's OverDrive fan
+settings) and then the factory power limit; it is never undone - if part
+of it fails, the answer says what the card shows. If the service is
+stopped in the middle of a change, it finishes that change first.</p>
 <p><strong>Limits and LACT...</strong> (new in 3.0)</p>
 <p><em>In plain words:</em> SRS's GPU service has three safety settings
 that only an administrator may move. The button <strong>Limits and
@@ -8316,9 +8613,10 @@ most minutes of full load (the whole search takes somewhat longer:
 pauses and waits come on top).</p></li>
 <li><p>Read the warning. Under <strong>Options</strong> you can change
 the seconds per step, the final check's minutes (0 = none: the result
-then says <em>not checked</em>) and the first and last value. The last
-value goes down to the GPU service's floor: <strong>−110 mV</strong>
-unless the administrator moved it (see <em>Searching past −110 mV</em>
+then says <em>not checked</em>), the first and last value, and (4.2.1)
+tick <strong>Pulsed load</strong> (see below). The last value goes down
+to the GPU service's floor: <strong>−110 mV</strong> unless the
+administrator moved it (see <em>Searching past −110 mV</em>
 below).</p></li>
 <li><p>Save your work, close other programs, tick <strong>I have saved
 my work and closed other programs</strong>, and press <strong>Start the
@@ -8825,8 +9123,50 @@ href="#user-guide--searching-past-110-mv">Searching past −110 mV</a>)</td>
 <td>Options &gt; Temperature limit (3.1; shared with every search and
 Quick tune, remembered); <code>--limit</code></td>
 </tr>
+<tr>
+<td>Pulsed load (4.2.1)</td>
+<td>off (a steady load)</td>
+<td>2 s of full load, then 2 s idle, again and again, for every load of
+the search; <code>--pulse ON:OFF</code> (1 to 30 s each)</td>
+</tr>
 </tbody>
 </table>
+<p><em>Pulsed load (4.2.1).</em> In plain words: some cards do not fail
+under a long steady load but on a <strong>sudden change</strong> from
+idle to full load - the moment a game or a program starts drawing, the
+chip's power jumps and the voltage dips for an instant; with an
+undervolt that dip can be too deep, and the card hangs or resets (amdgpu
+issue 6122). A steady load goes through that change only once per step.
+With <strong>Pulsed load</strong> every load of the search - each step
+and each load of the final check - is switched on and off: 2 s of full
+load, then 2 s idle, again and again, so each 60 s step has about 15
+such changes. It is the same GPU Burnin load, only on a schedule; each
+step still lasts its seconds, idle parts included. Everything that
+watches a step goes on during the idle parts too (the kernel log, the
+GPU service's reset watch, the card's presence, the temperature limit),
+and a GPU reset during an idle part fails that step. The plan
+(<code>--plan</code>), the run record, the result and
+<code>burner history</code> say <em>pulsed load</em>. A pulsed search
+can find a shallower undervolt than a steady one: that is the point - it
+is the value that also survives the changes.</p>
+<p><em>Did the undervolt take effect? (4.2.1)</em> The driver's file
+shows the value SRS wrote whether or not the card really runs it (see
+<em>Why the power limit comes before the commit</em> above), so SRS
+measures it with the load the search runs anyway. GPU Burnin reads the
+card's core voltage (<em>vddgfx</em>) under load. When the search begins
+at 0 mV, its first step is the measurement without an offset, and after
+every later step that passed one line in the log compares them
+<strong>at the same core clock</strong> (a card held by its power limit
+may run a higher clock with an undervolt instead, so SRS never compares
+voltages across clocks): <em>the undervolt took effect</em> (at least
+half the offset measured), <em>may NOT be active</em> (about the same
+voltage as at 0 mV - then use a newer kernel, or go back to factory
+settings and set it again), <em>unclear</em>, or why it <strong>cannot
+tell</strong> (the search did not begin at 0 mV, the card reports no
+core voltage, too few readings at the same clock, or an offset under 20
+mV, which is smaller than the reading varies). It never makes a step
+fail and adds no load of its own. The run record keeps the deepest
+step's result (<code>undervolt_check</code>).</p>
 <p><em>From the command line:</em>
 <code>sysreport-search burner search undervolt --plan</code> shows the
 values and the limits and changes nothing (it makes no file or folder,
@@ -14537,7 +14877,7 @@ Default file name: <code>srs-report.txt</code> while <strong>Options
 since 3.0), <code>srs-&lt;hostname&gt;.txt</code> when you untick
 it.</li>
 <li><strong>Menu -&gt; Save All Items...</strong> saves every one of the
-569 items. Default name: <code>srs-report-all.txt</code>
+570 items. Default name: <code>srs-report-all.txt</code>
 (<code>srs-&lt;hostname&gt;-all.txt</code> with Redact off). Since 3.1
 every item includes <strong>Problems and errors</strong>
 (<code>[problems]</code>): this start-up's warnings and errors from the
@@ -15433,7 +15773,7 @@ href="#sections-readme">SECTIONS/README.md</a>.</p>
 differences from SIV</h2>
 <ul>
 <li><strong>Two views, same data.</strong> The main window and the
-classic view show the same 569 items with the same text. The classic
+classic view show the same 570 items with the same text. The classic
 panels' extra buttons (for example Features, ARP, PnP Dev) are items in
 their own right: in the main window find them under <strong>All N
 items</strong> on the page, or with the search box. <strong>Open in
@@ -16304,7 +16644,7 @@ affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe,
 RH Software (rh-software.com).</p>
 <h2 id="sections-readme--how-to-use-this-reference">How to use this reference</h2>
 <p>This reference explains <strong>every item SRS can show</strong> -
-all 569 of them - one by one. For each item it says, in this order:</p>
+all 570 of them - one by one. For each item it says, in this order:</p>
 <ol type="1">
 <li><strong>In plain words</strong> - what it is, in one to three short
 sentences.</li>
@@ -26458,6 +26798,18 @@ a new value within 2 s of a read);</li>
 freeze); the page's next refresh has the watts. A saved report or the
 command line waits up to 6 s for two new values.</li>
 </ul>
+<p><strong>The graphics card's energy counter (4.2.1).</strong> An AMD
+card also counts the energy it uses in its <code>gpu_metrics</code> file
+(<code>/sys/class/drm/cardN/device/gpu_metrics</code>, binary, field
+<code>energy_accumulator</code>, units of 2^-16 J = 15.26 uJ). This page
+does not show it; <strong>Power &amp; Cost</strong> uses it for the
+card's watts in place of <code>power1_average</code> once it is
+reported, moving and has agreed with <code>power1_average</code> for 20
+s, and the sensor log adds a column for it. A firmware that does not
+fill it leaves it all ones (<code>0xFFFF...</code>): on RDNA4, Linux
+fills it on SMU 14.0.3 cards with power firmware 104.80 (0x00685000) or
+newer. <code>sysreport-search gpu-top --gpu-metrics</code> shows the
+decoded table.</p>
 <hr />
 <h2 id="sections-sensors--pwm-export">PWM export</h2>
 <p><code>pwm-export</code> - Linux data</p>
@@ -26563,6 +26915,12 @@ and
 <code>not-connected</code> lines before you graph or average anything.
 They are not real temperatures (see <a href="#sections-sensors--sensor-status">Sensor
 status</a>).</p>
+<p>This is one snapshot. For the readings over time (a row every 0.5 -
+60 s, a <code>run</code> column and a min / average / max summary) use
+the sensor log (4.2.1): <strong>Log to file...</strong> on the Sensor
+status tab, or <code>sysreport-search sensors --log FILE</code> (<a
+href="#sections-sensors--sensor-status">Sensor status</a>, <em>Sensor log over
+time</em>).</p>
 <p><strong>Where Linux gets it.</strong> All of
 <code>/sys/class/hwmon/hwmon*</code>.</p>
 <hr />
@@ -26750,6 +27108,32 @@ result shows as <code>(compute)</code>.</p>
 <code>power*_cap</code>, <code>energy*_input</code> (sampled to watts),
 <code>pwmN</code>; labels, formulas and ignores from
 <code>/etc/sensors3.conf</code> and <code>/etc/sensors.d/*</code>.</p>
+<p><strong>Sensor log over time (4.2.1).</strong> <strong>Log to
+file...</strong> above this tab (or
+<code>sysreport-search sensors --log FILE</code>) writes these readings
+to a CSV file every 0.5 to 60 s (1 s by default), until <strong>Stop
+logging</strong> or for a set time. Columns: <code>time</code> (ISO-8601
+with milliseconds and the UTC offset), <code>elapsed [s]</code>,
+<code>run</code> (the SRS test running at that row, from SRS's
+one-load-at-a-time lock; empty when none), then one column per reading
+with its unit in brackets (<code>k10temp Tctl [C]</code>,
+<code>nct6799 fan2 [RPM]</code>). Besides this tab's readings it has
+each AMD card's busy %, memory busy % and VRAM used
+(<code>/sys/class/drm/cardN/device</code>), and the card's
+energy-counter watts when the firmware reports them (<a
+href="#sections-sensors--power-status">Power status</a>; as read, not checked against
+<code>power1_average</code> as Power &amp; Cost does, so compare it with
+the <code>amdgpu PPT [W]</code> column); with <code>--pm-table</code>
+(off by default) the CPU's PM table values. Energy counters give watts
+by the rule in <em>Counters that hold their value</em>; a reading that
+is missing (a sensor gone, a card asleep, a counter waiting) is an empty
+cell, never 0. Numbers always have a dot. Each row is flushed and synced
+to the disk as it is written, so a log cut short by a hard reset keeps
+its rows. When it ends, <code>FILE.summary.txt</code> beside it has the
+minimum, average and maximum of every column, for the whole log and for
+each test run. Neither file has the host name, user name, serials or
+folder paths. Logging reads the same files this tab does: a log running
+in the background also moves this tab's Minimum / Maximum columns.</p>
 <p><strong>Background.</strong></p>
 <ul>
 <li>Tctl is the AMD "control" temperature that the CPU uses for fan and
@@ -31259,6 +31643,7 @@ overrides</a> <code>fmo-sts</code></li>
 <code>reg-srv</code></li>
 <li><a href="#sections-linux-os--text-converter-render-format">Text converter render
 format</a> <code>render-format</code></li>
+<li><a href="#sections-linux-os--reset-history">Reset history</a> <code>resets</code></li>
 <li><a href="#sections-linux-os--intel-rst-service">Intel RST service</a>
 <code>rst-srv</code></li>
 <li><a href="#sections-linux-os--scheduling">Scheduling</a> <code>scheduling</code></li>
@@ -33220,6 +33605,91 @@ has nothing comparable, so SRS shows a stub.</p>
 <p><strong>What you see.</strong>
 <code>Status - Windows-only item in SIV</code>,
 <code>Linux equivalent - none</code>. That is expected.</p>
+<hr />
+<h2 id="sections-linux-os--reset-history">Reset history</h2>
+<p><code>resets</code> - Linux data</p>
+<p><strong>In plain words.</strong> Why did my PC restart? For each of
+the last 20 start-ups (SRS 4.2.1): when it started, when its log ends,
+how it ended (a clean restart, power off or shutdown that the system
+logged, or a log that just stops), the AMD chipset's reset reason that
+the next start-up logged, machine checks and pstore crash records. Read
+only. See <a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">User
+Guide 6.18</a>.</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li><code>Start-ups shown</code> - how many rows, of how many start-ups
+the journal keeps.</li>
+<li><code>How they ended</code> - how many ended clean, abruptly, with a
+shutdown that ran on, or not known.</li>
+<li><code>Reset reasons</code> - whether a logged reason points at a
+fault; "none logged" when the PC logs none (only AMD Ryzen PCs with
+Linux 6.16 or newer do).</li>
+<li><code>Machine checks</code> - in how many of these start-ups the
+kernel logged machine-check reports.</li>
+<li><code>pstore</code> - how many records, and whether each folder
+could be listed ("needs root").</li>
+<li><code>Note</code> lines - what could not be read and why.</li>
+<li>The table, newest first: <code>Started</code>, <code>Ended</code>
+(the last line the journal kept; <code>running</code>),
+<code>How it ended</code> (<code>Clean restart</code>,
+<code>Clean power off</code>, <code>Clean halt</code>,
+<code>Clean restart (kexec)</code>, <code>Clean shutdown</code>,
+<code>Ended abruptly</code>, <code>Shutdown began, log ran on</code>,
+<code>Not known</code>, <code>Still running</code>),
+<code>Reset reason</code> (the value the NEXT start-up logged,
+<code>-</code>, <code>none logged</code> or <code>not known</code>),
+<code>Machine checks</code> (<code>none</code>,
+<code>N corrected</code>, <code>N not corrected</code>,
+<code>not known</code>), <code>pstore</code> (<code>N records</code>,
+<code>none</code>, <code>needs root</code>). Under a row: the reset
+reason in the kernel's words (red for a fault), and when a shutdown
+began if the log went on after it.</li>
+<li>The pstore records (date, path, size) and a "How to read this" block
+in plain words.</li>
+</ul>
+<p><strong>Healthy / typical values.</strong> Every row <em>Clean
+restart</em> or <em>Clean power off</em> (and <em>Still running</em> on
+top). On an AMD Ryzen PC with a recent kernel the clean rows show
+"software wrote 0xE to reset control register 0xCF9" (a restart) or
+"ACPI power state transition occurred" (a power off); on the author's PC
+many rows also carry "system failed to boot before failed boot timer
+expired" (bit 24), shown as the kernel words it, with no more read into
+it. Machine checks none, pstore none.</p>
+<p><strong>Unusual values and what they suggest.</strong> <em>Ended
+abruptly</em> with no reset reason, or one that names no fault: usually
+the power was cut (a tripped breaker, a power supply problem) or a hard
+hang that the reset button or a watchdog ended - SRS cannot tell these
+apart. A reason in red (a thermal trip, an internal CPU shutdown event,
+the hardware watchdog, a data fabric or software sync flood, a parity
+error, the FCH / MP1 handshake): hardware, overclocking or undervolting.
+Machine checks in the start-up that ended abruptly: look at that
+start-up's lines (<code>journalctl -k -b -N</code>). <em>Not known</em>
+on every row: this user cannot read the system journal (the
+<code>systemd-journal</code>, <code>adm</code> or <code>wheel</code>
+group, or root, can).</p>
+<p><strong>Where Linux gets it.</strong>
+<code>journalctl --list-boots -o json</code> (the plain table on systemd
+older than 251); one query for the shutdown lines of every start-up by
+their message IDs (systemd-logind's shutdown line 98268866..., systemd's
+"Reached target" 39f53479... with <code>UNIT=</code> shutdown / reboot /
+poweroff / halt / kexec / final.target, journald's "Journal stopped"
+d93fb3c9... and "Journal started" f77379a8...: a stop followed by a
+start - the initrd handing over, an update restarting journald - is not
+an end); <code>journalctl -k -b ID -o cat</code> per start-up (the
+kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
+printed by <code>arch/x86/kernel/cpu/amd.c</code> from the FCH's S5
+reset status register, and the machine-check lines, counted like the
+Machine Checks item); <code>/sys/fs/pstore</code> and
+<code>/var/lib/systemd/pstore</code> (listed only). All as the user, a
+fixed argument list, no shell; nothing is written. Boot IDs are used for
+matching and never shown.</p>
+<p><strong>Background.</strong>
+<code>sysreport-search resets [--boots N]</code> prints the same (see
+the <a href="#cli-reference--resets---reset-history-421">CLI
+reference</a>). The journal keeps what fits its size limit, so the
+oldest start-ups drop out over time. Crash capture (pstore, a watchdog
+that resets a hung PC) is off on most PCs; SRS does not turn it on.</p>
 <hr />
 <h2 id="sections-linux-os--intel-rst-service">Intel RST service</h2>
 <p><code>rst-srv</code> - Not present on most PCs</p>
@@ -43493,20 +43963,29 @@ source). Its <strong>Find a safe undervolt</strong> page (3.0;
 <code>sysreport-search burner search undervolt</code>) tests one voltage
 offset after another with GPU Burnin through that service and suggests
 the deepest value that passed plus a 20 mV margin - it can crash the PC
-or the graphics driver, so save your work first. Its <strong>Find a safe
-overclock</strong> page (3.0; tab <em>Overclock</em>;
-<code>burner search overclock</code>) does the same upward on the core
-clock offset: only the clock is changed (never the power limit, never
-the voltage), a step that is slower than the one before ends it, and
-before the first value above +500 MHz it pauses until you type a number
-- it can crash the PC too, and overclocking can void a card's warranty.
-Its <strong>Find best efficiency</strong> page (3.0; tab
-<em>Efficiency</em>; <code>burner search efficiency</code>) tests a few
-lower power limits - never one above the limit the card has or its
-factory limit (a start limit above factory is only put back at the end)
-- and suggests the one with the most work per watt; a row whose power
-readings do not fit its limit has no verdict. Its <strong>Find best VRAM
-speed</strong> page (3.0; tab <em>VRAM speed</em>;
+or the graphics driver, so save your work first. (4.2.1) Its <em>Pulsed
+load</em> option switches every load of the search on and off (2 s full
+load, 2 s idle, again and again), because some cards fail on a sudden
+change from idle to full load rather than under a steady load; and when
+the search begins at 0 mV it compares the card's measured core voltage
+at each step with that first step, at the same core clock, and says
+whether the undervolt really took effect - the driver's file shows the
+value either way. (4.2.1) SRS's GPU service writes a power limit before
+the OverDrive commit, never after it: on Linux before 7.3.9 a power
+limit written after the commit could silently drop the undervolt. Its
+<strong>Find a safe overclock</strong> page (3.0; tab
+<em>Overclock</em>; <code>burner search overclock</code>) does the same
+upward on the core clock offset: only the clock is changed (never the
+power limit, never the voltage), a step that is slower than the one
+before ends it, and before the first value above +500 MHz it pauses
+until you type a number - it can crash the PC too, and overclocking can
+void a card's warranty. Its <strong>Find best efficiency</strong> page
+(3.0; tab <em>Efficiency</em>; <code>burner search efficiency</code>)
+tests a few lower power limits - never one above the limit the card has
+or its factory limit (a start limit above factory is only put back at
+the end) - and suggests the one with the most work per watt; a row whose
+power readings do not fit its limit has no verdict. Its <strong>Find
+best VRAM speed</strong> page (3.0; tab <em>VRAM speed</em>;
 <code>burner search vram</code>) raises the highest memory clock step by
 step (25 MHz; above 2500 MHz 1 % of it, rounded up to 5 MHz; a Step
 field under Options) with GPU Burnin's VRAM pattern load (every value
@@ -46819,7 +47298,7 @@ how much CPU time it used so far.</p>
 tables, close panels).</li>
 </ul>
 <p><strong>Healthy / typical values.</strong> On the author's PC, during
-a full <code>[all]</code> save: Elapsed 3.140 s, CPU time 0.160 s, 569
+a full <code>[all]</code> save: Elapsed 3.140 s, CPU time 0.160 s, 570
 items. Elapsed is much larger than CPU time because most of the time is
 spent waiting on files and helper tools, not computing.</p>
 <p><strong>Unusual values and what they suggest.</strong> In a full
@@ -47776,7 +48255,7 @@ srs_item (one item), srs_out (output sink), srs_db (a loaded
 (how many registered) and Page size.</p>
 <p><strong>Healthy / typical values.</strong> On a 64-bit PC: pointer,
 long and size_t are 8 bytes; page size 4096. The author's build:
-srs_item 64 bytes, 569 items.</p>
+srs_item 64 bytes, 570 items.</p>
 <p><strong>Unusual values and what they suggest.</strong> Page size
 16384 or 65536: normal on some ARM systems.</p>
 <p><strong>Where Linux gets it.</strong> Compile-time sizes and
@@ -48345,7 +48824,8 @@ every command, including <code>-save</code>, <code>--list</code>,
 <code>gpu-compare</code>, <code>gpu-tune</code> (also
 <code>burner</code>), <code>cpu</code> (4.0), <code>cuda-toolkit</code>,
 <code>gpu-top</code> (also <code>big-top</code>), <code>ir</code>,
-<code>update-lists</code> and <code>explain</code>.</p>
+<code>update-lists</code>, <code>explain</code> and <code>resets</code>
+(4.2.1).</p>
 </blockquote>
 <blockquote>
 <p><strong>zsh users:</strong> quote anything with square brackets:
@@ -48376,6 +48856,8 @@ sysreport-search guide [ITEM] [--print]
 sysreport-search id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
 sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
 sysreport-search devices [--bus pci|usb|all]
+sysreport-search sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]   (4.2.1, read only)
+sysreport-search sensors --columns [--sensors PATTERN[,PATTERN...]] [--pm-table]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
 sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool] [--accept-current-co] [--yes]
@@ -48396,7 +48878,7 @@ sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
-sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
@@ -48405,7 +48887,7 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search burner curve [--pci ADDR] [--json]                                (3.0, NVIDIA, read only, untested)
-sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--pulse ON:OFF] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0; --confirm start=W 3.1.0)
 sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend vulkan] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
@@ -48423,6 +48905,7 @@ sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
+sysreport-search resets [--boots N]                                                (4.2.1, read only)
 sysreport-search cpu status [--json]                                                (4.0, read only)
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
@@ -48448,7 +48931,7 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+<pre><code>usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -48548,8 +49031,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         latency (us), every result checked;
         ~18 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
-           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
-           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes]
+           [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted
         (0 = PASS), live temperature / power / clock; stops at the temperature limit (default
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
@@ -48674,6 +49157,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         reading and prints each new report.
         Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
         refused by the load gate, or not read completely; 130 a check was interrupted
+  sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]  |  sensors --columns
+        Sensor log: the Sensors page&#39;s readings to a CSV file every S seconds (default 1, 0.5..60) until Ctrl+C or for D
+        (10m, 2h); a &quot;run&quot; column names the SRS test running at each row; FILE.summary.txt gets min / average / max per
+        column when it ends. Each row is on the disk at once (survives a crash). Only reads; sensors --help says more
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system&#39;s copies.
@@ -48728,7 +49215,7 @@ hidden: check the file before you post it.
 
 SRS sends nothing itself: only what you type or paste into the form leaves this PC.</code></pre>
 <h3 id="cli-reference----list"><code>--list</code></h3>
-<p>Lists every item SRS knows (569 lines), one per line:</p>
+<p>Lists every item SRS knows (570 lines), one per line:</p>
 <pre><code>about                tuning    linux         siv      About SRS
 acpi-buses           hardware  linux         machine  ACPI PCI root buses
 acpi-ipf             hardware  absent        machine  ACPI IPF (Intel Platform Framework) methods</code></pre>
@@ -49035,6 +49522,118 @@ Searching /home/you/sysreports/sysreport-20261017-050453 for &quot;RX 9070&quot;
 <p>Numbers on the left are line numbers in that section file. When a
 section has more matches than <code>--max</code>, a line says
 <code>... N more (raise --max)</code>.</p>
+<h3
+id="cli-reference--sensors---sensor-log-the-sensors-to-a-csv-file-over-time-421"><code>sensors</code>
+- Sensor log: the sensors to a CSV file over time (4.2.1)</h3>
+<p>Writes the readings of the <strong>Sensors</strong> page to a CSV
+file (a plain table that a spreadsheet opens), one row every second or
+at the interval you choose, until you press Ctrl+C or for a set time.
+Use it to see how temperatures, fan speeds and power change during a
+game, a long test or an overnight run, or to find what the sensors said
+just before the PC reset. It only reads; it changes nothing. The same
+log is on the Sensors tab of the window (<strong>Log to
+file...</strong>).</p>
+<table>
+<thead>
+<tr>
+<th>Argument / option</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--log FILE</code></td>
+<td>The CSV file (it is replaced if it is there). <code>-</code> writes
+the CSV to standard output and the summary to standard error</td>
+<td>required (or <code>--columns</code>)</td>
+</tr>
+<tr>
+<td><code>--interval S</code></td>
+<td>Seconds between rows, 0.5 to 60</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>--duration D</code></td>
+<td>Stop after D: <code>90</code> or <code>90s</code> (seconds),
+<code>10m</code>, <code>2h</code>, <code>1h30m</code></td>
+<td>until Ctrl+C</td>
+</tr>
+<tr>
+<td><code>--sensors PATTERN[,PATTERN...]</code></td>
+<td>Only the columns whose name or key matches one of these shell-style
+patterns, upper/lower case ignored (<code>k10temp*,*fan*</code>).
+Repeatable</td>
+<td>every sensor</td>
+</tr>
+<tr>
+<td><code>--pm-table</code></td>
+<td>Add the CPU's PM table values (needs the <code>ryzen_smu</code>
+driver; read at most once a second)</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--columns</code></td>
+<td>List the columns a log would have (name and unit, the value now, the
+key) and end</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>What is in the file.</strong> The first line names the
+columns: <code>time</code> (the date and time of the row, ISO-8601 with
+milliseconds and the UTC offset, for example
+<code>2026-12-17T21:04:05.250-05:00</code>), <code>elapsed [s]</code>
+(seconds since the first row), <code>run</code> (the SRS test running at
+that row, for example <code>CPU Benchmark</code> or
+<code>Stress &amp; Burnin</code>; empty when none), then one column per
+sensor with its unit in brackets (<code>k10temp Tctl [C]</code>,
+<code>nct6799 fan2 [RPM]</code>, <code>amdgpu PPT [W]</code>). The
+sensors are every hwmon chip the Sensors page shows (temperatures, fans,
+voltages, power, current, clocks, PWM %), the zenergy CPU watts (worked
+out from its energy counters the same careful way as the Sensors page),
+and each AMD graphics card's busy %, memory busy % and VRAM used (MiB).
+When the card's firmware reports its energy counter (see Power &amp;
+Cost), a <code>cardN GPU energy counter power [W]</code> column is added
+too: the counter as read (2^-16 J per count); unlike Power &amp; Cost
+the log does not first check it against the driver's power, so compare
+it with the card's <code>amdgpu PPT [W]</code> column.</p>
+<ul>
+<li>Numbers always use a dot as the decimal mark, whatever language the
+desktop uses; text with a comma or a quote is quoted the usual CSV
+way.</li>
+<li>A reading that is missing at a row is an <strong>empty
+cell</strong>, never 0: a sensor that went away, a card that is asleep,
+or an energy counter that is still waiting for its second value (a
+zenergy driver that makes a new value only every 1 - 2 s leaves the
+first 2 - 3 seconds of its column empty; after that each row has its
+latest watts).</li>
+<li>The columns are fixed when the log starts. A sensor that appears
+later is not added.</li>
+<li><strong>Every row is written to the disk as soon as it is
+read</strong>, so a log cut short by a crash or a hard reset keeps every
+row up to that moment.</li>
+<li><strong>Privacy:</strong> no host name, user name, serial number or
+folder path is written, only sensor names (as the drivers give them) and
+their readings.</li>
+</ul>
+<p><strong>The summary.</strong> When the log ends (Ctrl+C, the
+duration, or a termination signal), SRS writes
+<code>FILE.summary.txt</code> beside it: when it started and ended, how
+it ended, the test runs it saw, and for every column the number of
+readings, the minimum, the average and the maximum, first for the whole
+log and then for each test run.</p>
+<pre><code>$ sysreport-search sensors --log tdp-test.csv --duration 10m --sensors &#39;k10temp*,zenergy*socket*,amdgpu*&#39;
+Logging 9 sensors every 1 s to tdp-test.csv for 10:00. Ctrl+C stops it.
+Logged 9 sensors, 600 rows over 9:59 (the duration was reached). Summary: tdp-test.csv.summary.txt
+
+$ head -3 tdp-test.csv
+time,elapsed [s],run,k10temp Tctl [C],k10temp Tccd1 [C],zenergy Esocket0 power [W],amdgpu edge [C],...
+2026-12-17T21:04:05.250-05:00,0.000,,55.8,46.6,61.02,32.0,...
+2026-12-17T21:04:06.250-05:00,1.000,,55.9,44.0,60.98,32.0,...</code></pre>
+<p>Exit codes: 0 done, 1 a row could not be written (the rows before it
+are in the file), 2 a usage mistake or the log could not start (for
+example the folder cannot be written).</p>
 <h3 id="cli-reference--gpu-top--big-top---the-big-tops-gpu-view"><code>gpu-top</code> /
 <code>big-top</code> - The Big Top's GPU view</h3>
 <pre><code>sysreport-search gpu-top [--list | --dump | --gpu-metrics | --drm-info | --pp-table | --process | --xdna |
@@ -49076,7 +49675,9 @@ gpu_metrics version</td>
 <tr>
 <td><code>--gpu-metrics</code></td>
 <td>Every field of the driver's gpu_metrics table (versions 1.0-1.5,
-2.0-2.4, 3.0)</td>
+2.0-2.4, 3.0). A field the card leaves all ones (not supported) is left
+out; <code>energy_accumulator</code> then says "not reported by the
+card's firmware (all ones)" (4.2.1), as Power &amp; Cost does</td>
 </tr>
 <tr>
 <td><code>--drm-info</code></td>
@@ -49197,8 +49798,8 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
-                                         [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C]
-                                         [--override-lact] [--confirm to=MV] [--without-service-watch]
+                                         [--final-check S] [--final-load S] [--final-pause S] [--pulse ON:OFF] [--backend B]
+                                         [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch]
                                          [--plan] [--yes] [--events]
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
@@ -49345,28 +49946,28 @@ sleeping card is</td>
 <code>--pci</code> names no card.</p>
 <p>The JSON object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb17"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb17-1"><a href="#cli-reference--cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;gpu&quot;</span><span class="fu">:{</span><span class="dt">&quot;name&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;driver&quot;</span><span class="fu">:</span><span class="st">&quot;amdgpu&quot;</span><span class="fu">,</span><span class="dt">&quot;card&quot;</span><span class="fu">:</span><span class="st">&quot;card0&quot;</span><span class="fu">,</span><span class="dt">&quot;vendor&quot;</span><span class="fu">:</span><span class="st">&quot;amd&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-2"><a href="#cli-reference--cb17-2" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;asleep&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;overdrive&quot;</span><span class="fu">:</span><span class="st">&quot;offsets&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;srs-burnerd-amd&quot;</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-3"><a href="#cli-reference--cb17-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;now&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;sclk_max_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-4"><a href="#cli-reference--cb17-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;live&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">27</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">31</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">33</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">63</span><span class="fu">,</span><span class="dt">&quot;vddgfx_mv&quot;</span><span class="fu">:</span><span class="dv">700</span><span class="fu">,</span><span class="dt">&quot;fan_rpm&quot;</span><span class="fu">:</span><span class="dv">589</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-5"><a href="#cli-reference--cb17-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-6"><a href="#cli-reference--cb17-6" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">212</span><span class="ot">,</span><span class="dv">374</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;power_cap_default_w&quot;</span><span class="fu">:</span><span class="dv">304</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-7"><a href="#cli-reference--cb17-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-8"><a href="#cli-reference--cb17-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-9"><a href="#cli-reference--cb17-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-10"><a href="#cli-reference--cb17-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-11"><a href="#cli-reference--cb17-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-12"><a href="#cli-reference--cb17-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-13"><a href="#cli-reference--cb17-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-14"><a href="#cli-reference--cb17-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-15"><a href="#cli-reference--cb17-15" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">,</span><span class="dt">&quot;changed_since_srs_change&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;backup&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-16"><a href="#cli-reference--cb17-16" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;how_it_was&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;session&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;last_return&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-17"><a href="#cli-reference--cb17-17" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reset_watch&quot;</span><span class="fu">:{</span><span class="dt">&quot;listening&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;the kernel&#39;s device events for graphics cards (uevent WEDGED, netlink)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-18"><a href="#cli-reference--cb17-18" aria-hidden="true" tabindex="-1"></a>                <span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;events_seen&quot;</span><span class="fu">:</span><span class="dv">12</span><span class="fu">,</span><span class="dt">&quot;resets&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;events_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;writes_wait_s&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">},</span></span>
-<span id="cli-reference--cb17-19"><a href="#cli-reference--cb17-19" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-20"><a href="#cli-reference--cb17-20" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;modified_from_stock&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;badge&quot;</span><span class="fu">:</span><span class="st">&quot;voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-21"><a href="#cli-reference--cb17-21" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;agreement_accepted&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb18"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb18-1"><a href="#cli-reference--cb18-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;gpu&quot;</span><span class="fu">:{</span><span class="dt">&quot;name&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;driver&quot;</span><span class="fu">:</span><span class="st">&quot;amdgpu&quot;</span><span class="fu">,</span><span class="dt">&quot;card&quot;</span><span class="fu">:</span><span class="st">&quot;card0&quot;</span><span class="fu">,</span><span class="dt">&quot;vendor&quot;</span><span class="fu">:</span><span class="st">&quot;amd&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-2"><a href="#cli-reference--cb18-2" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;asleep&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;overdrive&quot;</span><span class="fu">:</span><span class="st">&quot;offsets&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;srs-burnerd-amd&quot;</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-3"><a href="#cli-reference--cb18-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;now&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;sclk_max_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-4"><a href="#cli-reference--cb18-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;live&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">27</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">31</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">33</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">63</span><span class="fu">,</span><span class="dt">&quot;vddgfx_mv&quot;</span><span class="fu">:</span><span class="dv">700</span><span class="fu">,</span><span class="dt">&quot;fan_rpm&quot;</span><span class="fu">:</span><span class="dv">589</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-5"><a href="#cli-reference--cb18-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-6"><a href="#cli-reference--cb18-6" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">212</span><span class="ot">,</span><span class="dv">374</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;power_cap_default_w&quot;</span><span class="fu">:</span><span class="dv">304</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-7"><a href="#cli-reference--cb18-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-8"><a href="#cli-reference--cb18-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-9"><a href="#cli-reference--cb18-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-11"><a href="#cli-reference--cb18-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-12"><a href="#cli-reference--cb18-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-13"><a href="#cli-reference--cb18-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-14"><a href="#cli-reference--cb18-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-15"><a href="#cli-reference--cb18-15" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">,</span><span class="dt">&quot;changed_since_srs_change&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;backup&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-16"><a href="#cli-reference--cb18-16" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;how_it_was&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;session&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;last_return&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-17"><a href="#cli-reference--cb18-17" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reset_watch&quot;</span><span class="fu">:{</span><span class="dt">&quot;listening&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;the kernel&#39;s device events for graphics cards (uevent WEDGED, netlink)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-18"><a href="#cli-reference--cb18-18" aria-hidden="true" tabindex="-1"></a>                <span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;events_seen&quot;</span><span class="fu">:</span><span class="dv">12</span><span class="fu">,</span><span class="dt">&quot;resets&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;events_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;writes_wait_s&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">},</span></span>
+<span id="cli-reference--cb18-19"><a href="#cli-reference--cb18-19" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-20"><a href="#cli-reference--cb18-20" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;modified_from_stock&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;badge&quot;</span><span class="fu">:</span><span class="st">&quot;voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-21"><a href="#cli-reference--cb18-21" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;agreement_accepted&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -49613,8 +50214,8 @@ id="cli-reference--burner-plan---what-srss-gpu-service-would-write-30"><code>bur
 - what SRS's GPU service would write (3.0)</h4>
 <p>Shows the writes <code>srs-burnerd</code> would make for the values
 you name, <strong>in the service's own order</strong> (memory clock,
-core clock offset, voltage offset, commit, power limit last) and
-<strong>by the service's own checks</strong> - the same code
+core clock offset, voltage offset, then the power limit, then the
+commit) and <strong>by the service's own checks</strong> - the same code
 (<code>burner_plan.c</code>) runs inside the service, and a test checks
 that the service then writes exactly this list. <strong>Nothing is
 written</strong>; nothing is sent to the service but the two read
@@ -49709,8 +50310,32 @@ has changes locked (no agreement), the plan says so and exits with
 ...
 The service would write, in this order (the kernel&#39;s own commands):
   echo &#39;vo -100&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage
-  echo &#39;c&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage
-  echo &#39;330000000&#39; &gt; /sys/class/drm/card0/device/hwmon/hwmon4/power1_cap</code></pre>
+  echo &#39;s 300&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage
+  echo &#39;m 1 1375&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage
+  echo &#39;330000000&#39; &gt; /sys/class/drm/card0/device/hwmon/hwmon4/power1_cap
+  echo &#39;c&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage</code></pre>
+<p><strong>Why the power limit comes before the commit (4.2.1).</strong>
+On Linux before 7.3.9 (and the 7.4 release candidates before rc1),
+writing <code>power1_cap</code> <em>after</em> an OverDrive commit could
+make the card's firmware silently drop the voltage offset while
+<code>pp_od_clk_voltage</code> still showed it (drm/amd issue 5935;
+fixed by kernel commits 44d0d3031e and 9b0890e72d). So the service
+writes the power limit between the staged lines and the commit, and
+stages the card's other OverDrive values (core clock offset, memory
+clock, voltage offset) again with it, as they are - that is the
+<code>s 300</code> and <code>m 1 1375</code> above, the card's own
+values. A <strong>power limit alone</strong> on a card with a voltage or
+core clock offset is written the same way: the card's values staged
+again, the power limit, a commit (the <em>re-commit</em>). A card with
+no offsets gets the power limit alone, one write, as before. When a
+commit puts a raised power limit back to the firmware's own (older
+kernels do), the service first stages the values again, writes the
+earlier limit and commits once more; only if that does not hold does it
+write the earlier limit alone and say that on older kernels this can
+drop the undervolt. Reading the values back shows the driver's file, not
+what the card runs: the note says so after a change that leaves an
+undervolt. On newer kernels either order works; the new one costs one
+extra commit at most.</p>
 <h4
 id="cli-reference--burner-agree---the-one-time-gpu-tuning-agreement-30"><code>burner agree</code>
 - the one-time GPU tuning agreement (3.0)</h4>
@@ -50378,6 +51003,26 @@ it would need more, make each load longer
 s)</td>
 </tr>
 <tr>
+<td><code>--pulse ON:OFF</code></td>
+<td>(4.2.1) A <strong>pulsed load</strong>: every load of the search -
+each step and each load of the final check - is ON seconds of full load,
+then OFF seconds idle, again and again (whole seconds, 1 to 30 each; the
+window's <em>Pulsed load</em> is <code>2:2</code>). Some cards fail on a
+sudden change from idle to full load (a hang or a GPU reset) and not
+under a steady load; this finds an undervolt that also survives those
+changes. Each step still lasts <code>--seconds</code>, idle parts
+included (a step must last at least one whole pulse). Every watch goes
+on in the idle parts - the kernel log, the service's reset watch, the
+card's presence, the temperature limit - and a GPU reset in an idle part
+fails that step. <code>--plan</code> says <em>load: pulsed - ...</em>;
+the run record's <code>plan</code> has <code>load</code>
+(<code>steady</code> / <code>pulsed</code>), <code>pulse_on_s</code> and
+<code>pulse_off_s</code>, the result record's <code>checked_by</code>
+<code>pulse_on_s</code> / <code>pulse_off_s</code>, and
+<code>burner history</code> adds <em>(pulsed load)</em>. The undervolt
+search only</td>
+</tr>
+<tr>
 <td><code>--backend B</code></td>
 <td>GPU Burnin's back end: vulkan (default), hip, cuda, opencl</td>
 </tr>
@@ -50496,11 +51141,12 @@ the session opens). One search at a time.</p>
 <code>search_start</code> (values, card, limits, kernel_watch;
 <code>now</code>: the card's value of the searched setting at the start;
 3.1.0: <code>final_load_s</code> and <code>final_pause_s</code>, one
-load of the final check and the pause after it),
-<code>step_start</code>, <code>sample</code> (step_t_s, gflops, errors,
-hot_c, power_w, clock_mhz), <code>step_result</code> (verdict pass /
-fail / none / limit, failure, detail, seconds, gflops, errors, hot_c,
-power_w), <code>quiet_wait</code>, <code>step_back</code>,
+load of the final check and the pause after it; 4.2.1:
+<code>pulse_on_s</code> and <code>pulse_off_s</code>, 0 for a steady
+load), <code>step_start</code>, <code>sample</code> (step_t_s, gflops,
+errors, hot_c, power_w, clock_mhz), <code>step_result</code> (verdict
+pass / fail / none / limit, failure, detail, seconds, gflops, errors,
+hot_c, power_w), <code>quiet_wait</code>, <code>step_back</code>,
 <code>final_check</code>, <code>final_result</code>, <code>note</code>
 (text), <code>session_end</code> (ok, pending; <code>service_gone</code>
 when the service stopped running), <code>search_end</code> (ending
@@ -50540,6 +51186,27 @@ return worked and the card reads them: each value is compared only when
 it was readable at the start, and the search's own value must read back
 (so a card without a voltage-offset line, or the efficiency search, can
 be confirmed back too).</p>
+<p><strong>Did the undervolt take effect? (4.2.1)</strong> The driver's
+file shows the value SRS wrote whether or not the card runs it (on Linux
+before 7.3.9 the voltage offset could be dropped silently, drm/amd issue
+5935), so the undervolt search measures it with the load it runs anyway:
+GPU Burnin reports the card's core voltage (<code>vddgfx_mv</code>), and
+when the search begins at 0 mV its first step is the measurement without
+an offset. After every later step that passed it compares the voltage
+<strong>at the same core clock</strong> (a card held by its power limit
+may run a higher clock with an undervolt instead, so the voltage is
+never compared across clocks) and says one line: <em>the undervolt took
+effect</em> (at least half the offset measured), <em>may NOT be
+active</em> (about the same voltage as at 0 mV), <em>unclear</em>, or
+why it <strong>cannot tell</strong> - the search did not begin at 0 mV,
+the card reports no core voltage, too few samples at the same clock, or
+an offset under 20 mV (smaller than the reading varies). It never makes
+a step fail and adds no load of its own; with a pulsed load only the
+full-load parts count. The run record's <code>undervolt_check</code> has
+<code>result</code> (<code>lower</code>, <code>not-lower</code>,
+<code>unclear</code>, <code>cannot-compare</code>), <code>value</code>
+(the deepest step compared), <code>measured_mv</code> and
+<code>text</code>.</p>
 <p>Files: the run record
 <code>~/.local/state/srs/burner-runs/RUN.json</code> (format
 <code>srs-burner-run</code> 1: plan, every step, the card at the start
@@ -54098,8 +54765,8 @@ $ sysreport-search gpu --only fp32,read,upload --seconds 0.5</code></pre>
 <h3 id="cli-reference--gpu-burn---gpu-burnin"><code>gpu-burn</code> - GPU Burnin</h3>
 <pre><code>sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]
                           [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]
-                          [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
-                          [--allow-rocm-rdna4 | --skip-rocm-rdna4]</code></pre>
+                          [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes] [--json] [--json-live]
+                          [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]</code></pre>
 <p>Keeps the GPU fully busy with large matrix multiplications and counts
 every result that differs from the first one (0 = PASS). On a terminal a
 live line shows the time, GFLOPS, the error count, edge and hotspot
@@ -54166,6 +54833,18 @@ run of the bandwidth probe, 1-256 (default: worked out from the first
 copy). <code>burner search vram</code> passes the count of its first
 step that passed to every later step, so every step's probe is the same.
 With the compute load it is refused (exit 2)</td>
+</tr>
+<tr>
+<td><code>--pulse ON:OFF</code></td>
+<td>(4.2.1) A <strong>pulsed load</strong>, the compute load only: ON
+seconds of full load, then OFF seconds idle, again and again (whole
+seconds, 1 to 30 each, as in <code>2:2</code>), so the GPU goes through
+many sudden changes from idle to full load. <code>--seconds</code>
+counts the idle parts too. Every check and stop goes on in the idle
+parts (the temperature limit, Ctrl+C, <code>--watch-kernel</code>); the
+report has a <em>Pulsed load</em> line and a <code>--json-live</code>
+sample <code>"pulse":"load"</code> or <code>"idle"</code>. With
+<code>--load vram</code> it is refused (exit 2)</td>
 </tr>
 <tr>
 <td><code>--limit C</code></td>
@@ -54445,19 +55124,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example values
 from an older version, SRS 2.6.0):</p>
-<div class="sourceCode" id="cli-reference--cb71"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb71-1"><a href="#cli-reference--cb71-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-2"><a href="#cli-reference--cb71-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-3"><a href="#cli-reference--cb71-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-4"><a href="#cli-reference--cb71-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-5"><a href="#cli-reference--cb71-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-6"><a href="#cli-reference--cb71-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb71-7"><a href="#cli-reference--cb71-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-8"><a href="#cli-reference--cb71-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-9"><a href="#cli-reference--cb71-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-10"><a href="#cli-reference--cb71-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb71-11"><a href="#cli-reference--cb71-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb71-12"><a href="#cli-reference--cb71-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb72"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb72-1"><a href="#cli-reference--cb72-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-2"><a href="#cli-reference--cb72-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-3"><a href="#cli-reference--cb72-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-4"><a href="#cli-reference--cb72-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-5"><a href="#cli-reference--cb72-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-6"><a href="#cli-reference--cb72-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb72-7"><a href="#cli-reference--cb72-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-8"><a href="#cli-reference--cb72-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-9"><a href="#cli-reference--cb72-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-10"><a href="#cli-reference--cb72-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb72-11"><a href="#cli-reference--cb72-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb72-12"><a href="#cli-reference--cb72-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -54585,7 +55264,11 @@ not counted)</td>
 </tbody>
 </table>
 <p>A <code>--json-live</code> line:
-<code>{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0, "gflops":2712.0,"edge_c":61,"junction_c":79,"power_w":331,"clock_mhz":3105}</code>.</p>
+<code>{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0, "gflops":2712.0,"edge_c":61,"junction_c":79,"power_w":331,"clock_mhz":3105,"vddgfx_mv":905}</code>
+- 4.2.1: <code>vddgfx_mv</code>, the GPU core voltage (hwmon
+<code>in0_input</code>, <code>null</code> when the card does not report
+it), and with <code>--pulse</code> <code>"pulse":"load"</code> or
+<code>"pulse":"idle"</code>.</p>
 <p><strong><code>--watch-kernel</code> (2.6).</strong> A GPU that is
 undervolted or overclocked too far often does not fail inside the test
 program. The driver notices that the GPU stopped answering one of its
@@ -54653,7 +55336,8 @@ yet: the patterns follow the drivers' wording.</p>
 $ sysreport-search gpu-burn --seconds 600 --limit 95
 $ sysreport-search gpu-burn --backend hip --fp64 --seconds 120
 $ sysreport-search gpu-burn --seconds 900 --limit 105 --accept-high-limit
-$ sysreport-search gpu-burn --pci 0000:03:00.0 --seconds 60 --yes --json --watch-kernel</code></pre>
+$ sysreport-search gpu-burn --pci 0000:03:00.0 --seconds 60 --yes --json --watch-kernel
+$ sysreport-search gpu-burn --seconds 60 --pulse 2:2      # (4.2.1) 2 s of full load, 2 s idle, again and again</code></pre>
 <p>Since 2.4 every back end uses a register-blocked matrix multiply (64
 x 64 tiles, 4 x 4 results per thread) that loads the GPU much harder;
 the result's <code>Kernel</code> line says which kernel ran, and
@@ -55018,6 +55702,69 @@ usb 1-2: device descriptor read/64, error -71
 was explained; 3 no line given with <code>--line</code> was explained
 (SRS does not know them yet); 1 no log could be read, or the
 <code>--data</code> folder does not load; 2 usage error.</p>
+<h3 id="cli-reference--resets---reset-history-421"><code>resets</code> - Reset history
+(4.2.1)</h3>
+<p><strong>In plain words.</strong> Why did my PC restart? The last
+start-ups from the systemd journal: when each started and when its log
+ends, how it ended (a clean restart, power off or shutdown that the
+system logged, or a log that just stops), the AMD chipset's reset reason
+that the next start-up's kernel logged, machine checks and pstore crash
+records. Read only: nothing is changed and nothing is sent anywhere. The
+same as the <code>[resets]</code> item (<a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">User
+Guide 6.18</a>).</p>
+<pre><code>sysreport-search resets [--boots N]</code></pre>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--boots N</code></td>
+<td>How many start-ups, newest first (1 to 100); fewer when the journal
+keeps fewer</td>
+<td>20</td>
+</tr>
+</tbody>
+</table>
+<p>What it runs, as you, with a fixed argument list and no shell:
+<code>journalctl --list-boots -o json</code> (the plain table on systemd
+older than 251), one <code>journalctl -o json</code> query for the
+shutdown lines of all those start-ups (by message ID, no pattern
+search), and <code>journalctl -k -b ID -o cat</code> once per start-up
+(about 0.3 s for 20 on the author's PC; 10 s at most each, 30 s in all).
+It lists <code>/sys/fs/pstore</code> and
+<code>/var/lib/systemd/pstore</code> (names, dates and sizes; never
+opened, never removed). Boot IDs are used for matching and never
+printed.</p>
+<p>On the made-up journal of <code>tests/reset-history-test.sh</code>: a
+start-up that ended abruptly (the next one logged a sync flood), then a
+clean restart:</p>
+<pre><code>$ sysreport-search resets --boots 3
+Reset history - why did my PC restart?
+
+Start-ups shown  the newest 3 of the 4 the journal keeps (newest first)
+How they ended  1 clean, 1 ended abruptly
+Reset reasons  1 point at a fault (in red below)
+Machine checks  logged in 1 of these start-ups
+pstore  0 records (/sys/fs/pstore listed; /var/lib/systemd/pstore listed)
+
+Started           Ended              How it ended                Reset reason   Machine checks              pstore
+2026-03-01 11:05  running            Still running               -              none                        none
+2026-03-01 10:05  2026-03-01 11:00   Clean restart               0x00300800     1 corrected                 none
+    Reset reason 0x00300800, logged at the next start-up: software wrote 0xE to reset control register 0xCF9; ACPI power state transition occurred
+2026-03-01 09:05  2026-03-01 10:00   Ended abruptly              0x08000800     none                        none
+    Reset reason 0x08000800, logged at the next start-up: an uncorrected error caused a data fabric sync flood event
+
+How to read this
+...</code></pre>
+<p>Exit status: 0 shown; 1 the journal's list of start-ups could not be
+read (no journalctl, or nothing this user may read: the reason is
+printed, no table); 2 usage error.</p>
 <h3
 id="cli-reference--update-lists---newer-hardware-name-lists-24"><code>update-lists</code>
 - newer hardware name lists (2.4)</h3>
@@ -56598,12 +57345,14 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 <td>0</td>
 <td>Success; <code>find</code> found matches; <code>burn</code> passed;
 <code>memtest</code> green; <code>explain</code> read the logs or
-explained a line; <code>co-search</code> finished, every searched core
-found and nothing makes it less certain</td>
+explained a line; <code>resets</code> shown; <code>co-search</code>
+finished, every searched core found and nothing makes it less
+certain</td>
 </tr>
 <tr>
 <td>1</td>
-<td><code>co-search</code> finished but a core has no found value or
+<td><code>resets</code>: the journal's list of start-ups could not be
+read; <code>co-search</code> finished but a core has no found value or
 something makes the result less certain; <code>find</code> found no
 matches; lookup or benchmark failed; <code>burn</code> failed;
 <code>memtest</code> red (errors found, also after a stop);
@@ -56730,6 +57479,16 @@ PC has an NVIDIA card (3.0)</td>
 <code>SRS_TEST_SYSFS_ROOT</code>): the absolute path of a stand-in
 <code>clinfo</code> that the report's OpenCL and DirectX pages run
 instead of the PC's own; without it a test never runs clinfo (4.0)</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_SENSOR_LOG</code>,
+<code>SRS_TEST_SENSOR_LOG_INTERVAL</code>,
+<code>SRS_TEST_SENSOR_LOG_SECONDS</code>,
+<code>SRS_TEST_SENSOR_LOG_SENSORS</code></td>
+<td>Tests only, with <code>SRS_TESTING=1</code>: the Sensors tab starts
+a sensor log to this file when it opens, without the file chooser, every
+INTERVAL seconds (0.5), for SECONDS (0 = until Stop or SRS ends), only
+the columns matching SENSORS (4.2.1)</td>
 </tr>
 <tr>
 <td><code>SRS_TEST_ROCM_ANSWER</code></td>
@@ -57102,6 +57861,14 @@ reads it when the kernel allows (<code>iomem=relaxed</code>) or through
 QTuxTimings' <code>aod_voltages</code> module when you have loaded it.
 <em>See: <a href="#sections-machine">machine</a>, <a
 href="#user-guide--612-memory-timings">User Guide 6.12</a>.</em></li>
+<li><strong>APST (Autonomous Power State Transitions)</strong> - an NVMe
+drive's own idle power saving: after a set idle time it drops by itself
+into a deeper power state (PS3, PS4) and wakes on the next command.
+Linux allows only states whose wake-up time is under a limit
+(<code>nvme_core.default_ps_max_latency_us</code>; 0 turns APST off).
+The Big Top's Power Usage page shows whether it is allowed for each
+drive (4.2.1). <em>See: <a href="#user-guide--perf-performance">User
+Guide 6.14.2</a>, <a href="#sections-storage">storage</a>.</em></li>
 <li><strong>APIC</strong> - Advanced Programmable Interrupt Controller;
 each CPU thread has one, and its APIC ID is the hardware's own number
 for that thread. <em>See: <a href="#sections-machine">machine</a>, <a
@@ -57705,6 +58472,17 @@ Windows driver interface some RAID controllers offer for status queries.
 format, one line per row, columns split by commas; opens in any
 spreadsheet. <em>See: <a href="#sections-sensors">sensors</a>, <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>CSV sensor log</strong> - (4.2.1) SRS's record of the
+sensors over time: a CSV file with one row every 0.5 - 60 s (time,
+elapsed seconds, the SRS test running at that row, then one column per
+sensor with its unit), each row saved to the disk at once, and a
+<code>.summary.txt</code> beside it with the minimum, average and
+maximum of every column. <strong>Log to file...</strong> on the Sensor
+status tab, or <code>sysreport-search sensors --log FILE</code>.
+<em>See: <a href="#user-guide--the-sensor-log-csv">User Guide 6.3</a>,
+<a href="#sections-sensors--sensor-status">sensors</a>, <a
+href="#cli-reference--sensors---sensor-log-the-sensors-to-a-csv-file-over-time-421">CLI
+reference</a>.</em></li>
 <li><strong>CTA-861</strong> - An EDID extension block with TV and HDMI
 data: extra video modes, audio formats and HDR information. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>
@@ -58036,6 +58814,19 @@ laptops). <em>See: <a href="#sections-machine">machine</a>.</em></li>
 interface; its type is Control, Interrupt, Bulk or Isochronous. <em>See:
 <a href="#sections-buses-1">buses-1</a>, <a
 href="#sections-buses-2">buses-2</a>.</em></li>
+<li><strong>Energy accumulator (GPU energy counter)</strong> - (4.2.1) a
+running total of the energy an AMD graphics card has used, kept by its
+firmware and shown by the amdgpu driver in the binary
+<code>gpu_metrics</code> file (field <code>energy_accumulator</code>,
+units of 2^-16 joule = 15.26 microjoules). Watts are the change in the
+total divided by the time between two readings, so, unlike a sampled
+power reading, no short burst is missed. A firmware that does not fill
+it leaves it all ones (not reported); on RDNA4 cards Linux fills it on
+SMU 14.0.3 cards with power firmware 104.80 or newer. Power &amp; Cost
+uses it for the card's watts once it is reported, moving and has agreed
+with the sampled power for 20 s; the Sources list says which is in use.
+<em>See: <a href="#user-guide--611-power--cost">User Guide 6.11</a>, <a
+href="#sections-sensors--power-status">sensors</a>.</em></li>
 <li><strong>EPP (Energy Performance Preference)</strong> - Energy
 Performance Preference; a hint to the CPU about how much to favour speed
 over power saving: one of performance, balance_performance,
@@ -59386,6 +60177,14 @@ href="#sections-storage">storage</a>.</em></li>
 <li><strong>NVMe Composite</strong> - An NVMe drive's own summary
 temperature, used for its thermal throttling. <em>See: <a
 href="#sections-sensors">sensors</a>.</em></li>
+<li><strong>NVMe power state (PS0, PS1 ...)</strong> - the power levels
+an NVMe drive offers: PS0 is full speed; the higher numbers use less
+power, and the deepest ones are "non-operational" (the drive must wake
+before it works). Only root may ask a drive which state it is in, so The
+Big Top's Power Usage page says "n/a (needs root)" and shows the PCI
+power state and APST instead (4.2.1). Linux has no live NVMe watts.
+<em>See: <a href="#user-guide--perf-performance">User Guide
+6.14.2</a>.</em></li>
 <li><strong>NVML (NVIDIA Management Library)</strong> - NVIDIA's library
 (<code>libnvidia-ml.so.1</code>, part of the NVIDIA driver) that tells
 programs the clocks, temperatures, memory use and processes of NVIDIA
@@ -59758,6 +60557,24 @@ href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>Proxy</strong> - a middle server that makes web requests on
 your behalf. <em>See: <a
 href="#sections-network">network</a>.</em></li>
+<li><strong>pstore</strong> - persistent storage: a small store (in the
+firmware's memory) where the kernel can write its last messages when it
+crashes, read back at the next start-up from <code>/sys/fs/pstore</code>
+(systemd-pstore moves them to <code>/var/lib/systemd/pstore</code>). Off
+or empty on most PCs. <em>See: <a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">User
+Guide 6.18</a>.</em></li>
+<li><strong>Pulsed load</strong> - a GPU load switched on and off on a
+fixed schedule: a few seconds of full load, then a few seconds idle,
+again and again (SRS: 2 s and 2 s). Each change from idle to full load
+is a sudden jump in the power the chip draws, and some cards fail on
+such jumps (a hang or a GPU reset) rather than under a steady load.
+<em>Find a safe undervolt</em> can test with it (<em>Pulsed load</em>,
+<code>--pulse 2:2</code>); <code>gpu-burn --pulse ON:OFF</code> runs it
+alone. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>PSP (Platform Security Processor)</strong> - A small
 security processor inside AMD chips (the <code>MP0</code> block); it
 loads and checks other firmware. <em>See: <a
@@ -59882,7 +60699,18 @@ the file shows the <em>staged</em> table, so the commit's own answer is
 what really says the card took them. SRS's GPU service reads every value
 back; if one differs, the change fails ("another program may be changing
 this card") and the earlier values are put back - never one outside its
-limits. <em>See: <a
+limits. A read-back cannot prove that the card runs a voltage offset
+(see <em>Undervolt check</em>). <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Re-commit</strong> - (4.2.1) sending a graphics card's
+OverDrive values to it again with a commit when only its power limit
+changes: the card's own values are staged again, the power limit is
+written, then the commit. On Linux before 7.3.9 a power limit written on
+its own after an undervolt could silently drop the undervolt; the
+re-commit keeps it. A card with no voltage or clock offset gets the
+power limit alone. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -59923,6 +60751,21 @@ one a card or board has is shown as <em>not known to SRS</em>. <em>See:
 <li><strong>Report descriptor</strong> - The HID record that tells the
 PC which buttons, axes and LEDs a device has. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Reset history</strong> - the Operating system item (SRS
+4.2.1, <code>resets</code>) that shows how each of the last start-ups
+ended - a clean restart, power off or shutdown that the system logged,
+or a log that just stops - with the AMD reset reason, machine checks and
+pstore records. Read only. <em>See: <a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">User
+Guide 6.18</a>, <a
+href="#sections-linux-os--reset-history">linux-os</a>.</em></li>
+<li><strong>Reset reason (FCH)</strong> - why an AMD Ryzen PC last
+reset, kept by the chipset (the FCH) across the reset; the kernel (Linux
+6.16 and newer) logs it once at the next start-up as "x86/amd: Previous
+system reset reason [0x...]: ...". Normal restarts and power offs leave
+a reason too. <em>See: <a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">User
+Guide 6.18</a>.</em></li>
 <li><strong>Reset watch</strong> - SRS's GPU service listening for the
 kernel's own "this card was reset" messages (the DRM "device wedged"
 event), so it never writes to a card that was just reset.
@@ -60777,6 +61620,15 @@ floor)</em>: the deepest GPU voltage offset SRS's GPU service writes
 (-110 mV by default). <em>See: <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>Undervolt check</strong> - (4.2.1) <em>Find a safe
+undervolt</em> measuring whether the undervolt really reached the card:
+the card's core voltage (<code>in0_input</code>, "vddgfx") under the
+same load at the same core clock, with the offset and at 0 mV (the
+search's first step). The driver's file shows the value SRS wrote either
+way, so only a measurement can tell; it never makes a step fail.
+<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Untested (NVIDIA)</strong> - SRS's NVIDIA support was built
 and tested only against a stand-in library; no NVIDIA card was ever
 used. The page, every warning and every answer of the service say so.
@@ -60994,8 +61846,11 @@ href="#user-guide--912-storage">User Guide 9.12</a>, <a
 href="#sections-tools--storage-benchmark">tools</a>.</em></li>
 <li><strong>Write order</strong> - the fixed order in which SRS's GPU
 service writes a change: memory clock, core clock offset, voltage
-offset, commit (<code>c</code>), power limit last, because a commit can
-reset the power limit on some cards. <em>See: <a
+offset, then the power limit, then the commit (<code>c</code>). Since
+4.2.1 the power limit comes before the commit, not after it: on Linux
+before 7.3.9 a power limit written after the commit could silently drop
+the undervolt while the driver's file still showed it (drm/amd issue
+5935). See also <em>Re-commit</em>. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
