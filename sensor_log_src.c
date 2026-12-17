@@ -310,7 +310,7 @@ static const char g_cli_help[] =
     "maximum of every column, for the whole log and for each test run. FILE - writes the CSV to standard output and the\n"
     "summary to standard error. Only reads; the file has no host name, user name or serial number in it.\n"
     "\n"
-    "  --sensors     only the columns whose name matches one of the shell-style patterns, case ignored (\"k10temp*,*fan*\")\n"
+    "  --sensors     only the columns whose name or key matches one of the shell-style patterns, case ignored (\"k10temp*,*fan*\")\n"
     "  --pm-table    add the CPU's PM table fields (ryzen_smu driver; read at most once a second; off by default)\n"
     "  --columns     list the columns a log would have, with the value now and the column's key, and end\n"
     "\n"
