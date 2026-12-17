@@ -258,8 +258,32 @@ static double eval_compute(const char *expr, double at, int *ok)
 
 /* ======================================================================
  * energy counters -> watts (keeps the previous reading so live refreshes need no sleep)
+ *
+ * 4.2.1: two kinds of counter. A LIVE counter has a new value at every read (powercap RAPL; zenergy as its code is
+ * today). A HELD counter keeps one value for a while: the driver makes a new one only at a read that finds the old one
+ * older than its delay (zenergy as its code means to work, and the kernel's old amd_energy: 1 - 2 s). SRS tells them
+ * apart in its own 200 ms reading: read three times 100 ms apart, a live counter at any real power moves in both gaps,
+ * a held one (or one at 0 W) stays the same in at least one. The rules:
+ *   - the counter went down (it wrapped, or its driver was reloaded): that interval is never used; SRS reads again from
+ *     the new value
+ *   - it changed: watts = the energy since the start / the time since SRS first saw the start value. A held counter
+ *     keeps its start until E_HELD_MIN (1.5 s) have passed: when another program's read made a new value shortly
+ *     before SRS's, a short interval would hold up to 2 s more energy than its length (too many watts); a longer one
+ *     makes that error small
+ *   - unchanged for less than E_ZERO_AFTER (2.5 s): "waiting" - the driver has not made a new value yet. The last watts
+ *     of the last 10 s are shown instead when there are any (a live page refresh); nothing is ever shown as 0 W for it
+ *   - unchanged for E_ZERO_AFTER or longer: 0 W is real (a held driver makes a new value within 2 s of a read)
+ * The record keeps the time SRS FIRST saw a value, so a waiting counter's interval grows until the next value comes.
+ * wait_s > 0 (the command line; never the GUI's main loop): SRS may wait that long for a held counter's next two values.
  * ====================================================================== */
-typedef struct { char path[320]; double e, t; } erec;
+#define E_HELD_MIN   1.5
+#define E_ZERO_AFTER 2.5
+#define E_MAX_AGE    10.0
+#define E_CLI_WAIT   SENS_CLI_WAIT   /* the command line (sec.h): two new values of a held counter, 1 - 2 s apart, at least E_HELD_MIN */
+enum { ES_OK, ES_WAIT, ES_NONE };
+/* e, t: the start (a value and when SRS first saw it); lx, lxt: a newer value seen too soon after the start to use, and when
+   SRS first saw it; lw, ldt, lt: the last watts, their interval and when they were worked out */
+typedef struct { char path[320]; double e, t, lx, lxt, lw, ldt, lt; int held; } erec;
 static erec g_er[256];
 static int g_ner;
 
@@ -268,47 +292,243 @@ static erec *erec_find(const char *path, int add)
     int i;
     for (i = 0; i < g_ner; i++) if (!strcmp(g_er[i].path, path)) return &g_er[i];
     if (!add || g_ner >= 256) return NULL;
+    memset(&g_er[g_ner], 0, sizeof g_er[0]);
     snprintf(g_er[g_ner].path, sizeof g_er[0].path, "%s", path);
     g_er[g_ner].t = -1;
+    g_er[g_ner].lw = g_er[g_ner].lx = NAN;
     return &g_er[g_ner++];
 }
 
-/* paths: energy counters in microjoules. w[] = watts (NAN unknown), j[] = joules now */
-static void energy_sample(const char *const *paths, int n, double *w, double *j)
+/* watts from two readings of an energy counter in microjoules, dt seconds apart. NAN when the interval is of no use: no time
+   passed, or the counter went down - it wrapped (zenergy's microjoule value overflows after weeks) or its driver was
+   reloaded; the difference then says nothing about the power (4.2.1) */
+static double energy_watts(double e0, double e1, double dt)
 {
-    double t0 = now_s(), *e0;
-    int i, need = 0;
+    if (isnan(e0) || isnan(e1) || !(dt > 0) || e1 < e0) return NAN;
+    return (e1 - e0) / 1e6 / dt;
+}
+
+/* one counter while energy_sample runs: cur = its latest value, ct = when SRS first saw it */
+typedef struct { double cur, ct, base, bt, lx, lxt; int need, phase, nchg, down, keep; } eslot;
+
+/* the result for counter i: watts w over dt seconds */
+static void es_ok(erec *r, double *w, double *dt, int *st, double now, double watts, double secs)
+{
+    *w = watts; if (dt) *dt = secs; if (st) *st = ES_OK;
+    if (r) { r->lw = watts; r->ldt = secs; r->lt = now; }
+}
+/* no new value yet: the last watts of the last 10 s, or "waiting" */
+static void es_wait(erec *r, double *w, double *dt, int *st, double now)
+{
+    if (r && !isnan(r->lw) && now - r->lt < E_MAX_AGE) { *w = r->lw; if (dt) *dt = r->ldt; if (st) *st = ES_OK; }
+    else if (st) *st = ES_WAIT;
+}
+
+/* paths: energy counters in microjoules. w[] = watts (NAN unknown), j[] = joules now, dt[] = seconds the watts were averaged
+   over, st[] = ES_OK / ES_WAIT (a held counter with no new value yet) / ES_NONE (not read); dt and st may be NULL. A reading
+   of the same counter up to 10 s old (an earlier refresh) is the start of the interval; otherwise SRS reads it three times
+   100 ms apart (200 ms, as before 4.2.1). wait_s: see above. Caller holds g_mx. */
+static void energy_sample(const char *const *paths, int n, double *w, double *j, double *dt, int *st, double wait_s)
+{
+    double t0 = now_s();
+    eslot *s;
+    erec **rr;
+    int i, pass, need = 0;
     if (n <= 0) return;
-    e0 = calloc((size_t)n, sizeof *e0);
-    if (!e0) return;
-    for (i = 0; i < n; i++) {
-        erec *r = erec_find(paths[i], 1);
-        w[i] = NAN;
-        j[i] = NAN;
-        if (!rd_dbl(paths[i], &e0[i])) { e0[i] = NAN; continue; }
-        j[i] = e0[i] / 1e6;
-        if (r && r->t > 0 && t0 - r->t > 0.05 && t0 - r->t < 10 && e0[i] >= r->e)
-            w[i] = (e0[i] - r->e) / 1e6 / (t0 - r->t);
-        else need = 1;
+    {   /* tests (SRS_TESTING=1 only): the GUI's rule on the command line - never wait longer than the 200 ms */
+        const char *t = getenv("SRS_TESTING"), *nw = getenv("SRS_TEST_ENERGY_NOWAIT");
+        if (t && !strcmp(t, "1") && nw && !strcmp(nw, "1")) wait_s = 0;
     }
-    if (need) {
-        double t1;
-        usleep(200000);
-        t1 = now_s();
-        for (i = 0; i < n; i++) {
-            double e1;
-            if (!isnan(w[i]) || isnan(e0[i]) || !rd_dbl(paths[i], &e1)) continue;
-            if (e1 >= e0[i]) w[i] = (e1 - e0[i]) / 1e6 / (t1 - t0);
-            j[i] = e1 / 1e6;
-            e0[i] = e1;
+    s = calloc((size_t)n, sizeof *s);
+    rr = calloc((size_t)n, sizeof *rr);
+    if (!s || !rr) { free(s); free(rr); return; }
+    for (i = 0; i < n; i++) {
+        erec *r = rr[i] = erec_find(paths[i], 1);
+        double age;
+        w[i] = NAN; j[i] = NAN;
+        if (dt) dt[i] = NAN;
+        if (st) st[i] = ES_NONE;
+        s[i].ct = t0;
+        s[i].lx = NAN;
+        if (!rd_dbl(paths[i], &s[i].cur)) { s[i].cur = NAN; continue; }
+        j[i] = s[i].cur / 1e6;
+        if (!r || r->t <= 0) { s[i].need = need = 1; continue; }
+        age = t0 - r->t;
+        if (s[i].cur < r->e) { s[i].need = need = 1; continue; }   /* went down: wrapped or reloaded */
+        if (s[i].cur == r->e) {   /* no new value since SRS first saw this one */
+            s[i].ct = r->t;
+            if (age >= E_ZERO_AFTER) es_ok(r, &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, t0, 0, age);
+            else if (age >= 0.05 || r->held) { r->held = 1; es_wait(r, &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, t0); }
+            else s[i].need = need = 1;
+            continue;
         }
-        t0 = t1;
+        if (age < 0.05 || (age > E_MAX_AGE && !r->held)) { s[i].need = need = 1; continue; }
+        if (r->held) {   /* a new value: SRS first saw it now, or at an earlier view that came too soon after the start */
+            double ft = s[i].cur == r->lx ? r->lxt : t0, span = ft - r->t;
+            s[i].ct = ft;
+            if (age > E_MAX_AGE) es_wait(r, &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, t0);   /* too old: the new start */
+            else if (span < E_HELD_MIN) {   /* too soon: keep the start, remember this value */
+                s[i].keep = 1;
+                r->lx = s[i].cur;
+                r->lxt = ft;
+                es_wait(r, &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, t0);
+            } else es_ok(r, &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, t0, energy_watts(r->e, s[i].cur, span), span);
+            continue;
+        }
+        es_ok(r, &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, t0, energy_watts(r->e, s[i].cur, age), age);
+    }
+    /* a fresh reading: three reads 100 ms apart; a counter that went down gets one more */
+    for (pass = 0; need && pass < 2; pass++) {
+        int k;
+        need = 0;
+        for (i = 0; i < n; i++) if (s[i].need) { s[i].base = s[i].cur; s[i].bt = s[i].ct; s[i].nchg = 0; s[i].down = 0; }
+        for (k = 0; k < 2; k++) {
+            double t1, x;
+            usleep(100000);
+            t1 = now_s();
+            for (i = 0; i < n; i++) {
+                if (!s[i].need || s[i].down || isnan(s[i].cur) || !rd_dbl(paths[i], &x)) continue;
+                if (x < s[i].cur) s[i].down = 1;
+                else if (x > s[i].cur) s[i].nchg++;
+                else continue;
+                s[i].cur = x;
+                s[i].ct = t1;
+                j[i] = x / 1e6;
+            }
+        }
+        for (i = 0; i < n; i++) {
+            if (!s[i].need) continue;
+            if (s[i].down) { if (pass == 0) need = 1; else s[i].need = 0; continue; }
+            s[i].need = 0;
+            if (s[i].nchg == 2) {   /* moved in both gaps: a live counter */
+                if (rr[i]) rr[i]->held = 0;
+                es_ok(rr[i], &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, s[i].ct, energy_watts(s[i].base, s[i].cur, s[i].ct - s[i].bt), s[i].ct - s[i].bt);
+            } else {   /* held (or 0 W): the 200 ms say nothing; the value is the start */
+                if (rr[i]) rr[i]->held = 1;
+                es_wait(rr[i], &w[i], dt ? &dt[i] : NULL, st ? &st[i] : NULL, s[i].ct);
+            }
+        }
+    }
+    /* the command line may wait for a held counter's next two values (start, end) */
+    if (wait_s > 0) {
+        double end = now_s() + wait_s, t1, x;
+        int left = 0;
+        for (i = 0; i < n; i++) {
+            if (!st || st[i] != ES_WAIT || isnan(s[i].cur)) continue;
+            s[i].phase = 1;
+            s[i].lx = s[i].cur;
+            s[i].lxt = s[i].ct;
+            if (s[i].keep && rr[i]) {   /* its start, and the newer value that came too soon */
+                s[i].phase = 2;
+                s[i].cur = rr[i]->e; s[i].ct = rr[i]->t;
+                s[i].lx = rr[i]->lx; s[i].lxt = rr[i]->lxt;
+                s[i].keep = 0;
+            }
+            left++;
+        }
+        while (left && (t1 = now_s()) < end) {
+            usleep(100000);
+            t1 = now_s();
+            for (i = 0; i < n; i++) {
+                if (!s[i].phase || !rd_dbl(paths[i], &x)) continue;
+                if (x == s[i].lx) {   /* no new value since the last poll */
+                    if (x == s[i].cur && t1 - s[i].ct >= E_ZERO_AFTER) { es_ok(rr[i], &w[i], dt ? &dt[i] : NULL, &st[i], t1, 0, t1 - s[i].ct); s[i].phase = 0; left--; }
+                    continue;
+                }
+                s[i].lx = x;   /* a new value, first seen now */
+                s[i].lxt = t1;
+                j[i] = x / 1e6;
+                if (s[i].phase == 2 && x > s[i].cur) {
+                    if (t1 - s[i].ct < E_HELD_MIN) continue;   /* too soon: keep the start */
+                    es_ok(rr[i], &w[i], dt ? &dt[i] : NULL, &st[i], t1, energy_watts(s[i].cur, x, t1 - s[i].ct), t1 - s[i].ct);
+                    s[i].phase = 0; left--;
+                } else s[i].phase = 2;   /* a value SRS's own read made (or one after a drop): the start */
+                s[i].cur = x;
+                s[i].ct = t1;
+            }
+        }
     }
     for (i = 0; i < n; i++) {
-        erec *r = erec_find(paths[i], 1);
-        if (r && !isnan(e0[i])) { r->e = e0[i]; r->t = t0; }
+        erec *r = rr[i];
+        if (!r || isnan(s[i].cur)) continue;
+        if (!s[i].keep && (s[i].cur != r->e || r->t <= 0)) { r->e = s[i].cur; r->t = s[i].ct; r->lx = NAN; }   /* the new start */
+        if (!isnan(s[i].lx) && s[i].lx != r->e) { r->lx = s[i].lx; r->lxt = s[i].lxt; }   /* a newer value, too soon to use */
     }
-    free(e0);
+    free(s);
+    free(rr);
+}
+
+/* 4.2.1 (sec.h): a CPU energy driver's package and per-core watts (zenergy for MSR Setup, zenergy or amd_energy for AMD
+   Telemetry) - its energyN_input counters (microjoules; labels EsocketN and EcoreNNN), sampled by energy_sample like Sensors >
+   Power status, so a reading that page took in the last 10 s is the start of the interval. Only the hwmon chip named drv is
+   read: never powercap, never an MSR. A value above 1000 W is no reading (NAN). Returns how many counters are in out
+   (sockets first, then cores, by number), -1 = no such chip; chip gets its hwmon folder name ("hwmon12"). wait_s: how long
+   a held counter may be waited for (0 on the GUI's main loop) */
+int sens_cpu_energy(const char *drv, sens_zen *out, int max, char *chip, size_t chipsz, double wait_s)
+{
+    static int calls;
+    char **hw, dir[300] = "";
+    int nh, i, n = -1;
+    const char *t = getenv("SRS_TESTING"), *gap = getenv("SRS_TEST_ENERGY_GAP");
+    if (chipsz) chip[0] = 0;
+    if (t && !strcmp(t, "1") && gap && calls && atof(gap) > 0 && atof(gap) < 10)   /* tests: a pause before a second view */
+        usleep((useconds_t)(atof(gap) * 1e6));
+    calls++;
+    pthread_mutex_lock(&g_mx);
+    nh = dir_list(HWMON, &hw);
+    for (i = 0; i < nh && n < 0; i++) {
+        char nm[64];
+        if (strncmp(hw[i], "hwmon", 5)) continue;
+        snprintf(dir, sizeof dir, HWMON "/%s", hw[i]);
+        if (!hw_str(dir, "name", nm, sizeof nm) || strcmp(nm, drv)) continue;
+        if (chipsz) snprintf(chip, chipsz, "%s", hw[i]);
+        n = 0;
+    }
+    if (nh > 0) dir_free(hw, nh);
+    if (n == 0) {
+        char **f, (*path)[320] = NULL;
+        int nf = dir_list(dir, &f), k;
+        if (nf > 0 && max > 0) path = calloc((size_t)max, sizeof *path);
+        for (k = 0; path && k < nf && n < max; k++) {
+            char lab[32], in[64];
+            int ch, end = 0;
+            if (sscanf(f[k], "energy%d_label%n", &ch, &end) != 1 || f[k][end]) continue;
+            if (!hw_str(dir, f[k], lab, sizeof lab)) continue;
+            memset(&out[n], 0, sizeof out[n]);
+            if (!strncmp(lab, "Esocket", 7) && isdigit((unsigned char)lab[7])) out[n].socket = 1, out[n].num = atoi(lab + 7);
+            else if (!strncmp(lab, "Ecore", 5) && isdigit((unsigned char)lab[5])) out[n].num = atoi(lab + 5);
+            else continue;
+            snprintf(out[n].label, sizeof out[n].label, "%s", lab);
+            snprintf(in, sizeof in, "energy%d_input", ch);
+            snprintf(path[n], sizeof path[n], "%s/%s", dir, in);
+            n++;
+        }
+        if (nf > 0) dir_free(f, nf);
+        if (n > 0) {
+            const char **pp = calloc((size_t)n, sizeof *pp);
+            double *w = calloc((size_t)n, sizeof *w), *j = calloc((size_t)n, sizeof *j), *dt = calloc((size_t)n, sizeof *dt);
+            int *st = calloc((size_t)n, sizeof *st);
+            if (pp && w && j && dt && st) {
+                for (k = 0; k < n; k++) pp[k] = path[k];
+                energy_sample(pp, n, w, j, dt, st, wait_s);
+                for (k = 0; k < n; k++) {
+                    out[k].w = w[k] <= 1000 ? w[k] : NAN;   /* (NAN stays NAN) */
+                    out[k].secs = isnan(out[k].w) ? NAN : dt[k];
+                    out[k].j = j[k];
+                    out[k].wait = st[k] == ES_WAIT;
+                }
+            } else for (k = 0; k < n; k++) out[k].w = out[k].secs = out[k].j = NAN;
+            free(pp); free(w); free(j); free(dt); free(st);
+            for (i = 1; i < n; i++) {   /* sockets first, then cores; by number */
+                sens_zen tz = out[i];
+                for (k = i; k > 0 && (out[k - 1].socket < tz.socket || (out[k - 1].socket == tz.socket && out[k - 1].num > tz.num)); k--) out[k] = out[k - 1];
+                out[k] = tz;
+            }
+        }
+        free(path);
+    }
+    pthread_mutex_unlock(&g_mx);
+    return n;
 }
 
 /* ======================================================================
@@ -328,6 +548,7 @@ typedef struct {
     int label_src;        /* 0 driver, 1 sensors.conf, 2 Super-I/O pin name, 3 none */
     double raw;           /* scaled reading (energy: joules) */
     double v;             /* displayed value (energy: watts) */
+    int wait;             /* energy: a held counter with no new value yet - "waiting" (4.2.1) */
     double lmin, lmax, lcrit;
     int alarm;
     int ignored;          /* lm-sensors "ignore" */
@@ -618,7 +839,9 @@ static void load_chip(chip *c)
     if (c->n) qsort(c->s, (size_t)c->n, sizeof *c->s, sens_cmp);   /* a chip with no sensors: s is NULL (UBSan nonnull) */
 }
 
-/* every hwmon chip; energy inputs get watts; tracked min/max updated. Caller holds g_mx. */
+/* every hwmon chip; energy inputs get watts; tracked min/max updated. energy: 0 = no watts, 1 = watts without waiting
+   longer than 200 ms (the GUI), 2 = may wait for a held counter's next value (the command line; energy_sample). Caller holds
+   g_mx. */
 static int collect(chip **out, int energy)
 {
     char **names;
@@ -673,12 +896,14 @@ static int collect(chip **out, int energy)
             }
         if (ne) {
             double *w = calloc((size_t)ne, sizeof *w), *j = calloc((size_t)ne, sizeof *j);
-            if (w && j) {
-                energy_sample(paths, ne, w, j);
-                for (k = 0; k < ne; k++) { refs[k]->raw = j[k]; refs[k]->v = w[k]; }
+            int *st = calloc((size_t)ne, sizeof *st);
+            if (w && j && st) {
+                energy_sample(paths, ne, w, j, NULL, st, energy == 2 ? E_CLI_WAIT : 0);
+                for (k = 0; k < ne; k++) { refs[k]->raw = j[k]; refs[k]->v = w[k]; refs[k]->wait = st[k] == ES_WAIT; }
             }
             free(w);
             free(j);
+            free(st);
             for (k = 0; k < ne; k++) free((void *)paths[k]);
         }
     done:
@@ -759,7 +984,7 @@ static void s_sensors(srs_out *o)
     int nc, i, k, shown = 0, hidden = 0, ncon = 0, nal = 0, total = 0, hide, pin_note = 0;
     char b[128];
     pthread_mutex_lock(&g_mx);
-    nc = collect(&cs, 1);
+    nc = collect(&cs, o->gui ? 1 : 2);
     hide = g_hide;
     so_siv_header(o, "Sensor Status");
     so_tabs(o, tabs, 6);
@@ -814,6 +1039,7 @@ static void s_sensors(srs_out *o)
                 lastkind = s->kind;
             }
             fmt_v(s->kind, s->v, cur, sizeof cur);
+            if (s->kind == K_ENERGY && s->wait) snprintf(cur, sizeof cur, "waiting");   /* 4.2.1: a held counter, no new value yet */
             fmt_v(s->kind, s->tmin, mn, sizeof mn);
             fmt_v(s->kind, s->tmax, mx, sizeof mx);
             fmt_limits(s, lm, sizeof lm);
@@ -1103,7 +1329,7 @@ static void s_cooling(srs_out *o)
 /* ======================================================================
  * [power] Power Status
  * ====================================================================== */
-typedef struct { char name[64], path[320], dir[256]; double w, j; } ezone;
+typedef struct { char name[64], path[320], dir[256]; double w, j; int wait; } ezone;
 
 static int rapl_zones(ezone *z, int max)
 {
@@ -1122,15 +1348,15 @@ static int rapl_zones(ezone *z, int max)
     return nz;
 }
 
-static void sample_zones(ezone *z, int nz)
+static void sample_zones(ezone *z, int nz, int gui)
 {
     const char *p[64] = { NULL };
     double w[64], j[64];
-    int i;
+    int i, st[64];
     if (nz <= 0) return;
     for (i = 0; i < nz && i < 64; i++) p[i] = z[i].path;
-    energy_sample(p, nz < 64 ? nz : 64, w, j);
-    for (i = 0; i < nz && i < 64; i++) { z[i].w = w[i]; z[i].j = j[i]; }
+    energy_sample(p, nz < 64 ? nz : 64, w, j, NULL, st, gui ? 0 : E_CLI_WAIT);
+    for (i = 0; i < nz && i < 64; i++) { z[i].w = w[i]; z[i].j = j[i]; z[i].wait = st[i] == ES_WAIT; }
 }
 
 static void power_supplies(srs_out *o, int batteries_only)
@@ -1186,8 +1412,8 @@ static void s_power(srs_out *o)
     so_siv_header(o, "Power Status");
     so_tabs(o, tabs, 4);
     nz = rapl_zones(z, 32);
-    nc = collect(&cs, 1);   /* also samples zenergy / energy*_input */
-    sample_zones(z, nz);
+    nc = collect(&cs, o->gui ? 1 : 2);   /* also samples zenergy / energy*_input */
+    sample_zones(z, nz, o->gui);
     so_b(o, C_TEAL, "RAPL energy (powercap)");
     so_par(o);
     if (!nz) so_note(o, "No powercap energy zones");
@@ -1204,6 +1430,7 @@ static void s_power(srs_out *o)
                 snprintf(lims + strlen(lims), sizeof lims - strlen(lims), "%s %.0f W  ", nm, v / 1e6);
         }
         fmt_v(K_POWER, z[i].w, c1, sizeof c1);
+        if (z[i].wait) snprintf(c1, sizeof c1, "waiting");
         snprintf(c2, sizeof c2, "%.0f J", z[i].j);
         snprintf(b, sizeof b, "%s (%s)", z[i].name, zn ? zn + 1 : "");
         {
@@ -1223,6 +1450,7 @@ static void s_power(srs_out *o)
             if (s->kind != K_POWER && s->kind != K_ENERGY && s->kind != K_CURR) continue;
             snprintf(lb, sizeof lb, "%s %s", c->name, s->label);
             fmt_v(s->kind, s->v, c1, sizeof c1);
+            if (s->kind == K_ENERGY && s->wait) snprintf(c1, sizeof c1, "waiting");   /* 4.2.1: a held counter, no new value yet */
             if (s->kind == K_ENERGY) snprintf(c2, sizeof c2, "%.0f J", s->raw);
             else snprintf(c2, sizeof c2, "%s", s->in);
             if (s->kind == K_POWER) {
@@ -1271,8 +1499,8 @@ static void s_kwh_cost(srs_out *o)
     so_siv_header(o, "kWh Cost");
     so_tabs(o, tabs, 4);
     nz = rapl_zones(z, 32);
-    nc = collect(&cs, 1);
-    sample_zones(z, nz);
+    nc = collect(&cs, o->gui ? 1 : 2);
+    sample_zones(z, nz, o->gui);
     snprintf(b, sizeof b, "%s%.4f per kWh (set SRS_KWH_COST / SRS_CURRENCY)", cur, rate);
     so_kv(o, "Rate", C_PURPLE, b);
     so_par(o);
@@ -1534,7 +1762,7 @@ static void s_sen_export(srs_out *o)
     int nc, i, k;
     char b[512];
     pthread_mutex_lock(&g_mx);
-    nc = collect(&cs, 1);
+    nc = collect(&cs, o->gui ? 1 : 2);
     so_siv_header(o, "Sensor Export");
     so_m(o, C_LABEL, "hwmon,chip,feature,label,value,unit,minimum,maximum,status");
     so_par(o);

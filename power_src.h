@@ -16,6 +16,8 @@ typedef struct {
     pm_counter c;
     double w;             /* last watts (NAN unknown) */
     char rt[320];         /* graphics cards: the PCI device's power/runtime_status; "suspended" = not read (n/a) */
+    double acc_j, acc_dt; /* 4.2.1: energy and seconds not yet turned into watts (a driver that holds its value 1 - 2 s) */
+    int held;             /* 4.2.1: this counter has stood still between two reads (zenergy as meant, amd_energy) */
 } psrc_chan;
 
 typedef struct {

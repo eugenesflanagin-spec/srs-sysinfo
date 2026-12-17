@@ -1234,54 +1234,33 @@ static void s_amd_pmt(srs_out *o)
     free(buf);
 }
 
-/* [amd-tel-*] package / core power from zenergy (energy counters sampled over 200 ms) */
+/* [amd-tel-*] package / core power from zenergy or amd_energy. 4.2.1: through sens_cpu_energy (sec_sensors.c), the same
+   sampling as Sensors > Power status and MSR Setup - a counter that went down is never shown as negative watts, and a driver
+   that holds its value 1 - 2 s reads "waiting" instead of 0 W */
 static void s_amd_tel(srs_out *o)
 {
     static const int tabs[] = { 160, 260, 360 };
-    char **hw;
-    int n = dir_list("/sys/class/hwmon", &hw), i, found = 0;
+    static const char *const drv[] = { "zenergy", "amd_energy" };
+    static sens_zen z[SENS_ZEN_MAX];
+    size_t d;
+    int found = 0, i;
     so_siv_header(o, "AMD Telemetry (RAPL energy counters)");
     so_tabs(o, tabs, 3);
-    for (i = 0; i < n; i++) {
-        char nm[64], p[256], **f;
-        int nf, j;
-        long long e0[64];
-        char lab[64][32];
-        int ne = 0;
-        snprintf(p, sizeof p, "/sys/class/hwmon/%s/name", hw[i]);
-        if (!rd_str(p, nm, sizeof nm) || (strcmp(nm, "zenergy") && strcmp(nm, "amd_energy"))) continue;
+    for (d = 0; d < sizeof drv / sizeof drv[0]; d++) {
+        char chip[64], pw[48], en[32];
+        int n = sens_cpu_energy(drv[d], z, SENS_ZEN_MAX, chip, sizeof chip, o->gui ? 0 : SENS_CLI_WAIT);
+        if (n < 0) continue;
         found = 1;
-        snprintf(p, sizeof p, "/sys/class/hwmon/%s", hw[i]);
-        nf = dir_list(p, &f);
-        for (j = 0; j < nf && ne < 64; j++) {
-            char q[512], v[64];
-            if (strncmp(f[j], "energy", 6) || !strstr(f[j], "_input")) continue;
-            snprintf(q, sizeof q, "/sys/class/hwmon/%s/%s", hw[i], f[j]);
-            if (!rd_str(q, v, sizeof v)) continue;
-            e0[ne] = atoll(v);
-            snprintf(q, sizeof q, "/sys/class/hwmon/%s/%.*slabel", hw[i], (int)(strstr(f[j], "_input") - f[j] + 1), f[j]);
-            if (!rd_str(q, lab[ne], sizeof lab[ne])) snprintf(lab[ne], sizeof lab[ne], "%s", f[j]);
-            snprintf(lab[ne] + 24, 8, "%d", j);   /* remember file index */
-            ne++;
-        }
-        usleep(200000);
         so_row(o, 3, (const char *const[]){ "Plane", "Power", "Energy" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
-        {
-            int k, idx = 0;
-            for (j = 0; j < nf && idx < ne; j++) {
-                char q[512], v[64], pw[32], en[32];
-                if (strncmp(f[j], "energy", 6) || !strstr(f[j], "_input")) continue;
-                snprintf(q, sizeof q, "/sys/class/hwmon/%s/%s", hw[i], f[j]);
-                if (!rd_str(q, v, sizeof v)) continue;
-                k = idx++;
-                snprintf(pw, sizeof pw, "%.2f W", (double)(atoll(v) - e0[k]) / 1e6 / 0.2);
-                snprintf(en, sizeof en, "%.2f kJ", atoll(v) / 1e9);
-                so_row(o, 3, (const char *const[]){ lab[k], pw, en }, (const int[]){ C_VALUE, C_BLACK, C_GRAY });
-            }
+        for (i = 0; i < n; i++) {
+            if (z[i].wait) snprintf(pw, sizeof pw, "waiting");
+            else if (isnan(z[i].w)) snprintf(pw, sizeof pw, "n/a");
+            else snprintf(pw, sizeof pw, "%.2f W", z[i].w);
+            if (isnan(z[i].j)) snprintf(en, sizeof en, "n/a");
+            else snprintf(en, sizeof en, "%.2f kJ", z[i].j / 1e3);
+            so_row(o, 3, (const char *const[]){ z[i].label, pw, en }, (const int[]){ C_VALUE, isnan(z[i].w) ? C_GRAY : C_BLACK, C_GRAY });
         }
-        dir_free(f, nf);
     }
-    dir_free(hw, n);
     if (!found) so_err(o, "No zenergy / amd_energy hwmon driver loaded");
 }
 
@@ -1738,7 +1717,7 @@ static const char *msr_field_label(unsigned msr, char *b, size_t n)
     return b;
 }
 
-static void s_msr_setup(srs_out *o)
+static void msr_setup_body(srs_out *o)
 {
     static const int tabs[] = { 230 };
     static const int t2[] = { 70, 150, 230, 330, 450 };
@@ -1865,6 +1844,70 @@ static void s_msr_setup(srs_out *o)
     snprintf(rel, sizeof rel, "Raw values of every register and CPU: the MSRs item. Nothing here was written to any register.");
     so_par(o);
     so_note(o, rel);
+}
+
+/* 4.2.1: CPU power on MSR Setup, from the zenergy hwmon driver (sec_sensors.c sens_cpu_energy: the counters Sensors > Power
+   status samples, sampled the same way; on the GUI never more than 200 ms of waiting, the page refreshes every 2 s). Never the RAPL MSRs (PLATYPUS) and never powercap: without zenergy one line says why */
+static void msr_setup_power(srs_out *o)
+{
+    static const int tabs[] = { 230 };
+    static sens_zen z[SENS_ZEN_MAX];
+    char chip[64], key[48];
+    int n = sens_cpu_energy("zenergy", z, SENS_ZEN_MAX, chip, sizeof chip, o->gui ? 0 : SENS_CLI_WAIT), i, nsock = 0, ncore = 0, nok = 0, nwait = 0;
+    double sum = 0, lo = NAN, hi = NAN;
+    so_par(o);
+    so_tabs(o, tabs, 1);
+    if (n < 0) {
+        so_kv(o, "CPU power", C_GRAY, "not shown here: the zenergy driver is not loaded. Sensors > Power status shows what this PC can measure.");
+        return;
+    }
+    so_head(o, "CPU power (zenergy driver)");
+    so_tabs(o, tabs, 1);
+    if (n == 0) {
+        so_kv(o, "CPU power", C_ORANGE, "the zenergy driver is loaded but shows no energy counters. See Sensors > Power status.");
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (z[i].socket) nsock++;
+        else ncore++;
+        if (z[i].wait) nwait++;
+        if (isnan(z[i].w)) continue;
+        if (!z[i].socket) { sum += z[i].w; nok++; }
+        if (isnan(lo) || z[i].secs < lo) lo = z[i].secs;
+        if (isnan(hi) || z[i].secs > hi) hi = z[i].secs;
+    }
+    for (i = 0; i < n; i++) {
+        if (z[i].socket) {
+            if (nsock > 1) snprintf(key, sizeof key, "Package power (socket %d)", z[i].num);
+            else snprintf(key, sizeof key, "Package power");
+        } else {
+            if (i == nsock) {
+                if (nok == ncore) so_kvf(o, "All cores", C_VALUE, "%.2f W (%d cores)", sum, ncore);
+                else if (nok) so_kvf(o, "All cores", C_VALUE, "%.2f W (%d of %d cores read)", sum, nok, ncore);
+            }
+            snprintf(key, sizeof key, "Core %d", z[i].num);
+        }
+        if (z[i].wait) so_kv(o, key, C_GRAY, "waiting for the next reading");
+        else if (isnan(z[i].w)) so_kv(o, key, C_GRAY, "n/a - no usable reading this time (the counter went down or read too high); open the page again");
+        else so_kvf(o, key, z[i].socket ? C_VALUE : C_BLACK, z[i].socket ? "%.1f W" : "%.2f W", z[i].w);
+    }
+    if (!isnan(lo)) {
+        if (hi - lo > 0.05) so_kvf(o, "Averaged over", C_GRAY, "%.2f - %.2f s (between two readings of each energy counter)", lo, hi);
+        else so_kvf(o, "Averaged over", C_GRAY, "%.2f s (between two readings of each energy counter)", hi);
+    }
+    if (nwait) so_note(o, o->gui ? "Waiting: the driver keeps each value for 1 - 2 s and has not made a new one since SRS first read it. "
+                                   "The page reads again by itself every 2 s; the watts then cover the longer time."
+                                 : "Waiting: the driver keeps each value for 1 - 2 s and made no new one in time. Save the report again.");
+    so_kvf(o, "Source", C_GRAY, "zenergy driver (%s): the CPU's own energy counters, readable by normal users through the driver. "
+           "SRS does not read the RAPL MSRs.", chip);
+    if (nsock && ncore) so_note(o, "The package counter also counts the parts outside the cores (cache, memory controller, I/O), so it is higher than all cores together.");
+}
+
+/* MSR Setup: the MSR part, then the CPU power (4.2.1: on every path, also with no MSR cache) */
+static void s_msr_setup(srs_out *o)
+{
+    msr_setup_body(o);
+    msr_setup_power(o);
 }
 
 static void s_cpu_volts(srs_out *o)
@@ -2252,14 +2295,14 @@ const srs_item sec_cpu[] = {
     { "cpu-smu", "hardware", "CPU SMU", B_LINUX, 0, "/sys/kernel/ryzen_smu_drv", s_amd_smu, 0, "cpu" },
     { "amd-pmt", "hardware", "AMD PM Table", B_LINUX, 0, "/sys/kernel/ryzen_smu_drv/pm_table_version; pm_table_size", s_amd_pmt_layout, 0, "cpu" },
     { "amd-pmt-0", "hardware", "AMD PM Table 0", B_LINUX, 0, "/sys/kernel/ryzen_smu_drv/pm_table", s_amd_pmt, 0, "cpu" },
-    { "amd-tel-0", "hardware", "AMD Telemetry 0", B_LINUX, 0, "zenergy hwmon", s_amd_tel, 0, "cpu" },
+    { "amd-tel-0", "hardware", "AMD Telemetry 0", B_LINUX, 0, "zenergy hwmon", s_amd_tel, 2000, "cpu" },
     { "amd-thm-0", "hardware", "AMD Thermal 0", B_LINUX, 0, "k10temp", s_amd_thm, 2000, "cpu" },
     { "amd-tmp", "hardware", "AMD Temperatures", B_LINUX, 0, "k10temp", s_amd_thm, 2000, "cpu" },
     { "amd-fus", "hardware", "AMD Fuses", B_LINUX, 0, "/sys/devices/system/cpu/cpu*/cpufreq/amd_pstate_* (fuse registers via SMN not read)", s_amd_fus, 0, "cpu" },
     { "cpu-oc-data", "hardware", "CPU OC Data", B_ABSENT, 0, "Intel OC mailbox", s_cpu_oc, 0, "cpu" },
     { "cpu-tweak", "hardware", "CPU Tunables", B_LINUX, 0, "cpufreq, smt, isolcpus", s_cpu_tweak, 0, "cpu" },
     { "msrs", "hardware", "MSRs", B_LINUX, 1, "/dev/cpu/*/msr (root)", s_msrs, 0, "cpu" },
-    { "msr-setup", "hardware", "MSR Setup", B_LINUX, 0, "/dev/cpu/*/msr", s_msr_setup, 0, "cpu" },
+    { "msr-setup", "hardware", "MSR Setup", B_LINUX, 0, "/dev/cpu/*/msr; zenergy hwmon (CPU power)", s_msr_setup, 2000, "cpu" },
     { "numa", "hardware", "NUMA", B_LINUX, 0, "/sys/devices/system/node", s_numa, 0, "cpu" },
     { "nodes", "hardware", "Nodes", B_LINUX, 0, "/sys/devices/system/node", s_numa, 0, "cpu" },
     { "group", "hardware", "CPU Groups", B_LINUX, 0, "/sys/devices/system/cpu online/possible/isolated", s_group, 0, "cpu" },

@@ -119,6 +119,22 @@ const char *so_root_file(const char *name);              /* cached root data fro
 void fmt_bytes(double v, char *buf, size_t sz);          /* 1.23GB style (base 1024) */
 void fmt_hz(double hz, char *buf, size_t sz);            /* 4.41GHz style */
 
+/* 4.2.1 (sec_sensors.c; MSR Setup, AMD Telemetry): a CPU energy driver's package and per-core watts ("zenergy", or
+   "amd_energy"), sampled like Sensors > Power status. Never powercap, never an MSR. Returns the counters in out (sockets
+   first, then cores), -1 = no hwmon chip of that driver; chip = its hwmon folder ("hwmon12"). wait_s: how long SRS may wait
+   for a driver that holds its value 1 - 2 s (0 on the GUI's main loop: such a counter then says "waiting" until a later
+   view; the command line passes SENS_CLI_WAIT) */
+typedef struct {
+    char label[16];       /* the driver's label: "Esocket0", "Ecore003" */
+    int socket, num;      /* socket 1 = a whole-package counter, 0 = one core's; num = the number in the label */
+    double w, secs;       /* watts and the seconds they were averaged over; NAN = no usable reading this time */
+    double j;             /* the counter now, joules */
+    int wait;             /* 1 = the driver has made no new value yet ("waiting for the next reading") */
+} sens_zen;
+#define SENS_ZEN_MAX 520
+#define SENS_CLI_WAIT 6.0
+int sens_cpu_energy(const char *drv, sens_zen *out, int max, char *chip, size_t chipsz, double wait_s);
+
 /* ---- text backend (used by -save and the CLI) ---- */
 void so_text_init(srs_out *o, void *FILE_ptr);
 

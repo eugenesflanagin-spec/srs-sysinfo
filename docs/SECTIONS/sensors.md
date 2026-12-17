@@ -583,7 +583,11 @@ maximum. The only power supply is a game controller battery.
 - `cap` lower than `default` on a GPU: something (a tuning tool or a profile) has lowered the power
   limit, which can cut performance.
 - "No powercap energy zones": the `intel_rapl` powercap driver is not loaded (it is also used for AMD).
-- A watt value of `-`: the counter could not be read twice in time; open the item again.
+- A watt value of `-`: the counter could not be read twice in time, or it went down twice in a row (it
+  wrapped, or its driver was reloaded); open the item again. A single drop is read again over a fresh
+  200 ms interval (4.2.1).
+- `waiting` (4.2.1): the driver keeps each value for a while and has not made a new one yet (see
+  *Counters that hold their value* below). The next refresh shows the watts.
 
 **Where Linux gets it.** `/sys/class/powercap/*/energy_uj` and `constraint_N_*`; hwmon `power*_average`,
 `power*_input`, `power*_cap*`, `energy*_input`, `curr*_input`; `/sys/class/power_supply`.
@@ -593,6 +597,24 @@ counter only goes up; power is the change in energy divided by the time between 
 names the zones `intel-rapl` even on AMD CPUs. zenergy is an extra (out-of-tree) driver that reads the
 same AMD counters per core. PPT (Package Power Tracking) is AMD's name for the power the GPU or CPU is
 allowed to draw.
+
+**Counters that hold their value (4.2.1).** Most energy counters give a new value at every read. Some
+drivers keep one value for a while instead: the `zenergy` driver is meant to make a new value only
+every 1 - 2 seconds, as the kernel's old `amd_energy` driver did (the delay keeps normal users' readings
+coarse, which is what makes sharing them safer against attacks like PLATYPUS that need fine-grained
+readings). The current `zenergy` code does not delay (its `cache_timeout` line in `zenergy.c` always
+lands in the past), so most PCs today get a new value at every read; SRS works either way. SRS reads a
+counter three times 100 ms apart when it has no recent reading of it: one that moves in both gaps is a
+normal counter and gets its watts over those 200 ms; one that stands still in a gap holds its value.
+For a counter that holds its value:
+- the watts are the energy between two of its values divided by the time between them, at least 1.5 s
+  apart (a value another program's read brought in just before SRS's would otherwise put up to 2 s of
+  energy into a short time);
+- while there is no new value yet, the page shows `waiting` (or, on a refresh, the last watts of the last
+  10 s) - never 0 W. Only a value that stays the same for 2.5 s or more is 0 W (such a driver makes a new
+  value within 2 s of a read);
+- in the GUI SRS never waits longer than the 200 ms (the window would freeze); the page's next refresh
+  has the watts. A saved report or the command line waits up to 6 s for two new values.
 
 ---
 ## PWM export

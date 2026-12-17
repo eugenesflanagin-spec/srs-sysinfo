@@ -485,7 +485,7 @@ With **Run as root** (read-only, files in `~/.cache/srs/root/`):
 | The graphics driver's own copy of each AMD VBIOS (the GPU's ROM is not touched) | `vbios-<pci address>.bin` | GPU VBIOS status |
 | The kernel's GPIO table | `gpio.txt` | I/O GPIO |
 | Whether the two debug files of a kernel patch for an exact clock floor / ceiling are there - their **names** only, the files are never read (3.0) | `dri-debugfs.txt` | SRS Burner's expert page *Exact clock floor / ceiling* |
-| *(SRS 2.4 to 3.2 only)* The RAPL energy counters, read twice one second apart. **Not read since 4.0** (the 2020 PLATYPUS attack: SRS offers no energy MSR; `srs-root` deletes an old `rapl.txt`). Live power: Power & Cost, Sensors > Power status | | |
+| *(SRS 2.4 to 3.2 only)* The RAPL energy counters, read twice one second apart. **Not read since 4.0** (the 2020 PLATYPUS attack: SRS offers no energy MSR; `srs-root` deletes an old `rapl.txt`). Live power: Power & Cost, Sensors > Power status. **4.2.1:** MSR Setup shows package and per-core watts again, from the `zenergy` driver's energy counters (`/sys/class/hwmon`, readable by normal users; no root, no MSR read). Without `zenergy` it shows one line instead, never a RAPL MSR or powercap reading | | |
 | The UEFI System Table pointers and the firmware-update table (ESRT) details | `efi-systab.txt`, `esrt.txt` | Firmware |
 | (4.2) The NVMe *Identify Controller* data of each NVMe drive, from the read-only `nvme id-ctrl` command (needs `nvme-cli`). SRS uses only one number from it, **HMPRE**: whether the drive borrows some of the PC's RAM. The file also holds the drive's serial number: SRS reads only the `hmpre` line and never shows the file | `nvme-idctrl-<dev>.txt` | Storage Benchmark: the SLC cache size test's **Drive memory (DRAM)** line |
 
@@ -1069,7 +1069,7 @@ read these files.**
 
 | Source | What it is | Who can read it |
 |---|---|---|
-| zenergy driver (`Esocket`) | AMD's RAPL energy counter for the CPU package | normal users, by design (the driver limits how often it updates) |
+| zenergy driver (`Esocket`) | AMD's RAPL energy counter for the CPU package | normal users, by design. The driver is meant to make a new value only every 1 - 2 s (as the kernel's old amd_energy did), but its current code does not (the `cache_timeout` line in `zenergy.c`); SRS works either way (4.2.1) |
 | amd_energy driver | the same counter (older driver) | normal users |
 | powercap RAPL (`/sys/class/powercap/intel-rapl:*`) | the CPU package counter, Intel and AMD | **root only since Linux 5.10**: energy readings can leak secrets (PLATYPUS, CVE-2020-8694/8695/12912). SRS uses it only if it is readable. |
 | amdgpu `power1_average` (PPT) | the graphics chip's power as the driver reports it | normal users |
@@ -1079,6 +1079,14 @@ read these files.**
 If the CPU cannot be measured, install the **zenergy** driver (AMD), or run SRS as root for a quick
 check; SRS does not ship a rule that opens RAPL to everyone. On AMD the counter is a model inside
 the chip, not a meter: good for changes, and it may read lower than a wall meter.
+
+A driver that keeps each value for 1 - 2 s (what `zenergy` is meant to do, and the kernel's old
+`amd_energy` did) gives no new value in some 1 - 2 s readings and two readings' worth in the next.
+Since 4.2.1 Power & Cost keeps the last reading while no new value has come (marked as estimated),
+adds a counter's energy up over at least 1.5 s once it has stood still, and shows 0 W only after
+2.5 s without a new value - so no 0 W dips and no double-height spikes. No energy is dropped; it goes
+into the next reading. Sensors > Power status, MSR Setup and AMD Telemetry follow the same rule
+([Power status](SECTIONS/sensors.md#power-status), *Counters that hold their value*).
 
 #### Recording, sleep and restarts
 
