@@ -38,6 +38,8 @@ int  bench_cancelled(void);
    is gone (stale) or of this process does not count. bench_lock_take writes this process's PID and test (replacing
    any other); bench_lock_release removes it only when it is still this process's. SRS_TEST_BENCH_LOCK = the file. */
 int  bench_lock_other(char *who, size_t wn, int *pid);
+/* 4.2.1 (the sensor log's "run" column): 1 when a live process - this one too - holds bench.lock; who = its test */
+int  bench_lock_holder(char *who, size_t wn);
 void bench_lock_take(const char *test);
 void bench_lock_release(void);
 int bench_ecores(unsigned char *is_e, int ncpu);                 /* hybrid CPUs: E-core map, returns count */

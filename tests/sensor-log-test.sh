@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tests/sensor-log-test.sh - 4.2.1: the timed CSV sensor log, `sysreport-search sensors`, on a made-up /sys
+# (SRS_TESTING=1 + SRS_TEST_SYSFS_ROOT): k10temp, a Super I/O chip with a fan and a voltage, a zenergy counter that a
+# background writer raises at 50 W, and an amdgpu card (busy %, VRAM, a gpu_metrics file).
+#   - --columns lists every column with its unit; no host name
+#   - --log: the header (time, elapsed [s], run, one column per sensor with its unit), rows every 0.5 s, ISO-8601 times
+#     with milliseconds, numbers with a dot even under a German locale, zenergy watts (empty while "waiting", never 0)
+#   - a sensor file that goes away mid-log: empty cells, the columns stay as they were
+#   - a zenergy counter that drops (wrapped / driver reloaded): never a negative or huge number
+#   - a gpu_metrics energy counter that reads all ones (old firmware): no column for it
+#   - an SRS test that runs while it logs (its bench.lock): the "run" column names it, the summary lists it
+#   - --sensors patterns, --duration, Ctrl+C (SIGINT) ends it with the summary written, FILE "-" (stdout)
+#   - bad interval / duration / no FILE: exit 2 with a message; an unwritable file: exit 2
+#   - the summary sidecar FILE.summary.txt: min / average / max, no folder path, no host name
+#
+#   tests/sensor-log-test.sh SYSREPORT-SEARCH
+#
+# SAFETY: read only; no real sensor, MSR or GPU file is read (the tree is made up). The writer is one shell loop that sleeps
+# between writes. SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+BIN=${1:-}
+[ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
+BIN=$(readlink -f "$BIN")   # (the runs below change folder)
+[ -n "${EPOCHREALTIME:-}" ] || { echo "needs bash 5 (EPOCHREALTIME)"; exit 2; }
+TMP=$(mktemp -d); chmod 700 "$TMP"
+WPID=
+trap '[ -n "$WPID" ] && kill "$WPID" 2>/dev/null; rm -rf "$TMP"' EXIT
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache
+export LC_ALL=C.UTF-8 TZ=UTC SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$TMP/root ASAN_OPTIONS=${ASAN_OPTIONS:-verify_asan_link_order=0:abort_on_error=0:detect_leaks=0}
+. "$(dirname "$0")/private-runtime.sh" "$TMP"
+export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
+mkdir -p "$HOME"
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+HN=$(cat /etc/hostname 2>/dev/null || uname -n)
+R=$TMP/root/sys
+HW=$R/class/hwmon
+mkdir -p "$HW/hwmon0" "$HW/hwmon1" "$HW/hwmon2" "$R/class/drm" "$R/devices/pci0000:00/0000:03:00.0/power" "$R/bus/pci/drivers/amdgpu"
+echo k10temp >"$HW/hwmon0/name"; echo Tctl >"$HW/hwmon0/temp1_label"; echo 45250 >"$HW/hwmon0/temp1_input"
+echo nct6799 >"$HW/hwmon1/name"; echo 900 >"$HW/hwmon1/fan1_input"; echo 1100 >"$HW/hwmon1/in0_input"; echo Vcore >"$HW/hwmon1/in0_label"
+echo zenergy >"$HW/hwmon2/name"; echo Esocket0 >"$HW/hwmon2/energy1_label"; echo 2000000000000 >"$HW/hwmon2/energy1_input"
+G=$R/devices/pci0000:00/0000:03:00.0
+ln -s ../../../bus/pci/drivers/amdgpu "$G/driver"
+echo 37 >"$G/gpu_busy_percent"; echo 4 >"$G/mem_busy_percent"; echo $((2048 * 1048576)) >"$G/mem_info_vram_used"; echo active >"$G/power/runtime_status"
+# gpu_metrics v1.3 (120 bytes): energy_accumulator (u64 at 24) all ones = "not reported" (PMFW before 104.80)
+printf '\x78\x00\x01\x03' >"$G/gpu_metrics"; head -c 116 /dev/zero | tr '\0' '\377' >>"$G/gpu_metrics"
+mkdir -p "$R/class/drm/card0"; ln -s ../../../devices/pci0000:00/0000:03:00.0 "$R/class/drm/card0/device"
+
+# writer FILE MILLIWATTS [DROP_AFTER_MS]: raises the counter as if MILLIWATTS were used; once after DROP_AFTER_MS it falls by 10^12 uJ
+writer() {
+    local f=$1 mw=$2 drop=${3:-} t0=${EPOCHREALTIME/./} el v
+    while :; do
+        el=$((${EPOCHREALTIME/./} - t0))
+        v=$((2000000000000 + el * mw / 1000))
+        [ -n "$drop" ] && [ $el -ge $((drop * 1000)) ] && v=$((v - 1000000000000))
+        printf '%d\n' "$v" >"$f.tmp" && mv -f "$f.tmp" "$f"
+        sleep 0.005
+    done
+}
+start() { writer "$@" & WPID=$!; sleep 0.1; }
+stop() { kill "$WPID" 2>/dev/null; wait "$WPID" 2>/dev/null; WPID=; }
+crashed() { grep -qE 'Sanitizer|runtime error' "$TMP/err" || [ "$1" -ge 128 ]; }
+# col FILE NAME: the 1-based column of the header cell NAME
+col() { head -1 "$1" | tr -d '\r' | tr ',' '\n' | grep -nxF "$2" | cut -d: -f1; }
+# cells FILE N: column N of every data row (one per line; no quoted commas in these test rows)
+cells() { tail -n +2 "$1" | tr -d '\r' | cut -d, -f"$2"; }
+
+echo "== --columns"
+timeout 30 "$BIN" sensors --columns >"$TMP/out" 2>"$TMP/err"; rc=$?
+crashed $rc && bad "crashed (exit $rc)"
+for c in 'k10temp Tctl \[C\]' 'nct6799 fan1 \[RPM\]' 'nct6799 Vcore \[V\]' 'zenergy Esocket0 power \[W\]' 'card0 GPU busy \[%\]' 'card0 memory busy \[%\]' 'card0 VRAM used \[MiB\]'; do
+    grep -qE "^$c	" "$TMP/out" && ok "column: ${c//\\/}" || bad "no column ${c//\\/}: $(cat "$TMP/out")"
+done
+grep -q 'card0 VRAM used \[MiB\]	2048	' "$TMP/out" && ok "VRAM in MiB (2048)" || bad "VRAM: $(grep VRAM "$TMP/out")"
+! grep -q 'energy counter power' "$TMP/out" && ok "gpu_metrics all ones: no GPU energy counter column" || bad "a GPU energy column from an all-ones counter"
+! grep -qiF "$HN" "$TMP/out" && ok "no host name" || bad "host name in --columns"
+
+echo "== a 3 s log every 0.5 s, German locale, zenergy at 50 W"
+start "$HW/hwmon2/energy1_input" 50000
+( cd "$TMP" && LC_ALL=de_DE.UTF-8 timeout 30 "$BIN" sensors --log log1.csv --interval 0.5 --duration 3 >"$TMP/out" 2>"$TMP/err" ); rc=$?
+stop
+crashed $rc && bad "crashed (exit $rc)"
+[ $rc = 0 ] && ok "exit 0" || bad "exit $rc: $(cat "$TMP/err")"
+L=$TMP/log1.csv
+H=$(head -1 "$L" | tr -d '\r')
+[[ $H == "time,elapsed [s],run,"* ]] && ok "header starts time, elapsed [s], run" || bad "header: $H"
+grep -q $'\r$' "$L" && ok "CRLF line ends" || bad "no CRLF"
+n=$(($(wc -l <"$L") - 1))
+[ $n -ge 6 ] && [ $n -le 8 ] && ok "$n rows in 3 s at 0.5 s" || bad "$n rows"
+grep -qE '^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\+00:00,' <(sed -n 2p "$L") && ok "ISO-8601 time with ms and offset" || bad "time: $(sed -n 2p "$L")"
+c=$(col "$L" 'k10temp Tctl [C]')
+[ -n "$c" ] && [ "$(cells "$L" "$c" | sort -u)" = "45.2" ] || [ "$(cells "$L" "$c" | sort -u)" = "45.3" ] && ok "Tctl 45.2 with a dot (de_DE)" || bad "Tctl: $(cells "$L" "${c:-1}" | sort -u | tr '\n' ' ')"
+c=$(col "$L" 'nct6799 Vcore [V]')
+[ "$(cells "$L" "$c" | sort -u)" = "1.100" ] && ok "Vcore 1.100" || bad "Vcore: $(cells "$L" "$c" | sort -u | tr '\n' ' ')"
+c=$(col "$L" 'zenergy Esocket0 power [W]')
+W=$(cells "$L" "$c")
+f=$(head -1 <<<"$W"); [ -z "$f" ] || awk -v v="$f" 'BEGIN { exit !(v >= 40 && v <= 60) }' && ok "zenergy first row: watts or empty (waiting), never 0 (${f:-empty})" || bad "zenergy first row: $f"
+[ -n "$(tr -d '\n' <<<"$W")" ] && ! grep -qxE '0|0\.00|-.*' <<<"$W" && ok "no 0 W and no negative watts" || bad "zenergy cells: $(tr '\n' ' ' <<<"$W")"
+last=$(grep -v '^$' <<<"$W" | tail -1)
+awk -v v="$last" 'BEGIN { exit !(v >= 45 && v <= 55) }' && ok "zenergy about 50 W ($last)" || bad "zenergy last: $last ($(tr '\n' ' ' <<<"$W"))"
+grep -q ',,' <(cut -d, -f3 "$L" | tail -n +2 | sed 's/^/,/;s/$/,/') && ok "run column empty (no test ran)" || bad "run column: $(cut -d, -f3 "$L" | sort -u)"
+S=$L.summary.txt
+[ -s "$S" ] && ok "summary beside it" || bad "no $S"
+grep -q 'Ended by: *the duration was reached' "$S" && ok "summary: ended by the duration" || bad "summary ended-by: $(grep 'Ended by' "$S")"
+grep -qE '^  k10temp Tctl +C +[0-9]+ +45\.[23] +45\.2[0-9] +45\.[23]$' "$S" && ok "summary: Tctl min/avg/max" || bad "summary Tctl: $(grep Tctl "$S")"
+[ -s "$S" ] && ! grep -qF "$TMP" "$S" && ! grep -qiF "$HN" "$S" && ! grep -qiF "$HN" "$L" && ok "no folder path or host name in the log or summary" || bad "a path or the host name in the files"
+grep -q 'Log file: *log1.csv$' "$S" && ok "summary names the file" || bad "summary file line: $(grep 'Log file' "$S")"
+
+echo "== a sensor goes away, a zenergy counter drops, an SRS test runs"
+start "$HW/hwmon2/energy1_input" 50000 1500
+( cd "$TMP" && timeout 30 "$BIN" sensors --log log2.csv --interval 0.5 --duration 4 >"$TMP/out" 2>"$TMP/err" ) & LP=$!
+sleep 1.1
+echo "$LP CPU Benchmark" >"$SRS_TEST_BENCH_LOCK"    # the log's own process: a holder that is alive
+sleep 1.1
+rm -f "$HW/hwmon1/in0_input" "$SRS_TEST_BENCH_LOCK"
+wait $LP; rc=$?
+stop
+crashed $rc && bad "crashed (exit $rc)"
+L=$TMP/log2.csv
+c=$(col "$L" 'nct6799 Vcore [V]')
+[ -n "$c" ] && cells "$L" "$c" | head -2 | grep -qx '1.100' && [ -z "$(cells "$L" "$c" | tail -1)" ] && ok "Vcore gone: empty cells after, the column stays" || bad "Vcore cells: $(cells "$L" "${c:-1}" | tr '\n' ' ')"
+[ -s "$L" ] && [ "$(head -1 "$L" | tr ',' '\n' | wc -l)" = "$(head -1 "$TMP/log1.csv" | tr ',' '\n' | wc -l)" ] && ok "same columns as before" || bad "columns changed"
+c=$(col "$L" 'zenergy Esocket0 power [W]')
+W=$(cells "$L" "$c" | grep -v '^$')
+[ -n "$W" ] && ! grep -qE '^-' <<<"$W" && awk '{ if ($1 > 1000) bad = 1 } END { exit bad }' <<<"$W" && ok "zenergy drop: no negative or huge watts ($(tr '\n' ' ' <<<"$W"))" || bad "zenergy after a drop: $(tr '\n' ' ' <<<"$W")"
+cut -d, -f3 "$L" | grep -qx 'CPU Benchmark' && ok "run column names the test" || bad "run column: $(cut -d, -f3 "$L" | sort -u | tr '\n' ' ')"
+cut -d, -f3 "$L" | tail -1 | grep -qx '' && ok "run column empty again after the test" || bad "last run cell: $(cut -d, -f3 "$L" | tail -1)"
+S=$L.summary.txt
+grep -qE '^Test runs: +1 ' "$S" && grep -q '1. CPU Benchmark: from ' "$S" && grep -q '^Run 1, CPU Benchmark:' "$S" && ok "summary lists the run with its own table" || bad "summary runs: $(grep -A2 'Test runs' "$S")"
+
+echo "== --sensors, Ctrl+C, stdout"
+"$BIN" sensors --log "$TMP/log3.csv" --interval 0.5 --sensors 'k10temp*,*VRAM*' >"$TMP/out" 2>"$TMP/err" & LP=$!   # (no timeout wrapper: the signal goes to the log itself)
+( sleep 30; kill -KILL $LP 2>/dev/null ) & DOG=$!
+sleep 1.2
+kill -INT $LP; wait $LP; rc=$?
+kill $DOG 2>/dev/null
+[ $rc = 0 ] && ok "Ctrl+C: exit 0" || bad "Ctrl+C exit $rc"
+[ "$(head -1 "$TMP/log3.csv" | tr -d '\r')" = "time,elapsed [s],run,k10temp Tctl [C],card0 VRAM used [MiB]" ] && ok "--sensors: two columns" || bad "header: $(head -1 "$TMP/log3.csv")"
+grep -q '^Logging 2 sensors every 0.5 s to .*log3.csv until stopped' "$TMP/err" && ok "the start line: 2 sensors, 0.5 s, until stopped" || bad "start line: $(head -1 "$TMP/err")"
+grep -q 'Ended by: *stopped' "$TMP/log3.csv.summary.txt" && ok "summary after Ctrl+C: stopped" || bad "no summary after Ctrl+C: $(cat "$TMP/log3.csv.summary.txt" 2>&1 | head -3)"
+timeout 30 "$BIN" sensors --log - --interval 0.5 --duration 1 --sensors 'k10temp*' >"$TMP/out" 2>"$TMP/err"; rc=$?
+[ $rc = 0 ] && head -1 "$TMP/out" | grep -q '^time,elapsed \[s\],run,k10temp Tctl \[C\]' && ok "FILE - writes the CSV to stdout" || bad "stdout log (exit $rc): $(head -2 "$TMP/out")"
+grep -q 'Minimum' "$TMP/err" && ok "FILE -: the summary goes to stderr" || bad "stdout log summary: $(cat "$TMP/err")"
+
+echo "== refusals"
+for a in "--interval 0.2" "--interval 61" "--duration ten" "--sensors nothing*" ""; do
+    # shellcheck disable=SC2086
+    ( cd "$TMP" && timeout 30 "$BIN" sensors $( [ -n "$a" ] && echo --log x.csv ) $a >"$TMP/out" 2>"$TMP/err" ); rc=$?
+    [ $rc = 2 ] && [ -s "$TMP/err" ] && ! grep -q '^Logging' "$TMP/err" && ok "'${a:-no --log}': exit 2, said why ($(head -1 "$TMP/err"))" || bad "'${a:-no --log}': exit $rc, $(head -1 "$TMP/err")"
+done
+timeout 30 "$BIN" sensors --log /nonexistent-srs-test/x.csv --duration 1 >"$TMP/out" 2>"$TMP/err"; rc=$?
+[ $rc = 2 ] && grep -qi 'cannot write' "$TMP/err" && ok "unwritable file: exit 2" || bad "unwritable: exit $rc, $(cat "$TMP/err")"
+srs_rt_check || fail=1
+[ $fail = 0 ] && echo "sensor-log-test: all ok" || echo "sensor-log-test: FAILED"
+exit $fail

@@ -57,6 +57,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include "perf_view.h"
 #include "cuda_toolkit.h"
 #include "runenv.h"
+#include "sensor_log_gui.h"   /* 4.2.1: the Sensors tab's CSV sensor log */
 
 #include <dlfcn.h>
 #include <signal.h>
@@ -8038,6 +8039,7 @@ static gboolean on_quit_signal(gpointer d)
         perf_tray_shutdown();   /* take the meter icons off the tray */
     }
     if (cpw_shutdown) cpw_shutdown();   /* 4.0 D: a live CPU session of the CPU Tuning window ends (start values back, cpu-write.lock freed); nothing without one */
+    slog_gui_shutdown();   /* 4.2.1: a sensor log ends with its summary written; nothing without one */
     fflush(NULL);
     signal(sig, SIG_DFL);
     raise(sig);
@@ -8293,6 +8295,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
     if (!strcmp(id, "sensors")) {   /* MNEMONIC-MENU: item-tab (the Sensors tab only) */
         tb_add(tb, tool_btn(t, NULL, "_Zero", "!zero", "Start the minimum and maximum columns again from now"));
         tb_add(tb, tool_btn(t, NULL, "_Hide unused", "!hide", "Hide or show sensors that read nothing (press again to show them)"));
+        tb_add(tb, slog_gui_button());   /* 4.2.1: the CSV sensor log (sensor_log_gui.c; no Alt+letter is free) */
     }   /* MNEMONIC-END */
     /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page */
     t->reset_btn = tool_btn(t, "view-sort-ascending-symbolic", "Reset view", "!resetview",
@@ -8311,6 +8314,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
                            "How to report a problem: opens SRS's GitHub page where you choose a form (asks first; sends nothing)"));
     /* MNEMONIC-END */
     gtk_box_pack_start(GTK_BOX(page), bar, FALSE, FALSE, 0);
+    if (!strcmp(id, "sensors")) gtk_box_pack_start(GTK_BOX(page), slog_gui_status(), FALSE, FALSE, 2);   /* 4.2.1: the sensor log's line */
     {
         GtkWidget *sw = make_view(t);
         gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_NONE);

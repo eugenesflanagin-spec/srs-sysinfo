@@ -38,7 +38,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -266,6 +266,10 @@ static const char *HELP =
     "        reading and prints each new report.\n"
     "        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,\n"
     "        refused by the load gate, or not read completely; 130 a check was interrupted\n"
+    "  sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]  |  sensors --columns\n"
+    "        Sensor log: the Sensors page's readings to a CSV file every S seconds (default 1, 0.5..60) until Ctrl+C or for D\n"
+    "        (10m, 2h); a \"run\" column names the SRS test running at each row; FILE.summary.txt gets min / average / max per\n"
+    "        column when it ends. Each row is on the disk at once (survives a crash). Only reads; sensors --help says more\n"
     "  update-lists [--list] [--yes]\n"
     "        download fresh pci.ids, usb.ids and pnp.ids from their official sources into\n"
     "        ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.\n"
@@ -670,6 +674,7 @@ static int ask_start(const char *cmd, const char *what)
 #include "cpu_smu.h"
 #include "gpu_tune.h"
 #include "load_gate.h"
+#include "sensor_log.h"   /* 4.2.1: sensors --log (sensor_log_src.c) */
 
 static int cycle_usage(const char *msg)
 {
@@ -9321,6 +9326,7 @@ int srs_cli_main(int argc, char **argv)
     if (!strcmp(cmd, "gpu-tune") || !strcmp(cmd, "burner")) return cmd_gpu_tune(argc, argv);
     if (!strcmp(cmd, "cpu")) return cmd_cpu(argc, argv);   /* 4.0: cpu status | monitor | checks | mce */
     if (!strcmp(cmd, "cpu-tune")) return cmd_cpu_tune(argc, argv);
+    if (!strcmp(cmd, "sensors")) return slog_cli(argc, argv);   /* 4.2.1: the timed CSV sensor log (sensor_log_src.c) */
     if (!strcmp(cmd, "cuda-toolkit")) return cmd_cuda_toolkit(argc, argv);
     if (!strcmp(cmd, "gpu-top") || !strcmp(cmd, "big-top")) return cmd_gpu_top(argc, argv);   /* big-top: the window's name since 2.5 */
     if (!strcmp(cmd, "ir")) return cmd_ir(argc, argv);
