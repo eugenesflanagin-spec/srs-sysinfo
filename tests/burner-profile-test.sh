@@ -1006,6 +1006,11 @@ rm -f "$AS"
 S startup on "uv again" --yes >/dev/null 2>&1
 grep -q "^Exec=.* burner startup run --delay 30$" "$AS" && ! grep -q "X-GNOME-Autostart-Delay" "$AS" && ok "the autostart entry has ONE delay (run --delay 30), no second one for GNOME" || { bad "the autostart entry's delay"; cat "$AS"; }
 S startup off >/dev/null 2>&1
+# the odd files first, on their own: with the 203 bulk files as well, which 200 are read depends on the folder's order
+# (4.2.1: a fresh Ubuntu container listed them after the first 200, and they were not looked at)
+ln -s "$P/uv-again.json" "$P/alink.json"; mkfifo "$P/afifo.json"; cp "$P/uv-again.json" "$P/wrong-name.json"
+timeout 20 "$BIN" burner profile list >"$TMP/B0" 2>"$TMP/B1e"
+grep -q "could not be read as a profile" "$TMP/B1e" && ok "a symbolic link, a FIFO and a copied file under another name in the folder: no hang, counted as not readable" || { bad "odd files"; cat "$TMP/B1e"; }
 python3 -I - "$P" <<'PYEOF'
 import json, os, sys
 d = json.load(open(os.path.join(sys.argv[1], "uv-again.json")))
@@ -1014,10 +1019,8 @@ for i in range(203):
     f = os.path.join(sys.argv[1], "bulk-%03d.json" % i)
     json.dump(d, open(f, "w")); os.chmod(f, 0o600)
 PYEOF
-ln -s "$P/uv-again.json" "$P/alink.json"; mkfifo "$P/afifo.json"; cp "$P/uv-again.json" "$P/wrong-name.json"
 timeout 20 "$BIN" burner profile list >"$TMP/B1" 2>"$TMP/B1e"; rc=$?
 [ $rc = 0 ] && grep -q "more profile files\? in that folder w\(as\|ere\) not read: SRS lists at most 200 profiles" "$TMP/B1e" && ok "more than 200 profile files: the first 200 are listed and it SAYS how many were not read (before: silently left out)" || { bad "list of many: exit $rc"; cat "$TMP/B1e"; }
-grep -q "could not be read as a profile" "$TMP/B1e" && ok "a symbolic link, a FIFO and a copied file under another name in the folder: no hang, counted as not readable" || { bad "odd files"; cat "$TMP/B1e"; }
 rm -f "$P"/bulk-*.json "$P/alink.json" "$P/afifo.json" "$P/wrong-name.json"
 
 svc_stop
