@@ -354,6 +354,22 @@ about packages and services; files outside the home folder; GPU tests with ROCm 
 OpenCL; SRS Burner's changes (Try a setting and the four searches: the GPU service is not in the
 snap, and the tab says so).
 
+### 3.9 Fedora - Copr (coming)
+
+**In plain words:** Copr is Fedora's service where projects build their own packages; with it, `dnf`
+installs SRS and keeps it updated like any other package.
+
+**Status: coming once the author enables it.** The source already has what Copr needs (`.copr/Makefile`
+builds the source package from the release tag), but the Copr repository does not exist yet. When it does:
+
+```
+sudo dnf copr enable <owner>/srs-sysinfo
+sudo dnf install srs-sysinfo
+```
+
+`<owner>` will be the author's Fedora account name, given in the release notes. Until then, install the
+Fedora `.rpm` from the release page (`sudo dnf install ./srs-sysinfo-<version>-1.fc44.x86_64.rpm`).
+
 ## 4. First launch
 
 Open your application menu. SRS installs four entries (category System / Monitor):

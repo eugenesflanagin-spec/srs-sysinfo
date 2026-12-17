@@ -831,6 +831,10 @@ yet and not tried on a real system yet. SRS is not on Flathub either; see
 [packaging/flatpak/SUBMIT.md](packaging/flatpak/SUBMIT.md) and
 [packaging/snap/SETUP.md](packaging/snap/SETUP.md) for where that stands.
 
+**Fedora (Copr): coming once the author enables it.** The source has what Fedora's Copr build service needs
+(`.copr/Makefile`), but there is no Copr repository yet. When there is, `sudo dnf copr enable <owner>/srs-sysinfo`
+then `sudo dnf install srs-sysinfo` will install SRS and keep it updated; until then use the `.rpm` from the release.
+
 **A sandbox shows less.** Inside the Flatpak or the snap, **Run as root** is not possible (SMART
 drive health, memory SPD, DMI serial numbers, MSRs, ACPI tables and the kernel log cannot be
 collected there), The Big Top

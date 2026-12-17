@@ -278,6 +278,8 @@ packaging/test-appimage.sh -s shots/ out/appimage/srs-sysinfo-1.2.0-x86_64.AppIm
 | `arch/PKGBUILD`, `arch/makepkg.conf` | Arch build (a copy of the AUR PKGBUILD that builds from the local source) with generic x86-64 flags |
 | `debian/`, `rpm/`, `man/` | Debian/Ubuntu and Fedora/openSUSE packaging, man pages (`debian/srs-sysinfo.prerm` and `.postrm`, `arch/srs-sysinfo.install` and the spec's `%preun` switch SRS's GPU service off when the package is removed; `apt purge` also deletes its folders) |
 | `release-notes/` | Release notes per tag |
+| `ci.sh` | (4.2.1) The checks of `.github/workflows/ci.yml` on every push and pull request: `deps`, `build`, `gates`, `asan` |
+| `copr-srpm.sh`, `../.copr/Makefile` | (4.2.1) The source package (SRPM) for Fedora Copr, made from the git tree (see [Fedora Copr](#fedora-copr)) |
 
 The generic tarball is the Ubuntu 24.04 package unpacked (the release workflow and
 `build-all.sh` both make it from that `.deb`), so it needs a glibc at least as new
@@ -406,6 +408,106 @@ a sandbox SRS Burner shows the card's values and changes nothing (`build-flatpak
 **The workflow's four store jobs have not run yet either.** They were checked for YAML syntax
 only. Try them with "Run workflow" on a branch before the next tag (step 6 of
 [Making a release](#making-a-release)).
+
+## Checks on every push (CI)
+
+`.github/workflows/ci.yml` (4.2.1) runs on every push to a branch, on every pull request and from the "Run workflow"
+button. Tags do not run it (they run `release.yml`). It builds nothing for a release and uploads nothing. Two jobs, each on a
+fresh `ubuntu-24.04` runner:
+
+- **Build and headless tests:**
+  - `make -B native CFLAGS="-O2 -Werror"`: no compiler warning is allowed.
+  - `make check-licence check-items check-guide test-power test-packaging test-reports cpu-cli test-cpu-see test-search`.
+  - `appstreamcli validate --no-net` on the metainfo.
+- **AddressSanitizer + UBSan:** `make test-asan`.
+
+Every step calls `packaging/ci.sh` (`deps`, `build`, `gates`, `asan`).
+
+**What the tests use.** They run on made-up hardware: `fake-sysfs.so`, made-up `/sys` folders and stand-in programs, with
+`SRS_TESTING=1`. Windows open under Xvfb on a private D-Bus bus. A runner has no graphics card, so the Vulkan driver is
+**lavapipe** (Mesa's CPU driver, `mesa-vulkan-drivers`). `ci.sh` unsets `VK_LOADER_DRIVERS_DISABLE` so the loader finds it.
+
+**Left out on purpose:**
+- tests that need real hardware, a desktop or a window manager (perf-view's xdotool step);
+- the load and stress tests;
+- the package builds (that is `release.yml`).
+
+**Supply chain:**
+- the actions are pinned by full commit SHA (the same `actions/checkout` as `release.yml`);
+- `permissions: contents: read`, no secrets, `persist-credentials: false`;
+- a newer push to the same branch or pull request cancels the older run.
+
+`zizmor` and `actionlint` report nothing for either workflow.
+
+**On your own PC**, the same run in a fresh container (Docker), as a normal user like the runner:
+
+```
+docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash -c '
+  cp -a /src /work && cd /work && packaging/ci.sh deps && useradd -m ci && chown -R ci /work &&
+  su ci -c "cd /work && packaging/ci.sh build && packaging/ci.sh gates"'
+```
+
+## Fedora Copr
+
+**Status: prepared, not enabled.** No Copr project exists yet. The source has what Copr needs:
+
+- `.copr/Makefile` with the `srpm` target, for Copr's **make_srpm** build method. Copr runs
+  `make -f .copr/Makefile srpm outdir=DIR spec=SPEC` in its clone of the repository, as root, in a throw-away Fedora chroot.
+- `packaging/copr-srpm.sh` (called by the Makefile) makes the source package the way `build-rpm.sh` does:
+  - `git archive` of the commit;
+  - the man pages;
+  - `rpm/srs-sysinfo.spec`, with the version from `srs.h` and the date from `CHANGELOG.md` written in.
+
+  On the commit of the tag `vVER` the package is `VER-1`. On any other commit it is a snapshot, `VER-0.1.YYYYMMDDgitHASH`,
+  which sorts below `VER-1`.
+- Copr then builds the binary packages from that SRPM in each chroot and installs the spec's `BuildRequires` there.
+
+To try it on your own PC (needs `git` and `rpmbuild`; the result is the `.src.rpm`):
+
+```
+make -f .copr/Makefile srpm outdir=/tmp/srpm
+```
+
+**The author's one-time steps** (nothing here is automatic; each needs the author's own accounts):
+
+1. **Account and project.**
+   - Make a Fedora account (FAS) at `accounts.fedoraproject.org` and log in to `copr.fedorainfracloud.org` with it.
+   - Choose **New Project**. Name: `srs-sysinfo`.
+   - Chroots: `fedora-rawhide-x86_64`, `fedora-43-x86_64`, `fedora-42-x86_64`. SRS is x86-64 only: the spec has
+     `ExclusiveArch: x86_64`.
+   - Description and instructions: copy them from the top of `README.md`.
+2. **Build source.** In the project, go to **Packages**, then **New package**, then **SCM**:
+   - Package name: `srs-sysinfo`
+   - Clone URL: `https://github.com/eugenesflanagin-spec/srs-sysinfo.git`
+   - Committish: empty (the default branch)
+   - Spec file: `packaging/rpm/srs-sysinfo.spec`
+   - Type: git
+   - SRPM build method: **make_srpm**
+   - Tick the package's **auto-rebuild** option (Copr's documentation: "Make sure the package auto-rebuild option is checked").
+
+   Save, then run **Rebuild** once by hand to check that all three chroots build.
+3. **GitHub webhook.**
+   - In Copr, open the project's **Settings** tab, then **Integrations**. Copy the GitHub webhook URL:
+     `https://copr.fedorainfracloud.org/webhooks/github/<ID>/<UUID>/`.
+   - SRS's tags are only a version (`v4.2.1`), not `PKGNAME-VERSION`, so Copr cannot tell from the tag which package to
+     build. Add the package name to the end of the URL: `https://copr.fedorainfracloud.org/webhooks/github/<ID>/<UUID>/srs-sysinfo/`.
+   - On GitHub, go to the repository's **Settings**, then **Webhooks**, then **Add webhook**:
+     - Payload URL: the URL above;
+     - Content type: `application/json`;
+     - Events: **Let me select individual events**, then tick **Branch or tag creation** (a release tag) and **Pushes**
+       (snapshots of each commit; leave this out for release builds only).
+   - Push a test tag or commit, then check that a Copr build starts.
+4. **Tell users.** Put the line below in the release notes, `README.md` and the User Guide 3.9, in place of "coming",
+   with the account name in place of `<owner>`:
+
+   ```
+   sudo dnf copr enable <owner>/srs-sysinfo
+   sudo dnf install srs-sysinfo
+   ```
+
+Copr's own instructions (current wording, screens) are in its user documentation:
+`docs.copr.fedorainfracloud.org/user_documentation.html` (sections "make_srpm" and "Webhooks").
+The release workflow's own Fedora package (`fedora-44` in `release.yml`) stays as it is. Copr is an extra way to install it.
 
 ## Troubleshooting
 
