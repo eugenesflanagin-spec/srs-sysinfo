@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 4.2.0. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 4.2.1. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -893,7 +893,11 @@ are never read (3.0)</td>
 one second apart. <strong>Not read since 4.0</strong> (the 2020 PLATYPUS
 attack: SRS offers no energy MSR; <code>srs-root</code> deletes an old
 <code>rapl.txt</code>). Live power: Power &amp; Cost, Sensors &gt; Power
-status</td>
+status. <strong>4.2.1:</strong> MSR Setup shows package and per-core
+watts again, from the <code>zenergy</code> driver's energy counters
+(<code>/sys/class/hwmon</code>, readable by normal users; no root, no
+MSR read). Without <code>zenergy</code> it shows one line instead, never
+a RAPL MSR or powercap reading</td>
 <td></td>
 <td></td>
 </tr>
@@ -2097,8 +2101,10 @@ files.</strong></p>
 <tr>
 <td>zenergy driver (<code>Esocket</code>)</td>
 <td>AMD's RAPL energy counter for the CPU package</td>
-<td>normal users, by design (the driver limits how often it
-updates)</td>
+<td>normal users, by design. The driver is meant to make a new value
+only every 1 - 2 s (as the kernel's old amd_energy did), but its current
+code does not (the <code>cache_timeout</code> line in
+<code>zenergy.c</code>); SRS works either way (4.2.1)</td>
 </tr>
 <tr>
 <td>amd_energy driver</td>
@@ -2135,6 +2141,17 @@ driver (AMD), or run SRS as root for a quick check; SRS does not ship a
 rule that opens RAPL to everyone. On AMD the counter is a model inside
 the chip, not a meter: good for changes, and it may read lower than a
 wall meter.</p>
+<p>A driver that keeps each value for 1 - 2 s (what <code>zenergy</code>
+is meant to do, and the kernel's old <code>amd_energy</code> did) gives
+no new value in some 1 - 2 s readings and two readings' worth in the
+next. Since 4.2.1 Power &amp; Cost keeps the last reading while no new
+value has come (marked as estimated), adds a counter's energy up over at
+least 1.5 s once it has stood still, and shows 0 W only after 2.5 s
+without a new value - so no 0 W dips and no double-height spikes. No
+energy is dropped; it goes into the next reading. Sensors &gt; Power
+status, MSR Setup and AMD Telemetry follow the same rule (<a
+href="#sections-sensors--power-status">Power status</a>, <em>Counters
+that hold their value</em>).</p>
 <h4 id="user-guide--recording-sleep-and-restarts">Recording, sleep and restarts</h4>
 <ul>
 <li>Recording writes one row per minute: seconds recorded, estimate with
@@ -3443,7 +3460,7 @@ or a <code>/dev/kmsg</code> header are understood and removed.
 </tbody>
 </table>
 <p><img src="../images/problems-explain-line.png"
-alt="Explain a line: the owner&#39;s boot line pasted" /></p>
+alt="Explain a line: the author&#39;s boot line pasted" /></p>
 <p><strong>The levels.</strong></p>
 <table>
 <thead>
@@ -3982,7 +3999,7 @@ Heavy's and Extreme's times are estimates.</li>
 href="#user-guide--927-cpu-tuning">9.27</a>): the automated tests use a made-up CPU,
 ryzen_smu driver, MSRs, EC and kernel log, and 1 second per check step.
 Checked on a real Ryzen 7 7800X3D (reads 2026-12-06 on a busy PC; the
-owner's BIOS answers and Boost by core count 2026-12-07): the MSRs on
+author's BIOS answers and Boost by core count 2026-12-07): the MSRs on
 all 16 threads, the memory controller's timings and clocks, the
 voltages, FCLK / UCLK / MCLK, the read-only EC reader (loaded, read and
 unloaded), the power, current and temperature limits and values, the
@@ -8571,7 +8588,7 @@ checked</em>. At the end the tuning session puts the card back on
 dies during a search, the GPU service does that by itself after its
 quiet wait.</p>
 <p><em>Start values that crashed the card are never put back</em> (new
-in 3.1.0, found by the owner's hands-on test: a stress test at −150 mV
+in 3.1.0, found by the author's hands-on test: a stress test at −150 mV
 ended in a GPU reset, the search put −150 mV back, the next search began
 there, found and checked −140 mV - and at its end put −150 mV back
 again, and the card crashed a third time). At the end of every search
@@ -8585,7 +8602,7 @@ If so it does <strong>not</strong> put that value back. Instead, in this
 order:</p>
 <ol type="1">
 <li>this search's own suggestion, when it <strong>passed its final
-check</strong> just now (−140 mV in the owner's case);</li>
+check</strong> just now (−140 mV in the author's case);</li>
 <li>else <strong>the last value SRS checked</strong> on this card for
 that setting (a search result whose final check passed, from any earlier
 search, that never crashed the card since, and that was checked
@@ -9202,7 +9219,7 @@ start values - here the higher limit it had. That is a write above the
 factory limit, made by SRS's GPU service as the normal return, never a
 value the search chose; the limit may then read up to one percent step
 lower. To avoid it, set the limit to factory before the search.</p>
-<p><em>Start at your present limit</em> (new in 3.1.0, the owner's
+<p><em>Start at your present limit</em> (new in 3.1.0, the author's
 request: "I wish I could test over 304"). On such a card the page shows
 a tick: <strong>Start at your present limit, 374 W (above the factory
 304 W) - Start asks you to type 374</strong>. It is never ticked by
@@ -9323,7 +9340,7 @@ only goes <strong>up</strong>: it never lowers the memory clock.</p>
 - save your work first.</strong> Every change of the memory clock - up
 or down, even to a speed the memory handles - makes the card retrain its
 memory while the screen is on, and on some cards (an RX 9070 XT in the
-owner's test) that alone locks the PC up. So the first step of the
+author's test) that alone locks the PC up. So the first step of the
 search measures the card <strong>as it is, without any change</strong>;
 the first change is one step up. (3.0.99 could start below the card's
 memory clock when a lower value was in the box: its first change lowered
@@ -12255,11 +12272,11 @@ writes core 0 and puts it back to 0, the search ends
 boot), the command line exits <strong>3</strong>, and the report says:
 "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told
 apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0
-in the BIOS, or reboot: a reboot always puts the BIOS values back."
-(owner ruling 2026-12-07; the service's <code>status</code> says it too,
-so <code>co-search status</code> and a window with no record are red as
-well). Searching core 0 on a PC whose core 0 is at 0 can therefore never
-end green.</li>
+in the BIOS, or reboot: a reboot always puts the BIOS values back." (the
+author's ruling 2026-12-07; the service's <code>status</code> says it
+too, so <code>co-search status</code> and a window with no record are
+red as well). Searching core 0 on a PC whose core 0 is at 0 can
+therefore never end green.</li>
 <li>A positive CO has never been seen by SRS on real hardware, and a
 positive BIOS CO is not searched.</li>
 </ul>
@@ -12961,15 +12978,16 @@ while it is hidden or closed.</p>
 checked on one real PC (reads only): MSRs on all 16 threads, the memory
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and
 the read-only EC reader (loaded, read and unloaded again). On 2026-12-07
-the owner's BIOS answers (PBO set to "Motherboard", temperature limit 89
-C, base clock 102 MHz) and a Boost by core count run on the same Ryzen 7
-7800X3D confirmed the power (PPT), current (TDC, EDC) and temperature
-(THM) limits and the values, the "THM / Tctl" reading (named "THM (the
-SMU's own reading)" since 4.0.1) and the clock basis, so they now show
-numbers and "Held back by" works. The SoC VDDP voltage is not confirmed
-(the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All
-four checks have run on the same Ryzen 7 7800X3D (2026-12-07); the Curve
-Optimizer values read from the CPU matched the BIOS settings.</p>
+the author's BIOS answers (PBO set to "Motherboard", temperature limit
+89 C, base clock 102 MHz) and a Boost by core count run on the same
+Ryzen 7 7800X3D confirmed the power (PPT), current (TDC, EDC) and
+temperature (THM) limits and the values, the "THM / Tctl" reading (named
+"THM (the SMU's own reading)" since 4.0.1) and the clock basis, so they
+now show numbers and "Held back by" works. The SoC VDDP voltage is not
+confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU
+yet)". All four checks have run on the same Ryzen 7 7800X3D
+(2026-12-07); the Curve Optimizer values read from the CPU matched the
+BIOS settings.</p>
 <p><strong>The live changes (4.0) on a real CPU.</strong> On the same
 Ryzen 7 7800X3D these live changes ran and were read back, and the start
 values came back when the session ended: a core's CO one step toward 0
@@ -13117,7 +13135,7 @@ then not used, the row says so, and the timed chain alone says at most
 "possible stretching". The <strong>Gap</strong> column shows the
 deciding gap. Where a PM table has no confirmed requested clock the
 verdict is "not measured" (orange), never "no stretching seen". (Before
-the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25
+the author's check C-2 the larger gap decided; on a 7800X3D at CO -25
 that called seven of eight cores "possible stretching" although the
 chain was within 1.1 % of the request on every core.)</li>
 <li><strong>V/F picture</strong>: each core under light and heavy loads,
@@ -15669,7 +15687,11 @@ masked, and neither are placeholder serial numbers that identify
 nothing: "Default string", "To be filled by O.E.M." and the like, and
 small zero-padded numbers such as <code>0000000000000001</code> that
 some USB chips report (all digits, at least 12 of them, at least half
-leading zeros, at most 4 digits after them).</p>
+leading zeros, at most 4 digits after them). A monitor's numeric serial
+is not masked when it is a filler that many monitors carry instead of a
+real one: <code>0x00000001</code>, or the same byte four times such as
+<code>0x01010101</code> (4.2.1). Any other numeric serial is masked,
+small ones such as <code>0x00001234</code> too.</p>
 <p>The <strong>System CMOS</strong> item (2.4) shows the CMOS RAM, which
 can hold the BIOS password check value: with Redact on (the default),
 its bytes (and every hexdump line in copied text) become
@@ -16076,7 +16098,7 @@ addresses, Wi-Fi names and folder paths (which can hold your user name)
 are not hidden, so check the file before you post it (<a
 href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
 <li>It shows your version line
-(<code>sysreport-search 4.2.0 (...)</code>, the first line of
+(<code>sysreport-search 4.2.1 (...)</code>, the first line of
 <code>sysreport-search --version</code>). <strong>Copy version</strong>
 puts it on the clipboard (the window stays open), ready for the form's
 "SRS version" box.</li>
@@ -19896,8 +19918,15 @@ counter:</p>
 <li><strong>Plane</strong> - the counter's label: <code>Ecore000</code>,
 <code>Ecore001</code> ... (one per physical core) and
 <code>Esocket0</code> (the whole package).</li>
-<li><strong>Power</strong> - watts, measured by reading the counter
-twice 200 ms apart.</li>
+<li><strong>Power</strong> - watts, from two readings of the counter
+(4.2.1: the same reading as Sensors &gt; Power status: 200 ms apart, or
+since the page's last refresh, every 2 s). <code>waiting</code>: the
+driver keeps each value for 1 - 2 s and has made no new one yet (see <a
+href="#sections-sensors--power-status">Power status</a>, <em>Counters that hold
+their value</em>). <code>n/a</code>: no usable reading (the counter went
+down - it wrapped or the driver was reloaded - or read above 1000 W).
+Before 4.2.1 a counter that went down could show negative watts. The
+socket row comes first, then the cores in number order.</li>
 <li><strong>Energy</strong> - total energy counted since the counter
 started, in kilojoules.</li>
 </ul>
@@ -20091,7 +20120,7 @@ plain words. It only reads the kernel log; it never changes anything.
 <ul>
 <li><strong>Counted</strong> - "since boot". On some PCs the kernel's
 log is small and wraps soon after boot (its oldest line is no longer the
-first line of the boot: 15 minutes after boot on the owner's PC). Then
+first line of the boot: 15 minutes after boot on the author's PC). Then
 SRS reads this boot's kernel lines from the <strong>systemd
 journal</strong> (<code>journalctl -k -b 0</code>, as you, read only)
 and counts the journal's lines that are older than the kernel log's
@@ -20344,7 +20373,7 @@ Management</a>.</td>
 CPU-0 to CPU-7 are Thread 0 of cores 0-7 and CPU-8 to CPU-15 are their
 siblings (Thread 1). APIC IDs are even for first threads (0000, 0002
 ...) and odd for siblings. Minimum and Maximum are both 5.05GHz because
-the owner pinned the minimum to the maximum; on a default setup Minimum
+the author pinned the minimum to the maximum; on a default setup Minimum
 is much lower (a few hundred MHz).</p>
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
@@ -21243,17 +21272,40 @@ model-specific registers (MSRs), and what the ones it read mean, in
 plain English. Everything comes from the root cache that <strong>Menu
 &gt; Run as root</strong> writes once
 (<code>~/.cache/srs/root/msrs.txt</code>); SRS never writes any
-register.</p>
+register. At the end of the page: how much power the CPU uses right now,
+the whole package and each core, from the <code>zenergy</code> driver
+(4.2.1; no root needed).</p>
 <p><strong>4.0:</strong> SRS no longer reads the RAPL energy MSRs
 (<code>RAPL_PWR_UNIT</code>, <code>CORE_ENERGY_STAT</code>,
 <code>PKG_ENERGY_STAT</code>, 0xC0010299 - 0xC001029B), the PLATYPUS
 rule, and Run as root removes an old <code>rapl.txt</code>. Rows an
 older srs-root cached are filtered out before anything is shown: no RAPL
 row, energy unit or watts appears in MSRs or MSR Setup, whatever the
-file holds (MSR Setup says "RAPL energy counters: not read (owner rule:
-RAPL is never read)"), and an address register (APIC_BASE) is left out
-the same way. Live power is on Power &amp; Cost and Sensors &gt; Power
+file holds (MSR Setup says "RAPL energy counters: not read (SRS never
+reads RAPL)"), and an address register (APIC_BASE) is left out the same
+way. Live power is on Power &amp; Cost and Sensors &gt; Power
 status.</p>
+<p><strong>4.2.1:</strong> the page shows CPU power again, but no longer
+from the MSRs. The watts now come from the <code>zenergy</code> hwmon
+driver (<code>/sys/class/hwmon/hwmonN</code>, the chip named
+<code>zenergy</code>): its energy counters (<code>energyN_input</code>,
+in microjoules) are labelled <code>Esocket0</code> for the whole package
+and <code>Ecore000</code>, <code>Ecore001</code> ... for the cores, and
+any user may read them. SRS reads each counter twice and divides the
+energy used by the time in between - the same reading Sensors &gt; Power
+status takes, so a reading that page took in the last 10 seconds is used
+as the start. The page refreshes itself every 2 s in the GUI. A driver
+that keeps each value for 1 - 2 s (what <code>zenergy</code> is meant to
+do; see <a href="#sections-sensors--power-status">Power status</a>, <em>Counters
+that hold their value</em>) shows <strong>waiting for the next
+reading</strong> on the first view, never 0 W; the next refresh has the
+watts over the longer time. A saved report waits up to 6 s for them
+instead. SRS itself still never reads the RAPL MSRs (0xC0010299 -
+0xC001029B), and this page never falls back to them or to the powercap
+RAPL files: the energy MSRs were used in the PLATYPUS attack, so no SRS
+program opens them. With <code>zenergy</code> the kernel driver reads
+them and decides to share them; without it the page shows one line
+instead of watts.</p>
 <p><strong>What you see.</strong></p>
 <ul>
 <li><strong>msr driver</strong> - built into the kernel or a module, and
@@ -21272,32 +21324,75 @@ PStateDef: CpuFid[7:0] / CpuDfsId[13:8] x 200), <strong>Core Performance
 Boost</strong> (HWCR CpbDis, bit 25), <strong>AMD-V (SVM) in
 EFER</strong> (SVME bit 12: on = the kernel or a hypervisor has enabled
 SVM), <strong>CPPC</strong> (CPPC_ENABLE), and the line <strong>RAPL
-energy counters: not read (owner rule: RAPL is never read)</strong>.
-Package power and Core power (2.4 to 3.2, from <code>rapl.txt</code>)
-are no longer shown, even from an old file. Live power: Power &amp;
-Cost, Sensors &gt; Power status.</li>
+energy counters: not read (SRS never reads RAPL)</strong>. Package power
+and Core power (2.4 to 3.2, from <code>rapl.txt</code>) are no longer
+shown, even from an old file. Live power: Power &amp; Cost, Sensors &gt;
+Power status.</li>
 <li><strong>CPPC capabilities per CPU</strong> - CPPC_CAP1's highest,
 nominal, lowest nonlinear and lowest performance for every CPU, highest
 first with a rank: the CPUs the scheduler prefers (amd_pstate preferred
 cores).</li>
 <li>Voltages are not shown: the VID encoding of newer AMD CPUs (SVI3)
 could not be checked.</li>
+<li><strong>CPU power (zenergy driver)</strong> (4.2.1; shown with or
+without the MSR cache):
+<ul>
+<li><strong>Package power</strong> - the whole CPU package in watts (one
+line per socket, <strong>Package power (socket N)</strong>, on a PC with
+more than one CPU).</li>
+<li><strong>All cores</strong> - the cores added up, and how many there
+are ("(7 of 8 cores read)" when one had no usable reading).</li>
+<li><strong>Core 0</strong>, <strong>Core 1</strong> ... - each core in
+watts. The number is the driver's: <code>EcoreN</code> is the core that
+CPU N belongs to.</li>
+<li><strong>Averaged over</strong> - how long the two readings were
+apart: 0.20 s when the page reads them itself, from 0.05 to 10 s when a
+recent reading (the page's last refresh, or Sensors &gt; Power status)
+is the start; at least 1.5 s for a driver that keeps its value.</li>
+<li><strong>waiting for the next reading</strong> - the driver keeps
+each value for 1 - 2 s and has made no new one since SRS first read it;
+a note under the lines says so. The next refresh (2 s) shows the
+watts.</li>
+<li><strong>Source</strong> - the driver and its hwmon folder, and that
+SRS does not read the RAPL MSRs.</li>
+<li>A note that the package counter also counts the parts outside the
+cores (cache, memory controller, I/O), so it is higher than all cores
+together.</li>
+<li>Without <code>zenergy</code>: one line, <strong>CPU power - not
+shown here: the zenergy driver is not loaded. Sensors &gt; Power status
+shows what this PC can measure.</strong></li>
+</ul></li>
 </ul>
 <p><strong>Healthy / typical values.</strong> On the author's 7800X3D
 (family 19h): P0 4200 MHz (<code>0x800000004ab248a8</code>), P1 3000
-MHz, P2 not used; boost on; SVM on; CPPC enabled; package 38.4 W, cores
-18 W in all while Run as root ran; CPU0 181 / 138 / 98 / 14, the best
-cores 196.</p>
+MHz, P2 not used; boost on; SVM on; CPPC enabled; CPU0 181 / 138 / 98 /
+14, the best cores 196. CPU power near idle (4.2.1, zenergy): package
+46.6 W, all cores 17.06 W (8 cores), each core 1.3 - 4.6 W, averaged
+over 0.20 s.</p>
 <p><strong>Unusual values and what they suggest.</strong> Boost off:
 BIOS "Core Performance Boost" or a tool turned it off. No cache: run
 Menu &gt; Run as root once. <code>module not loaded</code>: srs-root
-loads it; kernel lockdown (Secure Boot) can block it.</p>
+loads it; kernel lockdown (Secure Boot) can block it. <strong>CPU power
+- not shown here</strong>: the <code>zenergy</code> driver is not loaded
+(install it, or see Sensors &gt; Power status for what this PC can
+measure). A core or package that reads <strong>n/a - no usable reading
+this time</strong>: its counter went down between the two readings twice
+in a row (it wrapped, or the driver was reloaded) or gave more than 1000
+W; open the page again. A single drop is read again over a fresh
+interval, so it does not show. <strong>0.0 W</strong> on every line: the
+counters have not moved for 2.5 s or more (shown only after that long; a
+driver that keeps its value is <strong>waiting</strong> before
+then).</p>
 <p><strong>Where Linux gets it.</strong> <code>/dev/cpu/N/msr</code>
 (read by srs-root as root),
 <code>/lib/modules/&lt;kernel&gt;/modules.builtin</code>, the cache
 <code>~/.cache/srs/root/msrs.txt</code>, <code>rapl.txt</code> (only
 from an older srs-root, 2.4 to 3.2; since 4.0 not made) and
-<code>collected.txt</code>.</p>
+<code>collected.txt</code>. CPU power (4.2.1):
+<code>/sys/class/hwmon/hwmonN/name</code> = <code>zenergy</code>, its
+<code>energyN_label</code> and <code>energyN_input</code> (microjoules),
+read as a normal user; never <code>/sys/class/powercap</code> and never
+an MSR.</p>
 <hr />
 <h2 id="sections-processors--ibmcyrix-msrs">IBM/Cyrix MSRs</h2>
 <p><code>msrs-ibm</code> - Not present on most PCs - Needs root data</p>
@@ -21662,7 +21757,7 @@ see if mitigations were turned off.</li>
 </ul>
 <p><strong>Healthy / typical values.</strong> On a default system every
 line says "Not affected" or "Mitigation: ...". On the author's PC
-several lines say "Vulnerable" because the owner boots with
+several lines say "Vulnerable" because the author boots with
 <code>mitigations=off</code> for a little more speed. That is a
 deliberate choice, not a fault.</p>
 <p><strong>Unusual values and what they suggest.</strong> "Vulnerable"
@@ -26316,7 +26411,12 @@ performance.</li>
 <li>"No powercap energy zones": the <code>intel_rapl</code> powercap
 driver is not loaded (it is also used for AMD).</li>
 <li>A watt value of <code>-</code>: the counter could not be read twice
-in time; open the item again.</li>
+in time, or it went down twice in a row (it wrapped, or its driver was
+reloaded); open the item again. A single drop is read again over a fresh
+200 ms interval (4.2.1).</li>
+<li><code>waiting</code> (4.2.1): the driver keeps each value for a
+while and has not made a new one yet (see <em>Counters that hold their
+value</em> below). The next refresh shows the watts.</li>
 </ul>
 <p><strong>Where Linux gets it.</strong>
 <code>/sys/class/powercap/*/energy_uj</code> and
@@ -26331,6 +26431,33 @@ names the zones <code>intel-rapl</code> even on AMD CPUs. zenergy is an
 extra (out-of-tree) driver that reads the same AMD counters per core.
 PPT (Package Power Tracking) is AMD's name for the power the GPU or CPU
 is allowed to draw.</p>
+<p><strong>Counters that hold their value (4.2.1).</strong> Most energy
+counters give a new value at every read. Some drivers keep one value for
+a while instead: the <code>zenergy</code> driver is meant to make a new
+value only every 1 - 2 seconds, as the kernel's old
+<code>amd_energy</code> driver did (the delay keeps normal users'
+readings coarse, which is what makes sharing them safer against attacks
+like PLATYPUS that need fine-grained readings). The current
+<code>zenergy</code> code does not delay (its <code>cache_timeout</code>
+line in <code>zenergy.c</code> always lands in the past), so most PCs
+today get a new value at every read; SRS works either way. SRS reads a
+counter three times 100 ms apart when it has no recent reading of it:
+one that moves in both gaps is a normal counter and gets its watts over
+those 200 ms; one that stands still in a gap holds its value. For a
+counter that holds its value:</p>
+<ul>
+<li>the watts are the energy between two of its values divided by the
+time between them, at least 1.5 s apart (a value another program's read
+brought in just before SRS's would otherwise put up to 2 s of energy
+into a short time);</li>
+<li>while there is no new value yet, the page shows <code>waiting</code>
+(or, on a refresh, the last watts of the last 10 s) - never 0 W. Only a
+value that stays the same for 2.5 s or more is 0 W (such a driver makes
+a new value within 2 s of a read);</li>
+<li>in the GUI SRS never waits longer than the 200 ms (the window would
+freeze); the page's next refresh has the watts. A saved report or the
+command line waits up to 6 s for two new values.</li>
+</ul>
 <hr />
 <h2 id="sections-sensors--pwm-export">PWM export</h2>
 <p><code>pwm-export</code> - Linux data</p>
@@ -43496,7 +43623,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-4.2.0 running (changes allowed, inside its limits)</em> / <em>...
+4.2.1 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -44462,14 +44589,24 @@ which is slow to read; there SRS uses a buffer in system memory and lets
 the GPU copy (<code>clEnqueueCopyBuffer</code>), as the Vulkan test
 does. The <strong>how it ran</strong> line says so.
 <code>SRS_CL_XFER=plain</code> keeps the plain calls; if the driver
-refuses the copy, SRS uses the plain calls and the line says that.</li>
-<li><em>Timing.</em> Vulkan, HIP and CUDA report how long the GPU
-worked; OpenCL does too, but only on a queue with profiling switched on.
-Rusticl waits for two timestamp read-backs per command on such a queue,
-which slows a run of many short kernels to about half. On Rusticl SRS
-therefore uses a plain queue and times the run on the host (first kernel
-queued to last kernel finished), which can only make a speed look lower,
-never higher. The line says "timed on the host".
+refuses the copy, SRS uses the plain calls and the line says that. The
+columns do not copy the same way. Vulkan copies from a buffer the driver
+keeps locked in system memory and times the copies with the GPU's own
+clock. HIP, CUDA and ROCm's OpenCL copy from ordinary program memory
+with one waiting call per copy, timed on the host clock; ROCm locks that
+memory again for every copy, and that time is part of the result. So
+these columns usually show a little less than Vulkan (on the author's PC
+83 to 99 % of it), and they vary more from run to run: a busy CPU lowers
+them, not the Vulkan column. Compare these rows on a quiet PC, and over
+more than one run.</li>
+<li><em>Timing.</em> For the kernel rows Vulkan, HIP and CUDA report how
+long the GPU worked (for <strong>Upload / Download</strong> see
+<em>Copying</em>); OpenCL does too, but only on a queue with profiling
+switched on. Rusticl waits for two timestamp read-backs per command on
+such a queue, which slows a run of many short kernels to about half. On
+Rusticl SRS therefore uses a plain queue and times the run on the host
+(first kernel queued to last kernel finished), which can only make a
+speed look lower, never higher. The line says "timed on the host".
 <code>SRS_CL_TIMING=events</code> keeps the old way there;
 <code>SRS_CL_TIMING=host</code> uses host timing on any OpenCL
 driver.</li>
@@ -48430,11 +48567,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         library, and FP16 on the matrix units (vendor library; on Vulkan SRS&#39;s own kernel), multiply-add,
         copy, upload / download, launch time) through every installed back end on the same GPU, side by
         side: fastest marked, % of Vulkan; asks first, --yes starts at once. --matrix-large
-        4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size after the 1024 ones (default
+        4096|8192|auto adds the FP32 / FP16 matrix rows at that size after the 1024 ones (default
         off).
         ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is
-        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;
-        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
+        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (the
+        earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
   burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)
         SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock
         offset, memory clock, power limit), the driver&#39;s ranges, the limits and state of SRS&#39;s GPU service
@@ -48519,7 +48656,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Remote&#39;s remotes.json (shared with that app); --send and --learn ask first, --yes starts at once
   explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]
   explain --line TEXT [--line TEXT ...] [--json]      (--line - reads lines from standard input)
-        Problems and errors (3.1): the PC&#39;s warnings and errors from the kernel log and the journal, repeats
+        Problems and errors: the PC&#39;s warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
   cpu status [--json]
@@ -48555,7 +48692,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 4.2.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -48577,7 +48714,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.2.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC&#39;s name:
@@ -48708,7 +48845,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V4.2.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V4.2.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -49218,7 +49355,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb17-7"><a href="#cli-reference--cb17-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb17-8"><a href="#cli-reference--cb17-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb17-9"><a href="#cli-reference--cb17-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb17-10"><a href="#cli-reference--cb17-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-10"><a href="#cli-reference--cb17-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb17-11"><a href="#cli-reference--cb17-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb17-12"><a href="#cli-reference--cb17-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb17-13"><a href="#cli-reference--cb17-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
@@ -50579,7 +50716,7 @@ suggests more power. Nothing else is changed. No typed number is needed;
 <code>--margin</code> is refused (exit 2), and so is
 <code>--confirm</code> except <code>--confirm start=W</code> (3.1.0,
 below).</p>
-<p><strong>3.1.0 - a start above factory</strong> (the owner's request:
+<p><strong>3.1.0 - a start above factory</strong> (the author's request:
 "I wish I could test over 304"). On a card whose power limit NOW is
 above its factory limit (LACT set 374 W on a card with a factory 304 W,
 for example), <code>--start W</code> may be above factory - at most the
@@ -50718,7 +50855,7 @@ its first bandwidth is a clean reference"), and so is a start
 the card has now (M MHz): Find best VRAM speed starts at the card's
 memory clock now and only goes up - it never lowers it ..."; exit 2,
 nothing written). 3.0 allowed a lower start and sent it as its first
-step: on the owner's RX 9070 XT that one change (1375 -&gt; 1259 MHz)
+step: on the author's RX 9070 XT that one change (1375 -&gt; 1259 MHz)
 froze the PC. The first step measures the card as it is <strong>without
 a write</strong>, so the first change is always one step up; the plan
 says so ("from 1375 MHz up to 1475 MHz: only up, never below 1375 MHz.
@@ -52476,8 +52613,8 @@ no "type these in" line.</p>
 failed, the service stopped for safety; never resumed), or the search
 ended while the start values were <strong>not confirmed back</strong>
 (also a core 0 that started at 0 and was put back to 0: a read of 0
-cannot be told from no answer; owner ruling 2026-12-07) - then check
-every core's CO and restart the PC; <strong>130</strong> = stopped
+cannot be told from no answer; the author's ruling 2026-12-07) - then
+check every core's CO and restart the PC; <strong>130</strong> = stopped
 (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that can be retried:
 resumable); <strong>2</strong> = not started or a usage error (no
 agreement, no YES, a question that needs its flag, another load running,
@@ -52983,7 +53120,7 @@ clocks that are shown. The temperature line is named "Temperature
 PM table's own reading of it is the row "THM (the SMU's own reading)",
 read at a different moment, so the two can differ by a few degrees. The
 Curve Optimizer is read once at the start, through SRS's GPU service.
-<code>--pm-index</code> is for the owner's check on a real CPU (step
+<code>--pm-index</code> is for the author's check on a real CPU (step
 C-1): <code>pm_table</code> is readable by every user, so it shows
 nothing new; the values come from the same read as the sample (never a
 second one), a NaN or an infinity is <code>null</code> in
@@ -55825,7 +55962,7 @@ written it) to a value other than its start value, Core 0's start value
 was 0 and the return's read of 0 cannot be told from no answer;
 <code>ok</code> can still be <code>true</code> then, and a reader must
 NOT call the start values confirmed back; SRS's window and command line
-show red / say "NOT confirmed back", the owner ruling of 2026-12-07
+show red / say "NOT confirmed back", the author ruling of 2026-12-07
 "core-0-at-0 = not confirmed back"; otherwise <code>false</code>),
 <code>earlier_boot</code> (<code>null</code>, or the record of an
 EARLIER boot - the PC went down while SRS had changed a CO, kept as
@@ -60919,8 +61056,14 @@ Collet, used to check data quickly; xxHash64 gives a 64-bit result.
 <h2 id="glossary--z">Z</h2>
 <ul>
 <li><strong>zenergy</strong> - An out-of-tree Linux driver that reads
-AMD energy counters per core and per socket. <em>See: <a
-href="#sections-sensors">sensors</a>.</em></li>
+AMD energy counters per core and per socket and lets normal users read
+them (<code>/sys/class/hwmon</code>, labels <code>Esocket0</code>,
+<code>Ecore000</code> ...). SRS uses it for CPU power on Power &amp;
+Cost, Sensors &gt; Power status, AMD Telemetry and (4.2.1) MSR Setup. It
+is meant to make a new value only every 1 - 2 s; its current upstream
+code makes one at every read, and SRS handles both. <em>See: <a
+href="#sections-sensors">sensors</a>, <a
+href="#sections-processors--msr-setup">MSR Setup</a>.</em></li>
 <li><strong>Zero RPM</strong> - the card's fans may stop while it is
 cooler than the <em>stop temperature</em>; when they start again is
 decided by the card's firmware (it has a start temperature of its own
