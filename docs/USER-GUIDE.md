@@ -7917,6 +7917,9 @@ it (`--no-redact`, or untick the option). Published constants such as GPT partit
 are not masked, and neither are placeholder serial numbers that identify nothing: "Default string",
 "To be filled by O.E.M." and the like, and small zero-padded numbers such as `0000000000000001` that some
 USB chips report (all digits, at least 12 of them, at least half leading zeros, at most 4 digits after them).
+A monitor's numeric serial is not masked when it is a filler that many monitors carry instead of a real one:
+`0x00000001`, or the same byte four times such as `0x01010101` (4.2.1). Any other numeric serial is masked, small
+ones such as `0x00001234` too.
 
 The **System CMOS** item (2.4) shows the CMOS RAM, which can hold the BIOS password check value: with
 Redact on (the default), its bytes (and every hexdump line in copied text) become `XX`. The ACPI evaluation log

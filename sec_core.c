@@ -96,25 +96,39 @@ static void rx_glob(const char *dir, const char *file)
     dir_free(nm, n);
 }
 
-/* EDID: numeric serial (bytes 12..15) and the 0xFF "monitor serial" descriptor */
+/* EDID numeric serial (bytes 12..15). 4.2.1: filler values identify nothing and are not listed: 0 (no serial), 1, and the
+   same byte four times (0x01010101, 0xFFFFFFFF ...), which many monitors carry; listed, every "00000001" / "01010101" that
+   stands alone in a report was blanked. Any other value is listed, small ones too (an 8-digit "0000NNNN" is a real serial).
+   The decimal form is listed as well, but rx_add drops it below 8 digits (a serial under 10,000,000): SRS never prints the
+   decimal form (the monitor page shows "0x%08X", sec_gpu.c), and listing short numbers would blank ordinary values */
+static void rx_edid_sn(unsigned sn)
+{
+    char b[32];
+    unsigned b0 = sn & 0xFF;
+    if (sn <= 1 || sn == (b0 | b0 << 8 | b0 << 16 | b0 << 24)) return;
+    snprintf(b, sizeof b, "%08X", sn); rx_add(b);
+    snprintf(b, sizeof b, "%u", sn); rx_add(b);
+}
+
+/* EDID: numeric serial (bytes 12..15) and the 0xFF "monitor serial" descriptor. Tests (SRS_TESTING=1 only):
+   SRS_TEST_REDACT_DRM=/abs/dir is read instead of /sys/class/drm (made-up <connector>/edid files) */
 static void rx_edid(void)
 {
     char **nm, p[1024];
-    int n = dir_list("/sys/class/drm", &nm), i, k;
+    const char *drm = "/sys/class/drm", *t = getenv("SRS_TESTING"), *td = getenv("SRS_TEST_REDACT_DRM");
+    int n, i, k;
+    if (t && !strcmp(t, "1") && td && td[0] == '/') drm = td;
+    n = dir_list(drm, &nm);
     for (i = 0; i < n; i++) {
         unsigned char e[256];
         size_t got;
         FILE *f;
-        snprintf(p, sizeof p, "/sys/class/drm/%s/edid", nm[i]);
+        snprintf(p, sizeof p, "%s/%s/edid", drm, nm[i]);
         if (!(f = fopen(p, "rb"))) continue;
         got = fread(e, 1, sizeof e, f);
         fclose(f);
         if (got < 128) continue;
-        {
-            unsigned sn = e[12] | e[13] << 8 | e[14] << 16 | (unsigned)e[15] << 24;
-            char b[32];
-            if (sn) { snprintf(b, sizeof b, "%08X", sn); rx_add(b); snprintf(b, sizeof b, "%u", sn); rx_add(b); }
-        }
+        rx_edid_sn(e[12] | e[13] << 8 | e[14] << 16 | (unsigned)e[15] << 24);
         for (k = 54; k + 18 <= 126; k += 18)
             if (!e[k] && !e[k + 1] && e[k + 3] == 0xFF) {
                 char b[16];

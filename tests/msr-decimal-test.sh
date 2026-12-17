@@ -5,7 +5,8 @@
 # thousands separators, the APERF / MPERF ratio (and the average clock only where the nominal clock is known), the energy
 # counters in joules from RAPL_PWR_UNIT's energy-status unit (bits 12:8) with the 32-bit wrap note, the P-state numbers,
 # the CPPC_CAP1 / CPPC_REQUEST byte fields, "n/a" kept, the bit-field note; the hex table unchanged above it; a saved
-# report's redaction unchanged (the item has no identifier to mask).
+# report's redaction unchanged (the item has no identifier to mask); the redaction rules on made-up values: placeholder
+# serials, the 12-digit floor, the 0x prefix, filler monitor serials from made-up EDID files (SRS_TEST_REDACT_DRM, 4.2.1).
 #
 #   tests/msr-decimal-test.sh SYSREPORT-SEARCH
 #
@@ -90,6 +91,34 @@ SRS_TEST_REDACT_IDS=80000000400a4880 page
 SRS_TEST_REDACT_IDS=C0010063 page
 grep -q '^0xXXXXXXXX  *PSTATE_STATUS' "$TMP/out" && ! grep -q 'C0010063' "$TMP/out" && ok "an identifier right after a 0x prefix is masked too (as the monitor's numeric EDID serial)" \
     || bad "identifier after 0x not masked: $(grep PSTATE_STATUS "$TMP/out" | head -1)"
+# 4.2.1: the 12-digit floor of the placeholder rule, and filler monitor serials, on short made-up values that stand alone
+cp "$R/msrs.txt" "$TMP/msrs.keep"
+{
+    row MSR Name CPU-0 CPU-1
+    row 0x00000010 TSC 00001234 01010101
+    row 0xC0010063 PSTATE_STATUS 00000001 0000000000000001
+} >"$R/msrs.txt"
+mkdir -p "$TMP/drm-none"
+SRS_TEST_REDACT_DRM=$TMP/drm-none SRS_TEST_REDACT_IDS=00001234 page   # no monitor of this PC in the list
+grep -q '^0x00000010  *TSC  *XXXXXXXX  *01010101 *$' "$TMP/out" && ! grep -q '00001234' "$TMP/out" \
+    && ok "an 8-digit zero-padded all-digit identifier (00001234, a monitor-sized number) is masked: the placeholder rule needs 12 digits" \
+    || bad "8-digit zero-padded identifier not masked: $(grep '^0x00000010' "$TMP/out" | head -1)"
+mkedid() {   # mkedid NAME B12 B13 B14 B15: a made-up 128-byte EDID whose numeric serial (bytes 12..15, little-endian) is given
+    mkdir -p "$TMP/drm/$1"
+    { printf '\x00\xff\xff\xff\xff\xff\xff\x00'; head -c 4 /dev/zero; printf "\\x$2\\x$3\\x$4\\x$5"; head -c 112 /dev/zero; } >"$TMP/drm/$1/edid"
+}
+mkedid card0-DP-1 01 01 01 01      # 0x01010101: the same byte four times, a filler
+mkedid card0-DP-2 01 00 00 00      # 0x00000001: a filler
+mkedid card0-HDMI-A-1 34 12 00 00  # 0x00001234: small, but a real serial can look like this
+[ "$(stat -c %s "$TMP/drm/card0-DP-1/edid")" = 128 ] && ok "made-up EDID files are 128 bytes" || bad "made-up EDID size"
+SRS_TEST_REDACT_DRM=$TMP/drm page
+grep -q '^0x00000010  *TSC  *XXXXXXXX  *01010101 *$' "$TMP/out" && ! grep -q '00001234' "$TMP/out" \
+    && ok "a monitor's small numeric serial (0x00001234) is masked; the filler 0x01010101 is not" \
+    || bad "monitor serials: $(grep '^0x00000010' "$TMP/out" | head -1)"
+grep -q '^0xC0010063  *PSTATE_STATUS  *00000001  *0000000000000001 *$' "$TMP/out" \
+    && ok "the filler monitor serial 0x00000001 does not blank a lone 00000001 elsewhere in the report" \
+    || bad "filler 00000001 masked: $(grep '^0xC0010063' "$TMP/out" | head -1)"
+cp "$TMP/msrs.keep" "$R/msrs.txt"
 echo "== no cache: no table"
 rm -f "$R/msrs.txt"
 page --no-redact
