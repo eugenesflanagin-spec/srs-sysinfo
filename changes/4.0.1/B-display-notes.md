@@ -1,4 +1,4 @@
-Display notes (4.0.1): six things the owner found in the CPU views while testing 4.0.0 on a Ryzen 7 7800X3D (2026-12-11). Each one makes a screen say plainly what it shows; nothing here changes what SRS reads or writes on the CPU.
+Display notes (4.0.1): six things the author found in the CPU views while testing 4.0.0 on a Ryzen 7 7800X3D (2026-12-11). Each one makes a screen say plainly what it shows; nothing here changes what SRS reads or writes on the CPU.
 
 ### Fixed
 

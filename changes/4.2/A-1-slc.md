@@ -6,21 +6,21 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   long new file, 1 MiB direct-I/O writes with 8 in flight, random data (a new seed each run, the file offset in every
   4 KiB piece) and NOCOW on btrfs, with the speed recorded every second. It stops once the speed has stayed below 60 %
   of the cache speed for 15 s; when the run ends first (the write limit, Stop, the margin) after 5 s or more below
-  that line, the drop is still reported from where it began with a **Less certain** line ("seen for only N s", owner
-  F2 2026-12-14; an I/O error's end is not used). With no drop, the speed in the cache is the best 5-second average
-  and a **Speed at the end** line gives the last 5 s (owner F3; it was the mean of the whole run). The report shows
+  that line, the drop is still reported from where it began with a **Less certain** line ("seen for only N s", the author's
+  note F2 2026-12-14; an I/O error's end is not used). With no drop, the speed in the cache is the best 5-second average
+  and a **Speed at the end** line gives the last 5 s (the author's note F3; it was the mean of the whole run). The report shows
   **Today's cache size** (GB written before the drop, at the file system's fill level; or "no drop found in N GB
   written"), the speed in the cache and after it, how full the file system was, what was written, why it stopped, the
   drives under the folder when the file system spans two or more (models and kernel names only), the temperature
   (before and highest), a speed table (each row the average since the row before; a last part shorter than 2 s joins
-  the row before, owner F4 2026-12-14) and a note saying it is today's size, not a fixed figure. In the window it is
+  the row before, the author's note F4 2026-12-14) and a note saying it is today's size, not a fixed figure. In the window it is
   the Storage Benchmark's **Test** choice (below).
 - **Progress on the command line:** while `storage --slc` runs, a helper thread prints the engine's stage text (for
   example `SLC cache test: 42.0 GB written, 1850 MB/s now`) to stderr about every 10 s of real time, so a run of up to
   2 hours does not look stuck. The stdout report is unchanged (the stage is cleared before it is printed);
   `2>/dev/null` hides the lines; a run shorter than 10 s prints none. The test checks that no progress line reaches
   stdout and that any on stderr are well-formed (no timing is asserted).
-- **Safety rules:** keeps 5 % of the file system free, at least 20 GB and at most 50 GB (owner, 2026-12-14; was max(10 %, 20 GB)); writes at most the free space minus that, 512 GB
+- **Safety rules:** keeps 5 % of the file system free, at least 20 GB and at most 50 GB (the author, 2026-12-14; was max(10 %, 20 GB)); writes at most the free space minus that, 512 GB
   and `--slc-max-gb` (4-512); free space read again every second (it writes only up to the margin and stops below it;
   a second in which it waited for the margin is no speed sample); the file is new, unlinked at once and gone at the
   end, also after Ctrl+C, a crash or the window's Stop (the command line has no Stop); direct I/O required (no buffered
@@ -45,7 +45,7 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
 ### Added (Drive memory: DRAM or DRAM-less)
 
 - **Drive memory (DRAM)** line in the SLC cache size test's report and in its question: for an NVMe drive, "doesn't use
-  system memory as a cache (HMB); likely has its own DRAM (HMPRE = 0)" (owner's wording, 2026-12-14) or "DRAM-less: borrows N MiB of the PC's RAM" (HMB size = HMPRE x 4 KiB). It is read only from
+  system memory as a cache (HMB); likely has its own DRAM (HMPRE = 0)" (the author's wording, 2026-12-14) or "DRAM-less: borrows N MiB of the PC's RAM" (HMB size = HMPRE x 4 KiB). It is read only from
   the srs-root cache: the HMPRE line of `nvme-idctrl-<disk>.txt` (or `nvme-idctrl-<controller>.txt`), else the kernel
   log's "allocated N MiB host memory buffer" line in `dmesg.txt`, else "unknown (needs root ...)" (a cache from before
   4.2: run Run as root once more). A drive that is not NVMe: "not checked". One line per drive when the file system
@@ -75,9 +75,9 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   a finished run, Stop, the speed result kept, the refusal under tests without a test hook, and that the Storage page's
   test autorun does nothing without both `SRS_TESTING=1` and `SRS_TEST_STORAGE_MODE=slc`).
 
-### The real-drive runs (owner, 2026-12-14 and 2026-12-15)
+### The real-drive runs (the author, 2026-12-14 and 2026-12-15)
 
-Three NVMe drives of the author's PC, all btrfs, 80 to 86 % full, each run with the owner's OK; no file was left behind.
+Three NVMe drives of the author's PC, all btrfs, 80 to 86 % full, each run with the author's OK; no file was left behind.
 
 | Drive | Fill | Build | Result |
 |---|---|---|---|
@@ -86,6 +86,6 @@ Three NVMe drives of the author's PC, all btrfs, 80 to 86 % full, each run with 
 | PNY CS2340 500 GB | 80 % | 0.1 | DRAM-less, HMB 40 MiB (HMPRE 10240 x 4 KiB, through srs-root); no drop in 45.4 GB, about 3.2 GB/s |
 | Samsung 980 PRO 1 TB (own DRAM) | 86 % | 0.1 | no drop in 36.8 GB, 2.1 to 2.3 GB/s |
 
-The 0.1 runs still had the 10 % margin, which ended the PNY and Samsung runs early (owner F1 set 5 %, 20 to 50 GB). The
+The 0.1 runs still had the 10 % margin, which ended the PNY and Samsung runs early (the author's note F1 set 5 %, 20 to 50 GB). The
 second ADATA run came while the drive was still moving the first run's data out of its cache, hence the larger and
 uneven result: the cache is dynamic. Not seen on a real drive: a drop only at the end of a run and "Speed at the end".

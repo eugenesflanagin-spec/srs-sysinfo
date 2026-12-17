@@ -438,7 +438,7 @@ Empty values show as `-`.
 
 **Healthy / typical values.** On the author's 7800X3D: CPU-0 to CPU-7 are Thread 0 of cores 0-7 and
 CPU-8 to CPU-15 are their siblings (Thread 1). APIC IDs are even for first threads (0000, 0002 ...) and
-odd for siblings. Minimum and Maximum are both 5.05GHz because the owner pinned the minimum to the
+odd for siblings. Minimum and Maximum are both 5.05GHz because the author pinned the minimum to the
 maximum; on a default setup Minimum is much lower (a few hundred MHz).
 
 **Unusual values and what they suggest.**
@@ -1268,7 +1268,7 @@ fixed on your machine.
 - **Kernel command line** - the boot options, so you can see if mitigations were turned off.
 
 **Healthy / typical values.** On a default system every line says "Not affected" or "Mitigation: ...".
-On the author's PC several lines say "Vulnerable" because the owner boots with `mitigations=off` for a
+On the author's PC several lines say "Vulnerable" because the author boots with `mitigations=off` for a
 little more speed. That is a deliberate choice, not a fault.
 
 **Unusual values and what they suggest.** "Vulnerable" without `mitigations=off` in the command line:

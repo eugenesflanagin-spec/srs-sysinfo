@@ -5735,7 +5735,7 @@ static const char *const cpu_usage =
     "           Ctrl+C, or --once / --count N. --interval S is clamped to 1 s or more: the PM table is read at most once a\n"
     "           second. --json is one object per line, --csv one row per core. --pm-index 2,3,61-63 adds the PM table's raw\n"
     "           floats at those indices, labelled \"raw, not interpreted\" (the table is readable by every user; it never makes a\n"
-    "           field that waits for the owner's check appear).\n"
+    "           field that waits for the author's check appear).\n"
     "  checks   boost (Boost by core count), stretch (Clock stretch & frequency), vf (V/F picture), efficiency: CPU loads that\n"
     "           watch what the CPU does under them. It asks first (\"Start? [y/N]\"), or --yes. --secs N is the seconds per step,\n"
     "           --cores LIST only those cores (\"Core N\"). Another SRS load running refuses it (exit 3); another program's\n"

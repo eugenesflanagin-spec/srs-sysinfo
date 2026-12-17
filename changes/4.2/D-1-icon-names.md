@@ -1,5 +1,5 @@
 Separate icon names for the companion menu entries (4.2 part D), so an icon theme can draw each one differently.
-Design: the owner's approved short design (2026-12-14, after an EndeavourOS user asked a Plasma icon theme's designer for
+Design: a short design the author approved (2026-12-14, after an EndeavourOS user asked a Plasma icon theme's designer for
 SRS icons and noted that the companion entries all share one icon).
 
 ### Changed

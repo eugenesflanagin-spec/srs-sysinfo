@@ -92,14 +92,14 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    2026.12.03, usb.ids 2026.11.25; sums computed here, 2026-12-05). After the v3.2.0 tag (2026-12-05) the Flatpak
    manifest names the v3.2.0 tarball and its sum, and the AUR files are at 3.2.0-1.
 
-   **For 4.0.0** (2026-12-11, in the 4.0.0 version commit; local only until the owner pushes) the same list applied, from
+   **For 4.0.0** (2026-12-11, in the 4.0.0 version commit; local only until the author pushes) the same list applied, from
    3.2.0: `srs.h`; a new CHANGELOG heading (`4.0.0 - 2026-12-11`, written from `changes/4.0/`); the three places in
    `docs/CLI-REFERENCE.md` (the `gpu-tune status --json` example also names the service's protocol 1.9); the GPU Service row;
    the guide's "Version" line; a 4.0.0 `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment;
    `make guide`. Step 4 was done on 2026-12-11: hwdata v0.414 is still the newest release, so the pin stayed.
    After the v4.0.0 tag the Flatpak manifest names the v4.0.0 tarball and its sum, and the AUR files go to 4.0.0-1.
 
-   **For 4.0.1** (2026-12-12, in the 4.0.1 version commit; local only until the owner pushes) the same list applied, from
+   **For 4.0.1** (2026-12-12, in the 4.0.1 version commit; local only until the author pushes) the same list applied, from
    4.0.0: `srs.h`; a new CHANGELOG heading (`4.0.1 - 2026-12-12`, written from `changes/4.0.1/`); the three places in
    `docs/CLI-REFERENCE.md` (the `--version` line, the saved-report title and the `gpu-tune status --json` example's
    service version and build); the GPU Service row; the guide's "Version" line; a 4.0.1 `<release>` in the metainfo; the
@@ -107,7 +107,7 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    2026-12-11: hwdata v0.414 is still the newest release, so the pin stayed. After the v4.0.1 tag the Flatpak manifest
    names the v4.0.1 tarball and its sum, and the AUR files go to 4.0.1-1.
 
-   **For 4.1.0** (2026-12-13, in the 4.1.0 version commit; local only until the owner pushes; the date is the planned
+   **For 4.1.0** (2026-12-13, in the 4.1.0 version commit; local only until the author pushes; the date is the planned
    release day and moves with it) the same list applied, from 4.0.1: `srs.h`; a new CHANGELOG heading (`4.1.0 -
    2026-12-13`, written from `changes/4.1/`); the three places in `docs/CLI-REFERENCE.md`; the GPU Service row; the
    guide's "Version" line; a 4.1.0 `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment;
@@ -262,7 +262,7 @@ packaging/test-appimage.sh -s shots/ out/appimage/srs-sysinfo-1.2.0-x86_64.AppIm
 | `build-flatpak.sh` | The Flatpak bundle and its `.sha256`, from the manifest in `flatpak/` (flatpak-builder, no Docker) |
 | `flatpak/*.yml`, `flatpak/flathub.json` | The Flatpak manifest (permissions with their reasons) and the "x86-64 only" note for Flathub |
 | `flatpak/SUBMIT.md` | Where SRS stands with Flathub, the permissions, what is limited in the sandbox |
-| `snap/SETUP.md` | The owner's one-time steps for the Snap Store (the recipe itself is `snap/snapcraft.yaml` in the top folder) |
+| `snap/SETUP.md` | The author's one-time steps for the Snap Store (the recipe itself is `snap/snapcraft.yaml` in the top folder) |
 | `release-info.sh` | Reads the version, checks the tag, prints the release notes |
 | `lib-version.sh` | Writes the version into the Debian changelog, spec and man pages |
 | `build-all.sh` | Runs all of the above on your PC |
@@ -385,7 +385,7 @@ Neither the Flatpak nor the snap contains SRS's GPU service (`srs-burnerd`, a ro
 a sandbox SRS Burner shows the card's values and changes nothing (`build-flatpak.sh` fails if
 `lib/srs/srs-burnerd` is in the app).
 
-**Flathub and the Snap Store are not set up.** Both need the owner's own account and decisions:
+**Flathub and the Snap Store are not set up.** Both need the author's own account and decisions:
 
 - Flathub: read `flatpak/SUBMIT.md` first. Flathub does not accept manifests written with AI help
   (this one was), the app id does not pass Flathub's check as it is, and Flathub may decline

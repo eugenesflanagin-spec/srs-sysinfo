@@ -1,5 +1,5 @@
 Report a Problem (4.2 part C): a way from SRS to the GitHub report forms, with the two hints that make a report useful.
-Design: the owner's approved short design (2026-12-14, after SRS was posted on the Garuda forum).
+Design: a short design the author approved (2026-12-14, after SRS was posted on the Garuda forum).
 
 ### Added
 
@@ -43,7 +43,7 @@ Design: the owner's approved short design (2026-12-14, after SRS was posted on t
   and the classic About panel's button row (Alt+P; that row was Help's, now About has its own). Not in the classic Menu:
   only j, q and z are free there.
 
-### Not done (owner's call)
+### Not done (the author's call)
 
 - `--open` for `--report-issue` (the design allowed printing only).
 - A screenshot of the dialog for the guide.
