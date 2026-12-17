@@ -3,7 +3,8 @@
  * Sources (all readable by a normal user): /proc/stat, /proc/meminfo, /proc/pressure/{cpu,memory,io},
  * /proc/diskstats, /proc/net/dev, /proc/uptime, /proc/loadavg, /proc/<pid>/{stat,statm,io,cmdline,
  * cgroup,environ}, /sys/devices/system/cpu (cpufreq, topology), /sys/class/hwmon (k10temp / coretemp /
- * zenpower, NVMe and drivetemp), /sys/block, /sys/class/net; CPU package power through power_src.c
+ * zenpower, NVMe and drivetemp), /sys/block, /sys/class/net, /sys/class/nvme (4.2.1: controller state,
+ * PCI power state, APST latency; no NVMe command is ever sent); CPU package power through power_src.c
  * (zenergy / amd_energy / readable powercap, the same sources as the Power & Cost page); GPUs through
  * gpu_top.h with GRBM performance counters off. /proc/<pid>/io of other users' processes is root-only:
  * those rows say so (rd < 0) and the file is not tried again for that process.
@@ -383,6 +384,62 @@ static void disk_scan(pd_sampler *s)
     }
 }
 
+/* 4.2.1: the NVMe controllers (/sys/class/nvme/nvmeN), for their power as text on the Power Usage page */
+static int nvme_cmp(const void *a, const void *b)
+{
+    const char *x = a, *y = b;
+    long i = strtol(x + 4, NULL, 10), j = strtol(y + 4, NULL, 10);
+    return i < j ? -1 : i > j ? 1 : strcmp(x, y);
+}
+
+static void nvme_scan(pd_sampler *s)
+{
+    pd_snap *o = &s->s;
+    char p[400], b[128], names[PD_MAX_NVME][16];
+    int nn = 0;
+    DIR *d;
+    struct dirent *e;
+    pth(p, sizeof p, "/sys/class/nvme");
+    if ((d = opendir(p))) {
+        while ((e = readdir(d)) && nn < PD_MAX_NVME) {
+            if (strncmp(e->d_name, "nvme", 4) || !isdigit((unsigned char)e->d_name[4])) continue;
+            snprintf(names[nn++], sizeof names[0], "%s", e->d_name);
+        }
+        closedir(d);
+    }
+    qsort(names, (size_t)nn, sizeof names[0], nvme_cmp);
+    o->nnvme = 0;
+    for (int i = 0; i < nn; i++) {
+        pd_nvme *k = &o->nvme[o->nnvme++];
+        memset(k, 0, sizeof *k);
+        snprintf(k->name, sizeof k->name, "%s", names[i]);
+        pth(p, sizeof p, "/sys/class/nvme/%s/model", names[i]);
+        if (rd_line(p, b, sizeof b)) {
+            char *t = b;
+            while (*t == ' ') t++;
+            snprintf(k->model, sizeof k->model, "%s", t);
+        }
+    }
+}
+
+/* every sample: plain sysfs files that never wake a drive (no NVMe command is sent; the NVMe power state is root-only) */
+static void nvme_sample(pd_sampler *s)
+{
+    pd_snap *o = &s->s;
+    char p[400], b[64];
+    for (int i = 0; i < o->nnvme; i++) {
+        pd_nvme *k = &o->nvme[i];
+        pth(p, sizeof p, "/sys/class/nvme/%s/state", k->name);
+        if (!rd_line(p, k->state, sizeof k->state)) k->state[0] = 0;
+        pth(p, sizeof p, "/sys/class/nvme/%s/device/power_state", k->name);
+        if (!rd_line(p, k->pci, sizeof k->pci)) k->pci[0] = 0;
+        pth(p, sizeof p, "/sys/class/nvme/%s/power/pm_qos_latency_tolerance_us", k->name);
+        if (!rd_line(p, b, sizeof b)) k->apst_us = -2;
+        else if (isdigit((unsigned char)b[0])) k->apst_us = strtol(b, NULL, 10);
+        else k->apst_us = -1;   /* "any" / "auto": no limit set */
+    }
+}
+
 static void net_scan(pd_sampler *s)
 {
     pd_snap *o = &s->s;
@@ -526,6 +583,7 @@ static void gpu_sample(pd_sampler *s, double dt)
 {
     pd_snap *o = &s->s;
     o->gpu_w = -1;
+    o->gpu_w_n = 0;
     o->gpu_busy = o->gpu_temp = -1;
     g_hash_table_remove_all(s->gpu_pid);
     for (int i = 0; i < o->ngpu; i++) {
@@ -555,7 +613,7 @@ static void gpu_sample(pd_sampler *s, double dt)
         pd_ring_push(&g->h_vram, g->vram_total > 0 && g->vram_used >= 0 ? 100.0 * (double)g->vram_used / (double)g->vram_total : NAN);
         pd_ring_push(&g->h_power, g->power >= 0 ? g->power : NAN);
         pd_ring_push(&g->h_temp, g->junction >= 0 ? g->junction : g->edge >= 0 ? g->edge : NAN);
-        if (g->power >= 0) o->gpu_w = (o->gpu_w < 0 ? 0 : o->gpu_w) + g->power;
+        if (g->power >= 0) { o->gpu_w = (o->gpu_w < 0 ? 0 : o->gpu_w) + g->power; o->gpu_w_n++; }
         if (g->busy > o->gpu_busy) o->gpu_busy = g->busy;
         if (g->edge > o->gpu_temp) o->gpu_temp = g->edge;
         for (int k = 0; k < st->nproc; k++) {
@@ -1163,6 +1221,7 @@ pd_sampler *pd_new(int with_gpu)
     } else if (testing())
         snprintf(s->s.cpu_w_src, sizeof s->s.cpu_w_src, "not read in test mode");
     disk_scan(s);
+    nvme_scan(s);
     net_scan(s);
     if (with_gpu) gpu_scan(s);
     return s;
@@ -1203,6 +1262,7 @@ const pd_snap *pd_sample(pd_sampler *s, double dt)
     if (++s->rescan >= 5) {
         s->rescan = 0;
         disk_scan(s);
+        nvme_scan(s);
         net_scan(s);
         if (s->with_gpu) gpu_scan(s);
     }
@@ -1213,8 +1273,12 @@ const pd_snap *pd_sample(pd_sampler *s, double dt)
     disk_sample(s, dt);
     net_sample(s, dt);
     if (s->with_gpu) gpu_sample(s, dt > 0 ? dt : 1.0);
-    else { o->gpu_w = -1; o->gpu_busy = o->gpu_temp = -1; }
+    else { o->gpu_w = -1; o->gpu_w_n = 0; o->gpu_busy = o->gpu_temp = -1; }
     pd_ring_push(&o->h_gpu, o->gpu_busy >= 0 ? o->gpu_busy : NAN);
+    /* 4.2.1 Power Usage: after the CPU and the cards, so both are of this sample */
+    pd_power_total(o, &o->total_w, o->power_what, (int)sizeof o->power_what);
+    pd_ring_push(&o->h_total_w, o->total_w);
+    nvme_sample(s);
     temp_sample(s);
     if (s->no_procs) {
         o->nproc = o->napps = o->nprocs = o->nthreads = 0;
@@ -1303,6 +1367,34 @@ void pd_fmt_uptime(double s, char *out, int n)
     snprintf(out, (size_t)n, "%ld:%02ld:%02ld:%02ld", t / 86400, t / 3600 % 24, t / 60 % 60, t % 60);
 }
 
+void pd_power_total(const pd_snap *s, double *w, char *what, int n)
+{
+    int cpu = !isnan(s->cpu_w), ng = s->gpu_w >= 0 ? s->gpu_w_n : 0, miss = s->ngpu - ng;
+    char g[48] = "", m[64] = "";
+    *w = NAN;
+    if (cpu) *w = s->cpu_w;
+    if (ng) *w = (isnan(*w) ? 0 : *w) + s->gpu_w;
+    if (ng) snprintf(g, sizeof g, "%d GPU%s", ng, ng == 1 ? "" : "s");
+    if (miss > 0) snprintf(m, sizeof m, " (%d GPU%s not read)", miss, miss == 1 ? "" : "s");
+    if (cpu && ng) snprintf(what, (size_t)n, "CPU + %s%s", g, m);
+    else if (cpu) snprintf(what, (size_t)n, "CPU only%s", s->ngpu ? m : " (no graphics card found)");
+    else if (ng) snprintf(what, (size_t)n, "%s only (CPU %s)%s", g, s->cpu_w_state == PD_W_ROOT ? "needs root" : "n/a", m);
+    else snprintf(what, (size_t)n, "Nothing measured");
+}
+
+void pd_nvme_text(const pd_nvme *d, char *out, int n)
+{
+    int o = snprintf(out, (size_t)n, "n/a (needs root)");
+#define A(...) do { if (o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), __VA_ARGS__); } while (0)
+    if (d->state[0] && strcmp(d->state, "live")) A(" \u00b7 controller %s", d->state);
+    if (d->pci[0]) A(" \u00b7 PCI %s", d->pci);
+    if (d->apst_us == 0) A(" \u00b7 APST off");
+    else if (d->apst_us > 0) A(" \u00b7 APST allowed (wake-up up to %ld \u00b5s)", d->apst_us);
+    else if (d->apst_us == -1) A(" \u00b7 APST allowed");
+    else A(" \u00b7 no APST");
+#undef A
+}
+
 int pd_dump(const pd_snap *s, char *buf, int len)
 {
     int o = 0;
@@ -1324,6 +1416,13 @@ int pd_dump(const pd_snap *s, char *buf, int len)
         P("gpu %d: open=%d busy=%d vram=%lld/%lld power=%.1f edge=%d junction=%d name=%s\n", i, s->gpu[i].open, s->gpu[i].busy,
           s->gpu[i].vram_used, s->gpu[i].vram_total, s->gpu[i].power, s->gpu[i].edge, s->gpu[i].junction, s->gpu[i].dev.name);
     for (int i = 0; i < s->ntemp; i++) P("temp %s: %.1f\n", s->temp[i].label, s->temp[i].c);
+    if (isnan(s->total_w)) P("power_total: n/a (%s)\n", s->power_what);
+    else P("power_total: %.1f (%s)\n", s->total_w, s->power_what);
+    for (int i = 0; i < s->nnvme; i++) {
+        char t[160];
+        pd_nvme_text(&s->nvme[i], t, sizeof t);
+        P("nvme %s: model=%s power state %s\n", s->nvme[i].name, s->nvme[i].model, t);
+    }
     P("procs: %d\nthreads: %d\napps: %d\n", s->nproc, s->nthreads, s->napps);
     for (int i = 0; i < s->nproc; i++) {
         const pd_proc *p = &s->proc[i];

@@ -3,7 +3,7 @@
  * Layout: a narrow navigation list on the left (Summary, Performance, Processes, Startup Apps, Users,
  * Services) and the pages in a GtkStack. Window chrome keeps the GTK theme's colours; the meters and
  * graphs are dark "instrument" panels with a fixed colour per resource (CPU green, kernel time red,
- * memory magenta, CPU power yellow, thermals orange, disk green, network and GPU cyan), so their text
+ * memory magenta, Power Usage yellow, thermals orange, disk green, network and GPU cyan), so their text
  * reads the same in light and dark themes. LED-segment bars and history lines are drawn with Cairo;
  * a lit segment / a line gets a wider, faint stroke under it for the glow.
  *
@@ -312,6 +312,8 @@ static void graph(cairo_t *cr, double x, double y, double w, double h, const gsp
 
 enum { PG_SUMMARY, PG_PERF, PG_PROCS, PG_STARTUP, PG_USERS, PG_SERVICES, PG_N };
 enum { K_CPU, K_MEM, K_PWR, K_THERM, K_DISK, K_NET, K_GPU };
+/* 4.2.1: the K_PWR page and tile (was "CPU Power"): the measured total, CPU package + graphics cards */
+#define PWR_NAME "Power Usage"
 
 #define MAX_RES (4 + PD_MAX_DISK + PD_MAX_NET + PD_MAX_GPU)
 #define MAX_STAT 16
@@ -863,9 +865,12 @@ static void spec_of(const pd_snap *s, int kind, int idx, int which, gspec *g)
         else { g->s[0].r = &s->h_mem; g->s[0].c = C_MEM; g->s[0].fill = 1; g->s[0].name = "In use"; }
         break;
     case K_PWR: {
-        double mx = pd_ring_max(&s->h_cpu_w);
+        double mx = pd_ring_max(&s->h_cpu_w), mt = pd_ring_max(&s->h_total_w);
         g->unit = U_W;
         g->s[g->n].r = &s->h_cpu_w; g->s[g->n].c = C_PWR; g->s[g->n].fill = 1; g->s[g->n++].name = "CPU package";
+        /* 4.2.1: the measured total before the cards, so many cards never push it out of GMAX */
+        g->s[g->n].r = &s->h_total_w; g->s[g->n].c = C_TXT; g->s[g->n++].name = "Total (measured)";
+        if (!isnan(mt) && (isnan(mx) || mt > mx)) mx = mt;
         for (int i = 0; i < s->ngpu && g->n < GMAX; i++) {
             double m = pd_ring_max(&s->gpu[i].h_power);
             if (!s->gpu[i].open) continue;
@@ -943,7 +948,7 @@ static gboolean draw_bigbar(GtkWidget *w, cairo_t *cr, gpointer d)
     switch (k) {
     case K_CPU: frac = s->cpu / 100; snprintf(b, sizeof b, "%.1f %%", perf_prefs_cpu_value(s->cpu, s->ncpu)); break;
     case K_MEM: if (s->mem_total > 0) { frac = (double)s->mem_used / (double)s->mem_total; snprintf(b, sizeof b, "%.1f %%", frac * 100); } break;
-    case K_PWR: if (!isnan(s->cpu_w)) { frac = s->cpu_w / fmax(pd_ring_max(&s->h_cpu_w) * 1.2, 50); snprintf(b, sizeof b, "%.1f W", s->cpu_w); } break;
+    case K_PWR: if (!isnan(s->total_w)) { frac = s->total_w / fmax(pd_ring_max(&s->h_total_w) * 1.2, 50); snprintf(b, sizeof b, "%.1f W", s->total_w); } break;
     case K_THERM: {
         double mx = NAN;
         for (int t = 0; t < s->ntemp; t++) if (!isnan(s->temp[t].c) && (isnan(mx) || s->temp[t].c > mx)) mx = s->temp[t].c;
@@ -1100,10 +1105,10 @@ static void res_text(pv *v, resrow *r)
         snprintf(b, sizeof b, "%.0f %%", s->mem_total > 0 ? 100.0 * (double)s->mem_used / (double)s->mem_total : 0);
         break;
     case K_PWR:
-        snprintf(n, sizeof n, "CPU Power");
-        snprintf(a, sizeof a, "CPU package");
-        if (!isnan(s->cpu_w)) snprintf(b, sizeof b, "%.1f W", s->cpu_w);
-        else snprintf(b, sizeof b, s->cpu_w_state == PD_W_ROOT ? "n/a (needs root)" : "n/a");
+        snprintf(n, sizeof n, PWR_NAME);
+        snprintf(a, sizeof a, "%s", s->power_what);   /* "CPU + 1 GPU", or what is missing */
+        if (!isnan(s->total_w)) snprintf(b, sizeof b, "%.1f W", s->total_w);
+        else snprintf(b, sizeof b, s->cpu_w_state == PD_W_ROOT ? "n/a (CPU needs root)" : "n/a");
         break;
     case K_THERM: {
         int h = -1;
@@ -1272,16 +1277,17 @@ static void update_detail(pv *v)
         if (s->psi_ok) SM("Memory Stalls:", "%.1f %% some, %.1f %% full (avg10)", s->psi_mem, s->psi_mem_full);
         break;
     case K_PWR: {
-        double tot = 0;
-        int any = 0;
-        snprintf(t, sizeof t, "CPU Power");
-        snprintf(sub, sizeof sub, "%s", s->cpu_w_src[0] ? s->cpu_w_src : "");
-        snprintf(c1, sizeof c1, "Measured power over %s (CPU package and graphics cards)", span());
-        if (!isnan(s->cpu_w)) { BIG("CPU Package", "%.1f W", s->cpu_w); tot += s->cpu_w; any = 1; }
+        int room;
+        snprintf(t, sizeof t, PWR_NAME);
+        snprintf(sub, sizeof sub, "What SRS can measure: the CPU package and the graphics cards (NVMe drives: power state only)");
+        snprintf(c1, sizeof c1, "Measured power over %s (CPU package, graphics cards and their total)", span());
+        if (!isnan(s->total_w)) BIG("Measured Total", "%.1f W", s->total_w);
+        else BIG("Measured Total", "n/a");
+        if (!isnan(s->cpu_w)) BIG("CPU Package", "%.1f W", s->cpu_w);
         else BIG("CPU Package", "%s", s->cpu_w_state == PD_W_ROOT ? "n/a (needs root)" : "n/a");
-        if (s->gpu_w >= 0) { BIG("Graphics Cards", "%.1f W", s->gpu_w); tot += s->gpu_w; any = 1; }
+        if (s->gpu_w >= 0) BIG("Graphics Cards", "%.1f W", s->gpu_w);
         else BIG("Graphics Cards", EM);
-        if (any) BIG("Measured Total", "%.1f W", tot);
+        SM("Included:", "%s", s->power_what);
         SM("CPU Source:", "%s", s->cpu_w_src[0] ? s->cpu_w_src : EM);
         for (int g = 0; g < s->ngpu; g++) {
             char k[48];
@@ -1291,7 +1297,16 @@ static void update_detail(pv *v)
                 else SM(k, "%.1f W", s->gpu[g].power);
             } else SM(k, "%s", s->gpu[g].open ? EM : s->gpu[g].why);
         }
-        SM("Note:", "The rest of the PC (board, drives, fans, PSU losses) is not measured here");
+        SM("Note:", "The rest of the PC (board, drives, RAM, fans, PSU losses) is not measured");
+        /* 4.2.1: NVMe drives as text only (no live NVMe watts on Linux; never in the total or the graph) */
+        room = MAX_STAT - ns;
+        for (int d = 0; d < s->nnvme && room > 0; d++, room--) {
+            char k[48], tx[128];
+            if (room == 1 && d < s->nnvme - 1) { SM("More NVMe:", "%d more drives (Storage section)", s->nnvme - d); break; }
+            snprintf(k, sizeof k, "%s Power State:", s->nvme[d].name);
+            pd_nvme_text(&s->nvme[d], tx, sizeof tx);
+            SM(k, "%s", tx);
+        }
         break;
     }
     case K_THERM:

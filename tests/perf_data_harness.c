@@ -1,5 +1,6 @@
 /* perf_data_harness.c - prints what perf_data.c samples, for tests/perf-view-test.sh.
  *   perf_data_harness [--gpu] [--no-procs] [--live N] [ROOT_T0 ROOT_T1]
+ *   perf_data_harness --total     (4.2.1) pd_power_total and pd_nvme_text on hand-made snapshots, one line each
  * With two roots (SRS_TEST_PROC_ROOT trees) it samples ROOT_T0, then ROOT_T1 with dt = 1 s and
  * prints the second snapshot (rates and percentages come from the difference). --live N samples
  * the real system N times one second apart and prints the last one.
@@ -12,12 +13,57 @@
 #include <string.h>
 #include <unistd.h>
 
+/* 4.2.1 Power Usage: the measured total on hand-made snapshots (CPU watts are never read in test mode) */
+static void total_case(const char *name, double cpu, int cpu_state, double gpu, int gpu_n, int ngpu)
+{
+    static pd_snap s;
+    char what[96];
+    double w;
+    memset(&s, 0, sizeof s);
+    s.cpu_w = cpu; s.cpu_w_state = cpu_state; s.gpu_w = gpu; s.gpu_w_n = gpu_n; s.ngpu = ngpu;
+    pd_power_total(&s, &w, what, sizeof what);
+    if (w != w) printf("total %s: n/a (%s)\n", name, what);
+    else printf("total %s: %.1f (%s)\n", name, w, what);
+}
+
+static void nvme_case(const char *name, const char *state, const char *pci, long apst)
+{
+    pd_nvme d;
+    char t[160];
+    memset(&d, 0, sizeof d);
+    snprintf(d.state, sizeof d.state, "%s", state);
+    snprintf(d.pci, sizeof d.pci, "%s", pci);
+    d.apst_us = apst;
+    pd_nvme_text(&d, t, sizeof t);
+    printf("nvme %s: %s\n", name, t);
+}
+
+static int totals(void)
+{
+    double nan = 0.0 / 0.0;
+    total_case("cpu+1gpu", 45.5, PD_W_OK, 120.25, 1, 1);
+    total_case("cpu+2gpus", 45.5, PD_W_OK, 300.0, 2, 2);
+    total_case("cpu-nocard", 45.5, PD_W_OK, -1, 0, 0);
+    total_case("cpu-cardasleep", 45.5, PD_W_OK, -1, 0, 1);
+    total_case("cpu+1of2", 45.5, PD_W_OK, 120.0, 1, 2);
+    total_case("gpu-cpuroot", nan, PD_W_ROOT, 120.0, 1, 1);
+    total_case("gpu-cpuna", nan, PD_W_NONE, 120.0, 1, 1);
+    total_case("nothing", nan, PD_W_NONE, -1, 0, 1);
+    nvme_case("apst-off", "live", "D0", 0);
+    nvme_case("apst-on", "live", "D0", 100000);
+    nvme_case("apst-any", "live", "D3hot", -1);
+    nvme_case("no-apst", "live", "D0", -2);
+    nvme_case("resetting", "resetting", "", -2);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int gpu = 0, live = 0, a = 1, noprocs = 0;
     static char buf[1 << 22];
     const pd_snap *s = NULL;
     pd_sampler *ps;
+    if (argc == 2 && !strcmp(argv[1], "--total")) return totals();
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (!strcmp(argv[a], "--gpu")) gpu = 1;
         else if (!strcmp(argv[a], "--no-procs")) noprocs = 1;
