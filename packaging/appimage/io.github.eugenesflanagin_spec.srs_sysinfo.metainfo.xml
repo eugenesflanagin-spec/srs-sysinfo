@@ -85,15 +85,21 @@
   <releases>
     <release version="4.2.1" date="2026-12-17">
       <description>
-        <p>New: MSR Setup shows the CPU's package and per-core power again, now from the zenergy driver's energy
-        counters, which any user may read; SRS still never reads the RAPL energy registers, and without zenergy the
-        page says so. Energy counters that keep their value for a second or two no longer show 0 W and then double the
-        power: SRS waits for the next value and shows "waiting" in the meantime (Sensors, MSR Setup, AMD Telemetry and
-        Power and Cost). Fixed: watts after an energy counter wrapped, and saved reports no longer blank a lone
-        00000001 because of a monitor's filler serial number. The program's help has no version tags any more, and the
-        guide explains how GPU Compute times its upload and download rows.</p>
+        <p>SRS Burner now writes the graphics card's power limit before the commit, so an undervolt is no longer lost
+        without notice on Linux before 7.3.9, and Find a safe undervolt gains a pulsed load (2 s full load, 2 s idle)
+        and a check of whether the undervolt took effect. New: a sensor log that writes every sensor to a CSV file with
+        a summary, a Reset history that shows how each recent start-up ended (and the chipset's reset reason on AMD
+        Ryzen with Linux 6.16 or newer), the graphics card's own energy counter in Power and Cost, and The Big Top's
+        Power Usage page with the measured total of the CPU and the graphics cards. MSR Setup shows the CPU's package and
+        per-core power again, now from the zenergy driver's energy counters, which any user may read; SRS still never
+        reads the RAPL energy registers. Energy counters that keep their value for a second or two no longer show 0 W
+        and then double the power.</p>
+        <p>Fixed: watts after an energy counter wrapped, a start-up profile turned off by a GPU reset now says so, the
+        Memory page's VDD MISC row on Ryzen 7000, and saved reports no longer blank a lone 00000001 because of a
+        monitor's filler serial number. Every push is now built and tested on GitHub.</p>
         <p>Tested on one PC with automated tests on made-up hardware, the real graphics card hidden; the zenergy watts
-        were read on that PC only, a Ryzen 7 7800X3D. Other CPUs and drivers may show bugs - please report them.</p>
+        and the sensor log ran on that PC, a Ryzen 7 7800X3D. The new write order, the pulsed load and the energy counter
+        have not yet run on a real card. Other hardware may show bugs - please report them.</p>
       </description>
     </release>
     <release version="4.2.0" date="2026-12-15">

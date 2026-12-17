@@ -126,7 +126,7 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
 
    **For 4.2.1** (2026-12-17, in the 4.2.1 version commit; local only until the author pushes; the date is the planned
    release day and moves with it) the same list applied, from 4.2.0: `srs.h`; a new CHANGELOG heading (`4.2.1 -
-   2026-12-17`, the section written from parts A and B and `changes/4.2.1/`); the three places in
+   2026-12-17`, the section written from parts A, B and F1 to F4 and `changes/4.2.1/`); the three places in
    `docs/CLI-REFERENCE.md` (and the version line in its `--report-issue` example); the GPU Service row; the guide's
    "Version" line and its Report a Problem example; a 4.2.1 `<release>` in the metainfo; the `.TH` lines; the issue forms;
    the snap comment; `packaging/release-notes/v4.2.1.md`; `make guide`. Step 4 was done on 2026-12-17: hwdata v0.414 is
