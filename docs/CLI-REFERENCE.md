@@ -679,7 +679,7 @@ Pick one view (at most one):
 |---|---|
 | `--list` | The GPUs: number, name, PCI bus, vendor, device and revision ID, driver, device nodes, and "asleep (runtime suspended)" for a card that is asleep (listing never wakes it) |
 | `--dump`, `-d` | Device info, in amdgpu_top's `-d` order: chip, type, family, ASIC, shader engines / arrays, compute units, render back ends, ROPs, peak fill rate, clocks and overclock maximum, peak FP32 / FP16, VRAM type / width / vendor / clock / peak bandwidth / Resizable BAR / ECC, VRAM / CPU-visible VRAM / GTT use, sensors (temperatures with critical / emergency limits, power, power cap, fan, PCIe links, FCLK / SOCCLK), power profiles, caches (with Infinity Cache), hardware IP, IP discovery, firmware, video caps, VBIOS, pp_feature_mask and the gpu_metrics version |
-| `--gpu-metrics` | Every field of the driver's gpu_metrics table (versions 1.0-1.5, 2.0-2.4, 3.0) |
+| `--gpu-metrics` | Every field of the driver's gpu_metrics table (versions 1.0-1.5, 2.0-2.4, 3.0). A field the card leaves all ones (not supported) is left out; `energy_accumulator` then says "not reported by the card's firmware (all ones)" (4.2.1), as Power & Cost does |
 | `--drm-info` | Display connectors, their modes and properties (through libdrm; monitors are not probed again) |
 | `--pp-table` | The PowerPlay table (Radeon RX 5000 / 6000 / 7000; other cards: "not available on this card") |
 | `--process` | The processes using each GPU, with their VRAM and GTT |

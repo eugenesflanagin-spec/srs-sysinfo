@@ -233,6 +233,16 @@ assert len(con) == 4 and all(d["gpu_metrics"] is not None and d["gpu_activity"][
 assert non[-1]["gpu_metrics"] is None, "a sleepable idle card should drop to D3"
 EOF2
 
+echo "== energy_accumulator (4.2.1): a counter, or all ones = not reported (as Power & Cost says)"
+R=$TMP/energy; cp -a "$HERE/gpu_top_fixtures/rx9070xt" "$R"
+D=$(cd "$R/sys/bus/pci/devices/0000:03:00.0" && pwd -P)
+SRS_TEST_GPU_ROOT=$R G --gpu-metrics > "$TMP/energy-moving" 2>&1
+grep -qE '^ +energy_accumulator +: 13324593$' "$TMP/energy-moving" && ok "a filled counter: its value" || { bad "filled energy_accumulator"; grep -i energy "$TMP/energy-moving"; }
+printf '\377\377\377\377\377\377\377\377' | dd of="$D/gpu_metrics" bs=1 seek=24 conv=notrunc 2>/dev/null   # u64 at 24: all ones
+SRS_TEST_GPU_ROOT=$R G --gpu-metrics > "$TMP/energy-ones" 2>&1
+grep -qE "^ +energy_accumulator +: not reported by the card's firmware \(all ones\)$" "$TMP/energy-ones" && ! grep -q '18446744073709551615\|: -1$' "$TMP/energy-ones" \
+    && ok "all ones: \"not reported by the card's firmware (all ones)\", never a number" || { bad "all-ones energy_accumulator"; grep -i energy "$TMP/energy-ones"; }
+
 echo "== command line"
 G --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "unknown option: exit 2" || bad "unknown option exit"
 G --device 9 --dump >/dev/null 2>&1; [ $? = 2 ] && ok "no such GPU: exit 2" || bad "--device 9 exit"

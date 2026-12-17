@@ -1402,7 +1402,7 @@ folds open and shut.
 | **Sensors** | GFX_SCLK (shader clock), GFX_MCLK (memory clock), FCLK, VDDGFX (voltage), Average and Input Power, Fan, Edge / Junction / Memory temperature and the CPU's Tctl, each with a graph; the PCIe link now and its range (for example "Gen4x16 (Gen1x16 - Gen4x16)"), the PCI power state, the power profile, the throttle status and the clock levels (DPM; `*` = the level in use). Temperatures in °C. |
 | **PCIe Bandwidth** | Data sent and received, when the card reports it (for example through NVML). |
 | **ECC Memory Error Count** | Corrected and uncorrected memory errors, when the card reports them. |
-| **GPU Metrics vX.Y** | Every field of the driver's gpu_metrics table, with units, per-core arrays and a VCLK / DCLK (video clock) graph. |
+| **GPU Metrics vX.Y** | Every field of the driver's gpu_metrics table, with units, per-core arrays and a VCLK / DCLK (video clock) graph. A field the card leaves all ones (not supported) is not listed, except the energy counter (`energy_accumulator`), which then says "not reported" (4.2.1), as Power & Cost does. |
 | **Throttling Log** | Folded at start: the last 30 samples in which a throttle reason was on. |
 
 Panels that a card does not have stay hidden; until the first reading, a panel says "Reading...".

@@ -145,6 +145,8 @@ typedef struct {
     /* NPU (gpu_metrics v3.0, Strix): GT_NA when absent */
     int npuclk, mpnpuclk, npu_power, npu_reads, npu_writes, n_npu_busy, npu_busy[8];
     int gfx_act_centi;             /* v3.0 (Strix): 1 = average_gfx_activity is in 0.01 % (SMU firmware <= 0x5d4600, set by gt_update) */
+    int energy_not_reported;       /* 4.2.1: the layout has energy_accumulator but it is all ones (the firmware does not fill it):
+                                      v[GT_M_ENERGY_ACCUMULATOR] is GT_NA and it is shown as "not reported", as Power & Cost says */
 } gt_metrics;
 const char *gt_metric_name(int i);       /* "temperature_edge", ... (GT_M_*) */
 const char *gt_metric_unit(int i);       /* "C", "mW", "MHz", "mV", "mA", "%", "MB/s", "" */

@@ -555,6 +555,10 @@ int gt_metrics_decode(const unsigned char *buf, size_t len, gt_metrics *m)
         if (!strcmp(nm, "indep_throttle_status")) { has_indep = 1; indep = v; }
         for (i = 0; i < GT_M_COUNT; i++) if (!strcmp(nm, M_NAMES[i])) break;
         if (i == GT_M_COUNT) continue;
+        if (i == GT_M_ENERGY_ACCUMULATOR && ((f->size == 4 && v == 0xFFFFFFFFULL) || (f->size == 8 && v == ~0ULL))) {
+            m->energy_not_reported = 1;   /* (an 8-byte all ones would otherwise be -1 = GT_NA and silently left out) */
+            continue;
+        }
         if ((f->size == 2 && v == 0xFFFF) || (f->size == 4 && v == 0xFFFFFFFFULL && i != GT_M_THROTTLE_STATUS)) continue;
         m->v[i] = (long long)v;
     }
@@ -642,7 +646,11 @@ int gt_metrics_text(const gt_metrics *m, char *buf, size_t len)
     for (int i = 0; i < GT_M_COUNT; i++) {
         const char *u;
         double sv;
-        if (m->v[i] == GT_NA) continue;
+        if (m->v[i] == GT_NA) {
+            if (i == GT_M_ENERGY_ACCUMULATOR && m->energy_not_reported)
+                gt_cat(buf, len, "    %-28s: not reported by the card's firmware (all ones)\n", M_NAMES[i]);
+            continue;
+        }
         sv = gt_metric_shown(m, i, &u);
         if (i == GT_M_THROTTLE_STATUS || i == GT_M_INDEP_THROTTLE_STATUS || i == GT_M_GFXCLK_LOCK_STATUS)
             gt_cat(buf, len, "    %-28s: 0x%llX\n", M_NAMES[i], (unsigned long long)m->v[i]);

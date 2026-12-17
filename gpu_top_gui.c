@@ -840,7 +840,12 @@ static void update_metrics(const gt_stat *s)
     set_text(gtk_expander_get_label_widget(GTK_EXPANDER(G->x_metrics)), b);
     for (i = 0; i < GT_M_COUNT; i++) {
         int show = m->v[i] != GT_NA && i != GT_M_THROTTLE_STATUS && i != GT_M_INDEP_THROTTLE_STATUS;
-        if (show) {
+        if (i == GT_M_ENERGY_ACCUMULATOR && m->v[i] == GT_NA && m->energy_not_reported) {   /* 4.2.1: all ones, as Power & Cost */
+            set_text(G->m_val[i], "not reported");
+            set_text(G->m_unit[i], "");
+            show = 1;
+            row++;
+        } else if (show) {
             const char *u;
             double sv = gt_metric_shown(m, i, &u);   /* the same scaling as the CLI and the Activity panel */
             if (i == GT_M_GFXCLK_LOCK_STATUS) snprintf(b, sizeof b, "0x%llX", (unsigned long long)m->v[i]);
