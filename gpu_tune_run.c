@@ -550,6 +550,12 @@ typedef struct {
     int watts_n;                     /* ... and how many */
     int samp_n;                      /* the running step's samples after the load began (with or without a power reading) */
     double watts_last_t;             /* the time of its last sample with a power reading */
+    bs_vf vf_step, vf_base;          /* 4.2.1, the undervolt: the running step's (clock, core voltage) samples under load, and
+                                        those of the first step when it ran at 0 mV (the measurement without an offset) */
+    int vf_have_base, vf_said;       /* ... vf_base is there; the "cannot compare" sentence was said once */
+    int vf_value, vf_result;         /* the deepest passing step that was compared, and its BS_VF_* (vf_value BS_NONE = none) */
+    double vf_diff;
+    char vf_text[700];
     int pause_s;                     /* how long the pause waits for the typed number */
     int tty;                         /* the pause may ask on the terminal (not with --events; only when standard input AND
                                         output are the terminal this search runs in the foreground of) */
@@ -1087,6 +1093,7 @@ static int step_argv(gtr_ctx *x, int seconds, char **av, char buf[][64])
     else if (x->o->rocm_choice == GB_ROCM_AVOID) A("--skip-rocm-rdna4");
     if (x->ax == BS_AX_VRAM) { A("--load"); A("vram"); }   /* 3.0 phase 9: GPU Burnin's checked VRAM pattern load and its bandwidth probe */
     if (x->ax == BS_AX_VRAM && x->probe_reps > 0) { A("--probe-reps"); A("%d", x->probe_reps); }   /* (triple check: the same probe in every step) */
+    if (x->c.pulse_on_s > 0 && x->c.pulse_off_s > 0) { A("--pulse"); A("%d:%d", x->c.pulse_on_s, x->c.pulse_off_s); }   /* 4.2.1: every load */
     if (!(testing() && getenv("SRS_TEST_STEP_NO_PCI") && !strcmp(getenv("SRS_TEST_STEP_NO_PCI"), "1"))) { A("--pci"); A("%s", x->pci); }
 #undef A
     av[n] = NULL;
@@ -1144,6 +1151,11 @@ static void step_line(gtr_ctx *x, int v, const char *line, char **last)
         if (tj_num(tj_key(line, "edge_c"), &xx) && (hc == BS_NONE || xx > hc)) hc = xx;
         if (tj_num(tj_key(line, "power_w"), &xx)) pw = xx;
         if (tj_num(tj_key(line, "clock_mhz"), &xx)) ck = xx;
+        if (t >= 0.75 && x->ax == BS_AX_VOLTAGE && tj_num(tj_key(line, "vddgfx_mv"), &xx) && ck != BS_NONE) {
+            char pz[8] = "";   /* 4.2.1: the core voltage under load (not in an idle part of a pulsed load) */
+            tj_text(tj_key(line, "pulse"), pz, sizeof pz);
+            if (strcmp(pz, "idle")) bs_vf_add(&x->vf_step, ck, xx);
+        }
         if (t >= 0.75) {   /* (not the first sample: the load is still starting) */
             x->samp_n++;
             if (pw != BS_NONE && pw > 0) { x->watts_sum += pw; x->watts_n++; x->watts_last_t = t; }
@@ -1158,6 +1170,38 @@ static void step_line(gtr_ctx *x, int v, const char *line, char **last)
                  oi(o1, sizeof o1, "hot_c", hc), oi(o2, sizeof o2, "power_w", pw), oi(o3, sizeof o3, "clock_mhz", ck), o4);
         }
     } else if (tj_key(line, "tool")) { free(*last); *last = strdup(line); }
+}
+
+/* 4.2.1 (drm/amd 5935): after a passing undervolt step, did the offset take effect? The first step at 0 mV is the measurement
+   without an offset; every later step is compared with it at the same core clock (bs_vf_compare). Said in the text and
+   event logs; the deepest compared step goes in the result record. Never a failure: the file shows the value either way, and
+   only a measurement can tell */
+static void vf_check(gtr_ctx *x, int v, int i)
+{
+    char t[700];
+    int r;
+    double dd = 0;
+    if (i == 0 && v == 0) {
+        x->vf_base = x->vf_step;
+        x->vf_have_base = x->vf_step.total > 0;
+        if (!x->vf_have_base && !x->vf_said) {
+            x->vf_said = 1;
+            bs_vf_compare(&x->vf_base, &x->vf_step, -100, NULL, t, sizeof t);
+            say(x, "  Undervolt check: %s.", t);
+            x->vf_result = BS_VF_CANNOT; x->vf_value = BS_NONE; snprintf(x->vf_text, sizeof x->vf_text, "%s", t);
+        }
+        return;
+    }
+    if (v >= 0) return;
+    r = bs_vf_compare(x->vf_have_base ? &x->vf_base : NULL, &x->vf_step, v, &dd, t, sizeof t);
+    if (r == BS_VF_CANNOT && x->vf_said) {   /* (the same reason again: said once) */
+        if (x->vf_value == BS_NONE || x->vf_result == BS_VF_CANNOT) { x->vf_value = v; x->vf_result = r; snprintf(x->vf_text, sizeof x->vf_text, "%s", t); }
+        return;
+    }
+    if (r == BS_VF_CANNOT) x->vf_said = 1;
+    say(x, "  Undervolt check at %s: %s.", vu(x, v), t);
+    x->vf_value = v; x->vf_result = r; x->vf_diff = dd;
+    snprintf(x->vf_text, sizeof x->vf_text, "%s", t);
 }
 
 /* 3.0 triple check: a pass counts only when, after the step test ended, (1) a heartbeat of the search's session is
@@ -1243,6 +1287,7 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     x->card_unread = 0;
     x->watts_sum = 0;
     x->watts_n = 0;
+    memset(&x->vf_step, 0, sizeof x->vf_step);
     x->samp_n = 0;
     x->watts_last_t = -1;
     since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
@@ -1888,8 +1933,10 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         }
         fputs(",\"tier\":null", f);
         fprintf(f, ",\"checked\":%s,\"checked_by\":{", checked ? "true" : "false");
-        fprintf(f, "\"test\":\"SRS GPU Burnin (%s%s)\",\"seconds_per_step\":%d,\"step\":%d,\"margin\":%d,\"final_check_s\":%d", x->o->backend,
-                x->ax == BS_AX_VRAM ? ", VRAM pattern + bandwidth" : "", x->c.seconds, x->c.step, x->ax == BS_AX_VRAM ? x->c.step : x->c.margin, checked ? x->c.final_s : 0);
+        fprintf(f, "\"test\":\"SRS GPU Burnin (%s%s%s)\",\"seconds_per_step\":%d,\"step\":%d,\"margin\":%d,\"final_check_s\":%d", x->o->backend,
+                x->ax == BS_AX_VRAM ? ", VRAM pattern + bandwidth" : "", x->c.pulse_on_s > 0 ? ", pulsed load" : "", x->c.seconds, x->c.step,
+                x->ax == BS_AX_VRAM ? x->c.step : x->c.margin, checked ? x->c.final_s : 0);
+        if (x->c.pulse_on_s > 0) fprintf(f, ",\"pulse_on_s\":%d,\"pulse_off_s\":%d", x->c.pulse_on_s, x->c.pulse_off_s);   /* (4.2.1) */
         j_s(f, "unit", x->a->unit);
         j_s(f, "final_check", final_result);
         fputc('}', f);
@@ -1911,10 +1958,12 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
                 "\"backend\":\"%s\",\"limit_c\":%d,\"floor\":%d,\"suggest_floor\":%d,\"crash\":", x->c.start, x->c.stop, x->c.step, x->c.seconds, x->c.margin,
                 x->c.final_s, x->c.final_on_s, x->c.final_off_s, x->o->backend, x->o->limit_c, x->b.floor, x->b.suggest_floor);
         if (x->b.crash == BS_NONE) fputs("null", f); else fprintf(f, "%d", x->b.crash);
+        fprintf(f, ",\"load\":\"%s\",\"pulse_on_s\":%d,\"pulse_off_s\":%d", x->ax == BS_AX_VRAM ? "vram" : x->c.pulse_on_s > 0 ? "pulsed" : "steady",
+                x->c.pulse_on_s, x->c.pulse_off_s);   /* 4.2.1 (0/0 = steady) */
         if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"suggested_cap\":%d,\"drop_percent\":%d", x->cap, x->c.drop_pct);
         if (x->ax == BS_AX_POWER) fprintf(f, ",\"origin\":%d,\"factory_power_w\":%d,\"keeps_percent\":%d,\"start_above_factory_confirmed\":%s,\"one_row\":%s",
                                           x->b.origin, x->factory_w, x->c.share_pct, x->above_start ? "true" : "false", x->c.one_row ? "true" : "false");
-        if (x->ax == BS_AX_VRAM) fprintf(f, ",\"load\":\"vram\",\"noise_percent\":%d,\"min_gain_percent\":%.1f,\"memory_error_counters\":%s,\"memory_temperature\":%s",
+        if (x->ax == BS_AX_VRAM) fprintf(f, ",\"noise_percent\":%d,\"min_gain_percent\":%.1f,\"memory_error_counters\":%s,\"memory_temperature\":%s",
                                          BS_BW_NOISE_PCT, BS_BW_MIN_GAIN_PCT, x->ras ? "true" : "false", x->mem_c >= 0 ? "true" : "false");
         fputs(",\"values\":[", f);
         for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]);
@@ -1944,6 +1993,13 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         fprintf(f, ",\"checked\":%s,\"card_returned\":%s", checked ? "true" : "false", x->returned ? "true" : "false");
         if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"past_cap_confirmed\":%s", x->past_ok ? "true" : "false");
         j_s(f, "final_check", final_result);
+        if (x->ax == BS_AX_VOLTAGE && x->vf_text[0]) {   /* 4.2.1: did the undervolt take effect (the deepest compared step) */
+            fprintf(f, ",\"undervolt_check\":{\"result\":\"%s\"", bs_vf_word(x->vf_result));
+            j_i(f, "value", x->vf_value);
+            if (x->vf_result != BS_VF_CANNOT) fprintf(f, ",\"measured_mv\":%.1f", x->vf_diff);
+            j_s(f, "text", x->vf_text);
+            fputc('}', f);
+        }
         j_s(f, "summary", summary);
         j_s(f, "kernel_watch", x->k ? "on (/dev/kmsg)" : x->kwhy);
         fprintf(f, ",\"service_watch\":%s", x->svc_listen ? "true" : "false");
@@ -2086,6 +2142,7 @@ int gtr_search(const gtr_opts *o)
     struct sigaction sa;
     std_fds();
     memset(x, 0, sizeof *x);
+    x->vf_value = BS_NONE;   /* (4.2.1) */
     x->o = o;
     x->c = o->c;
     x->c.past_ok = 0;   /* (3.0 phase 8 triple check: only this search's own pause sets it, never a caller) */
@@ -2333,6 +2390,7 @@ int gtr_search(const gtr_opts *o)
         for (k2 = 0; k2 < x->nval; k2++) h = (h ^ (unsigned)x->vals[k2]) * 16777619ul;
         h = (h ^ (unsigned)o->limit_c) * 16777619ul;   /* 3.1: and the temperature limits */
         h = (h ^ (unsigned)x->mem_limit) * 16777619ul;
+        h = (h ^ (unsigned)(x->c.pulse_on_s * 1000 + x->c.pulse_off_s)) * 16777619ul;   /* 4.2.1: and the pulsed load */
         if (!h) h = 1;
         if (o->plan_only) {
             if (o->plan_pci) snprintf(o->plan_pci, 16, "%s", x->pci);
@@ -2434,6 +2492,11 @@ int gtr_search(const gtr_opts *o)
         printf("  suggestion: the deepest value that passed, %d %s back toward factory\n", x->c.margin, x->a->unit);
         if (x->c.final_s) printf("  final check: %d s of load at the suggestion, in %d s load / %d s pause cycles\n", x->c.final_s, x->c.final_on_s, x->c.final_off_s);
         else printf("  final check: none (the result will say \"not checked\")\n");
+        if (x->ax == BS_AX_VOLTAGE) {   /* 4.2.1 */
+            char lt[400];
+            bs_load_text(&x->c, lt, sizeof lt);
+            printf("  %s\n", lt);
+        }
         printf("  at most %d s of GPU load (%d min); the card ends on the values it has %s\n", x->nval * x->c.seconds + x->c.final_s,
                (x->nval * x->c.seconds + x->c.final_s + 59) / 60, running ? "when that search begins" : "now");
         printf("Nothing was changed.\n");
@@ -2532,9 +2595,9 @@ int gtr_search(const gtr_opts *o)
         if (f) { for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]); }
         vl = jb_close(&j);
         emit(x, "search_start", ",\"kind\":\"%s\",\"card\":\"%s\",\"name\":%s,\"values\":[%s],\"total\":%d,\"seconds\":%d,\"start\":%d,\"stop\":%d,\"step\":%d,"
-             "\"margin\":%d,\"final_s\":%d,\"final_load_s\":%d,\"final_pause_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d,\"limit_c\":%d,\"mem_limit_c\":%d,\"limit_temperature\":%s", x->a->id, x->pci,
+             "\"margin\":%d,\"final_s\":%d,\"final_load_s\":%d,\"final_pause_s\":%d,\"pulse_on_s\":%d,\"pulse_off_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d,\"limit_c\":%d,\"mem_limit_c\":%d,\"limit_temperature\":%s", x->a->id, x->pci,
              jq(q, sizeof q, x->name), vl ? vl : "", x->nval, x->c.seconds, x->c.start, x->c.stop, x->c.step, x->c.margin, x->c.final_s,
-             x->c.final_on_s, x->c.final_off_s, oi(oc, sizeof oc, "crash", x->b.crash), x->k ? "\"on\"" : "\"off\"", x->svc_listen ? "true" : "false", x->b.now, o->limit_c,
+             x->c.final_on_s, x->c.final_off_s, x->c.pulse_on_s, x->c.pulse_off_s, oi(oc, sizeof oc, "crash", x->b.crash), x->k ? "\"on\"" : "\"off\"", x->svc_listen ? "true" : "false", x->b.now, o->limit_c,
              x->mem_limit, jq(qt, sizeof qt, temp_words(g)));
         free(vl);
     }
@@ -2660,6 +2723,7 @@ int gtr_search(const gtr_opts *o)
         }
         run_step(x, v, x->c.seconds, i + 1, x->nval, 0, s);
         x->nrec++;
+        if (s->verdict == BSV_PASS && x->ax == BS_AX_VOLTAGE) vf_check(x, v, i);   /* 4.2.1: informational, never the verdict */
         if (s->verdict == BSV_PASS) { unmark(x); have_good = 1; last_good = v; record_unfinished(x, started, have_good, last_good); continue; }
         /* not passed: the card is still on v, so the marker stays until the card is confirmed off it (the step back, or
            the session's return) - a lock-up in the wait after the failure is remembered too */
@@ -3464,6 +3528,7 @@ int gtr_history(FILE *f, int json)
             fputs(",\"started\":", f); srs_json_str(f, r[i].started);
             fputs(",\"card\":", f); srs_json_str(f, r[i].card);
             fprintf(f, ",\"start\":%d,\"stop\":%d,\"step\":%d,\"seconds\":%d,\"steps_done\":%d", r[i].start, r[i].stop, r[i].step, r[i].seconds, r[i].steps_done);
+            if (r[i].pulse_on_s > 0) fprintf(f, ",\"pulse\":\"%d:%d\"", r[i].pulse_on_s, r[i].pulse_off_s); else fputs(",\"pulse\":null", f);   /* (4.2.1) */
             if (r[i].have_good) fprintf(f, ",\"last_good\":%d", r[i].last_good); else fputs(",\"last_good\":null", f);
             if (r[i].have_suggestion && !gtr_run_is_test(r[i].run)) fprintf(f, ",\"suggestion\":%d", r[i].suggestion); else fputs(",\"suggestion\":null", f);
             fprintf(f, ",\"quick_tune\":%s", gtr_run_is_test(r[i].run) == 1 ? "\"test\"" : gtr_run_is_test(r[i].run) == 2 ? "\"plan-stress-test\"" : "null");
@@ -3499,7 +3564,8 @@ int gtr_history(FILE *f, int json)
                          bs_val(rax, r[i].start, v, sizeof v), bs_axes[rax].unit,
                          r[i].have_good && r[i].last_good == r[i].start ? "passed" : r[i].failure[0] ? "FAILED" : "no verdict");
                 fprintf(f, "%-19.19s  %-10s  %-12s  %-*s  %s\n", r[i].started, qt == 1 ? "test" : "plan test", r[i].card, w, range[i], res);
-            } else fprintf(f, "%-19.19s  %-10s  %-12s  %-*s  %s\n", r[i].started, r[i].kind, r[i].card, w, range[i], r[i].summary);
+            } else fprintf(f, "%-19.19s  %-10s  %-12s  %-*s  %s%s\n", r[i].started, r[i].kind, r[i].card, w, range[i], r[i].summary,
+                           r[i].pulse_on_s > 0 ? " (pulsed load)" : "");
         }
         free(range);
         fprintf(f, "\nRun records and logs: %s\n", gtr_runs_dir(d, sizeof d));

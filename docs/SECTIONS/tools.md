@@ -1265,7 +1265,13 @@ which keeps it (LACT applies all four values again, so SRS checks the voltage, c
 against a stand-in that follows LACT 0.10.1's source).
 Its **Find a safe undervolt** page (3.0; `sysreport-search burner search undervolt`) tests one voltage offset
 after another with GPU Burnin through that service and suggests the deepest value that passed plus a 20 mV margin -
-it can crash the PC or the graphics driver, so save your work first. Its **Find a safe overclock** page (3.0; tab
+it can crash the PC or the graphics driver, so save your work first. (4.2.1) Its *Pulsed load* option switches every
+load of the search on and off (2 s full load, 2 s idle, again and again), because some cards fail on a sudden change
+from idle to full load rather than under a steady load; and when the search begins at 0 mV it compares the card's
+measured core voltage at each step with that first step, at the same core clock, and says whether the undervolt
+really took effect - the driver's file shows the value either way. (4.2.1) SRS's GPU service writes a power limit
+before the OverDrive commit, never after it: on Linux before 7.3.9 a power limit written after the commit could
+silently drop the undervolt. Its **Find a safe overclock** page (3.0; tab
 *Overclock*; `burner search overclock`) does the same upward on the core clock offset: only the clock is
 changed (never the power limit, never the voltage), a step that is slower than the one before ends it, and before
 the first value above +500 MHz it pauses until you type a number - it can crash the PC too, and overclocking can

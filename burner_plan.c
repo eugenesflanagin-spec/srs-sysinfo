@@ -296,12 +296,36 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
     }
 
     /* the writes. Every OverDrive value asked for is staged and committed: the file shows the driver's STAGED table,
-       so a value it shows may never have been committed. Only an equal power limit (the firmware's own value) is skipped */
-    if (w->has_mclk) { add(p, BPF_OD, "m 1 %lld", w->mclk_max_mhz, 0, 1); od_writes++; p->want_mclk = w->mclk_max_mhz; }
-    if (w->has_sclk) { add(p, BPF_OD, "s %lld", w->sclk_off_mhz, 0, 1); od_writes++; p->want_sclk = w->sclk_off_mhz; }
-    if (w->has_vo) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
-    if (od_writes) { add(p, BPF_OD, "c", 0, 0, 0); p->commit = 1; }
-    if (w->has_power && (w->rewrite || w->power_w != g->cap_w)) { add(p, BPF_POWER, "%lld", (long long)w->power_w * 1000000LL, 0, 1); p->want_power_w = w->power_w; }
+       so a value it shows may never have been committed. Only an equal power limit (the firmware's own value) is skipped.
+       4.2.1 (drm/amd 5935, the head of burner_plan.h): the lines, then the power limit, then the commit */
+    {
+        int writes_power = w->has_power && (w->rewrite || w->power_w != g->cap_w), restage = 0, n_req;
+        if (w->has_mclk) { add(p, BPF_OD, "m 1 %lld", w->mclk_max_mhz, 0, 1); od_writes++; p->want_mclk = w->mclk_max_mhz; }
+        if (w->has_sclk) { add(p, BPF_OD, "s %lld", w->sclk_off_mhz, 0, 1); od_writes++; p->want_sclk = w->sclk_off_mhz; }
+        if (w->has_vo) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
+        n_req = od_writes;
+        if (!w->no_recommit) {
+            if (writes_power && od_writes) restage = 1;   /* the power-limit upload carries the table's other lines too */
+            else if (writes_power && ((g->vo_mv != BC_NONE && g->vo_mv) || (g->sclk_off_mhz != BC_NONE && g->sclk_off_mhz)))
+                restage = 1;                              /* a power limit alone with an undervolt or a clock offset: the re-commit */
+        }
+        if (restage) {   /* the table's other lines at the values it shows - only when every one is inside SRS's limits */
+            bp_plan t = *p;
+            bp_carry kc[BP_MAX_CARRY];
+            int k, nk = 0;
+            char bad[600];
+            if (bp_carried(g, L, &t, 0, &nk, kc, bad, sizeof bad)) restage = 0;
+            for (k = 0; restage && k < nk; k++) {
+                if (!strcmp(kc[k].key, "mclk_max_mhz") && p->want_mclk == BC_NONE) { add(p, BPF_OD, "m 1 %lld", kc[k].value, 0, 1); p->want_mclk = kc[k].value; p->restaged++; }
+                else if (!strcmp(kc[k].key, "sclk_offset_mhz") && p->want_sclk == BC_NONE) { add(p, BPF_OD, "s %lld", kc[k].value, 0, 1); p->want_sclk = kc[k].value; p->restaged++; }
+                else if (!strcmp(kc[k].key, "voltage_offset_mv") && p->want_vo == BC_NONE) { add(p, BPF_OD, "vo %lld", kc[k].value, 0, 1); p->want_vo = kc[k].value; p->restaged++; }
+            }
+            if (!p->restaged && !n_req) restage = 0;   /* (a power limit alone and nothing to stage again: no commit) */
+            od_writes = n_req + p->restaged;
+        }
+        if (writes_power) { add(p, BPF_POWER, "%lld", (long long)w->power_w * 1000000LL, 0, 1); p->want_power_w = w->power_w; }
+        if (od_writes) { add(p, BPF_OD, "c", 0, 0, 0); p->commit = 1; }
+    }
     /* the commit sends the driver's whole table: every value the request does not set must be inside the limits too */
     if (p->commit) {
         char bad[600];
@@ -335,6 +359,12 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
     else if (p->want_power_w != BC_NONE && g->cap_default_w != BC_NONE && p->want_power_w > g->cap_default_w)
         snprintf(p->note, sizeof p->note, "above the factory limit SMU 14 keeps the power limit in whole percent of the firmware's own limit "
                                           "(often the factory limit), so it may read up to %d W less", p->want_power_w / 100 + 1);
+    if (p->n && p->restaged) {
+        size_t l = strlen(p->note);
+        snprintf(p->note + l, sizeof p->note - l, "%sthe card's other OverDrive values were staged again and the power limit written before the commit, so the card "
+                 "keeps its undervolt: on Linux before 7.3.9 a power-limit change after a commit could silently drop it while the file "
+                 "still showed it", l ? "; " : "");
+    }
     return 0;
 }
 
@@ -427,6 +457,8 @@ int bp_power_ok(int want, int got, int default_w, int max_w)
     return 100LL * (want - got) < (long long)got + 100;
 }
 
+/* (4.2.1: a line the plan only staged again counts as one of its values here too - put back at the same value, so the
+   put-back ends with a commit and the card's state is known again, as when the commit came before the power limit) */
 int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
                char *skipped, size_t n)
 {

@@ -741,8 +741,10 @@ static gboolean job_done(gpointer p)
         tool_outcome("%s: the card reads now voltage offset %s, core clock offset %s, memory clock %s, power limit %s",
                      j->w.reset ? "back at factory settings" : j->r.changed ? "the change was made" : "nothing needed changing", p[0], p[1], p[2], p[3]);
         {
-            char *t = g_strdup_printf("The card reads now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.\n\n"
-                                      "To undo: \"Go back to how it was\" or \"Go back to factory settings\".", p[0], p[1], p[2], p[3]);
+            int uv = j->r.changed && v[GTV_VO] != GTN_NONE && v[GTV_VO] < 0;   /* (4.2.1) */
+            char *t = g_strdup_printf("The card reads now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.\n\n%s%s"
+                                      "To undo: \"Go back to how it was\" or \"Go back to factory settings\".", p[0], p[1], p[2], p[3],
+                                      uv ? bw_undervolt_readback() : "", uv ? "\n\n" : "");
             info(G, "Done", j->w.reset ? "Back at factory settings" : j->r.changed ? "The change was made" : "Nothing needed changing", t,
                  j->r.note[0] ? j->r.note : NULL, 0);
             g_free(t);

@@ -172,7 +172,7 @@ S profile apply "uv found" --yes >"$TMP/a1" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(writes)" = "vo -60|c" ] && grep -q "Lower the GPU voltage" "$TMP/a1" && ok "apply \"uv found\": the voltage warning, then the service wrote vo -60, c" || { bad "apply: exit $rc, writes $(writes)"; cat "$TMP/a1"; }
 : >"$WLOG"
 S profile apply "typed 250W" --yes >"$TMP/a2" 2>&1; rc=$?
-[ $rc = 0 ] && writes | grep -q "vo -70|c|250000000" && ok "apply \"typed 250W\": voltage and the lower power limit (no typed number needed below factory)" || { bad "apply typed: exit $rc, writes $(writes)"; cat "$TMP/a2"; }
+[ $rc = 0 ] && writes | grep -q "^vo -70|.*250000000|c$" && ok "apply \"typed 250W\": voltage and the lower power limit, the power limit before the commit (4.2.1; no typed number needed below factory)" || { bad "apply typed: exit $rc, writes $(writes)"; cat "$TMP/a2"; }
 S profile save "power 330" --power-limit 330 --yes >/dev/null 2>&1
 : >"$WLOG"
 S profile apply "power 330" --yes </dev/null >"$TMP/a3" 2>&1; rc=$?

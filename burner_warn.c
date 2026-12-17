@@ -165,6 +165,14 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
     return l->n;
 }
 
+const char *bw_undervolt_readback(void)
+{
+    return "The voltage offset above is what the driver's file shows. Reading it back cannot prove that the card runs it: on Linux "
+           "before 7.3.9 a power-limit change after the undervolt could drop it silently while the file still showed it. SRS writes "
+           "in the order that keeps it; only a measurement under load proves it (Find a safe undervolt compares the card's voltage "
+           "with and without the offset).";
+}
+
 const char *bw_above_factory_risk(void)
 {
     return "- This can overheat or damage the graphics card, its power cables and connectors, and the power supply. A "

@@ -122,7 +122,7 @@ hold() {   # hold SECONDS LINE...   a client that begins a session, sends LINEs 
     : >"$TMP/h.out"
     $CL hold "$SOCK" "$TMP/h.out" "$1" "{\"method\":\"tuning_session_begin\",$ID0${HOLD_BEGIN:+,$HOLD_BEGIN}}" "${@:2}" &
     HPID=$!
-    for i in $(seq 1 100); do grep -q HOLDING "$TMP/h.out" 2>/dev/null && return 0; sleep 0.05; done
+    for i in $(seq 1 400); do grep -q HOLDING "$TMP/h.out" 2>/dev/null && return 0; sleep 0.05; done   # (4.2.1: up to 20 s - a power limit with the re-commit is five slow writes)
     bad "the session's client did not get going"; cat "$TMP/h.out"
 }
 kill_client() { kill -9 "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=; }
@@ -198,7 +198,7 @@ waitfor 10 'd["result"]["session"] is None' || bad "the session did not end"
 t1=$(date +%s.%N)
 jsok "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "were put back" in d["result"]["last_return"]["message"]' "status: last_return ok, the start values were put back"
 [ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] && [ "$(cap)" = 290000000 ] && ok "the card has its start values again: -100 mV, +300 MHz, 290 W" || bad "after the return: $(vo) $(sclk) $(cap)"
-[ "$(since)" = "s 300|vo -100|c|290000000" ] && ok "the return wrote exactly the values that differed, in the design's order: $(since)" || bad "return writes: $(since)"
+[ "$(since)" = "s 300|vo -100|m 1 1375|290000000|c" ] && ok "the return wrote exactly the values that differed, in the design's order (4.2.1: the power limit before the commit, the memory clock staged again as it is): $(since)" || bad "return writes: $(since)"
 python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) - float(sys.argv[1]) >= 2.5 else 1)' "$t0" "$t1" && ok "not at once: heartbeat time + quiet wait (>= 3 s from the kill)" || bad "the return came too early"
 grep -q "<4>srs-burnerd: the client of the tuning session on the card at PCI 0000:03:00.0 (user id $ME) stopped answering" "$TMP/daemon.log" && grep -q "<5>srs-burnerd: tuning session of user id $ME on the card at PCI 0000:03:00.0: the start values were put back" "$TMP/daemon.log" \
     && ok "the log: a warning when the client stopped answering, a notice when the values were put back" || { bad "log lines"; tail -5 "$TMP/daemon.log"; }
@@ -244,7 +244,7 @@ mark
 for k in 1 2 3; do reset_ev; sleep 0.8; done   # a reset every 0.8 s: never 1.5 s of quiet
 status; jsok "$TMP/s.json" 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "given-up"' "resets keep coming: no return yet"
 [ -z "$(since)" ] && ok "... nothing written while the kernel reports resets" || bad "written during resets: $(since)"
-waitfor 6 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] && ok "once quiet: the start power limit (290 W) is put back" || { bad "return after resets: $(since)"; cat "$TMP/s.json"; }
+waitfor 6 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] && ok "once quiet: the start power limit (290 W) is put back" || { bad "return after resets: $(since)"; cat "$TMP/s.json"; }
 
 echo "== the return goes through every check; when it cannot, it says so loudly and leaves the card alone"
 w gpu_apply_settings '"voltage_offset_mv":-100,"sclk_offset_mhz":300,"power_limit_w":290'
@@ -377,7 +377,7 @@ mark; kill_client
 waits_again "the state folder is not writable: the return does not write without its note (a restart could write twice), and waits" state-unwritable
 grep -q "<3>srs-burnerd: the tuning session could not be written to .*the automatic return does not write without that note" "$TMP/daemon.log" && ok "... an error line says why" || bad "no error line for the note"
 chmod 700 "$STATE"
-waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] \
     && ok "... writable again: 290 W comes back after the next quiet wait" || { bad "return after the folder: $(since)"; cat "$TMP/s.json"; }
 
 echo "== a GPU reset reported DURING a change stops its writes, and the set-back's too"
@@ -399,14 +399,14 @@ w gpu_apply_settings "\"voltage_offset_mv\":-50,\"power_limit_w\":280,\"session\
 mark
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["pending"] is False and "were put back" in d["result"]["note"]' "end, start: put back at once (no reset, the service has run longer than the quiet wait)"
-[ "$(since)" = "vo -100|c|290000000" ] && [ "$(vo)" = "-100mV" ] && ok "... -100 mV and 290 W again: $(since)" || bad "end start: $(since)"
+[ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] && [ "$(vo)" = "-100mV" ] && ok "... -100 mV and 290 W again: $(since)" || bad "end start: $(since)"
 begin
 w gpu_apply_settings "\"power_limit_w\":280,\"session\":\"$TOK\""
 reset_ev; sleep 0.3; mark
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["pending"] is True and d["result"]["in_s"] >= 1' "end, start right after a reset: pending, the service puts them back after the quiet wait"
 [ -z "$(since)" ] && ok "... nothing written at once" || bad "written right after a reset: $(since)"
-waitfor 5 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] && ok "... and after it, 290 W again" || { bad "pending return"; cat "$TMP/s.json"; }
+waitfor 5 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] && ok "... and after it, 290 W again" || { bad "pending return"; cat "$TMP/s.json"; }
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"keep\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "no-session" and "has ended" in d["error"]' "the ended session's name: no-session, with how it ended"
 begin
@@ -415,7 +415,7 @@ mkdir -p "$R/proc/4242"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["pending"] is True and "cannot be put back right now" in d["result"]["note"] and "lact-running" in d["result"]["note"]' "end, start while LACT runs (begun before it started): pending - not the one attempt; the service tries again by itself"
 rm -f "$R/run/lactd.sock"
-waitfor 6 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] && ok "... LACT stopped: 290 W again" || { bad "pending end after LACT: $(since)"; cat "$TMP/s.json"; }
+waitfor 6 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] && ok "... LACT stopped: 290 W again" || { bad "pending end after LACT: $(since)"; cat "$TMP/s.json"; }
 # above the factory limit SMU 14 keeps a whole percent of the firmware's limit: 374 W reads 373 W, and writing 373 W back
 # reads 370 W. The return writes the start value and accepts one such step lower, as every change does (design 7.z 13)
 printf '373000000\n' >"$H0/power1_cap"   # (as LACT left it: 374 W asked, 373 W kept)
@@ -424,7 +424,7 @@ w gpu_apply_settings "\"power_limit_w\":250,\"session\":\"$TOK\""
 mark
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["start"]["power_limit_w"] == 373' "a start power limit above the factory limit (373 W): put back"
-[ "$(since)" = "373000000" ] && [ "$(cap)" = 370000000 ] && ok "... written as 373 W, read back one step lower (370 W), accepted like every change above the factory limit" || bad "above factory: $(since) $(cap)"
+[ "$(since)" = "vo -100|s 300|m 1 1375|373000000|c" ] && [ "$(cap)" = 370000000 ] && ok "... written as 373 W, read back one step lower (370 W), accepted like every change above the factory limit" || bad "above factory: $(since) $(cap)"
 printf '290000000\n' >"$H0/power1_cap"
 
 echo "== a restart of the service: the session goes on (same boot) or is dropped (another boot)"
@@ -443,7 +443,7 @@ stop; conf
 mark
 # no client after the restart: the session is given up and its card put back - but not before 1.5 s after the start
 start $FAST || exit 1
-waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] \
     && ok "a restarted service whose session's client is gone puts the start values back" || { bad "restart return: $(since)"; cat "$TMP/s.json"; }
 begin
 w gpu_apply_settings "\"power_limit_w\":250,\"session\":\"$TOK\""
@@ -475,7 +475,7 @@ UP=$(awk '{printf "%d", $1 * 1000}' /proc/uptime)   # CLOCK_BOOTTIME in ms, as t
 printf 'boot = %s\ntoken = 0123456789abcdef0123456789abcdef\nuid = 4294967294\npci = 0000:03:00.0\nids = 1002:7550:1eae:8811\npower_limit_w = 290\nheartbeat_boottime_ms = %s\n' "$BOOT" "$UP" >"$STATE/session"; chmod 600 "$STATE/session"
 mark
 start $FAST || exit 1
-waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] \
     && grep -q "<4>srs-burnerd: a tuning session of user id 4294967294 on the card" "$TMP/daemon.log" && ok "a user id above 2^31 in the record is read as it is (4294967294), the session taken up and returned" || { bad "big uid: $(since)"; grep "4294967294\|cannot be used" "$TMP/daemon.log"; }
 stop
 printf 'boot = %s\ntoken = 0123\nuid = 1\npci = 0000:03:00.0\nids = 1002:7550:1eae:8811\n' "$BOOT" >"$STATE/session"; chmod 600 "$STATE/session"
@@ -487,7 +487,7 @@ start $FAST || exit 1
 status; jsok "$TMP/s.json" 'd["result"]["session"] is None' "a session record others may read is not trusted (0644)"
 
 echo "== the service dies DURING the automatic return (a write that hangs; the watchdog): after its restart it does not try again"
-stop; fixture; start $FAST FAKE_SYSFS_DELAY_MS=2500 || exit 1
+stop; fixture; start $FAST FAKE_SYSFS_DELAY_MS=1500 || exit 1   # (4.2.1: 1.5 s, not 2.5 s - the power limit with its re-commit is five writes, the client waits 10 s)
 sleep 1.6
 hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
 kill_client
@@ -560,7 +560,7 @@ js "$TMP/s.json" 'd["result"]["session"] is not None and d["result"]["session"][
     ok "after a restart: still given up (its return due, not open again), and its bound runs on (at most 19 s of 20 s left)" || { bad "given up after the restart"; cat "$TMP/s.json"; }
 ask "{\"method\":\"tuning_session_heartbeat\",\"session\":\"$GTOK\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "session-returning"' "... its old name does not open it again (session-returning)"
-waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] \
     && ok "... once quiet, the start values come back (290 W)" || { bad "return after the restart: $(since)"; cat "$TMP/s.json"; }
 stop; fixture; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=3000 || exit 1
 sleep 1.6
@@ -585,7 +585,7 @@ for i in $(seq 1 200); do grep -qx "returning = 1" "$STATE/session" 2>/dev/null 
 sleep 1.2; reset_ev   # in the pause, shortly before the first write
 waitfor 6 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "return-due" and d["result"]["session"]["return_tries"] >= 1' && ! grep -qx "returning = 1" "$STATE/session" && [ -z "$(since)" ] \
     && ok "the first write was stopped by the reset before the driver: the return waits again, and the record no longer says returning = 1" || { bad "unspent: $(since)"; cat "$TMP/s.json"; cat "$STATE/session" 2>&1 | tail -3; }
-waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|c" ] \
     && ok "... after the next quiet wait the start values come back (290 W)" || { bad "second try: $(since)"; cat "$TMP/s.json"; }
 
 echo "== the postponement is said and cleared; readers fail closed (3.0 triple check)"
@@ -659,8 +659,8 @@ fresh; start $FAST || exit 1
 begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""
 stop; mark; start $FAST FAKE_SYSFS_FAULT=cap-moves-then-fails-once || exit 1
 waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
-! since | grep -q "^250000000\||250000000" && [ "$(cap)" = 290000000 ] && [ "$(since)" = "290000000|290000000" ] \
-    && ok "a power-limit-only return whose write moved the limit and failed: the START value (290 W) is written once more - never the trial 250 W" \
+! since | grep -q "^250000000\||250000000" && [ "$(cap)" = 290000000 ] && [ "$(since)" = "vo -100|s 300|m 1 1375|290000000|290000000" ] \
+    && ok "a power-limit-only return whose write moved the limit and failed: the START value (290 W) is written once more - never the trial 250 W (4.2.1: the first try with the card's own values staged again before it)" \
     || { bad "F1 M2 power-only: $(since) cap $(cap)"; cat "$TMP/s.json"; }
 
 echo "== RTM fix F1 L4: the return of a power limit alone is exempt from the power-limit-alone refusal (M30 / L46)"

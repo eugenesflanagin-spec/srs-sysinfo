@@ -50,6 +50,14 @@
  * more than once), od-read-fails-on-N (the N-th read-open of a pp_od_clk_voltage, counted from 1, fails with EIO - logged
  * as "(read)" with the result "read-fault EIO", every other read-open as "(read)" "read-ok" while this fault is set - as a
  * table that cannot be read for a moment).
+ * old-od-mask (4.2.1) is the OverDrive upload of kernels before 7.3.9 / 7.4-rc1 (smu_v14_0_2_ppt.c of Linux 7.3, drm/amd
+ * 5935): every staging write ("vo", "s", "m") sets its feature bit in a pending mask (pp_od_clk_voltage.mask); a
+ * power1_cap write above power1_cap_default (or one that brings a limit above it back down) uploads the STAGED table
+ * with the pending mask plus the power bit, and the power bit stays pending; "c" uploads the staged table only when it
+ * (or the power limit it carries) differs from what the last "c" uploaded (pp_od_clk_voltage.user), then clears the
+ * mask. Every upload is what the card runs (pp_od_clk_voltage.committed) - and, as the firmware does it, a feature whose
+ * bit is clear goes back to its factory value (pp_od_clk_voltage.factory) and a power limit above the factory one back
+ * to it. So a power limit written after "vo -90", "c" leaves the file at -90 mV and the card at 0 mV.
  * FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
  * FAKE_SYSFS_FOREIGN="N:COMMAND" is another program staging COMMAND (such as "vo -150" or "m 0 1450") in the card's
  * OverDrive table after the service's N-th write (0 = before its first), through the same driver rules; it is logged
@@ -465,6 +473,91 @@ static int stage(const char *path, const char *t, int slot, long v)
     return 0;
 }
 
+/* ---- old-od-mask (4.2.1): the OverDrive upload of Linux 7.3 and older (the head of this file) */
+enum { OM_VF = 1, OM_GFX = 2, OM_UCLK = 4, OM_PPT = 8 };
+static long long side_num(const char *odpath, const char *name, long long dflt)
+{
+    char sp[700], *t;
+    long long v = dflt;
+    sibling(odpath, name, sp, sizeof sp);
+    if ((t = slurp(sp))) { v = strtoll(t, NULL, 10); free(t); }
+    return v;
+}
+static void side_put(const char *odpath, const char *name, long long v)
+{
+    char sp[700], o[40];
+    sibling(odpath, name, sp, sizeof sp);
+    snprintf(o, sizeof o, "%lld\n", v);
+    spit_create(sp, o);
+}
+static long long cap_now(const char *odpath, long long *def)
+{
+    char cp[700], dp[700], *c, *d;
+    long long v = -1;
+    hwmon_file(odpath, "power1_cap", cp, sizeof cp);
+    hwmon_file(odpath, "power1_cap_default", dp, sizeof dp);
+    *def = -1;
+    if (cp[0] && (c = slurp(cp))) { v = strtoll(c, NULL, 10); free(c); }
+    if (dp[0] && (d = slurp(dp))) { *def = strtoll(d, NULL, 10); free(d); }
+    return v;
+}
+/* one upload of the staged table with feature mask m: what the card runs afterwards */
+static void old_upload(const char *odpath, unsigned m)
+{
+    char fp[600], cp[600], hp[700], *t, *f, *nt;
+    table x, fx;
+    long v[6] = { 0 };
+    int have[6] = { 0 }, i;
+    long long def, cap = cap_now(odpath, &def);
+    if (!(t = slurp(odpath))) return;
+    parse_table(t, &x);
+    memset(&fx, 0, sizeof fx);
+    sibling(odpath, "pp_od_clk_voltage.factory", fp, sizeof fp);
+    if ((f = slurp(fp))) { parse_table(f, &fx); free(f); }
+    for (i = 0; i < 6; i++) {
+        unsigned bit = i == S_VO ? OM_VF : i == S_SOFF ? OM_GFX : (i == S_MMIN || i == S_MMAX) ? OM_UCLK : 0;
+        if (!x.have[i]) continue;
+        have[i] = 1;
+        v[i] = (m & bit) || !bit ? x.v[i] : fx.have[i] ? fx.v[i] : 0;
+    }
+    if ((nt = rewrite_table(t, v, have))) {
+        sibling(odpath, "pp_od_clk_voltage.committed", cp, sizeof cp);
+        spit_create(cp, nt);
+        free(nt);
+    }
+    fan_commit(odpath, 0);
+    free(t);
+    hwmon_file(odpath, "power1_cap", hp, sizeof hp);
+    if (hp[0] && def > 0) {
+        char o[40];
+        long long want = (m & OM_PPT) ? side_num(odpath, "pp_od_clk_voltage.odcap", cap) : (cap > def ? def : cap);
+        snprintf(o, sizeof o, "%lld\n", want);
+        spit(hp, o);
+    }
+}
+static void old_stage_bit(const char *odpath, unsigned bit)
+{
+    side_put(odpath, "pp_od_clk_voltage.mask", side_num(odpath, "pp_od_clk_voltage.mask", 0) | bit);
+}
+/* "c" of the old driver: an upload only when the staged table or its power limit differs from the last "c"'s */
+static void old_commit(const char *odpath)
+{
+    char up[700], cp[700], *t, *u;
+    long long def, cap = cap_now(odpath, &def), odcap = side_num(odpath, "pp_od_clk_voltage.odcap", cap),
+              ucap = side_num(odpath, "pp_od_clk_voltage.usercap", cap);
+    sibling(odpath, "pp_od_clk_voltage.user", up, sizeof up);
+    sibling(odpath, "pp_od_clk_voltage.committed", cp, sizeof cp);
+    if (!(t = slurp(odpath))) return;
+    if (!(u = slurp(up)) && !(u = slurp(cp))) u = strdup("");   /* before the first "c": the table as the test began */
+    if (u && (strcmp(t, u) || odcap != ucap)) {
+        old_upload(odpath, (unsigned)side_num(odpath, "pp_od_clk_voltage.mask", 0));
+        spit_create(up, t);
+        side_put(odpath, "pp_od_clk_voltage.usercap", odcap);
+        side_put(odpath, "pp_od_clk_voltage.mask", 0);
+    }
+    free(t); free(u);
+}
+
 /* one write to the OverDrive table: 0 or an errno */
 static int od_write(const char *path, const char *buf, size_t len)
 {
@@ -481,6 +574,7 @@ static int od_write(const char *path, const char *buf, size_t len)
     parse_table(t, &x);
     if (!strcmp(cmd, "c")) {
         if (fault("reject-commit")) rc = EINVAL;
+        else if (fault("old-od-mask")) { old_commit(path); if (commit_err()) rc = EINVAL; }
         else {
             commit_table(path);
             if (fault("commit-resets-cap")) {   /* SMU 14: the power limit back at its default */
@@ -549,6 +643,8 @@ static int od_write(const char *path, const char *buf, size_t len)
             if (x.have[S_MMIN] && x.have[S_MMAX] && lo > hi) rc = EINVAL;
         }
     } else rc = EINVAL;
+    if (!rc && fault("old-od-mask"))   /* (a staging write sets its feature bit) */
+        old_stage_bit(path, !strncmp(cmd, "vo ", 3) ? OM_VF : cmd[0] == 's' ? OM_GFX : cmd[0] == 'm' ? OM_UCLK : 0);
     free(t);
     return rc;
 }
@@ -644,9 +740,23 @@ static int cap_write(const char *path, const char *buf, size_t len)
             rc = EIO;
         } else if (!fault("ignore-cap")) {
             char o[40];
+            long long was = -1;
+            char *cw = slurp(path);
+            if (cw) { was = strtoll(cw, NULL, 10); free(cw); }
             if (def > 0 && w > def) w = def * (100 + (w * 100 / def - 100)) / 100;   /* smu_v14_0_2_set/get_ppt_limit */
             snprintf(o, sizeof o, "%lld\n", w * 1000000);
             spit(path, o);
+            if (fault("old-od-mask") && def > 0 && (w > def || was > def * 1000000)) {   /* the old driver: an OverDrive upload */
+                char od[700];
+                const char *h = strstr(path, "/hwmon/");
+                if (h) {
+                    snprintf(od, sizeof od, "%.*s/pp_od_clk_voltage", (int)(h - path), path);
+                    committed_init(od);
+                    side_put(od, "pp_od_clk_voltage.odcap", w * 1000000);
+                    old_stage_bit(od, OM_PPT);
+                    old_upload(od, (unsigned)side_num(od, "pp_od_clk_voltage.mask", 0));
+                }
+            }
         }
     }
     free(a); free(b); free(c);

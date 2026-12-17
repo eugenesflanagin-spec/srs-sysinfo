@@ -34,8 +34,16 @@
  *      a refused power-limit write (no commit) is followed by a read of the power limit: amdgpu sets the firmware's
  *      message limit before the step that can fail, so it may have moved; then the earlier value is written back
  *      (through the planner's checks) and the answer says what the card reads;
- *   6. after a commit: the power limit is read again and, if the commit changed it (SMU 14 can), the earlier value is
- *      written back - through the planner's checks; a failed write-back is an error, never ignored;
+ *      4.2.1 (drm/amd 5935): the power limit is written BETWEEN the staged lines and the commit (burner_plan.h says why),
+ *      and that power-limit write is checked like a commit (the table, SRS's own lines as staged, the fan settings, the
+ *      card's identity): on older kernels it sends the staged table to the card. One that reached the driver and failed
+ *      is handled like a commit that failed (it may have reached the card);
+ *   6. after a commit in a plan that does not write the power limit: the power limit is read again and, if the commit
+ *      changed it (SMU 14 can), the earlier value is written back - through the planner's checks; a failed write-back is
+ *      an error, never ignored. (4.2.1, drm/amd 5935: when the earlier limit or the one it reads now is above factory,
+ *      the write-back is a repair - the plan's values and the card's others staged again, the earlier limit, one more
+ *      commit - and only if that does not hold the limit alone, with a warning (cap_repair); at or below factory the
+ *      limit alone, which sends no table on the older kernels either and cannot drop the undervolt);
  *   7. the read-back: every value must read as written (the power limit above the factory limit up to one step of
  *      the driver's whole percent lower: SMU 14 keeps it in whole percent of the firmware's message limit). A failure after the commit puts the earlier values back - only values inside the limits
  *      (a value below the floor that was on the card before, for example one set by LACT, is NOT written again).
@@ -127,6 +135,8 @@ typedef struct {
     int commit_unknown;             /* a commit ("c" / "r") was handed to the driver and failed: it may have reached the card (M29) */
     int commit_i;                   /* run_plan: the index of that commit in its plan (RTM fix F1 M2: the return tries it once more) */
     int cap_moved;                  /* run_plan: SRS's own commit moved the power limit (SMU 14), not another program */
+    int cap_repair;                 /* 4.2.1, run_plan step 6: 1 = the limit was put back by staging the values again, the power
+                                       limit and one more commit; 2 = only by writing the power limit alone after the commit */
 } wr_log;
 
 typedef struct {
@@ -267,6 +277,7 @@ static int power_back(const wr_card *w, const bp_limits *L, const bc_card *was, 
     if (n) m[0] = 0;
     pw.has_power = 1; pw.power_w = was->cap_w;
     pw.rewrite = pw.override_lact = pw.past_suggested_cap = pw.above_factory_power = 1;   /* the service's own follow-up */
+    pw.no_recommit = 1;   /* (4.2.1: one write, never a re-commit; see bd_write's step 6) */
     if (was->cap_w == BC_NONE) { snprintf(m, n, "it was not known before"); return 1; }
     if (bp_make(now, L, &pw, 0, &pp, &code, m, n)) return 1;
     if (pp.n != 1) { snprintf(m, n, "the planner made no single power-limit write"); return 1; }
@@ -331,7 +342,10 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
 #define RET(v) do { free(fan0); return (v); } while (0)
     for (i = 0; i < p->n; i++) if (p->w[i].file == BPF_POWER) sets_power = 1;
     for (i = 0; i < p->n; i++) {
-        if (is_commit(&p->w[i]) && rq && !same_card(w, rq)) {   /* the identity once more, right before it counts */
+        /* 4.2.1 (drm/amd 5935): a power-limit write after SRS staged its lines, in a plan that commits, is checked like the
+           commit itself - on older kernels it sends the driver's STAGED table to the card (with the power limit) */
+        int uploads = is_commit(&p->w[i]) || (p->w[i].file == BPF_POWER && p->commit && i > 0 && p->w[i - 1].file == BPF_OD && !is_commit(&p->w[i - 1]));
+        if (uploads && rq && !same_card(w, rq)) {   /* the identity once more, right before it counts */
             snprintf(why, n, "the card at PCI %s no longer reads as the card the request names; nothing was committed", rq->pci);
             RET(-1);
         }
@@ -378,20 +392,21 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
                 RET(-3);
             }
         }
-        if (!strcmp(p->w[i].text, "c") && p->w[i].file == BPF_OD) {   /* "c" sends the whole staged table (also the one after "r") */
+        if ((!strcmp(p->w[i].text, "c") && p->w[i].file == BPF_OD) || (uploads && p->w[i].file == BPF_POWER)) {   /* "c" sends the whole staged table (also the one after "r") */
             bc_card t;
             bp_carry cc[BP_MAX_CARRY];
             int k = 0;
             char bad[600];
-            if (reread(w, &t) || t.asleep) { snprintf(why, n, "the card's table cannot be read right before the commit (is it going to sleep?); nothing was committed"); RET(-1); }
+            const char *wh = p->w[i].file == BPF_POWER ? "the power-limit write (which on older kernels sends the staged table too)" : "the commit";
+            if (reread(w, &t) || t.asleep) { snprintf(why, n, "the card's table cannot be read right before %s (is it going to sleep?); nothing was committed", wh); RET(-1); }
             if (bp_carried(&t, L, p, 1, &k, cc, bad, sizeof bad)) {
-                snprintf(why, n, "right before the commit the driver's table holds something SRS will not commit: %s", bad);
+                snprintf(why, n, "right before %s the driver's table holds something SRS will not commit: %s", wh, bad);
                 RET(-3);
             }
             bc_read_fan(&w->d, fan1);
             if (bp_fan_changed(fan0, fan1, bad, sizeof bad)) {
-                snprintf(why, n, "right before the commit the card's OverDrive fan settings differ from the start of this change "
-                         "(another program staged fan values; the commit would send them to the card): %s", bad);
+                snprintf(why, n, "right before %s the card's OverDrive fan settings differ from the start of this change "
+                         "(another program staged fan values; the commit would send them to the card): %s", wh, bad);
                 RET(-3);
             }
             if (nc && carry) { *nc = k; memcpy(carry, cc, sizeof cc); }
@@ -403,6 +418,14 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
             else if (err == ECANCELED) snprintf(why, n, "the kernel reported a GPU reset of this card during the change; \"%s\" and what follows were not written", p->w[i].text);
             else snprintf(why, n, "the driver refused \"%s\" (%s)", p->w[i].text, strerror(err));
             if (reached && is_commit(&p->w[i])) Lg->commit_i = i;
+            /* 4.2.1: a power-limit write that reached the driver after SRS's lines were staged: on older kernels that upload
+               carried the staged table, so like a commit that failed it may have reached the card (handled as committed) */
+            if (reached && uploads && p->w[i].file == BPF_POWER) {   /* (only lines the request set count: a line staged again at
+                                                                        its own value changes nothing on the card) */
+                int k2, lines = 0;
+                for (k2 = 0; k2 < i; k2++) if (p->w[k2].file == BPF_OD && !is_commit(&p->w[k2])) lines++;
+                if (lines > p->restaged) { Lg->commit_unknown = 1; Lg->commit_i = i; }
+            }
             RET(-1);
         }
         if (!strcmp(p->w[i].text, "r") && p->w[i].file == BPF_OD) bc_read_fan(&w->d, fan0);   /* the factory fan settings, committed */
@@ -414,8 +437,42 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
             if (reread(w, &now)) { snprintf(why, n, "the card cannot be read after the commit"); RET(-1); }
             if (now.cap_w != g->cap_w) {   /* SMU 14: a commit can put the power limit back to its default */
                 char m[400], mv[160];
-                int pb = power_back(w, L, g, &now, Lg, m, sizeof m);
+                int pb;
+                /* (4.2.1: the repair only when the earlier limit or the one it reads now is above factory: at or below it the
+                   power-limit write sends no table on the older kernels either, so the limit alone is safe there) */
+                int above = now.cap_default_w != BC_NONE && (g->cap_w > now.cap_default_w || now.cap_w > now.cap_default_w);
                 Lg->cap_moved = 1;
+                /* 4.2.1 (drm/amd 5935): on older kernels a commit without the power bit puts a limit above factory back to the
+                   firmware's own, and a power limit written alone after the commit then drops the undervolt. So first the
+                   repair: this plan's values staged again with the card's other values, the earlier power limit, one more
+                   commit (bp_make's order). Only when the limit still does not read as before: the earlier limit alone */
+                {
+                    bp_want rw;
+                    bp_plan rp;
+                    const char *code;
+                    char rm[600];
+                    int c2 = 0, s2 = 0, j;
+                    memset(&rw, 0, sizeof rw);
+                    rw.rewrite = rw.override_lact = rw.past_suggested_cap = rw.above_factory_power = 1;   /* the service's own follow-up */
+                    if (p->want_vo != BC_NONE) { rw.has_vo = 1; rw.vo_mv = p->want_vo; }
+                    if (p->want_sclk != BC_NONE) { rw.has_sclk = 1; rw.sclk_off_mhz = p->want_sclk; }
+                    if (p->want_mclk != BC_NONE) { rw.has_mclk = 1; rw.mclk_max_mhz = p->want_mclk; }
+                    rw.has_power = 1; rw.power_w = g->cap_w;
+                    if (above && (rw.has_vo || rw.has_sclk || rw.has_mclk) && !bp_make(&now, L, &rw, 0, &rp, &code, rm, sizeof rm) && rp.commit) {
+                        for (j = 0; j < rp.n; j++)   /* (the power limit exactly as it was) */
+                            if (rp.w[j].file == BPF_POWER && g->cap_uw >= 0 && (g->cap_uw + 500000) / 1000000 == g->cap_w)
+                                snprintf(rp.w[j].text, sizeof rp.w[j].text, "%lld", g->cap_uw);
+                        int cu = Lg->commit_unknown, ci = Lg->commit_i, rr;
+                        rr = run_plan(w, rq, &now, L, &rp, Lg, &c2, &s2, NULL, NULL, rm, sizeof rm);
+                        Lg->commit_unknown = cu;   /* (the repair's own failure is this plan's: its commit already counted, and a
+                                                      failure below is handled as committed; commit_i stays an index of THIS plan) */
+                        Lg->commit_i = ci;
+                        if (!rr && !reread(w, &now) && bp_power_ok(g->cap_w, now.cap_w, now.cap_default_w, now.cap_max_w)) { Lg->cap_repair = 1; continue; }
+                        if (reread(w, &now)) { snprintf(why, n, "the card cannot be read after the commit"); RET(-1); }
+                    }
+                }
+                pb = power_back(w, L, g, &now, Lg, m, sizeof m);
+                if (!pb && above) Lg->cap_repair = 2;
                 moved_txt("the commit", "changed", g->cap_w, now.cap_w, mv, sizeof mv);
                 if (pb == 1) snprintf(why, n, "%s, and %d W cannot be written back (%s)", mv, g->cap_w, m);
                 else if (pb == 2) snprintf(why, n, "%s, and writing it back failed (%s)", mv, m);
@@ -881,6 +938,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         goto out;
     }
     lact = bc_lact_running(ctx->root);
+    if (fan_dirty_has(before.pci)) want.no_recommit = 1;   /* (4.2.1: no re-commit on a fan-staged card: it would send the staged fan values) */
     if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
     /* RTM fix p1-F7 (the decision of 2026-11-28): "back to factory settings" while LACT or CoolerControl controls the card's fan.
        The driver's own reset ("r") puts the card's own fan settings back too, and SRS changes the fan only when neither of
@@ -1009,7 +1067,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         memset(&back, 0, sizeof back);   /* (p1-F23: every want BC_NONE, also when bp_restore is skipped) */
         back.want_vo = back.want_sclk = back.want_mclk = back.want_power_w = BC_NONE;
 #define ADD(...) do { if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, __VA_ARGS__); } while (0)
-        if (!committed && !want.reset && L.power_failed) {   /* a power limit alone, refused: it may have moved anyway */
+        if (!committed && !want.reset && L.power_failed && !L.commit_unknown) {   /* a power limit alone, refused: it may have moved anyway */
             /* RTM fix F1 M2 (the power-limit-only return): "before" is the session's trial limit then - never written back; the
                return's own start value is written once more instead (through the same checks), and what the card reads is said */
             bc_card now = after, tgt = before;
@@ -1096,9 +1154,11 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             else if (back.n) mismatch(&back, &fin, left, sizeof left);
             vals_ok = back.n && !rwhy[0] && !left[0];
             if (!committed)   /* RTM review M29 */
-                l = (size_t)snprintf(msg, sizeof msg, "%s. The driver reported this error after the commit was handed to it: amdgpu can send the "
+                l = (size_t)snprintf(msg, sizeof msg, "%s. The driver reported this error after %s was handed to it: amdgpu can send the "
                                      "table to the card before it reports an error, so this change may have reached the card - SRS cannot tell "
-                                     "from the file, which shows the staged table either way. So it is handled as committed.", why);
+                                     "from the file, which shows the staged table either way. So it is handled as committed.", why,
+                                     L.commit_i >= 0 && L.commit_i < plan.n && plan.w[L.commit_i].file == BPF_POWER ?
+                                     "the power-limit write (on older kernels it sends the staged table to the card)" : "the commit");
             else l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s.%s", why,
                                       L.cap_moved ? "" : " Another program may be changing this card.");   /* (not when SRS's own commit moved the limit) */
             if (gone && ps == -2 && back.n)
@@ -1137,7 +1197,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     for (i = 0; i < nc; i++) { bd_puts(o, i ? "," : ""); bd_jint(o, carry[i].key, carry[i].value); }
     bd_puts(o, "},\"note\":");
     {   /* the plan's remark, and what the commit sent along: amdgpu's "c" sends the whole table, not only SRS's values */
-        char note[1200], ct[400];
+        char note[2000], ct[400];
         size_t l = (size_t)snprintf(note, sizeof note, "%s", plan.note);
         if (keep_fan && l < sizeof note)   /* (RTM fix p1-F7) */
             l += (size_t)snprintf(note + l, sizeof note - l, "%sNOT reset: the fan%s%s. %s controls this card's fan, and SRS changes a fan "
@@ -1148,6 +1208,13 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                   before.sclk_max_mhz != BC_NONE ? ", the core clock limits" : "", keep_fan == 1 ? "LACT" : "CoolerControl",
                                   before.sclk_off_mhz != BC_NONE ? " and core clock" : "", before.sclk_off_mhz != BC_NONE ? "s were" : " was",
                                   plan.want_power_w != BC_NONE ? ", and the factory power limit was written" : "", keep_fan == 1 ? "LACT" : "CoolerControl");
+        if (L.cap_repair && l < sizeof note)   /* (4.2.1, drm/amd 5935) */
+            l += (size_t)snprintf(note + l, sizeof note - l, L.cap_repair == 1 ?
+                                  "%sthe commit put the power limit back to the firmware's own (older kernels do that), so SRS staged the values "
+                                  "again, wrote the earlier power limit and committed once more - the order that keeps the undervolt" :
+                                  "%sthe commit put the power limit back to the firmware's own and SRS could only write the earlier limit again "
+                                  "after it: on Linux before 7.3.9 that can drop the undervolt while the file still shows it - check the card's "
+                                  "voltage under load, or use a newer kernel", l ? "; " : "");
         if (retried && l < sizeof note)   /* (RTM fix F1 M2) */
             l += (size_t)snprintf(note + l, sizeof note - l, "%sthe driver answered the first commit with an error (it may or may not have reached the "
                                   "card), so the start values, still staged, were committed once more and read back", l ? "; " : "");

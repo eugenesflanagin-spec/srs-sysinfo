@@ -53,6 +53,10 @@ int  bw_startup_floor(const gtune_gpu *g);
    your responsibility), one "- " line each: the one text Try a setting's Apply and the efficiency search's typed start
    above factory both show */
 const char *bw_above_factory_risk(void);
+/* 4.2.1 (drm/amd 5935): after a change that leaves the card with a voltage offset - what reading the value back can and cannot
+   prove (the file shows the value SRS wrote; on Linux before 7.3.9 the card could run without it). One sentence, the one text
+   the command line and the window show */
+const char *bw_undervolt_readback(void);
 /* does this item of bw_build keep a value from being a start-up value? A typed confirmation or a tick does - except the
    voltage tick of a value below -110 mV that is not below bw_startup_floor (the administrator moved the floor) */
 int  bw_startup_blocks(const gtune_gpu *g, const bp_want *w, const bw_item *it);

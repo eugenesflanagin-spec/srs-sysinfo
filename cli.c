@@ -141,8 +141,8 @@ static const char *HELP =
     "        latency (us), every result checked;\n"
     "        ~18 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
     "  gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]\n"
-    "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]\n"
-    "           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
+    "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes]\n"
+    "           [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
     "        GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted\n"
     "        (0 = PASS), live temperature / power / clock; stops at the temperature limit (default\n"
     "        100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages\n"
@@ -189,7 +189,8 @@ static const char *HELP =
     "        the GPU resets SRS's GPU service has seen since it started (the kernel's device events), and how\n"
     "        long changes still wait after one (15 s); only reads\n"
     "  burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]\n"
-    "                          [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash\n"
+    "                          [--final-check S] [--pulse ON:OFF] [--backend B] [--plan] [--yes] [--events]\n"
+    "                          | search stop | forget-crash\n"
     "        Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every\n"
     "        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV, or past a\n"
     "        floor the administrator moved deeper), final\n"
@@ -478,6 +479,7 @@ static int cmd_devices(opts *o)
 
 #if defined(__linux__) && defined(SRS_HAVE_SECTIONS)
 #include "burner.h"
+#include "burner_pulse.h"
 static void cuda_toolkit_hint(void);   /* the NVIDIA CUDA toolkit note after a CUDA run (cuda-toolkit command, below) */
 #include <signal.h>
 #include <unistd.h>
@@ -2379,6 +2381,7 @@ static void gbj_fold(gpu_sensors *m, const gpu_sensors *s)
     if (s->junction_c > m->junction_c) m->junction_c = s->junction_c;
     if (s->power_w > m->power_w) m->power_w = s->power_w;
     if (s->clock_mhz > m->clock_mhz) m->clock_mhz = s->clock_mhz;
+    if (s->vddgfx_mv > m->vddgfx_mv) m->vddgfx_mv = s->vddgfx_mv;
 }
 
 typedef struct {
@@ -2386,6 +2389,7 @@ typedef struct {
     int vram;           /* 3.0: the VRAM pattern load (the samples carry its bandwidth as gbs) */
     int nl;             /* the terminal's live line has been ended */
     int judged, kev;    /* --watch-kernel: the verdict was asked for; the kernel events of this run's card */
+    int pulse;          /* 4.2.1: --pulse (the samples say "load" or "idle") */
     char ksum[300];
 } gbj_ctx;
 
@@ -2396,19 +2400,21 @@ static void gpuburn_cb_cli(const gpuburn_snap *s, void *ud)
     kw_poll(x->k);   /* --watch-kernel: read what the kernel wrote since the last call */
     if (x->tty) gpuburn_live(s, x->vram ? x : NULL);
     if (x->live && s->ndev && s->elapsed - x->last >= 0.5) {
-        gpu_sensors m = { -1, -1, -1, -1, -1, -1 };
+        gpu_sensors m = { -1, -1, -1, -1, -1, -1, -1 };
         long err = 0, it = 0;
         double gf = 0;
-        int i;
+        int i, idle = 0;
         x->last = s->elapsed;
-        for (i = 0; i < s->ndev; i++) { err += s->dev[i].errors; it += s->dev[i].iterations; gf += s->dev[i].gflops; gbj_fold(&m, &s->dev[i].now); }
+        for (i = 0; i < s->ndev; i++) { err += s->dev[i].errors; it += s->dev[i].iterations; gf += s->dev[i].gflops; gbj_fold(&m, &s->dev[i].now); idle |= s->dev[i].pulse_idle; }
         if (x->vram) printf("{\"event\":\"sample\",\"t_s\":%.1f,\"planned_seconds\":%.0f,\"iterations\":%ld,\"errors\":%ld,\"gflops\":0.0,\"gbs\":%.1f,", s->elapsed, s->total, it, err, gf);
         else
         printf("{\"event\":\"sample\",\"t_s\":%.1f,\"planned_seconds\":%.0f,\"iterations\":%ld,\"errors\":%ld,\"gflops\":%.1f,", s->elapsed, s->total, it, err, gf);
         gbj_num(stdout, "edge_c", m.edge_c, 0); putchar(',');
         gbj_num(stdout, "junction_c", m.junction_c, 0); putchar(',');
         gbj_num(stdout, "power_w", m.power_w, 0); putchar(',');
-        gbj_num(stdout, "clock_mhz", m.clock_mhz, 0);
+        gbj_num(stdout, "clock_mhz", m.clock_mhz, 0); putchar(',');
+        gbj_num(stdout, "vddgfx_mv", m.vddgfx_mv, 0);   /* 4.2.1: the core voltage (null = not reported) */
+        if (x->pulse) printf(",\"pulse\":\"%s\"", idle ? "idle" : "load");   /* 4.2.1, --pulse: which part of the pulse */
         puts("}");
         fflush(stdout);
     }
@@ -2473,7 +2479,7 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
     static const char *const statew[] = { "running", "done", "stopped", "ended-early", "failed" };
     const char *res = code == GBX_PASS ? "pass" : code == GBX_STOPPED ? "stopped" : code == GBX_NOTSTARTED ? "not-started" :
                       code == GBX_EARLY || code == GBX_TEMP ? "ended-early" : "fail";   /* fail: wrong results, or a reset in the kernel log */
-    gpu_sensors m = { -1, -1, -1, -1, -1, -1 };
+    gpu_sensors m = { -1, -1, -1, -1, -1, -1, -1 };
     long err = 0, it = 0;
     double gf = 0;
     int i, be = r->backend >= 0 ? r->backend : c->backend;
@@ -2573,7 +2579,8 @@ static int cmd_gpu_burn(int argc, char **argv)
     static const char usage[] =
         "usage: sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]\n"
         "                                 [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]\n"
-        "                                 [--accept-high-limit] [--mem-limit C] [--list] [--yes] [--json] [--json-live] [--watch-kernel]\n"
+        "                                 [--accept-high-limit] [--mem-limit C] [--pulse ON:OFF] [--list] [--yes] [--json] [--json-live]\n"
+        "                                 [--watch-kernel]\n"
         "  --seconds N   how long, 1..86400 (default 60)\n"
         "  --backend B   vulkan, hip (ROCm), cuda, opencl or auto (default: Vulkan when it has a GPU)\n"
         "  --device N    the device number of that back end (see --list), or all (default: the first)\n"
@@ -2592,6 +2599,9 @@ static int cmd_gpu_burn(int argc, char **argv)
         "  --accept-high-limit  (above 100 C many GPUs are already at or near their own maximum)\n"
         "  --mem-limit C --load vram: stop at this memory temperature instead of --limit, 50..--limit\n"
         "                (SRS Burner's VRAM search sets it to the memory's own critical temperature minus 5 C)\n"
+        "  --pulse ON:OFF  a pulsed load (compute only): ON seconds of full load, then OFF seconds idle, again and\n"
+        "                again (1..30 each, as in 2:2), so the GPU goes through many sudden changes from idle to full\n"
+        "                load; --seconds counts the idle parts too. Every check and stop goes on in the idle parts\n"
         "  --list        list the devices of each installed back end and exit (starts each runtime;\n"
         "                runs no work on a GPU). On a PC with an RDNA4 card ROCm's HIP and CUDA through ZLUDA\n"
         "                are not started for the list without --allow-rocm-rdna4\n"
@@ -2630,11 +2640,17 @@ static int cmd_gpu_burn(int argc, char **argv)
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         int need = !strcmp(a, "--seconds") || !strcmp(a, "--backend") || !strcmp(a, "--device") || !strcmp(a, "--limit") ||
-                   !strcmp(a, "--limit-c") || !strcmp(a, "--pci") || !strcmp(a, "--load") || !strcmp(a, "--probe-reps") || !strcmp(a, "--mem-limit");
+                   !strcmp(a, "--limit-c") || !strcmp(a, "--pci") || !strcmp(a, "--load") || !strcmp(a, "--probe-reps") || !strcmp(a, "--mem-limit") ||
+                   !strcmp(a, "--pulse");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); help_risk(); return 0; }
         if (need && !v) { fprintf(stderr, "gpu-burn: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
+        else if (!strcmp(a, "--pulse")) {   /* 4.2.1: the pulsed load (burner_pulse.h) */
+            int on, off;
+            if (!bpl_parse(v, &on, &off)) { fprintf(stderr, "gpu-burn: --pulse needs ON:OFF in whole seconds, %d..%d each (as in 2:2; got '%s')\n", BPL_MIN_S, BPL_MAX_S, v); return 2; }
+            c.pulse_on_s = on; c.pulse_off_s = off; jx.pulse = 1;
+        }
         else if (!strcmp(a, "--limit") || !strcmp(a, "--limit-c")) c.limit_c = opt_num(v);
         else if (!strcmp(a, "--mem-limit")) c.mem_limit_c = opt_num(v);
         else if (!strcmp(a, "--fp32")) c.prec = GP_FP32;
@@ -2685,6 +2701,7 @@ static int cmd_gpu_burn(int argc, char **argv)
         if (c.backend != GB_VULKAN) return usage_error("gpu-burn: --load vram runs on the Vulkan back end only (--backend vulkan or auto)");
         if (c.prec == GP_FP64) return usage_error("gpu-burn: --fp64 belongs to the compute load (the VRAM pattern load has no precision)");
         jx.vram = 1;
+        if (jx.pulse) return usage_error("gpu-burn: --pulse belongs to the compute load (the VRAM pattern load has its own passes)");
     } else if (c.probe_reps) return usage_error("gpu-burn: --probe-reps belongs to the VRAM pattern load (--load vram)");
     gpu_quiet_layers();
     if (getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1")) c.software_only = 1;
@@ -3322,6 +3339,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         burner_values(r.after, vals, sizeof vals);
         printf("\nDone%s. The card reads: %s.\n", r.changed ? "" : " (nothing needed writing)", vals);
         if (r.note[0]) printf("The service notes: %s\n", r.note);
+        if (r.changed && r.after[GTV_VO] != GTN_NONE && r.after[GTV_VO] < 0) printf("%s\n", bw_undervolt_readback());   /* (4.2.1) */
         printf("To undo: sysreport-search burner restore start (how it was) or restore stock (factory settings).\n");
         return 0;
     }
@@ -3695,7 +3713,7 @@ static int cmd_burner_search(int argc, char **argv)
         "usage: sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]\n"
         "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
         "                                     [--backend B [--allow-rocm-rdna4 | --skip-rocm-rdna4]] [--limit C [--accept-high-limit]]\n"
-        "                                     [--override-lact] [--confirm to=MV]\n"
+        "                                     [--override-lact] [--confirm to=MV] [--pulse ON:OFF]\n"
         "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
         "       sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--drop PCT]\n"
         "                                     [--margin MHZ] [--seconds N] [the final-check and other options above]\n"
@@ -3761,6 +3779,11 @@ static int cmd_burner_search(int argc, char **argv)
         "  --final-check S the final check at the suggestion: S seconds of load (default 600; 0 = none, the result\n"
         "                  is then \"not checked\"), in --final-load S (default 60) / --final-pause S (default 15) cycles;\n"
         "                  at most 7200 s and at most 60 load cycles (make each load longer for more)\n"
+        "  --pulse ON:OFF  undervolt only: a pulsed load - every load of the search (each step and each load of the\n"
+        "                  final check) is ON seconds of full load, then OFF seconds idle, again and again (1 to 30\n"
+        "                  each; the window uses 2:2). Some cards fail on a sudden change from idle to full load, not\n"
+        "                  under a steady load. The step's time includes the idle parts; every watch (GPU resets, the\n"
+        "                  service, the temperature) goes on in them, and a reset in an idle part fails that step\n"
         "  --backend B     GPU Burnin's back end: vulkan (default), hip, cuda or opencl\n"
         "  --limit C       stop at this GPU temperature, 50 to 100 (default 95 C; the hotspot / junction when the card\n"
         "                  has that sensor, else the edge; a temperature stop ends the search without a verdict).\n"
@@ -3901,7 +3924,7 @@ static int cmd_burner_search(int argc, char **argv)
         int need = !strcmp(a, "--pci") || !strcmp(a, "--start") || !strcmp(a, "--step") || !strcmp(a, "--to") || !strcmp(a, "--seconds") ||
                    !strcmp(a, "--margin") || !strcmp(a, "--final-check") || !strcmp(a, "--final-load") || !strcmp(a, "--final-pause") ||
                    !strcmp(a, "--backend") || !strcmp(a, "--limit") || !strcmp(a, "--confirm") || !strcmp(a, "--run-id") || !strcmp(a, "--drop") ||
-                   !strcmp(a, "--keep");
+                   !strcmp(a, "--keep") || !strcmp(a, "--pulse");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
         if (need && !v) { fprintf(stderr, "burner search: %s needs a value\n", a); return 2; }
         if (need) i++;
@@ -3914,6 +3937,14 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--to")) { if (!plan_int(a, v, axis == BS_AX_VOLTAGE ? -1000 : axis == BS_AX_CLOCK ? 0 : 1, axis == BS_AX_CLOCK || axis == BS_AX_VRAM ? 5000 : axis == BS_AX_POWER ? 2000 : 1000, &o.c.stop)) return 2; }
         else if (!strcmp(a, "--drop")) { if (axis != BS_AX_CLOCK) { fprintf(stderr, "burner search: --drop belongs to the overclock search\n"); return 2; } if (!plan_int(a, v, 1, 10, &o.c.drop_pct)) return 2; }
         else if (!strcmp(a, "--keep")) { if (axis != BS_AX_POWER) { fprintf(stderr, "burner search: --keep belongs to the efficiency search\n"); return 2; } if (!plan_int(a, v, 50, 100, &o.c.share_pct)) return 2; }
+        else if (!strcmp(a, "--pulse")) {   /* 4.2.1: the pulsed load, every load of the undervolt search */
+            if (axis != BS_AX_VOLTAGE) { fprintf(stderr, "burner search: --pulse belongs to the undervolt search\n"); return 2; }
+            if (!bpl_parse(v, &o.c.pulse_on_s, &o.c.pulse_off_s)) {
+                fprintf(stderr, "burner search: --pulse needs ON:OFF in whole seconds, %d..%d each (as in %d:%d, the window's pulsed load)\n",
+                        BPL_MIN_S, BPL_MAX_S, BPL_DEF_ON_S, BPL_DEF_OFF_S);
+                return 2;
+            }
+        }
         else if (!strcmp(a, "--seconds")) { if (!plan_int(a, v, 1, 3600, &o.c.seconds)) return 2; }
         else if (!strcmp(a, "--margin")) {
             if (axis == BS_AX_VRAM) { fprintf(stderr, "burner search vram: there is no --margin: the suggestion is one step below the step with the best bandwidth (set --step instead)\n"); return 2; }

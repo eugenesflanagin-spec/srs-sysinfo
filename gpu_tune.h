@@ -266,7 +266,7 @@ typedef struct {
     int before[GTV_N], after[GTV_N];   /* as the service read the card (GTN_NONE = not given) */
     int changed;                    /* the service wrote something */
     int nv_before[3], nv_after[3];  /* NVIDIA (3.0): the memory clock offset and SRS's clock lock (min, max), GTN_NONE = none */
-    char note[900];                 /* the service's remark (what the commit sent along, ...) */
+    char note[2000];                /* the service's remark (what the commit sent along, ...) */
     int partial;                    /* (3.0, NVIDIA) values and a clock lock as two requests: the values were written, the lock
                                        refused - after[] holds what the card reads (3.0 phase 11 triple check) */
 } gtune_result;

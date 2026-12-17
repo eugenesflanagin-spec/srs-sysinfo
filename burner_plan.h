@@ -20,8 +20,28 @@
  *   - only what is clearly handled: an AMD card with the newer OverDrive table; RDNA 3's highest-clock value, the
  *     older table, a sleeping card (it is not woken to be changed; a card whose power state is not "active" counts as
  *     sleeping) and a missing range are refused.
- * The write order (design 2.9, from Tux Burner's plan.py): memory clock, core clock, voltage, commit, power limit
- * last (a commit can reset the power limit on SMU 14). "Back to factory settings": r, c, then the factory power limit.
+ * The write order (4.2.1; before it: memory clock, core clock, voltage, commit, power limit last): memory clock, core
+ * clock, voltage (staged), then the power limit, then the commit - the power limit is always written BEFORE the commit.
+ * Why (drm/amd issue 5935; fixed by Linux commits 9b0890e72d19 and 44d0d3031e47, in 7.4-rc1 and 7.3.9): the card's
+ * firmware takes every OverDrive upload as the WHOLE set of active OverDrive features ("any feature whose bit is clear
+ * gets reset to its default on import"), and older kernels sent a power-limit change above the firmware's own limit as
+ * such an upload with only the power bit and the lines staged since the last commit. A power limit written after the
+ * commit therefore silently reset the voltage offset (and the clock offset and memory clock) to factory while
+ * pp_od_clk_voltage still showed them. Written while SRS's lines are staged, the power-limit upload carries them, and
+ * the commit after it sends them again with the power bit still set; on 7.4 the power-limit write sends the committed
+ * table and the commit the staged one, so the order is harmless there. So that the upload carries every value the card
+ * runs, a plan that writes the power limit and commits also stages again the table's other lines (voltage offset, core
+ * clock offset, highest memory clock) at the value the table shows (bp_plan.restaged; their own values must still show
+ * as staged at the commit); a power limit alone on a card whose table shows a voltage or core clock offset other than 0
+ * becomes those lines, the power limit and a commit (a re-commit). A voltage, clock or memory-clock change alone keeps
+ * its lines and one commit: on older kernels a commit without the power bit can put a power limit above factory back to
+ * the firmware's own, and the service then repairs it (burnerd_write.c, step 6: the lines and the other values staged
+ * again, the earlier power limit, one more commit) instead of writing the power limit alone after the commit. None of
+ * this when the table holds a value outside SRS's limits (the usual refusals apply), for the service's own single
+ * write-back of a power limit, or on a card marked fan-staged (bp_want.no_recommit). The fan
+ * settings in the same table are never staged by this planner: on the older kernels a voltage or power change can still
+ * reset a custom fan curve to the card's own (said in the guide). "Back to factory settings": r, c, then the factory
+ * power limit, unchanged - after the reset every offset is the factory one, so the power-limit write has nothing to drop.
  *
  * Every OverDrive value a request names is staged and committed, even when the card's file already shows it: amdgpu
  * shows the STAGED table in pp_od_clk_voltage (smu_v14_0_2_ppt.c), not the committed one, so "the file shows it"
@@ -49,7 +69,8 @@
  * it: one pure function for all checks; a missing power range is a refusal (Tux Burner skipped the check); the
  * suggested clock cap and the factory power limit need a flag in the request; the floor default is -110 mV (Tux
  * Burner: -150 mV); limits come only from the root-owned limits file (no environment variables); a value equal to
- * the card's present value is not written again; "back to factory" uses the driver's own reset (r).
+ * the card's present value is not written again; "back to factory" uses the driver's own reset (r); 4.2.1: the power
+ * limit is written before the commit, not after it (above).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNER_PLAN_H
@@ -83,6 +104,9 @@ typedef struct {
     int reset;                      /* back to factory settings (no value may be given with it) */
     int override_lact, past_suggested_cap, above_factory_power;
     int rewrite;                    /* internal (bp_restore): write a value even when the card reads it already */
+    int no_recommit;                /* internal (4.2.1): a power-limit write that must stay ONE write with no commit - the
+                                       service's own write-back of a power limit (power_back), and any change on a card
+                                       marked fan-staged (a commit would send the staged fan values) */
     int power_mw;                   /* internal, NVIDIA only (RTM fix p1-F21): the power limit exactly, in milliwatts (0 = power_w
                                        whole); set only by the service itself (the session's return, a put-back), never by a request */
     /* NVIDIA only (3.0, burner_nvplan.h; this AMD planner refuses them). On an NVIDIA card has_sclk / sclk_off_mhz is the
@@ -115,7 +139,9 @@ typedef struct {
     int commit;                     /* the plan commits the OverDrive table (its power limit is then checked again) */
     /* what the card must read afterwards (BC_NONE = not checked) */
     int want_vo, want_sclk, want_mclk, want_power_w;
-    char note[200];                 /* a plain remark for the answer, "" = none */
+    char note[480];                 /* a plain remark for the answer, "" = none */
+    int restaged;                   /* 4.2.1: how many OverDrive lines the plan stages again at the value the table shows,
+                                       only so that the power-limit write carries them (see the head of this file) */
     int nc;                         /* the commit also sends these (as the card's file showed them when planned) */
     bp_carry carry[BP_MAX_CARRY];
 } bp_plan;

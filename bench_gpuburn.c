@@ -12,6 +12,7 @@
 #include "bench_gpu.h"
 #include "bench_gpuburn.h"
 #include "burner.h"
+#include "burner_pulse.h"
 #include "gpuburn_vram.h"
 
 #include <math.h>
@@ -74,6 +75,7 @@ struct gpu_hw {
     int seen[3], fails[3];         /* edge, junction, memory: read at least once / failed reads in a row since (3.0 RTM L54) */
     char pow[16];                  /* power1_average / power1_input / "" */
     int freq, fan;
+    int vdd;                       /* in0_input (the core voltage) is there (4.2.1) */
 };
 
 static int hw_long(const char *dir, const char *f, long *v)
@@ -145,6 +147,11 @@ gpu_hw *gpu_hw_open(const char *pci)
     else if (hw_long(h->dir, "power1_input", &v)) snprintf(h->pow, sizeof h->pow, "power1_input");
     h->freq = hw_long(h->dir, "freq1_input", &v);
     h->fan = hw_long(h->dir, "fan1_input", &v);
+    {   /* 4.2.1: the core voltage - in0 on amdgpu is "vddgfx" (in1 "vddnb" is another rail); a card without labels: in0 */
+        char lb[32];
+        hw_str(h->dir, "in0_label", lb, sizeof lb);
+        h->vdd = (!lb[0] || !strcmp(lb, "vddgfx")) && hw_long(h->dir, "in0_input", &v);
+    }
     return h;
 }
 
@@ -163,8 +170,9 @@ static double hw_temp(gpu_hw *h, int n, int k)
 void gpu_hw_read(gpu_hw *h, gpu_sensors *s)
 {
     long v;
-    s->edge_c = s->junction_c = s->mem_c = s->power_w = s->clock_mhz = s->fan_rpm = -1;
+    s->edge_c = s->junction_c = s->mem_c = s->power_w = s->clock_mhz = s->fan_rpm = s->vddgfx_mv = -1;
     if (!h) return;
+    if (h->vdd && hw_long(h->dir, "in0_input", &v)) s->vddgfx_mv = (double)v;
     s->edge_c = hw_temp(h, h->t_edge, 0);
     s->junction_c = hw_temp(h, h->t_junc, 1);
     s->mem_c = hw_temp(h, h->t_mem, 2);
@@ -548,7 +556,21 @@ static void *worker_main(void *arg)
     pthread_mutex_unlock(&w->mu);
     t_load = now_s();   /* (F15: the sustained load starts here; the set-up before it is not counted) */
     while (!rc && !atomic_load(&r->stop) && now_s() < r->deadline) {
-        double t = now_s(), gf;
+        double t = now_s(), gf, idle = bpl_idle_left(t - t_load, c->pulse_on_s, c->pulse_off_s);
+        if (idle > 0) {   /* 4.2.1, a pulsed load: an idle part - no GPU work, in short naps so a stop or the end is seen at
+                             once (the main thread's temperature checks and the caller's watches go on meanwhile) */
+            struct timespec nap = { 0, 50 * 1000000L };
+            pthread_mutex_lock(&w->mu);
+            w->d.pulse_idle = 1;
+            pthread_mutex_unlock(&w->mu);
+            while (!atomic_load(&r->stop) && now_s() < r->deadline && bpl_idle_left(now_s() - t_load, c->pulse_on_s, c->pulse_off_s) > 0)
+                nanosleep(&nap, NULL);
+            pthread_mutex_lock(&w->mu);
+            w->d.pulse_idle = 0;
+            w->d.elapsed = now_s() - r->t0;
+            pthread_mutex_unlock(&w->mu);
+            continue;
+        }
         rc = w->ops->run(ctx, reps, &secs, &wrong);
         if (rc) break;
         if (secs > PIECE_MAX_S) {
@@ -746,6 +768,9 @@ static void gburn_render(srs_out *o, void *ctx)
     }
     so_par(o);
     so_kvf(o, "Settings", C_VALUE, "temperature limit %.0f °C; pieces of about %.0f ms of GPU time", x->c.limit_c, PIECE_S * 1000);
+    if (x->c.pulse_on_s > 0 && x->c.pulse_off_s > 0)
+        so_kvf(o, "Pulsed load", C_VALUE, "%.0f s of full load, then %.0f s idle, again and again (the time above includes the idle parts)",
+               x->c.pulse_on_s, x->c.pulse_off_s);
     if (x->rocm[0]) so_kv(o, "ROCm on RDNA4", C_ORANGE, x->rocm);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());

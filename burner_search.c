@@ -6,6 +6,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_search.h"
+#include "burner_pulse.h"
 #include "tjson.h"
 
 #include <math.h>
@@ -159,6 +160,15 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     }
     if (c->final_s && (c->final_s + c->final_on_s - 1) / c->final_on_s > 60) {
         snprintf(why, n, "the final check would need more than 60 load cycles: make each load longer"); return -1;
+    }
+    if (c->pulse_on_s || c->pulse_off_s) {   /* 4.2.1: the pulsed load */
+        if (c->axis != BS_AX_VOLTAGE) { snprintf(why, n, "the pulsed load belongs to the undervolt search"); return -1; }
+        if (!bpl_ok(c->pulse_on_s, c->pulse_off_s)) {
+            snprintf(why, n, "the pulsed load's full-load and idle parts must be %d to %d seconds each", BPL_MIN_S, BPL_MAX_S); return -1;
+        }
+        if (c->seconds < c->pulse_on_s + c->pulse_off_s) {
+            snprintf(why, n, "with the pulsed load each step must last at least one whole pulse (%d s)", c->pulse_on_s + c->pulse_off_s); return -1;
+        }
     }
     /* the default stop: never past the suggested floor (-110 mV), whatever the service's floor allows. A pausing axis
        (the clock) plans to the service's ceiling and asks at the suggested cap while it runs (design 4.6). The power
@@ -884,6 +894,8 @@ int bs_event_parse(const char *line, bs_event *e)
     if (e->kind == BSE_START && e->start_value == BS_NONE) e->start_value = num_or(tj_key(line, "now"), BS_NONE);   /* (3.1.0: the page's header) */
     e->final_load_s = num_or(tj_key(line, "final_load_s"), 0);
     e->final_pause_s = num_or(tj_key(line, "final_pause_s"), 0);
+    e->pulse_on_s = num_or(tj_key(line, "pulse_on_s"), 0);   /* (4.2.1) */
+    e->pulse_off_s = num_or(tj_key(line, "pulse_off_s"), 0);
     e->final_passed = num_or(tj_key(line, "final_passed"), 0);
     e->final_total = num_or(tj_key(line, "final_total"), 0);
     tj_text(tj_key(line, "final_check_end"), e->final_end, sizeof e->final_end);   /* (3.1.0) */
@@ -942,7 +954,89 @@ int bs_record_parse(const char *t, bs_record *r)
         for (i = 0; i < BS_MAX_STEPS && (e = tj_at(vs, i)); i++) if (tj_num(e, &x)) r->last_value = x;
     }
     if (!tj_num(tj_key(t, "first_fail"), &r->first_fail)) r->first_fail = BS_NONE;   /* (3.1.0) */
+    r->pulse_on_s = num_or(tj_key(p, "pulse_on_s"), 0);   /* (4.2.1; an older record: steady) */
+    r->pulse_off_s = num_or(tj_key(p, "pulse_off_s"), 0);
+    if (!bpl_ok(r->pulse_on_s, r->pulse_off_s)) r->pulse_on_s = r->pulse_off_s = 0;
     return r->run[0] != 0;
+}
+
+void bs_vf_add(bs_vf *v, double clock_mhz, double mv)
+{
+    int b;
+    if (!v || !isfinite(clock_mhz) || !isfinite(mv) || clock_mhz < BS_VF_MIN_MHZ || mv < 100 || mv > 2000) return;
+    b = (int)(clock_mhz / BS_VF_BIN_MHZ);
+    if (b < 0 || b >= BS_VF_BINS) return;
+    v->n[b]++;
+    v->sum[b] += mv;
+    v->total++;
+}
+
+const char *bs_vf_word(int r)
+{
+    return r == BS_VF_LOWER ? "lower" : r == BS_VF_NOT_LOWER ? "not-lower" : r == BS_VF_UNCLEAR ? "unclear" : "cannot-compare";
+}
+
+int bs_vf_compare(const bs_vf *base, const bs_vf *step, int offset_mv, double *diff_mv, char *out, size_t n)
+{
+    double wsum = 0, dsum = 0, d;
+    int b, m = 0;
+    if (diff_mv) *diff_mv = 0;
+    if (!base) {
+        snprintf(out, n, "SRS cannot tell from the readings whether the undervolt took effect: the search did not begin at 0 mV, so there "
+                 "is no measurement of the same load without an offset to compare with (the file always shows the value SRS wrote)");
+        return BS_VF_CANNOT;
+    }
+    if (!step || !base->total || !step->total) {
+        snprintf(out, n, "SRS cannot tell from the readings whether the undervolt took effect: the card reports no core voltage under load "
+                 "(hwmon in0_input), so only the file's value is known, and the file shows what SRS wrote either way");
+        return BS_VF_CANNOT;
+    }
+    for (b = 0; b < BS_VF_BINS; b++)
+        if (base->n[b] >= 2 && step->n[b] >= 2) {
+            int w = base->n[b] < step->n[b] ? base->n[b] : step->n[b];
+            dsum += w * (step->sum[b] / step->n[b] - base->sum[b] / base->n[b]);
+            wsum += w;
+            m += w;
+        }
+    if (m < BS_VF_MIN_SAMPLES) {
+        snprintf(out, n, "SRS cannot tell from the readings whether the undervolt took effect: the core clock under load was not the same "
+                 "as at 0 mV often enough to compare the voltage at the same clock (a card held by its power limit runs a higher clock "
+                 "with an undervolt instead)");
+        return BS_VF_CANNOT;
+    }
+    d = dsum / wsum;
+    if (diff_mv) *diff_mv = d;
+    if (offset_mv > -BS_VF_MIN_OFFSET_MV) {
+        snprintf(out, n, "SRS cannot tell from the readings whether an offset of %d mV took effect: it is smaller than the voltage reading "
+                 "varies (measured %+.0f mV against 0 mV at the same clock)", offset_mv, d);
+        return BS_VF_CANNOT;
+    }
+    if (d <= offset_mv * 0.5) {
+        snprintf(out, n, "the undervolt took effect: under the same load and at the same core clock the card measured %.0f mV less than at "
+                 "0 mV (offset %d mV)", -d, offset_mv);
+        return BS_VF_LOWER;
+    }
+    if (d >= offset_mv * 0.2) {
+        snprintf(out, n, "the undervolt may NOT be active: under the same load and at the same core clock the card measured about the same "
+                 "voltage as at 0 mV (%+.0f mV; offset %d mV), although the file shows the offset. On Linux before 7.3.9 a power-limit "
+                 "change after the commit could drop it silently; a newer kernel, or Go back to factory settings and set it again, fixes "
+                 "that", d, offset_mv);
+        return BS_VF_NOT_LOWER;
+    }
+    snprintf(out, n, "unclear whether the whole undervolt took effect: at the same core clock the card measured %.0f mV less than at 0 mV, "
+             "less than half of the %d mV offset", -d, offset_mv);
+    return BS_VF_UNCLEAR;
+}
+
+void bs_load_text(const bs_cfg *c, char *out, size_t n)
+{
+    if (!n) return;
+    if (c->pulse_on_s > 0 && c->pulse_off_s > 0) {
+        int ch = bpl_changes(c->seconds, c->pulse_on_s, c->pulse_off_s) + 1;
+        snprintf(out, n, "load: pulsed - %d s of full load, then %d s idle, again and again: about %d sudden change%s from idle to full "
+                 "load in each %d s step (the step's time includes the idle parts)%s", c->pulse_on_s, c->pulse_off_s, ch, ch == 1 ? "" : "s",
+                 c->seconds, c->final_s ? "; each load of the final check is pulsed the same way" : "");
+    } else snprintf(out, n, "load: steady - full load for the whole step");
 }
 
 int bs_failure_unstable(const char *f)

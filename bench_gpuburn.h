@@ -41,6 +41,7 @@ enum { GPUBURN_LOAD_COMPUTE, GPUBURN_LOAD_VRAM };   /* gpuburn_cfg.load (3.0) */
 /* GPU sensors read from hwmon (amdgpu; best effort for i915, xe, nouveau); -1 = not available */
 typedef struct {
     double edge_c, junction_c, mem_c, power_w, clock_mhz, fan_rpm;
+    double vddgfx_mv;                /* 4.2.1: the GPU core voltage (hwmon in0_input, "vddgfx" on amdgpu), -1 = none */
 } gpu_sensors;
 
 enum { GBS_RUNNING, GBS_DONE, GBS_STOPPED, GBS_ABORTED, GBS_FAILED };   /* per GPU: failed = compute errors found */
@@ -54,6 +55,7 @@ typedef struct {
     int variant;                     /* GV_* kernel in use: own (gemm_r), library, or HIP's register-blocked gemm_b */
     double elapsed, gflops, gflops_avg, iter_per_s;
     gpu_sensors now, max;
+    int pulse_idle;                  /* 4.2.1, a pulsed load: 1 while this GPU waits in an idle part of the pulse */
     char note[240];                  /* why it ended early ("" = ran to the end) */
     int not_started;                 /* All GPUs: this one could not start (the others went on); not an early end of the run */
     int no_temp;                     /* a GPU that reports no temperature to SRS: the temperature limit is NOT active for it */
@@ -119,6 +121,10 @@ typedef struct {
     int software_only;               /* tests: refuse anything that is not a software renderer. Without it a CPU / software
                                         device (llvmpipe, PoCL) is never burned: "All GPUs" and the default skip it */
     int n_max;                       /* largest matrix side (default 4096; tests use 64) */
+    double pulse_on_s, pulse_off_s;  /* 4.2.1 (--pulse ON:OFF, the compute load only): full load for pulse_on_s, then idle for
+                                        pulse_off_s, again and again (burner_pulse.h); 0 = a steady load. seconds stays wall
+                                        time, idle parts included, and every check and stop of the run goes on in the idle
+                                        parts (the temperature, the user's stop, the caller's kernel-log watch) */
     int load;                        /* GPUBURN_LOAD_COMPUTE (default) or GPUBURN_LOAD_VRAM (3.0; Vulkan only) */
     double vram_mb;                  /* the VRAM load: the most video memory to fill (MiB; 0 = 70 % of what the driver reports
                                         free; an integrated GPU at most GB_VRAM_SMALL_MB). On a software renderer at most

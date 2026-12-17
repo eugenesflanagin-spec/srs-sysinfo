@@ -117,8 +117,11 @@ static void plan_tests(void)
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 1001, w.past_suggested_cap = 1), 0, NULL, "out-of-range");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305), 0, NULL, "needs-confirmation");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, NULL, "foreign-value");   /* RTM M30: -121 mV in the table */
-    g.vo_mv = -50;
-    plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, "305000000", NULL);
+    g.vo_mv = -50;   /* 4.2.1 (drm/amd 5935): a power limit alone with an undervolt - the table staged again, the power limit, the commit */
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, "vo -50|s 300|m 1 1375|305000000|c", NULL);
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1, w.no_recommit = 1), 0, "305000000", NULL);   /* (power_back, a fan staged) */
+    { bc_card z = g; z.vo_mv = 0; z.sclk_off_mhz = 0;   /* no offsets: the power limit alone, one write */
+      plan(&z, &L, W(w.has_power = 1, w.power_w = 250), 0, "250000000", NULL); }
     { bp_want x; memset(&x, 0, sizeof x); x.has_power = 1; x.power_w = 305; x.rewrite = x.above_factory_power = 1; g.vo_mv = -121;   /* the service's own write-back: exempt */
       plan(&g, &L, &x, 0, "305000000", NULL); }
     g.vo_mv = -121;
@@ -126,7 +129,7 @@ static void plan_tests(void)
     plan(&g, &L, W(w.has_power = 1, w.power_w = 374), 0, NULL, "needs-confirmation");   /* above factory: confirmed or refused, even unchanged */
     plan(&g, &L, W(w.has_power = 1, w.power_w = 374, w.above_factory_power = 1), 0, "", NULL);   /* the value it has: nothing written */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.has_sclk = 1, w.sclk_off_mhz = 200, w.has_mclk = 1, w.mclk_max_mhz = 1400, w.has_power = 1, w.power_w = 250), 0,
-         "m 1 1400|s 200|vo -50|c|250000000", NULL);
+         "m 1 1400|s 200|vo -50|250000000|c", NULL);   /* 4.2.1: the power limit before the commit */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 1, NULL, "lact-running");
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, NULL, "lact-running");   /* not allowed by root */
     plan(&g, &L, W(w.reset = 1), 1, NULL, "lact-running");
@@ -278,17 +281,19 @@ static void plan_tests(void)
         bc_card now = g;
         now.vo_mv = -100; now.cap_w = 250; now.cap_uw = 250000000;   /* as the plan left it */
         checks++;
-        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 1 || strcmp(back.w[0].text, "374000000") || !strstr(sk, "voltage offset")) {
+        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 5 || strcmp(back.w[0].text, "m 1 1375") || strcmp(back.w[2].text, "vo -100") || strcmp(back.w[3].text, "374000000") ||
+            strcmp(back.w[4].text, "c") || !strstr(sk, "voltage offset") || strstr(sk, "clock")) {   /* 4.2.1: the lines staged again put back at
+                                                                                                         their value, the -100 mV the card has now, the power limit, the commit */
             printf("  FAIL  restore with -121 mV before (below the floor): %d writes, skipped '%s'\n", back.n, sk); fails++;
         }
         g.vo_mv = -50;
         checks++;
-        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 3 || strcmp(back.w[0].text, "vo -50") || strcmp(back.w[1].text, "c") || sk[0]) {
+        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 5 || strcmp(back.w[2].text, "vo -50") || strcmp(back.w[3].text, "374000000") || strcmp(back.w[4].text, "c") || sk[0]) {
             printf("  FAIL  restore with -50 mV before: %d writes, skipped '%s'\n", back.n, sk); fails++;
         }
         checks++;   /* the power limit reads as before (the write did not change it): not written again */
         now.cap_w = 374;
-        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 2) { printf("  FAIL  restore with an untouched power limit: %d writes\n", back.n); fails++; }
+        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 4 || strcmp(back.w[3].text, "c")) { printf("  FAIL  restore with an untouched power limit: %d writes\n", back.n); fails++; }
     }
     {   /* an earlier memory clock below the card's lowest memory clock now is not written back (the driver would keep it staged) */
         bc_card was, now;
