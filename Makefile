@@ -270,7 +270,7 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
-ASANTESTS := tests/msrs-nonewline-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh
+ASANTESTS := tests/msrs-nonewline-test.sh tests/msr-setup-power-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-profile-unit
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
@@ -556,7 +556,8 @@ check-licence:
 # notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). 3.1: the MSRs item's decimal table from a
 # made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). 4.0: on a made-up /sys
 # with an RDNA4 card the OpenCL page runs only "clinfo -l" and says why and the DirectX page none, and plain clinfo without one (tests/report-clinfo-test.sh: a stand-in clinfo,
-# never the real one). No GPU, no service, no load.
+# never the real one). 4.2.1: MSR Setup's CPU watts from a made-up zenergy hwmon chip, and the one line without it
+# (tests/msr-setup-power-test.sh). No GPU, no service, no load.
 test-reports: native
 	tests/item-count-check.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
@@ -565,6 +566,7 @@ test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-oom-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msrs-nonewline-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/report-clinfo-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-setup-power-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
 
 # 3.1.1 (review F8 of 3.1.0): the item count the docs and the package descriptions name is the one sysreport-search --list

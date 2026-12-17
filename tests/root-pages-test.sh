@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/root-pages-test.sh - the 2.4 pages that show srs-root's cached root-only data, rendered by the CLI from FAKE cache
 # files in a throw-away HOME: ACPI EC register dump (and its off / not-yet messages), ACPI method evaluation log, Firmware
-# (UEFI System Table pointers, ESRT details, the AMI-style BIOS version), MSR Setup RAPL watts, System CMOS with --redact,
+# (UEFI System Table pointers, ESRT details, the AMI-style BIOS version), MSR Setup never showing RAPL watts, System CMOS with --redact,
 # the GPIO pin table's tabs, and the GPU VBIOS image chain ("no, more follow" when the driver's copy ends early).
 #
 #   tests/root-pages-test.sh SYSREPORT-SEARCH      (make test-bench passes the path)
@@ -113,9 +113,14 @@ echo "== MSR Setup never shows RAPL (owner rule, PLATYPUS), whatever an older sr
 { printf '%-12s %-34s %-18s %-18s\n' MSR Name CPU-0 CPU-1
   printf '%-12s %-34s %-18s %-18s\n' 0xC0010299 RAPL_PWR_UNIT 00000000000a1003 00000000000a1003; } > "$ROOT/msrs.txt"
 printf 'seconds 1.000000\npackage 0 6553600\ncpu0 0 655360\ncpu1 4294967280 327664\n' > "$ROOT/rapl.txt"
-page msr-setup
+# 4.2.1: the page shows CPU watts from the zenergy driver when it is loaded; a made-up /sys/class/hwmon without it keeps this
+# check the same on every PC (tests/msr-setup-power-test.sh checks the zenergy watts)
+mkdir -p "$TMP/nozen/sys/class/hwmon"
+SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$TMP/nozen page msr-setup
 has '^RAPL energy counters +not read \(owner rule: RAPL is never read\)' && ok "RAPL: not read (owner rule: RAPL is never read)" || bad "no RAPL row: $(grep -i 'rapl\|energy' <<<"$OUT")"
 ! has 'RAPL energy unit' && ! has 'Package power' && ! has 'Core power' && ! has 'Energy counters' && ! has 'reads them twice' && ok "no energy unit, no watts from an old cache, no \"Run as root reads them twice\" promise" || bad "old RAPL shown: $(grep -i 'energy\|power\|twice' <<<"$OUT")"
+has '^CPU power +not shown here: the zenergy driver is not loaded\. Sensors > Power status shows what this PC can measure\.$' && ! has '6553600|655360|327664' \
+    && ok "without zenergy: one 'CPU power not shown here' line, never the old rapl.txt numbers" || bad "CPU power line: $(grep -i 'cpu power\|655' <<<"$OUT")"
 page msrs
 ! has 'RAPL_PWR_UNIT' && ! has '0xC0010299' && has 'RAPL energy counters +not read \(owner rule: RAPL is never read\)' && ok "[msrs]: the old RAPL row is left out and the legend says not read" || bad "[msrs] RAPL: $(grep -i 'rapl' <<<"$OUT")"
 rm -f "$ROOT/rapl.txt"

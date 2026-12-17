@@ -273,42 +273,124 @@ static erec *erec_find(const char *path, int add)
     return &g_er[g_ner++];
 }
 
-/* paths: energy counters in microjoules. w[] = watts (NAN unknown), j[] = joules now */
-static void energy_sample(const char *const *paths, int n, double *w, double *j)
+/* watts from two readings of an energy counter in microjoules, dt seconds apart. NAN when the interval is of no use: no time
+   passed, or the counter went down - it wrapped (zenergy's microjoule value overflows after weeks) or its driver was
+   reloaded; the difference then says nothing about the power (4.2.1) */
+static double energy_watts(double e0, double e1, double dt)
 {
-    double t0 = now_s(), *e0;
-    int i, need = 0;
+    if (isnan(e0) || isnan(e1) || !(dt > 0) || e1 < e0) return NAN;
+    return (e1 - e0) / 1e6 / dt;
+}
+
+/* paths: energy counters in microjoules. w[] = watts (NAN unknown), j[] = joules now, dt[] (NULL = not wanted) = seconds the
+   watts were averaged over. A reading of the same counter 0.05 - 10 s old (an earlier refresh) is the start of the interval;
+   otherwise SRS reads again 200 ms later. A counter that went down in that interval (wrapped, or its driver reloaded) gets
+   one more 200 ms interval from its new value (4.2.1). Caller holds g_mx. */
+static void energy_sample(const char *const *paths, int n, double *w, double *j, double *dt)
+{
+    double t0 = now_s(), *e0, *te;
+    int i, pass, need = 0;
     if (n <= 0) return;
     e0 = calloc((size_t)n, sizeof *e0);
-    if (!e0) return;
+    te = calloc((size_t)n, sizeof *te);
+    if (!e0 || !te) { free(e0); free(te); return; }
     for (i = 0; i < n; i++) {
         erec *r = erec_find(paths[i], 1);
         w[i] = NAN;
         j[i] = NAN;
+        if (dt) dt[i] = NAN;
+        te[i] = t0;
         if (!rd_dbl(paths[i], &e0[i])) { e0[i] = NAN; continue; }
         j[i] = e0[i] / 1e6;
-        if (r && r->t > 0 && t0 - r->t > 0.05 && t0 - r->t < 10 && e0[i] >= r->e)
-            w[i] = (e0[i] - r->e) / 1e6 / (t0 - r->t);
-        else need = 1;
+        if (r && r->t > 0 && t0 - r->t > 0.05 && t0 - r->t < 10 && !isnan(w[i] = energy_watts(r->e, e0[i], t0 - r->t))) {
+            if (dt) dt[i] = t0 - r->t;
+        } else need = 1;
     }
-    if (need) {
+    for (pass = 0; need && pass < 2; pass++) {
         double t1;
+        need = 0;
         usleep(200000);
         t1 = now_s();
         for (i = 0; i < n; i++) {
             double e1;
             if (!isnan(w[i]) || isnan(e0[i]) || !rd_dbl(paths[i], &e1)) continue;
-            if (e1 >= e0[i]) w[i] = (e1 - e0[i]) / 1e6 / (t1 - t0);
+            if (isnan(w[i] = energy_watts(e0[i], e1, t1 - te[i]))) need = 1;
+            else if (dt) dt[i] = t1 - te[i];
             j[i] = e1 / 1e6;
             e0[i] = e1;
+            te[i] = t1;
         }
-        t0 = t1;
     }
     for (i = 0; i < n; i++) {
         erec *r = erec_find(paths[i], 1);
-        if (r && !isnan(e0[i])) { r->e = e0[i]; r->t = t0; }
+        if (r && !isnan(e0[i])) { r->e = e0[i]; r->t = te[i]; }
     }
     free(e0);
+    free(te);
+}
+
+/* 4.2.1, MSR Setup (sec.h): the CPU's package and per-core watts from the zenergy driver alone - its energyN_input counters
+   (microjoules; labels EsocketN and EcoreNNN), sampled by energy_sample like Sensors > Power status, so a reading that page
+   took in the last 10 s is the start of the interval. Only the hwmon chip named "zenergy" is read: never powercap, never an
+   MSR. A value above 1000 W is no reading (NAN). Returns how many counters are in out (sockets first, then cores, by number),
+   -1 = no zenergy chip; chip gets its hwmon folder name ("hwmon12") */
+int sens_zenergy_watts(sens_zen *out, int max, char *chip, size_t chipsz)
+{
+    char **hw, dir[300] = "";
+    int nh, i, n = -1;
+    if (chipsz) chip[0] = 0;
+    pthread_mutex_lock(&g_mx);
+    nh = dir_list(HWMON, &hw);
+    for (i = 0; i < nh && n < 0; i++) {
+        char nm[64];
+        if (strncmp(hw[i], "hwmon", 5)) continue;
+        snprintf(dir, sizeof dir, HWMON "/%s", hw[i]);
+        if (!hw_str(dir, "name", nm, sizeof nm) || strcmp(nm, "zenergy")) continue;
+        if (chipsz) snprintf(chip, chipsz, "%s", hw[i]);
+        n = 0;
+    }
+    if (nh > 0) dir_free(hw, nh);
+    if (n == 0) {
+        char **f, (*path)[320] = NULL;
+        int nf = dir_list(dir, &f), k;
+        if (nf > 0 && max > 0) path = calloc((size_t)max, sizeof *path);
+        for (k = 0; path && k < nf && n < max; k++) {
+            char lab[32], in[64];
+            int ch, end = 0;
+            if (sscanf(f[k], "energy%d_label%n", &ch, &end) != 1 || f[k][end]) continue;
+            if (!hw_str(dir, f[k], lab, sizeof lab)) continue;
+            memset(&out[n], 0, sizeof out[n]);
+            if (!strncmp(lab, "Esocket", 7) && isdigit((unsigned char)lab[7])) out[n].socket = 1, out[n].num = atoi(lab + 7);
+            else if (!strncmp(lab, "Ecore", 5) && isdigit((unsigned char)lab[5])) out[n].num = atoi(lab + 5);
+            else continue;
+            snprintf(out[n].label, sizeof out[n].label, "%s", lab);
+            snprintf(in, sizeof in, "energy%d_input", ch);
+            snprintf(path[n], sizeof path[n], "%s/%s", dir, in);
+            n++;
+        }
+        if (nf > 0) dir_free(f, nf);
+        if (n > 0) {
+            const char **pp = calloc((size_t)n, sizeof *pp);
+            double *w = calloc((size_t)n, sizeof *w), *j = calloc((size_t)n, sizeof *j), *dt = calloc((size_t)n, sizeof *dt);
+            if (pp && w && j && dt) {
+                for (k = 0; k < n; k++) pp[k] = path[k];
+                energy_sample(pp, n, w, j, dt);
+                for (k = 0; k < n; k++) {
+                    out[k].w = w[k] <= 1000 ? w[k] : NAN;   /* (NAN stays NAN) */
+                    out[k].secs = isnan(out[k].w) ? NAN : dt[k];
+                }
+            } else for (k = 0; k < n; k++) out[k].w = out[k].secs = NAN;
+            free(pp); free(w); free(j); free(dt);
+            for (i = 1; i < n; i++) {   /* sockets first, then cores; by number */
+                sens_zen t = out[i];
+                for (k = i; k > 0 && (out[k - 1].socket < t.socket || (out[k - 1].socket == t.socket && out[k - 1].num > t.num)); k--) out[k] = out[k - 1];
+                out[k] = t;
+            }
+        }
+        free(path);
+    }
+    pthread_mutex_unlock(&g_mx);
+    return n;
 }
 
 /* ======================================================================
@@ -674,7 +756,7 @@ static int collect(chip **out, int energy)
         if (ne) {
             double *w = calloc((size_t)ne, sizeof *w), *j = calloc((size_t)ne, sizeof *j);
             if (w && j) {
-                energy_sample(paths, ne, w, j);
+                energy_sample(paths, ne, w, j, NULL);
                 for (k = 0; k < ne; k++) { refs[k]->raw = j[k]; refs[k]->v = w[k]; }
             }
             free(w);
@@ -1129,7 +1211,7 @@ static void sample_zones(ezone *z, int nz)
     int i;
     if (nz <= 0) return;
     for (i = 0; i < nz && i < 64; i++) p[i] = z[i].path;
-    energy_sample(p, nz < 64 ? nz : 64, w, j);
+    energy_sample(p, nz < 64 ? nz : 64, w, j, NULL);
     for (i = 0; i < nz && i < 64; i++) { z[i].w = w[i]; z[i].j = j[i]; }
 }
 

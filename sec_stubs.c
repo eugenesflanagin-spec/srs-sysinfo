@@ -299,7 +299,7 @@ const srs_item sec_stubs[] = {
     { "mrh", "hardware", "Chipset MRH", B_ABSENT, 0, "n/a (Intel memory repeater hub)", NULL, 0, "bus" },
     { "ms-dos", "windows", "DOS device names", B_LINUX, 0, "/dev/disk/by-id; /dev/disk/by-uuid", NULL, 0, "os" },
     { "msrs", "hardware", "MSRs", B_LINUX, 1, "/dev/cpu/*/msr (root)", NULL, 0, "cpu" },
-    { "msr-setup", "hardware", "MSR setup", B_LINUX, 0, "/dev/cpu/*/msr", NULL, 0, "cpu" },
+    { "msr-setup", "hardware", "MSR setup", B_LINUX, 0, "/dev/cpu/*/msr; zenergy hwmon (CPU power)", NULL, 0, "cpu" },
     { "msrs-ibm", "hardware", "IBM/Cyrix MSRs", B_ABSENT, 1, "n/a (non-AMD MSR set)", NULL, 0, "cpu" },
     { "mutex", "tuning", "Mutex info", B_LINUX, 0, "/proc/locks", NULL, 0, "siv" },
     { "my-browser", "windows", "My browser / IP location", B_LINUX, 0, "xdg-settings; xdg-mime", NULL, 0, "network" },

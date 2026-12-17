@@ -1738,7 +1738,7 @@ static const char *msr_field_label(unsigned msr, char *b, size_t n)
     return b;
 }
 
-static void s_msr_setup(srs_out *o)
+static void msr_setup_body(srs_out *o)
 {
     static const int tabs[] = { 230 };
     static const int t2[] = { 70, 150, 230, 330, 450 };
@@ -1865,6 +1865,65 @@ static void s_msr_setup(srs_out *o)
     snprintf(rel, sizeof rel, "Raw values of every register and CPU: the MSRs item. Nothing here was written to any register.");
     so_par(o);
     so_note(o, rel);
+}
+
+/* 4.2.1: CPU power on MSR Setup, from the zenergy hwmon driver (sec_sensors.c sens_zenergy_watts: the counters Sensors > Power
+   status samples, sampled the same way). Never the RAPL MSRs (PLATYPUS) and never powercap: without zenergy one line says why */
+static void msr_setup_power(srs_out *o)
+{
+    static const int tabs[] = { 230 };
+    static sens_zen z[SENS_ZEN_MAX];
+    char chip[64], key[48];
+    int n = sens_zenergy_watts(z, SENS_ZEN_MAX, chip, sizeof chip), i, nsock = 0, ncore = 0, nok = 0;
+    double sum = 0, lo = NAN, hi = NAN;
+    so_par(o);
+    so_tabs(o, tabs, 1);
+    if (n < 0) {
+        so_kv(o, "CPU power", C_GRAY, "not shown here: the zenergy driver is not loaded. Sensors > Power status shows what this PC can measure.");
+        return;
+    }
+    so_head(o, "CPU power (zenergy driver)");
+    so_tabs(o, tabs, 1);
+    if (n == 0) {
+        so_kv(o, "CPU power", C_ORANGE, "the zenergy driver is loaded but shows no energy counters. See Sensors > Power status.");
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (z[i].socket) nsock++;
+        else ncore++;
+        if (isnan(z[i].w)) continue;
+        if (!z[i].socket) { sum += z[i].w; nok++; }
+        if (isnan(lo) || z[i].secs < lo) lo = z[i].secs;
+        if (isnan(hi) || z[i].secs > hi) hi = z[i].secs;
+    }
+    for (i = 0; i < n; i++) {
+        if (z[i].socket) {
+            if (nsock > 1) snprintf(key, sizeof key, "Package power (socket %d)", z[i].num);
+            else snprintf(key, sizeof key, "Package power");
+        } else {
+            if (i == nsock) {
+                if (nok == ncore) so_kvf(o, "All cores", C_VALUE, "%.2f W (%d cores)", sum, ncore);
+                else if (nok) so_kvf(o, "All cores", C_VALUE, "%.2f W (%d of %d cores read)", sum, nok, ncore);
+            }
+            snprintf(key, sizeof key, "Core %d", z[i].num);
+        }
+        if (isnan(z[i].w)) so_kv(o, key, C_GRAY, "n/a - no usable reading this time (the counter went down or read too high); open the page again");
+        else so_kvf(o, key, z[i].socket ? C_VALUE : C_BLACK, z[i].socket ? "%.1f W" : "%.2f W", z[i].w);
+    }
+    if (!isnan(lo)) {
+        if (hi - lo > 0.05) so_kvf(o, "Averaged over", C_GRAY, "%.2f - %.2f s (each energy counter read twice)", lo, hi);
+        else so_kvf(o, "Averaged over", C_GRAY, "%.2f s (each energy counter read twice)", hi);
+    }
+    so_kvf(o, "Source", C_GRAY, "zenergy driver (%s): the CPU's own energy counters, readable by normal users through the driver. "
+           "SRS does not read the RAPL MSRs.", chip);
+    if (nsock && ncore) so_note(o, "The package counter also counts the parts outside the cores (cache, memory controller, I/O), so it is higher than all cores together.");
+}
+
+/* MSR Setup: the MSR part, then the CPU power (4.2.1: on every path, also with no MSR cache) */
+static void s_msr_setup(srs_out *o)
+{
+    msr_setup_body(o);
+    msr_setup_power(o);
 }
 
 static void s_cpu_volts(srs_out *o)
@@ -2259,7 +2318,7 @@ const srs_item sec_cpu[] = {
     { "cpu-oc-data", "hardware", "CPU OC Data", B_ABSENT, 0, "Intel OC mailbox", s_cpu_oc, 0, "cpu" },
     { "cpu-tweak", "hardware", "CPU Tunables", B_LINUX, 0, "cpufreq, smt, isolcpus", s_cpu_tweak, 0, "cpu" },
     { "msrs", "hardware", "MSRs", B_LINUX, 1, "/dev/cpu/*/msr (root)", s_msrs, 0, "cpu" },
-    { "msr-setup", "hardware", "MSR Setup", B_LINUX, 0, "/dev/cpu/*/msr", s_msr_setup, 0, "cpu" },
+    { "msr-setup", "hardware", "MSR Setup", B_LINUX, 0, "/dev/cpu/*/msr; zenergy hwmon (CPU power)", s_msr_setup, 0, "cpu" },
     { "numa", "hardware", "NUMA", B_LINUX, 0, "/sys/devices/system/node", s_numa, 0, "cpu" },
     { "nodes", "hardware", "Nodes", B_LINUX, 0, "/sys/devices/system/node", s_numa, 0, "cpu" },
     { "group", "hardware", "CPU Groups", B_LINUX, 0, "/sys/devices/system/cpu online/possible/isolated", s_group, 0, "cpu" },

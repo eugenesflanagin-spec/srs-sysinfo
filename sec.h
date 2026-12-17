@@ -119,6 +119,17 @@ const char *so_root_file(const char *name);              /* cached root data fro
 void fmt_bytes(double v, char *buf, size_t sz);          /* 1.23GB style (base 1024) */
 void fmt_hz(double hz, char *buf, size_t sz);            /* 4.41GHz style */
 
+/* 4.2.1 (sec_sensors.c, for MSR Setup): CPU package and per-core watts from the zenergy hwmon driver alone, sampled like
+   Sensors > Power status. Never powercap, never an MSR. Returns the counters in out (sockets first, then cores), -1 = the
+   zenergy driver is not loaded; chip = its hwmon folder ("hwmon12") */
+typedef struct {
+    char label[16];       /* the driver's label: "Esocket0", "Ecore003" */
+    int socket, num;      /* socket 1 = a whole-package counter, 0 = one core's; num = the number in the label */
+    double w, secs;       /* watts and the seconds they were averaged over; NAN = no usable reading this time */
+} sens_zen;
+#define SENS_ZEN_MAX 520
+int sens_zenergy_watts(sens_zen *out, int max, char *chip, size_t chipsz);
+
 /* ---- text backend (used by -save and the CLI) ---- */
 void so_text_init(srs_out *o, void *FILE_ptr);
 
