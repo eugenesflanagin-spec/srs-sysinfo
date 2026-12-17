@@ -234,7 +234,12 @@ from the CPU's energy counters.
 **What you see.** A table with one row per energy counter:
 - **Plane** - the counter's label: `Ecore000`, `Ecore001` ... (one per physical core) and `Esocket0`
   (the whole package).
-- **Power** - watts, measured by reading the counter twice 200 ms apart.
+- **Power** - watts, from two readings of the counter (4.2.1: the same reading as Sensors > Power
+  status: 200 ms apart, or since the page's last refresh, every 2 s). `waiting`: the driver keeps each
+  value for 1 - 2 s and has made no new one yet (see [Power status](sensors.md#power-status), *Counters
+  that hold their value*). `n/a`: no usable reading (the counter went down - it wrapped or the driver
+  was reloaded - or read above 1000 W). Before 4.2.1 a counter that went down could show negative watts.
+  The socket row comes first, then the cores in number order.
 - **Energy** - total energy counted since the counter started, in kilojoules.
 
 **Healthy / typical values.** On the author's 7800X3D at light load: cores 2.4-4.7 W each, socket
@@ -1007,7 +1012,11 @@ root needed).
 (`energyN_input`, in microjoules) are labelled `Esocket0` for the whole package and `Ecore000`,
 `Ecore001` ... for the cores, and any user may read them. SRS reads each counter twice and divides the
 energy used by the time in between - the same reading Sensors > Power status takes, so a reading that
-page took in the last 10 seconds is used as the start. SRS itself still never reads the RAPL MSRs
+page took in the last 10 seconds is used as the start. The page refreshes itself every 2 s in the GUI.
+A driver that keeps each value for 1 - 2 s (what `zenergy` is meant to do; see
+[Power status](sensors.md#power-status), *Counters that hold their value*) shows **waiting for the
+next reading** on the first view, never 0 W; the next refresh has the watts over the longer time. A
+saved report waits up to 6 s for them instead. SRS itself still never reads the RAPL MSRs
 (0xC0010299 - 0xC001029B), and this page never falls back to them or to the powercap RAPL files: the
 energy MSRs were used in the PLATYPUS attack, so no SRS program opens them. With `zenergy` the kernel
 driver reads them and decides to share them; without it the page shows one line instead of watts.
@@ -1033,7 +1042,10 @@ driver reads them and decides to share them; without it the page shows one line 
   - **Core 0**, **Core 1** ... - each core in watts. The number is the driver's: `EcoreN` is the core
     that CPU N belongs to.
   - **Averaged over** - how long the two readings were apart: 0.20 s when the page reads them itself,
-    from 0.05 to 10 s when a recent Sensors > Power status reading is the start.
+    from 0.05 to 10 s when a recent reading (the page's last refresh, or Sensors > Power status) is the
+    start; at least 1.5 s for a driver that keeps its value.
+  - **waiting for the next reading** - the driver keeps each value for 1 - 2 s and has made no new one
+    since SRS first read it; a note under the lines says so. The next refresh (2 s) shows the watts.
   - **Source** - the driver and its hwmon folder, and that SRS does not read the RAPL MSRs.
   - A note that the package counter also counts the parts outside the cores (cache, memory controller,
     I/O), so it is higher than all cores together.
@@ -1051,7 +1063,9 @@ off. No cache: run Menu > Run as root once. `module not loaded`: srs-root loads 
 it, or see Sensors > Power status for what this PC can measure). A core or package that reads **n/a -
 no usable reading this time**: its counter went down between the two readings twice in a row (it
 wrapped, or the driver was reloaded) or gave more than 1000 W; open the page again. A single drop is
-read again over a fresh interval, so it does not show.
+read again over a fresh interval, so it does not show. **0.0 W** on every line: the counters have not
+moved for 2.5 s or more (shown only after that long; a driver that keeps its value is **waiting** before
+then).
 
 **Where Linux gets it.** `/dev/cpu/N/msr` (read by srs-root as root), `/lib/modules/<kernel>/modules.builtin`,
 the cache `~/.cache/srs/root/msrs.txt`, `rapl.txt` (only from an older srs-root, 2.4 to 3.2; since 4.0 not made) and `collected.txt`.

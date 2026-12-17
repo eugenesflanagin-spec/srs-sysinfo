@@ -1069,7 +1069,7 @@ read these files.**
 
 | Source | What it is | Who can read it |
 |---|---|---|
-| zenergy driver (`Esocket`) | AMD's RAPL energy counter for the CPU package | normal users, by design (the driver limits how often it updates) |
+| zenergy driver (`Esocket`) | AMD's RAPL energy counter for the CPU package | normal users, by design. The driver is meant to make a new value only every 1 - 2 s (as the kernel's old amd_energy did), but its current code does not (the `cache_timeout` line in `zenergy.c`); SRS works either way (4.2.1) |
 | amd_energy driver | the same counter (older driver) | normal users |
 | powercap RAPL (`/sys/class/powercap/intel-rapl:*`) | the CPU package counter, Intel and AMD | **root only since Linux 5.10**: energy readings can leak secrets (PLATYPUS, CVE-2020-8694/8695/12912). SRS uses it only if it is readable. |
 | amdgpu `power1_average` (PPT) | the graphics chip's power as the driver reports it | normal users |
@@ -1079,6 +1079,14 @@ read these files.**
 If the CPU cannot be measured, install the **zenergy** driver (AMD), or run SRS as root for a quick
 check; SRS does not ship a rule that opens RAPL to everyone. On AMD the counter is a model inside
 the chip, not a meter: good for changes, and it may read lower than a wall meter.
+
+A driver that keeps each value for 1 - 2 s (what `zenergy` is meant to do, and the kernel's old
+`amd_energy` did) gives no new value in some 1 - 2 s readings and two readings' worth in the next.
+Since 4.2.1 Power & Cost keeps the last reading while no new value has come (marked as estimated),
+adds a counter's energy up over at least 1.5 s once it has stood still, and shows 0 W only after
+2.5 s without a new value - so no 0 W dips and no double-height spikes. No energy is dropped; it goes
+into the next reading. Sensors > Power status, MSR Setup and AMD Telemetry follow the same rule
+([Power status](SECTIONS/sensors.md#power-status), *Counters that hold their value*).
 
 #### Recording, sleep and restarts
 
