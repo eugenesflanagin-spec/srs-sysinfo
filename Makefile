@@ -32,6 +32,7 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_tune.c co_run.c \
              memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c memtest_cli.c \
              cpu_pm.c cpu_mon.c mce_monitor.c cpu_hwread.c cpu_hwread_client.c cpu_checks.c cpu_pstate.c cpu_profile.c
+SECS      += gpu_energy.c   # 4.2.1 F2: the amdgpu gpu_metrics energy counter (Power & Cost and the sensor log)
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_info.h slc.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_fill.h gpu_libscan.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
              gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_tune.h cpu_agree.h co_run.h \
@@ -39,6 +40,7 @@ SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_
              cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h
 HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
 SECHDRS   += gpu_coopmat.h   # 4.2 part B: gpu_vk.h includes it (cooperative-matrix shape and block layout)
+SECHDRS   += gpu_energy.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -110,7 +112,7 @@ $(DIST)/win/SRS32X.exe: $(WINSRC) $(HDRS) $(DIST)/win/srs32.res.o
 GTKFLAGS := $(shell pkg-config --cflags gtk+-3.0 sqlite3)
 GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
-POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
+POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc gpu_energy.h
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
 GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c co_search_gui.c agree_dialog.c memtest_gui.c cpu_tuning_gui.c cpu_tuning_mon_gui.c cpu_tuning_checks_gui.c
 # chain D's CPU Tuning pages (4.0 Task 13). NOT in GUIX: cpw_gui.c defines ctw_install_pages, which C's header declares weak, so a build that
@@ -124,13 +126,19 @@ $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
 # unit tests of the power arithmetic and history database, with synthetic counter data; 4.2.1: Power & Cost's counter reader
-# with a driver that holds its value 1 - 2 s (tests/psrc_held_unit.c: a made-up counter file in a temp folder)
-test-power: $(DIST)/test/test_power $(DIST)/test/psrc-held-unit
+# with a driver that holds its value 1 - 2 s (tests/psrc_held_unit.c: a made-up counter file in a temp folder); 4.2.1 F2: the GPU
+# energy counter (tests/gpu_energy_unit.c)
+test-power: $(DIST)/test/test_power $(DIST)/test/psrc-held-unit $(DIST)/test/gpu-energy-unit
 	$(DIST)/test/test_power
 	$(DIST)/test/psrc-held-unit
-$(DIST)/test/psrc-held-unit: tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c power_src.h power_model.h srs.h
+	$(DIST)/test/gpu-energy-unit
+# 4.2.1 F2: the amdgpu gpu_metrics energy counter (gpu_energy.c) and Power & Cost's use of it, on made-up gpu_metrics blobs
+$(DIST)/test/gpu-energy-unit: tests/gpu_energy_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c power_src.h power_model.h gpu_energy.h gpu_top_metrics.inc srs.h
 	@mkdir -p $(@D)
-	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c -lm
+	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/gpu_energy_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c -lm
+$(DIST)/test/psrc-held-unit: tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c power_src.h power_model.h gpu_energy.h gpu_top_metrics.inc srs.h
+	@mkdir -p $(@D)
+	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c -lm
 $(DIST)/test/test_power: tests/test_power.c power_model.c power_db.c power_model.h power_db.h
 	@mkdir -p $(@D)
 	$(CC) $(BASE) -D_DEFAULT_SOURCE $(shell pkg-config --cflags sqlite3) -o $@ tests/test_power.c power_model.c power_db.c $(shell pkg-config --libs sqlite3) -lm

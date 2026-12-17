@@ -1083,7 +1083,8 @@ static void ui_slow(void)
         int i;
         for (i = 0; i < G.src.ncpu + G.src.ngpu; i++) {
             psrc_chan *ch = i < G.src.ncpu ? &G.src.cpu[i] : &G.src.gpu[i - G.src.ncpu];
-            g_string_append_printf(g, "%s\t%s\t%s\n", ch->label, ch->path, isnan(ch->w) ? "-" : (snprintf(a, sizeof a, "%.2f W", ch->w), a));
+            g_string_append_printf(g, "%s\t%s\t%s%s%s\n", ch->label, ch->gm[0] && ch->g_use ? ch->gm : ch->path,
+                                   isnan(ch->w) ? "-" : (snprintf(a, sizeof a, "%.2f W", ch->w), a), ch->how[0] ? "\t" : "", ch->how);   /* 4.2.1: which source */
         }
         if (!g->len) g_string_append(g, "No power or energy source is readable on this PC.");
         gtk_label_set_text(GTK_LABEL(G.src_raw), g->str);
