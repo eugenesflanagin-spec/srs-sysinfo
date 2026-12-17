@@ -123,9 +123,14 @@ $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
-# unit tests of the power arithmetic and history database, with synthetic counter data
-test-power: $(DIST)/test/test_power
+# unit tests of the power arithmetic and history database, with synthetic counter data; 4.2.1: Power & Cost's counter reader
+# with a driver that holds its value 1 - 2 s (tests/psrc_held_unit.c: a made-up counter file in a temp folder)
+test-power: $(DIST)/test/test_power $(DIST)/test/psrc-held-unit
 	$(DIST)/test/test_power
+	$(DIST)/test/psrc-held-unit
+$(DIST)/test/psrc-held-unit: tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c power_src.h power_model.h srs.h
+	@mkdir -p $(@D)
+	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c -lm
 $(DIST)/test/test_power: tests/test_power.c power_model.c power_db.c power_model.h power_db.h
 	@mkdir -p $(@D)
 	$(CC) $(BASE) -D_DEFAULT_SOURCE $(shell pkg-config --cflags sqlite3) -o $@ tests/test_power.c power_model.c power_db.c $(shell pkg-config --libs sqlite3) -lm

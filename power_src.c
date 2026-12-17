@@ -1,7 +1,7 @@
 /* power_src.c - SRS "Power & Cost": measured sources (sysfs), clocks and the default parts list.
  *
  * CPU: the zenergy driver (or amd_energy) when present: AMD's RAPL counters, readable by normal
- * users by design (rate-limited). Otherwise powercap RAPL, which Linux 5.10+ keeps root-only
+ * users by design (meant to update only every 1 - 2 s; zenergy's current code updates at every read). Otherwise powercap RAPL, which Linux 5.10+ keeps root-only
  * (PLATYPUS, CVE-2020-8694/8695/12912): SRS reads it only when it is readable and never loosens it.
  * GPU: amdgpu power1_average / power1_input (PPT), Intel i915 / xe energy1_input, nouveau power1_input.
  * A graphics card whose PCI device is runtime-suspended (power/runtime_status = "suspended", e.g. a hybrid
@@ -55,6 +55,9 @@ static int rd_dbl(const char *path, double *v)
     *v = strtod(b, &e);
     return e != b;
 }
+
+#define PSRC_ZERO_AFTER 2.5   /* 4.2.1, psrc_read: a counter unchanged this long is 0 W (a held driver updates within 2 s) */
+#define PSRC_HELD_MIN   1.5   /* 4.2.1, psrc_read: the shortest interval a held counter's watts are worked out over */
 
 static void line(psrc *s, const char *fmt, ...)
 {
@@ -142,7 +145,8 @@ static void cpu_detect(psrc *s)
     if (cpu_from_hwmon(s, "zenergy")) {
         snprintf(s->cpu_how, sizeof s->cpu_how, "measured (zenergy)");
         line(s, "CPU: zenergy driver, socket energy counter: used. The CPU's own RAPL energy counter, made readable for "
-                "normal users by the driver in a safe, rate-limited way. On AMD it is a model inside the chip, not a meter: "
+                "normal users by the driver (it is meant to make a new value only every 1 - 2 s; its current code does not). "
+                "On AMD it is a model inside the chip, not a meter: "
                 "it is good for changes, and may read lower than a wall meter.");
     } else if (cpu_from_hwmon(s, "amd_energy")) {
         snprintf(s->cpu_how, sizeof s->cpu_how, "measured (amd_energy)");
@@ -285,8 +289,30 @@ void psrc_read(psrc *s, double dt, pm_meas *m, int *flags)
         if (c->counter) {
             double j = pm_counter_step(&c->c, v, dt, c->max_w, &f);
             fl |= f;
-            if (j >= 0 && dt > 0) c->w = j / dt;
-            else if (j < 0 && !isnan(c->w)) fl |= PM_F_EST;   /* hold the last reading for this interval */
+            if (j >= 0 && dt > 0) {
+                /* 4.2.1: a driver that holds its value 1 - 2 s (zenergy as its code means to work, the old amd_energy) gives
+                   no new value in some intervals and two intervals' energy in the next: 0 W, then a spike. So: no new value
+                   yet (for less than PSRC_ZERO_AFTER) = hold the last reading; a counter that has held its value adds its
+                   energy up until PSRC_HELD_MIN have passed (a value another program's read brought in just before ours
+                   would otherwise put up to 2 s of energy into a short interval); the watts are the sum over that time. A
+                   value that stays the same for PSRC_ZERO_AFTER or longer is 0 W. Counters that move at every read (most)
+                   are not changed by this. No energy is dropped: what came in while the last reading was held goes into the
+                   next reading's watts (the held intervals are marked estimated, PM_F_EST) */
+                c->acc_j += j;
+                c->acc_dt += dt;
+                if (c->acc_j == 0 && c->acc_dt < PSRC_ZERO_AFTER) {
+                    c->held = 1;
+                    if (!isnan(c->w)) fl |= PM_F_EST;
+                } else if (c->held && c->acc_j > 0 && c->acc_dt < PSRC_HELD_MIN) {
+                    if (!isnan(c->w)) fl |= PM_F_EST;
+                } else {
+                    c->w = c->acc_j / c->acc_dt;
+                    c->acc_j = c->acc_dt = 0;
+                }
+            } else {
+                c->acc_j = c->acc_dt = 0;
+                if (j < 0 && !isnan(c->w)) fl |= PM_F_EST;   /* hold the last reading for this interval */
+            }
         } else
             c->w = v / 1e6;
         if (isnan(c->w)) continue;
