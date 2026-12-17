@@ -1586,8 +1586,14 @@ comparison only (GPU Burnin builds, times and queues exactly as in 2.5):
   (`clEnqueueCopyBuffer`), as the Vulkan test does. The **how it ran** line says so.
   `SRS_CL_XFER=plain` keeps the plain calls; if the driver refuses the copy, SRS uses the plain
   calls and the line says that.
-- *Timing.* Vulkan, HIP and CUDA report how long the GPU worked; OpenCL does too, but only on a
-  queue with profiling switched on. Rusticl waits for two timestamp read-backs per command on such a
+  The columns do not copy the same way. Vulkan copies from a buffer the driver keeps locked in system
+  memory and times the copies with the GPU's own clock. HIP, CUDA and ROCm's OpenCL copy from ordinary
+  program memory with one waiting call per copy, timed on the host clock; ROCm locks that memory again
+  for every copy, and that time is part of the result. So these columns usually show a little less than
+  Vulkan (on the author's PC 83 to 99 % of it), and they vary more from run to run: a busy CPU lowers them,
+  not the Vulkan column. Compare these rows on a quiet PC, and over more than one run.
+- *Timing.* For the kernel rows Vulkan, HIP and CUDA report how long the GPU worked (for **Upload /
+  Download** see *Copying*); OpenCL does too, but only on a queue with profiling switched on. Rusticl waits for two timestamp read-backs per command on such a
   queue, which slows a run of many short kernels to about half. On Rusticl SRS therefore uses a
   plain queue and times the run on the host (first kernel queued to last kernel finished), which can
   only make a speed look lower, never higher. The line says "timed on the host".
