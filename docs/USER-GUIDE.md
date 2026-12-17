@@ -697,12 +697,15 @@ then one column per sensor with its unit in brackets, such as `k10temp Tctl [C]`
 `nct6799 fan2 [RPM]`. The sensors are the ones on the Sensor status tab, the zenergy CPU watts
 (worked out with the careful rule in [Power & Cost](#611-power--cost)), and each AMD graphics card's
 busy %, memory busy % and VRAM used; when the card's firmware reports its energy counter, its watts
-from that counter too.
+from that counter too (as read: unlike Power & Cost, the log does not first check it against the
+driver's power, so compare it with the card's `amdgpu PPT [W]` column).
 
 - **`run`** names the SRS test running at that moment (for example *CPU Benchmark*, *Stress &
   Burnin*, *Memory Test*, *Core Cycler*), and is empty when none runs, so you can find a test's rows.
 - **A missing reading is an empty cell, never 0** (a sensor that went away, a card that is asleep, an
-  energy counter waiting for its second value). The columns are fixed when the log starts.
+  energy counter waiting for its second value: with a zenergy driver that makes a new value only every
+  1 - 2 s, the first 2 - 3 seconds of its column are empty, then each row has the latest watts). The
+  columns are fixed when the log starts.
 - **Numbers always use a dot** as the decimal mark, whatever language your desktop uses.
 - **Each line is saved to the disk as soon as it is read**, so a log cut short by a crash or a hard
   reset keeps every line up to that moment. On a slow USB stick this costs a little time per line.

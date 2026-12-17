@@ -28,6 +28,14 @@
 #include <time.h>
 #include <unistd.h>
 
+/* time that also runs while the PC sleeps (a GPU counter's interval across a suspend is long, not short) */
+static double boot_s(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
 static double mono_s(void)
 {
     struct timespec t;
@@ -55,16 +63,19 @@ static pthread_mutex_t g_gmx = PTHREAD_MUTEX_INITIALIZER;
 static double gpu_counter_watts(const char *card, const ge_read_t *r)
 {
     gen_st *g = NULL;
-    double t = mono_s(), w = NAN, span, d;
+    double t = boot_s(), w = NAN, span, d;
     int i;
     pthread_mutex_lock(&g_gmx);
     for (i = 0; i < g_ngen; i++) if (!strcmp(g_gen[i].card, card)) g = &g_gen[i];
     if (!g && g_ngen < 8) { g = &g_gen[g_ngen++]; memset(g, 0, sizeof *g); snprintf(g->card, sizeof g->card, "%s", card); g->lw = NAN; }
     if (!g) goto out;
-    if (r->st != GE_OK) { g->have = 0; g->lw = NAN; goto out; }
+    if (!r || r->st != GE_OK) { g->have = 0; g->lw = NAN; goto out; }   /* (r NULL: the card is asleep) */
     if (r->raw > 0xFFFFFFFFULL) g->wide = 1;
     if (!g->have) { g->e0 = r->raw; g->t0 = t; g->have = 1; goto out; }
     span = t - g->t0;
+    /* a 32-bit counter can wrap unseen once every 65.5 s at 1000 W: past that, one wrap cannot be told from two, so
+       that interval is not read (as pm_counter_step does for Power & Cost); this value is the new start */
+    if (!g->wide && span * 1000.0 >= GE_WRAP_UNITS * GE_UNIT_UJ / 1e6) { g->e0 = r->raw; g->t0 = t; g->held = 0; g->lw = NAN; goto out; }
     if (r->raw == g->e0) {   /* no new value since SRS first saw this one */
         g->held = 1;
         if (span < 2.5 && !isnan(g->lw) && t - g->lt < 10) w = g->lw;
@@ -144,7 +155,8 @@ static int drm_values(slog_val *out, int n, int max)
             }
         }
         snprintf(p, sizeof p, "/sys/class/drm/%s/device/gpu_metrics", dn);
-        if (!asleep && path_exists(p)) {
+        if (asleep) gpu_counter_watts(pci, NULL);   /* asleep: a new start when it wakes */
+        else if (path_exists(p)) {
             ge_read_t r;
             ge_read(p, &r);
             double w = gpu_counter_watts(pci, &r);   /* (also forgets the start of a counter that is not reported) */

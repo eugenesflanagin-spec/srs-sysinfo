@@ -802,7 +802,8 @@ Columns: `time` (ISO-8601 with milliseconds and the UTC offset), `elapsed [s]`, 
 that row, from SRS's one-load-at-a-time lock; empty when none), then one column per reading with its unit in
 brackets (`k10temp Tctl [C]`, `nct6799 fan2 [RPM]`). Besides this tab's readings it has each AMD card's busy %,
 memory busy % and VRAM used (`/sys/class/drm/cardN/device`), and the card's energy-counter watts when the
-firmware reports them ([Power status](#power-status)); with `--pm-table` (off by default) the CPU's PM table
+firmware reports them ([Power status](#power-status); as read, not checked against `power1_average` as Power &
+Cost does, so compare it with the `amdgpu PPT [W]` column); with `--pm-table` (off by default) the CPU's PM table
 values. Energy counters give watts by the rule in *Counters that hold their value*; a reading that is missing
 (a sensor gone, a card asleep, a counter waiting) is an empty cell, never 0. Numbers always have a dot. Each row
 is flushed and synced to the disk as it is written, so a log cut short by a hard reset keeps its rows. When it

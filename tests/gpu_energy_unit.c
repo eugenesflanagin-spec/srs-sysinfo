@@ -212,6 +212,20 @@ static void psrc_tests(void)
         card(30, big + J2RAW(30), 1, 3); w = rd(&s, 1, &fl);
         CHECK(c->g_wide && c->gc.max_range == 0 && c->g_use && NEAR(w, 30, 0.01), "64-bit counter: wide, no wrap range, 30 W (wide %d, got %g)", c->g_wide, w);
     }
+
+    /* a gap of 70 s (a stalled sampler): a 32-bit counter could have wrapped twice (65.5 s at 1000 W), so that interval
+       is not read from the counter; the next 1 s is */
+    e = 1000;
+    card(90, J2RAW(e), 1, 3);
+    fresh(&s);
+    for (i = 0; i < 21; i++) { e += 100; card(90, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+    CHECK(c->g_use, "gap test: the counter is in use before the gap");
+    e += 70 * 40;   /* 40 W over the 70 s (or 40 W + 936 W if it wrapped once more: a counter cannot tell) */
+    card(90, J2RAW(e), 1, 3); w = rd(&s, 70, &fl);
+    CHECK(!NEAR(w, 40, 0.5) && (fl & PM_F_GAP) && (fl & PM_F_EST), "70 s gap: not read from the counter (gap, estimated), not its 40 W (got %g, flags %d)", w, fl);
+    e += 100; card(90, J2RAW(e), 1, 3); w = rd(&s, 1, &fl);
+    e += 100; card(90, J2RAW(e), 1, 3); w = rd(&s, 1, &fl);
+    CHECK(c->g_use && NEAR(w, 100, 0.01), "after the gap: the counter again, 100 W (got %g)", w);
 }
 
 static void detect_test(void)

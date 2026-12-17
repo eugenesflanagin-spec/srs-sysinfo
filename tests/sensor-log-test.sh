@@ -48,15 +48,30 @@ echo 37 >"$G/gpu_busy_percent"; echo 4 >"$G/mem_busy_percent"; echo $((2048 * 10
 printf '\x78\x00\x01\x03' >"$G/gpu_metrics"; head -c 116 /dev/zero | tr '\0' '\377' >>"$G/gpu_metrics"
 mkdir -p "$R/class/drm/card0"; ln -s ../../../devices/pci0000:00/0000:03:00.0 "$R/class/drm/card0/device"
 
-# writer FILE MILLIWATTS [DROP_AFTER_MS]: raises the counter as if MILLIWATTS were used; once after DROP_AFTER_MS it falls by 10^12 uJ
+# writer FILE MILLIWATTS [DROP_AFTER_MS [HOLD_MS]]: raises the counter as if MILLIWATTS were used; once after DROP_AFTER_MS
+# it falls by 10^12 uJ; HOLD_MS: a new value only every HOLD_MS (a driver that holds its value, as zenergy can)
 writer() {
-    local f=$1 mw=$2 drop=${3:-} t0=${EPOCHREALTIME/./} el v
+    local f=$1 mw=$2 drop=${3:-} hold=${4:-} t0=${EPOCHREALTIME/./} el q v
     while :; do
-        el=$((${EPOCHREALTIME/./} - t0))
-        v=$((2000000000000 + el * mw / 1000))
+        el=$((${EPOCHREALTIME/./} - t0)); q=$el
+        [ -n "$hold" ] && q=$((el - el % (hold * 1000)))
+        v=$((2000000000000 + q * mw / 1000))
         [ -n "$drop" ] && [ $el -ge $((drop * 1000)) ] && v=$((v - 1000000000000))
         printf '%d\n' "$v" >"$f.tmp" && mv -f "$f.tmp" "$f"
         sleep 0.005
+    done
+}
+# gm_writer FILE WATTS START_COUNTS: a gpu_metrics v1.3 file whose energy_accumulator (u64 at byte 24, 2^-16 J units, a
+# 32-bit firmware counter) rises at WATTS from START_COUNTS, wrapping at 2^32 as the firmware's does
+gm_writer() {
+    local f=$1 w=$2 c0=$3 t0=${EPOCHREALTIME/./} el v h e i
+    while :; do
+        el=$((${EPOCHREALTIME/./} - t0))
+        v=$(((c0 + el * w * 65536 / 1000000) % 4294967296))
+        h=$(printf '%016x' "$v"); e=
+        for i in 14 12 10 8 6 4 2 0; do e+="\\x${h:i:2}"; done
+        { printf '\x78\x00\x01\x03'; head -c 20 /dev/zero | tr '\0' '\377'; printf "$e"; head -c 88 /dev/zero | tr '\0' '\377'; } >"$f.tmp" && mv -f "$f.tmp" "$f"
+        sleep 0.02
     done
 }
 start() { writer "$@" & WPID=$!; sleep 0.1; }
@@ -129,6 +144,32 @@ cut -d, -f3 "$L" | grep -qx 'CPU Benchmark' && ok "run column names the test" ||
 cut -d, -f3 "$L" | tail -1 | grep -qx '' && ok "run column empty again after the test" || bad "last run cell: $(cut -d, -f3 "$L" | tail -1)"
 S=$L.summary.txt
 grep -qE '^Test runs: +1 ' "$S" && grep -q '1. CPU Benchmark: from ' "$S" && grep -q '^Run 1, CPU Benchmark:' "$S" && ok "summary lists the run with its own table" || bad "summary runs: $(grep -A2 'Test runs' "$S")"
+
+echo "== a zenergy driver that holds each value 1.5 s (50 W)"
+start "$HW/hwmon2/energy1_input" 50000 "" 1500
+( cd "$TMP" && timeout 30 "$BIN" sensors --log hold.csv --interval 0.5 --duration 8 --sensors 'zenergy*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
+stop
+L=$TMP/hold.csv
+W=$(cells "$L" 4)
+first=$(grep -n -m1 . <<<"$W" | cut -d: -f1)
+[ -n "$first" ] && [ "$first" -le 8 ] && ok "held counter: watts from row $first (two new values of a 1.5 s driver; rows before are empty: waiting)" || bad "held counter: no watts in the first 8 rows (3.5 s): $(tr '\n' ' ' <<<"$W")"
+after=$(tail -n +"${first:-1}" <<<"$W")
+! grep -qx '' <<<"$after" && ok "no empty cell after the first value ($(wc -l <<<"$after") rows)" || bad "empty cells after the first value: $(tr '\n' ' ' <<<"$W")"
+awk '{ if ($1 < 40 || $1 > 60) bad = 1 } END { exit bad }' <<<"$after" && ok "every value 40 - 60 W, no 0 W and no double spike ($(sort -u <<<"$after" | tr '\n' ' '))" || bad "held values: $(tr '\n' ' ' <<<"$after")"
+
+echo "== an amdgpu card whose firmware reports its energy counter (100 W, crossing the 32-bit wrap)"
+gm_writer "$G/gpu_metrics" 100 $((4294967296 - 100 * 65536 * 2)) & WPID=$!   # the wrap after 2 s
+sleep 0.1
+( cd "$TMP" && timeout 30 "$BIN" sensors --log gm.csv --interval 0.5 --duration 5 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
+stop
+L=$TMP/gm.csv
+c=$(col "$L" 'card0 GPU energy counter power [W]')
+[ -n "$c" ] && ok "a 'card0 GPU energy counter power [W]' column while the firmware reports it" || bad "no energy counter column: $(head -1 "$L")"
+W=$(cells "$L" "${c:-1}" | grep -v '^$')
+# (the writer is a shell loop that takes some 20 - 50 ms per value, so one 0.5 s row can be off by ~10 %; the mean is exact)
+[ "$(wc -l <<<"$W")" -ge 7 ] && awk '{ if ($1 < 85 || $1 > 115) bad = 1; s += $1; n++ } END { exit bad || s / n < 97 || s / n > 103 }' <<<"$W" \
+    && ok "about 100 W on every row with a value, across the wrap, mean $(awk '{ s += $1 } END { printf "%.1f", s / NR }' <<<"$W") ($(tr '\n' ' ' <<<"$W"))" || bad "energy counter watts: $(cells "$L" "${c:-1}" | tr '\n' ' ')"
+printf '\x78\x00\x01\x03' >"$G/gpu_metrics"; head -c 116 /dev/zero | tr '\0' '\377' >>"$G/gpu_metrics"   # all ones again
 
 echo "== --sensors, Ctrl+C, stdout"
 "$BIN" sensors --log "$TMP/log3.csv" --interval 0.5 --sensors 'k10temp*,*VRAM*' >"$TMP/out" 2>"$TMP/err" & LP=$!   # (no timeout wrapper: the signal goes to the log itself)

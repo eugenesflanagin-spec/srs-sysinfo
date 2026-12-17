@@ -125,7 +125,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -351,6 +351,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         reading and prints each new report.
         Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
         refused by the load gate, or not read completely; 130 a check was interrupted
+  sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]  |  sensors --columns
+        Sensor log: the Sensors page's readings to a CSV file every S seconds (default 1, 0.5..60) until Ctrl+C or for D
+        (10m, 2h); a "run" column names the SRS test running at each row; FILE.summary.txt gets min / average / max per
+        column when it ends. Each row is on the disk at once (survives a crash). Only reads; sensors --help says more
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.
@@ -622,12 +626,15 @@ none), then one column per sensor with its unit in brackets (`k10temp Tctl [C]`,
 `amdgpu PPT [W]`). The sensors are every hwmon chip the Sensors page shows (temperatures, fans, voltages, power,
 current, clocks, PWM %), the zenergy CPU watts (worked out from its energy counters the same careful way as the
 Sensors page), and each AMD graphics card's busy %, memory busy % and VRAM used (MiB). When the card's firmware
-reports its energy counter (see Power & Cost), a `cardN GPU energy counter power [W]` column is added too.
+reports its energy counter (see Power & Cost), a `cardN GPU energy counter power [W]` column is added too: the
+counter as read (2^-16 J per count); unlike Power & Cost the log does not first check it against the driver's
+power, so compare it with the card's `amdgpu PPT [W]` column.
 
 - Numbers always use a dot as the decimal mark, whatever language the desktop uses; text with a comma or a quote
   is quoted the usual CSV way.
 - A reading that is missing at a row is an **empty cell**, never 0: a sensor that went away, a card that is asleep,
-  or an energy counter that is still waiting for its second value.
+  or an energy counter that is still waiting for its second value (a zenergy driver that makes a new value only every
+  1 - 2 s leaves the first 2 - 3 seconds of its column empty; after that each row has its latest watts).
 - The columns are fixed when the log starts. A sensor that appears later is not added.
 - **Every row is written to the disk as soon as it is read**, so a log cut short by a crash or a hard reset keeps
   every row up to that moment.
@@ -641,7 +648,7 @@ the number of readings, the minimum, the average and the maximum, first for the 
 ```
 $ sysreport-search sensors --log tdp-test.csv --duration 10m --sensors 'k10temp*,zenergy*socket*,amdgpu*'
 Logging 9 sensors every 1 s to tdp-test.csv for 10:00. Ctrl+C stops it.
-Logged 9 sensors, 600 rows over 10:00 (the duration was reached). Summary: tdp-test.csv.summary.txt
+Logged 9 sensors, 600 rows over 9:59 (the duration was reached). Summary: tdp-test.csv.summary.txt
 
 $ head -3 tdp-test.csv
 time,elapsed [s],run,k10temp Tctl [C],k10temp Tccd1 [C],zenergy Esocket0 power [W],amdgpu edge [C],...
