@@ -114,6 +114,9 @@ typedef struct {
                                        caller that took the typed number (--confirm start=W, the window's Start dialog) */
     int one_row;                    /* 3.1.0, the power limit: a Quick tune Test of one value - a table of one row (start ==
                                        stop) is allowed; it measures that row and suggests nothing */
+    int pulse_on_s, pulse_off_s;    /* 4.2.1, the undervolt only: a pulsed load (burner_pulse.h) - every load of the search
+                                       (each step's test and each load of the final check) is pulse_on_s of full load, then
+                                       pulse_off_s idle, again and again (gpu-burn --pulse); 0/0 = a steady load (default) */
 } bs_cfg;
 #define BS_DEF_DROP_PCT 2
 #define BS_DEF_SHARE_PCT 90
@@ -366,6 +369,7 @@ typedef struct {
     int final_load_s, final_pause_s;   /* search_start (3.1.0): one load of the final check and the pause after it (0 = not
                                           given: an older runner's log - the window then shows no time left) */
     int final_passed, final_total;     /* search_end (3.1.0): loads of the final check that passed / planned (0/0 = none ran) */
+    int pulse_on_s, pulse_off_s;       /* search_start (4.2.1): the pulsed load (0/0 = steady, also an older runner's log) */
     char final_end[24];                /* search_end (3.1.0): why the final check asked for did not pass - stopped,
                                           temperature-limit, service-gone, session-ended ("" = not given: it passed, failed or
                                           was not asked for, or an older runner's log). Not "failure": after steps that ended
@@ -373,6 +377,28 @@ typedef struct {
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
 int bs_event_parse(const char *line, bs_event *e);
+/* ---- 4.2.1: did the undervolt take effect? (drm/amd 5935: on Linux before 7.3.9 the driver could drop the voltage offset
+   silently while pp_od_clk_voltage still showed it). The only proof SRS has is the card's measured core voltage (hwmon
+   in0_input, "vddgfx") under the load the search runs anyway: the same load at 0 mV (the search's first step, when it begins
+   there) against a step with an offset, compared at the same core clock - an undervolt lowers the voltage at a given clock;
+   a card held by its power limit may raise its clock instead, so the voltage is never compared across clocks. Informational
+   only: never a step's verdict. Samples are put in 25 MHz clock bins; samples of an idle part of a pulsed load, and below
+   BS_VF_MIN_MHZ, are left out by the caller */
+#define BS_VF_BINS 160               /* 25 MHz bins: 0 .. 4000 MHz */
+#define BS_VF_BIN_MHZ 25
+#define BS_VF_MIN_MHZ 500            /* a clock below this is not a loaded card */
+#define BS_VF_MIN_SAMPLES 6          /* matched samples (in bins both sides have at least 2) needed for a verdict */
+#define BS_VF_MIN_OFFSET_MV 20       /* a smaller offset is within how much the reading varies */
+typedef struct { int n[BS_VF_BINS]; double sum[BS_VF_BINS]; int total; } bs_vf;
+enum { BS_VF_CANNOT, BS_VF_LOWER, BS_VF_NOT_LOWER, BS_VF_UNCLEAR };
+void bs_vf_add(bs_vf *v, double clock_mhz, double mv);   /* one sample under load (outside the range: ignored) */
+/* base: the samples at 0 mV (NULL = the search did not begin at 0 mV); step: at offset_mv. Returns BS_VF_*; out gets one
+   plain sentence; *diff_mv the measured difference (step - base, at matched clocks) when there is one */
+int bs_vf_compare(const bs_vf *base, const bs_vf *step, int offset_mv, double *diff_mv, char *out, size_t n);
+const char *bs_vf_word(int r);       /* "lower", "not-lower", "unclear", "cannot-compare" */
+
+/* 4.2.1: the plan's line about the load: "load: steady - ..." or "load: pulsed - 2 s of full load, then 2 s idle, ..." */
+void bs_load_text(const bs_cfg *c, char *out, size_t n);
 
 /* ---- a run record (the history): the summary fields of one run record file, read back */
 typedef struct {
@@ -384,6 +410,7 @@ typedef struct {
     int past_cap;                   /* the run went past the suggested limit (the number was typed at its pause) */
     int last_value;                 /* the last value of the plan (BS_NONE = not given): the range burner history shows */
     int first_fail;                 /* 3.1.0: the value of the step that failed (BS_NONE = none) */
+    int pulse_on_s, pulse_off_s;    /* 4.2.1: the run's pulsed load (0/0 = steady; a record from before 4.2.1 = steady) */
 } bs_record;
 int bs_record_parse(const char *text, bs_record *r);   /* 1 = read */
 

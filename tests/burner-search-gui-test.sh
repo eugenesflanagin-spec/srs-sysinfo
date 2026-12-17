@@ -250,7 +250,26 @@ sect "$L" 14 >"$TMP/ly4"
 has "$TMP/ly4" "Suggested: -30 mV (NOT checked)" "the search ran to its end while LACT runs (-50 passed, -30 suggested)"
 has "$TMP/ly4" "lact tick: shown, not ticked" "... the tick counted for that one search (never remembered)"
 [ "$(cut -f2 "$LOG" | grep -o '^vo -*[0-9]*' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo 0" ] && ok "through SRS's GPU service with \"test anyway\": each step, then the start value (the tuning session's return while LACT runs)" || bad "LACT allowed: writes: $(cut -f2 "$LOG" | paste -sd' ')"
+grep "^start argv:" "$L" | grep -q -- " --pulse" && bad "a search without the Pulsed load tick got --pulse" || ok "... no --pulse without the Pulsed load tick (4.2.1)"
 rm -f "$R/run/lactd.sock" "$LIMF"
+
+echo "== 4.2.1: Pulsed load - the tick, a step too short for one pulse greys Start, the search gets --pulse 2:2, every load pulsed"
+: >"$LOG"; printf '' >| "$TMP/plan"; : >"$TMP/step.log"
+printf 'show\ntick\nset seconds 1\nset final-seconds 0\nset start -30\nset to -40\ndump\ntick-pulse\ndump\nset seconds 4\ndump\nclick start\ndialog\ndialog-press ok\nwait-end\ndump\nquit\n' >"$TMP/script-pulse"
+gui pulse
+L=$TMP/gui-pulse.log
+sect "$L" 7 >"$TMP/pu1"
+has "$TMP/pu1" "pulse tick: not ticked" "the undervolt page has the Pulsed load tick, not ticked by default"
+sect "$L" 9 >"$TMP/pu2"
+has "$TMP/pu2" "pulse tick: ticked" "... ticked"
+has "$TMP/pu2" "start: greyed" "... 1 s per step is shorter than one pulse (2 s + 2 s): Start greyed"
+has "$TMP/pu2" "at least one whole pulse (4 s)" "... and the page says why"
+sect "$L" 11 >"$TMP/pu3"
+has "$TMP/pu3" "start: on" "4 s per step: Start can be pressed"
+has "$TMP/pu3" "Load: pulsed - 2 s of full load, then 2 s idle" "... the page's numbers name the pulsed load"
+grep "^start argv:" "$L" | grep -q -- " --pulse 2:2" && ok "the search was started with --pulse 2:2" || bad "no --pulse 2:2: $(grep '^start argv:' "$L")"
+[ "$(grep -c -- '--pulse 2:2' "$TMP/step.log")" -ge 2 ] && [ "$(grep -vc -- '--pulse 2:2' "$TMP/step.log")" = 0 ] && ok "... every step's GPU Burnin load got --pulse 2:2" || { bad "step loads without --pulse"; cat "$TMP/step.log"; }
+has "$L" "Suggested: -20 mV (NOT checked)" "... the search ran to its end (-40 passed, -20 suggested)"
 
 echo "== runs the page follows: a step back that failed, a line longer than any buffer, a search that did not start"
 # holder RUN LINES WAIT-FOR MORE: holds the search lock as a running search does, writes LINES into the run's event log,

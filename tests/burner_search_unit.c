@@ -9,6 +9,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_search.h"
+#include "burner_pulse.h"
 #include "tjson.h"
 #include "kmsg_watch.h"
 
@@ -1144,6 +1145,86 @@ int main(void)
               "search_end: final_check_end (why the final check ended) is read, apart from ending / failure");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"run\":\"u1\",\"ending\":\"no-verdict\",\"failure\":\"stopped\",\"final_passed\":5,\"final_total\":10}", &e) &&
               e.final_end[0] == 0, "  ... an older runner's search_end: none (the window then reads failure)");
+    }
+    puts("== 4.2.1: the pulsed load (burner_pulse.h) and its plan line");
+    {
+        char t[400];
+        int on = 0, off = 0;
+        bs_record r;
+        bs_event e;
+        CHECK(bpl_idle_left(0, 2, 2) == 0 && bpl_idle_left(1.99, 2, 2) == 0, "2:2 - the first 2 s are full load");
+        CHECK(fabs(bpl_idle_left(2.0, 2, 2) - 2.0) < 1e-9 && fabs(bpl_idle_left(3.5, 2, 2) - 0.5) < 1e-9, "  ... then 2 s idle (at 3.5 s: 0.5 s left)");
+        CHECK(bpl_idle_left(4.0, 2, 2) == 0 && bpl_idle_left(57.9, 2, 2) == 0 && bpl_idle_left(58.5, 2, 2) > 0, "  ... and again and again (load at 4 s and 57.9 s, idle at 58.5 s)");
+        CHECK(bpl_idle_left(10, 0, 0) == 0 && bpl_idle_left(10, 2, 0) == 0 && bpl_idle_left(-1, 2, 2) == 0, "no pulse (0) or a time before the start: always load");
+        CHECK(fabs(bpl_idle_left(4.5, 3, 5) - 3.5) < 1e-9, "3:5 - at 4.5 s 3.5 s of the idle part are left");
+        CHECK(bpl_changes(60, 2, 2) == 14 && bpl_changes(4, 2, 2) == 0 && bpl_changes(5, 2, 2) == 1 && bpl_changes(60, 0, 2) == 0,
+              "the changes from idle to load in a step: 14 more in 60 s at 2:2, none in one whole pulse");
+        CHECK(bpl_parse("2:2", &on, &off) && on == 2 && off == 2 && bpl_parse("30:1", &on, &off) && on == 30 && off == 1, "--pulse 2:2 and 30:1 are read");
+        on = off = 7;
+        CHECK(!bpl_parse("0:2", &on, &off) && !bpl_parse("2:31", &on, &off) && !bpl_parse("2", &on, &off) && !bpl_parse("2:2x", &on, &off) &&
+              !bpl_parse(":2", &on, &off) && !bpl_parse("-1:2", &on, &off) && !bpl_parse(NULL, &on, &off) && !bpl_parse("99999:2", &on, &off) && on == 7 && off == 7,
+              "  ... 0, 31, one number, trailing text, a missing or negative part: refused, nothing set");
+        bs_cfg_default(&c, BS_AX_VOLTAGE);
+        b = B(-110, BS_NONE);
+        CHECK(c.pulse_on_s == 0 && c.pulse_off_s == 0, "the default: a steady load");
+        bs_load_text(&c, t, sizeof t);
+        CHECK(!strcmp(t, "load: steady - full load for the whole step"), "  ... the plan says so");
+        c.pulse_on_s = 2; c.pulse_off_s = 2;
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why), "the undervolt search takes a 2:2 pulse");
+        bs_load_text(&c, t, sizeof t);
+        CHECK(!strcmp(t, "load: pulsed - 2 s of full load, then 2 s idle, again and again: about 15 sudden changes from idle to full load in each "
+                         "60 s step (the step's time includes the idle parts); each load of the final check is pulsed the same way"), "  ... and the plan line names it");
+        c.final_s = 0;
+        bs_load_text(&c, t, sizeof t);
+        CHECK(strstr(t, "15 sudden changes") && !strstr(t, "final check"), "  ... without a final check it says nothing about one");
+        c.final_s = BS_DEF_FINAL_S;
+        c.seconds = 3;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "at least one whole pulse (4 s)"), "a step shorter than one whole pulse: refused");
+        c.seconds = 60; c.pulse_off_s = 31;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "1 to 30 seconds"), "an idle part of 31 s: refused");
+        bs_cfg_default(&c, BS_AX_CLOCK);
+        c.pulse_on_s = c.pulse_off_s = 2;
+        b = BC(1000, 1000, BS_NONE, 0);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "belongs to the undervolt search"), "the overclock search: refused (the pulse is the undervolt's)");
+        CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"u1\",\"pulse_on_s\":2,\"pulse_off_s\":2}", &e) && e.pulse_on_s == 2 && e.pulse_off_s == 2,
+              "search_start: the pulse is read");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"r1\",\"plan\":{\"start\":0,\"pulse_on_s\":2,\"pulse_off_s\":3}}", &r) &&
+              r.pulse_on_s == 2 && r.pulse_off_s == 3, "a run record's pulse is read");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"r1\",\"plan\":{\"start\":0}}", &r) && r.pulse_on_s == 0 && r.pulse_off_s == 0,
+              "  ... a record from before 4.2.1: steady");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"r1\",\"plan\":{\"start\":0,\"pulse_on_s\":2,\"pulse_off_s\":99}}", &r) &&
+              r.pulse_on_s == 0 && r.pulse_off_s == 0, "  ... a pulse outside 1..30: read as steady");
+    }
+
+    puts("== 4.2.1: did the undervolt take effect (the core voltage at the same clock, against the first step at 0 mV)");
+    {
+        static bs_vf base, step;
+        char t[700];
+        double dd;
+        int k;
+        memset(&base, 0, sizeof base); memset(&step, 0, sizeof step);
+        for (k = 0; k < 20; k++) { bs_vf_add(&base, 2900 + (k % 2) * 30, 1000); bs_vf_add(&step, 2900 + (k % 2) * 30, 940); }
+        CHECK(bs_vf_compare(&base, &step, -60, &dd, t, sizeof t) == BS_VF_LOWER && fabs(dd + 60) < 0.01 && strstr(t, "took effect") && strstr(t, "60 mV less"),
+              "-60 mV that shows as 60 mV less at the same clock: took effect");
+        memset(&step, 0, sizeof step);
+        for (k = 0; k < 20; k++) bs_vf_add(&step, 2900 + (k % 2) * 30, 998);
+        CHECK(bs_vf_compare(&base, &step, -60, &dd, t, sizeof t) == BS_VF_NOT_LOWER && strstr(t, "may NOT be active") && strstr(t, "7.3.9"),
+              "-60 mV in the file, but the same voltage at the same clock: may not be active (the kernel named)");
+        memset(&step, 0, sizeof step);
+        for (k = 0; k < 20; k++) bs_vf_add(&step, 2900 + (k % 2) * 30, 980);
+        CHECK(bs_vf_compare(&base, &step, -60, &dd, t, sizeof t) == BS_VF_UNCLEAR, "20 mV less for -60 mV: unclear");
+        CHECK(bs_vf_compare(&base, &step, -10, &dd, t, sizeof t) == BS_VF_CANNOT && strstr(t, "smaller than the voltage reading varies"), "an offset of -10 mV: too small to tell");
+        memset(&step, 0, sizeof step);
+        for (k = 0; k < 20; k++) bs_vf_add(&step, 3100, 900);   /* (a power-limited card: a higher clock with the undervolt) */
+        CHECK(bs_vf_compare(&base, &step, -60, &dd, t, sizeof t) == BS_VF_CANNOT && strstr(t, "not the same"), "no samples at the same clock: never compared across clocks");
+        CHECK(bs_vf_compare(NULL, &step, -60, &dd, t, sizeof t) == BS_VF_CANNOT && strstr(t, "did not begin at 0 mV"), "no step at 0 mV: said why it cannot be told");
+        memset(&base, 0, sizeof base);
+        CHECK(bs_vf_compare(&base, &step, -60, &dd, t, sizeof t) == BS_VF_CANNOT && strstr(t, "no core voltage"), "a card without the voltage reading: said");
+        memset(&step, 0, sizeof step);
+        bs_vf_add(&step, 300, 900); bs_vf_add(&step, 2900, 50); bs_vf_add(&step, NAN, 900); bs_vf_add(&step, 99999, 900);
+        CHECK(step.total == 0, "an idle clock, a nonsense voltage or clock: not counted");
+        CHECK(!strcmp(bs_vf_word(BS_VF_LOWER), "lower") && !strcmp(bs_vf_word(BS_VF_NOT_LOWER), "not-lower") && !strcmp(bs_vf_word(BS_VF_CANNOT), "cannot-compare"),
+              "the record's words");
     }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;

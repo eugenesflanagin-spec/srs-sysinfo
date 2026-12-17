@@ -33,6 +33,7 @@
 #include "gpu_tune_gui.h"
 #include "burner_warn.h"
 #include "burner_search.h"
+#include "burner_pulse.h"
 #include "gpu_tune.h"
 #include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
@@ -59,6 +60,7 @@ enum { HC_STARTED, HC_CARD, HC_RANGE, HC_RESULT, HC_N };
 typedef struct {
     GtkWidget *page, *card, *nums, *crash, *b_forget, *o_secs, *o_final, *o_start, *o_to, *o_step, *saved, *b_start, *b_stop, *b_hist;
     GtkWidget *o_limit, *o_limit_note;   /* 3.1: the temperature limit (shared by the four pages and Quick tune) and its range */
+    GtkWidget *o_pulse;                  /* 4.2.1, the undervolt page only: "Pulsed load" (NULL on the other pages) */
     int limit_asking;                    /* its typed confirmation is open or waiting */
     int ax;                         /* BS_AX_*: which search this page is (3.0 phase 8: one page per search, the same code) */
     const bs_axis *A;
@@ -153,6 +155,10 @@ static void cfg_from_page(sgui *S, bs_cfg *c)
     c->start = spin(S->o_start);
     c->stop = spin(S->o_to);
     if (S->o_step) c->step = spin(S->o_step);   /* the VRAM page's step (its lowest = the smallest that can show a rise) */
+    if (S->o_pulse && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->o_pulse))) {   /* 4.2.1: the pulsed load */
+        c->pulse_on_s = BPL_DEF_ON_S;
+        c->pulse_off_s = BPL_DEF_OFF_S;
+    }
     if (S->ax == BS_AX_POWER) {   /* 3.1.0: the tick's start above factory (Start asks for the typed number before it counts:
                                      on_start); a Quick tune Test is one row */
         c->above_ok = S->above_offer && S->above_tick && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick));
@@ -330,17 +336,23 @@ static void nums_update(sgui *S)
         if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles (Options: Final check (minutes))", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
-        char dp[400] = "", v5[24];
+        char dp[400] = "", v5[24], ld[400] = "";
+        if (c.pulse_on_s > 0) {   /* 4.2.1: the pulsed load, in the plan's words */
+            bs_load_text(&c, ld + 1, sizeof ld - 1);
+            ld[0] = '\n';
+            if (ld[1] == 'l') ld[1] = 'L';
+            strncat(ld, ".", sizeof ld - strlen(ld) - 1);
+        }
         if (c.stop < BS_DEEP_CONFIRM_MV)
             snprintf(dp, sizeof dp, "\nThe last value is past %d mV: Start asks you to type it (%d) to confirm. Values that deep crash the PC more "
                      "often; SRS's GPU service writes them only because the administrator moved its floor (to %s).", BS_DEEP_CONFIRM_MV, c.stop,
                      sv(S->ax, v5, sizeof v5, b.floor));
         snprintf(t, sizeof t, "Values: %s to %s in %d mV steps (%d steps), %d s of GPU Burnin each, stop at the first failure.\n"
-                 "Suggestion: the deepest value that passed, %d mV back toward factory - never deeper than %s%s.%s\n"
+                 "Suggestion: the deepest value that passed, %d mV back toward factory - never deeper than %s%s.%s%s\n"
                  "Final check: %s.\nAt most about %d minute%s of full GPU load; a step stops at the temperature limit, %s. "
                  "The card ends on the values it has now (%s).",
                  sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.margin, sv(S->ax, v3, sizeof v3, b.suggest_floor),
-                 b.suggest_floor < BS_DEEP_CONFIRM_MV ? " (the administrator's floor)" : "", dp,
+                 b.suggest_floor < BS_DEEP_CONFIRM_MV ? " (the administrator's floor)" : "", dp, ld,
                  fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->vo_mv));
     } else snprintf(t, sizeof t, "This search cannot run with these numbers: %s.", why);
     gtk_label_set_text(GTK_LABEL(S->nums), t);
@@ -1459,6 +1471,7 @@ static void on_start(GtkButton *b, gpointer d)
     if (deep) { snprintf(a[5], sizeof a[5], "to=%d", c.stop); argv[n++] = "--confirm"; argv[n++] = a[5]; }   /* (the value was typed above) */
     if (above) { snprintf(a[6], sizeof a[6], "start=%d", c.start); argv[n++] = "--confirm"; argv[n++] = a[6]; }   /* (3.1.0: typed above) */
     if (ov) argv[n++] = "--override-lact";   /* (owner F7: the tick; the runner and the service check it again) */
+    if (c.pulse_on_s > 0) { snprintf(a[7], sizeof a[7], "%d:%d", c.pulse_on_s, c.pulse_off_s); argv[n++] = "--pulse"; argv[n++] = a[7]; }   /* (4.2.1) */
     argv[n] = NULL;
     if (g_slog) {   /* (tests) */
         fprintf(g_slog, "start argv:");
@@ -1535,6 +1548,7 @@ static void tdump(sgui *S)
         gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_step), &lo, &hi);
         fprintf(g_slog, "step: %d (lowest %d, highest %d)\n", spin(S->o_step), (int)lo, (int)hi);
     }
+    if (S->o_pulse) fprintf(g_slog, "pulse tick: %s\n", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->o_pulse)) ? "ticked" : "not ticked");   /* (4.2.1) */
     fprintf(g_slog, "lact tick: %s\n", !gtk_widget_get_visible(S->lact_box) ? "hidden" :
             gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)) ? "shown, ticked" : "shown, not ticked");
     if (gtk_widget_get_visible(S->lact_box)) fprintf(g_slog, "lact note: %s\n", gtk_label_get_text(GTK_LABEL(S->lact_note)));
@@ -1628,6 +1642,10 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "tick-lact")) {   /* (owner F7) "Test anyway while LACT runs", as a click: only when it is shown */
         if (!gtk_widget_get_visible(S->lact_box)) fprintf(g_slog, "tick-lact: the box is hidden\n");
         else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)));
+    }
+    else if (!strcmp(cmd, "tick-pulse")) {   /* 4.2.1: "Pulsed load", as a click (the undervolt page only) */
+        if (!S->o_pulse) fprintf(g_slog, "tick-pulse: no such option on this page\n");
+        else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->o_pulse), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->o_pulse)));
     }
     else if (!strcmp(cmd, "tick-above")) {   /* 3.1.0: "Start at your present limit", as a click: only when it is shown */
         if (!S->above_box || !gtk_widget_get_visible(S->above_box)) fprintf(g_slog, "tick-above: the box is hidden\n");
@@ -1931,6 +1949,18 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_grid_attach(GTK_GRID(grid), lbl("Temperature limit (\u00b0C)", 0), 0, 5, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), S->o_limit, 1, 5, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), S->o_limit_note, 2, 5, 1, 1);
+    if (S->ax == BS_AX_VOLTAGE) {   /* 4.2.1: the pulsed load */
+        char pt[120], tt[700];
+        snprintf(pt, sizeof pt, "Pulsed load (%d s full load, %d s idle, again and again)", BPL_DEF_ON_S, BPL_DEF_OFF_S);
+        snprintf(tt, sizeof tt, "Every load of the search - each step and each load of the final check - is switched on and off: %d s of full load, "
+                 "then %d s idle. Some cards fail on a sudden change from idle to full load (a hang or a GPU reset), not under a steady "
+                 "load, so this finds an undervolt that also survives those changes. Each step still lasts the seconds set above, idle "
+                 "parts included; a GPU reset in an idle part fails that step.", BPL_DEF_ON_S, BPL_DEF_OFF_S);
+        S->o_pulse = gtk_check_button_new_with_label(pt);
+        gtk_widget_set_tooltip_text(S->o_pulse, tt);
+        gtk_grid_attach(GTK_GRID(grid), S->o_pulse, 0, 6, 3, 1);
+        g_signal_connect(S->o_pulse, "toggled", G_CALLBACK(on_opt), S);
+    }
     gtk_container_add(GTK_CONTAINER(ex), grid);
     gtk_box_pack_start(GTK_BOX(v), ex, FALSE, FALSE, 0);
     g_signal_connect(S->o_limit, "value-changed", G_CALLBACK(on_limit), S);

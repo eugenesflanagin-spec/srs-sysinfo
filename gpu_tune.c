@@ -1794,7 +1794,9 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
                 so_m(&o, C_VALUE, msg); so_par(&o);
             }
             so_t(&o, C_DEF, "Then it reads every value back. If a value does not read as written, it puts the earlier values back "
-                            "(never one outside its limits) and says so. If the commit resets the power limit, it writes the earlier one back.");
+                            "(never one outside its limits) and says so. If the commit resets the power limit (older kernels do), it stages "
+                            "the values again, writes the earlier limit and commits once more. A power limit is written before the commit, "
+                            "never after it: on Linux before 7.3.9 a power limit written after an undervolt could silently drop the undervolt.");
             so_par(&o);
             if (p.nc) {   /* amdgpu's commit sends its whole staged table, not only these values */
                 char ct[400];
