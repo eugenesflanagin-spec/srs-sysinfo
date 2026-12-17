@@ -4,6 +4,88 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.2.1 - 2026-12-17
+
+A cleanup update to SRS 4.2. MSR Setup shows the CPU's power again, now from the `zenergy` driver, and SRS reads energy
+counters that keep their value for a second or two without ever showing 0 W for them. The rest are the small findings the
+4.0 and 4.1 release checks left for later, plainer wording, and a clearer note on how GPU Compute times its upload and
+download rows. SRS still never reads the RAPL energy MSRs, and nothing here changes what SRS writes on the PC. Checked with
+SRS's automated tests on made-up hardware, with the real graphics card hidden from them. The `zenergy` watts were also read
+on one PC, the author's (a Ryzen 7 7800X3D), with the driver as packaged and with a copy patched to keep each value 1 - 2
+seconds as its code means to. No GPU load, GPU benchmark or CPU change was run for this version.
+
+### Added
+
+- **MSR Setup shows the CPU's power again, from the zenergy driver.** SRS 2.4 to 3.2 showed package and per-core watts on
+  MSR Setup from the RAPL energy MSRs, which SRS stopped reading in 4.0 (the PLATYPUS attack). The watts are back, without
+  any new access: they come from the `zenergy` driver's energy counters in `/sys/class/hwmon`, which any user may read, the
+  same counters Sensors > Power status shows. The page shows **Package power** (one line per socket on a PC with more than
+  one CPU), **All cores**, each **Core N**, and how long the two readings were apart ("Averaged over 0.20 s"); in the GUI it
+  refreshes itself every 2 seconds. The power part shows with or without the MSR cache of Run as root. SRS still never reads
+  the RAPL MSRs, and this page never falls back to them or to the powercap RAPL files: without `zenergy` it shows one line,
+  "CPU power - not shown here: the zenergy driver is not loaded", and points to Sensors > Power status.
+
+### Changed
+
+- **Energy counters that keep their value for 1 - 2 seconds.** The `zenergy` driver is meant to make a new value only every
+  1 - 2 seconds, as the kernel's old `amd_energy` driver did; its current code does not, but a patched or future one will.
+  With such a counter SRS showed 0 W in some readings and about twice the real power in the next. SRS now tells the two kinds
+  of counter apart and, for one that keeps its value, works the watts out between two of its values at least 1.5 s apart.
+  While no new value has come it shows "waiting for the next reading" (or the last watts on a page that refreshes), never
+  0 W; only a counter that stays the same for 2.5 s or more is 0 W. This covers Sensors > Power status, MSR Setup, AMD
+  Telemetry, and Power & Cost (its recorder and the performance view keep the last reading, marked as estimated, and drop no
+  energy). The GUI still never waits longer than 200 ms for a reading; a saved report or the command line waits up to 6 s
+  for two new values. Counters that give a new value at every read (most of them, and `zenergy` today) work as before.
+- **AMD Telemetry** reads through the same code as Sensors > Power status and refreshes itself every 2 seconds. The socket row
+  comes first, then the cores in number order.
+- **MSR Setup and the MSRs item say in plain words why RAPL is not read:** the row now reads "RAPL energy counters: not read
+  (SRS never reads RAPL)", and the MSRs note "SRS never reads them (the PLATYPUS attack)". Both said "owner rule" before.
+- **No version tags in the program's own text.** 4.1 took "(4.0)" out of check and tool names; the last tags go now:
+  `--help` ("(4.1)" at `--matrix-large`, "Problems and errors (3.1)", "(4.0;" at the ROCm flags), the `gpu-compare`
+  help ("(4.2)", "(4.1)"), `gpu-burn --mem-limit` ("(3.1;"), the GPU search help ("3.1.0:", "(3.1.0)", and "3.1:" at
+  `--limit`, now "Above 100:") and Find best efficiency's start warning ("(3.1.0)"). The CLI reference's copy of `--help`
+  matches. The documents keep their own "(X.Y)" marks, which say in which version a feature came.
+- **"the author", not "the owner".** Where the changelog (every version), the change notes, the User Guide, the
+  Processors section, the CLI reference, the `sysreport-search` man page and `cpu monitor` help, the README files, the
+  Flatpak notes, EVIDENCE.md and the 4.2.0 release notes said "the owner" for the person who makes and tests SRS ("the
+  owner's PC", "the owner's request", "the owner's OK"), they now say "the author". The owner of a file, a run record, a
+  socket or a device is still called its owner.
+- **The GPU Compute section of the guide says how each column times Upload and Download.** Vulkan copies from a buffer the
+  driver keeps locked in memory and times the copies with the GPU's own clock; HIP, CUDA and ROCm's OpenCL copy from
+  ordinary memory and are timed on the host. So those columns usually show a little less than Vulkan and vary more from
+  run to run. Nothing changes in how SRS measures.
+- The 4.1.0 entry of the AppStream metainfo: its long "Fixed:" sentence is wrapped and split in two.
+
+### Fixed
+
+- **Negative or lost power readings after an energy counter wrapped.** When an energy counter went down between two readings
+  (it wrapped, or its driver was reloaded), AMD Telemetry could show negative watts and Sensors > Power status showed `-`.
+  SRS now reads that counter once more over a fresh interval; a counter that still gives no usable reading, or more than
+  1000 W, says "n/a" instead of a wrong number.
+- **"Rate-limited" was not true of zenergy today.** The Power & Cost source list said the `zenergy` driver limits how often
+  its counter updates. Its current code does not (the delay it is meant to have never takes effect); the text now says so.
+- **Saved reports no longer blank a lone `00000001` or `01010101` because of a monitor's filler serial.** Many monitors
+  carry a filler numeric serial instead of a real one, such as `0x00000001` or `0x01010101`. SRS treated it as an
+  identifier, so every `00000001` / `01010101` that stood alone anywhere in a redacted report became `XXXXXXXX`. Such
+  fillers (1, or the same byte four times) are no longer masked. Any other numeric serial still is, small ones such as
+  `0x00001234` too.
+
+### Tests
+
+- `tests/msr-setup-power-test.sh` (new, also in the ASan / UBSan run): MSR Setup's power part on made-up `zenergy` trees -
+  no `zenergy`, one and two sockets, counters rising at a known rate, a counter that goes down or is far too high, a driver
+  that keeps its value (command line and the GUI's rule), Sensors > Power status and AMD Telemetry.
+  `tests/psrc_held_unit.c` (new, in `make test-power`): Power & Cost's reader with a counter that keeps its value.
+  `tests/root-pages-test.sh` checks MSR Setup on a made-up hwmon tree, so its result no longer depends on the PC's drivers.
+- The redaction tests now hold the placeholder rule's 12-digit floor (an 8-digit zero-padded number such as `00001234`
+  is masked) and the filler rule for monitor serials, on made-up EDID files (`tests/msr-decimal-test.sh`). They run on a
+  made-up PC (`SRS_TEST_REDACT_ROOT`, with `SRS_TESTING=1`): nothing of the PC the tests run on is read, so a real serial
+  there cannot change the result.
+- `tests/cpu-cli-test.sh`: when a CPU check is refused because the Core Cycler runs, no output line may name the check,
+  no table is saved and the run record is unchanged.
+
+The detailed notes of part B are in `changes/4.2.1/B-cleanup.md`.
+
 ## 4.2.0 - 2026-12-15
 
 SRS 4.2 adds three tests that explain a number instead of only measuring it - how big the drive's fast SLC write cache is

@@ -371,7 +371,7 @@ runs the network items or Ping.
 ### `--version`
 
 ```
-sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+sysreport-search 4.2.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -396,7 +396,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.2.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC's name:
@@ -475,7 +475,7 @@ sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything, for y
 Output starts with a header and then each item:
 
 ```
-srs-gui - System Report Search V4.2.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+srs-gui - System Report Search V4.2.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -772,7 +772,7 @@ The JSON object (one line; shown wrapped here, with example values):
  "limits":{"voltage_floor_mv":-110,"voltage_floor_source":"default","suggest_floor_mv":-110,
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "nvidia":null,
- "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.2.0","build":"4.2.0",
+ "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.2.1","build":"4.2.1",
             "mode":"read-only","protocol":"1.9","message":null,"code":null,"test_build":false,"serves_this_card":true,
             "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",
