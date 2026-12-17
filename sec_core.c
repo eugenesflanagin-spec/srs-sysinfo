@@ -110,15 +110,12 @@ static void rx_edid_sn(unsigned sn)
     snprintf(b, sizeof b, "%u", sn); rx_add(b);
 }
 
-/* EDID: numeric serial (bytes 12..15) and the 0xFF "monitor serial" descriptor. Tests (SRS_TESTING=1 only):
-   SRS_TEST_REDACT_DRM=/abs/dir is read instead of /sys/class/drm (made-up <connector>/edid files) */
-static void rx_edid(void)
+/* EDID: numeric serial (bytes 12..15) and the 0xFF "monitor serial" descriptor, from the <connector>/edid files in drm
+   (/sys/class/drm; a test's made-up folder, rx_build) */
+static void rx_edid(const char *drm)
 {
     char **nm, p[1024];
-    const char *drm = "/sys/class/drm", *t = getenv("SRS_TESTING"), *td = getenv("SRS_TEST_REDACT_DRM");
-    int n, i, k;
-    if (t && !strcmp(t, "1") && td && td[0] == '/') drm = td;
-    n = dir_list(drm, &nm);
+    int n = dir_list(drm, &nm), i, k;
     for (i = 0; i < n; i++) {
         unsigned char e[256];
         size_t got;
@@ -188,12 +185,22 @@ static void rx_build(void)
     int i;
     if (built) return;
     built = 1;
-    {   /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_IDS="a,b" adds identifiers, as if the PC had reported them */
-        const char *t = getenv("SRS_TESTING"), *ids = getenv("SRS_TEST_REDACT_IDS");
-        if (t && !strcmp(t, "1") && ids && *ids) {
+    {   /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_IDS="a,b" adds identifiers, as if the PC had reported them.
+           4.2.1: SRS_TEST_REDACT_ROOT=/abs/dir is a made-up PC: the list holds only those identifiers and the monitors'
+           serials from dir/sys/class/drm/<connector>/edid - nothing of this PC is read (no DMI, disk, USB, udev, EDID,
+           machine or boot ID, host name), so a test's result never depends on the PC it runs on */
+        const char *t = getenv("SRS_TESTING"), *ids = getenv("SRS_TEST_REDACT_IDS"), *root = getenv("SRS_TEST_REDACT_ROOT");
+        int test = t && !strcmp(t, "1");
+        if (test && ids && *ids) {
             char buf[1024], *sv = NULL, *tok;
             snprintf(buf, sizeof buf, "%s", ids);
             for (tok = strtok_r(buf, ",", &sv); tok; tok = strtok_r(NULL, ",", &sv)) rx_add(tok);
+        }
+        if (test && root && root[0] == '/') {
+            snprintf(p, sizeof p, "%s/sys/class/drm", root);
+            rx_edid(p);
+            if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+            return;
         }
     }
     for (i = 0; dmi[i]; i++) { snprintf(p, sizeof p, "/sys/class/dmi/id/%s", dmi[i]); rx_file(p); }
@@ -217,7 +224,7 @@ static void rx_build(void)
         }
     }
     rx_udev();
-    rx_edid();
+    rx_edid("/sys/class/drm");
     rx_file("/proc/sys/kernel/random/boot_id");
     rx_file("/etc/machine-id");
     if (!gethostname(host, sizeof host) && strlen(host) >= 2 && strcmp(host, "localhost")) {

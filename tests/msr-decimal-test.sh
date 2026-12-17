@@ -6,7 +6,8 @@
 # counters in joules from RAPL_PWR_UNIT's energy-status unit (bits 12:8) with the 32-bit wrap note, the P-state numbers,
 # the CPPC_CAP1 / CPPC_REQUEST byte fields, "n/a" kept, the bit-field note; the hex table unchanged above it; a saved
 # report's redaction unchanged (the item has no identifier to mask); the redaction rules on made-up values: placeholder
-# serials, the 12-digit floor, the 0x prefix, filler monitor serials from made-up EDID files (SRS_TEST_REDACT_DRM, 4.2.1).
+# serials, the 12-digit floor, the 0x prefix, filler monitor serials from made-up EDID files, all on a made-up PC (SRS_TEST_REDACT_ROOT, 4.2.1: none of this
+# PC's identifiers is read, so the result does not depend on the PC).
 #
 #   tests/msr-decimal-test.sh SYSREPORT-SEARCH
 #
@@ -81,7 +82,9 @@ cp "$TMP/out" "$TMP/red"
 page --no-redact
 body() { sed -n '/Model Specific Registers on/,$p' "$1" | sed 1d; }   # the item below its title line (which names the masked host)
 diff <(body "$TMP/red") <(body "$TMP/out") >/dev/null && [ -n "$(body "$TMP/red")" ] && ok "redacted and plain reports are the same below the title line: nothing in the item is masked" || bad "redaction changed the item: $(diff <(body "$TMP/red") <(body "$TMP/out") | head -4)"
-echo "== placeholder serials are not masked; a real identifier still is"
+echo "== placeholder serials are not masked; a real identifier still is (a made-up PC: none of this PC's identifiers is read)"
+export SRS_TEST_REDACT_ROOT=$TMP/pc   # 4.2.1: only SRS_TEST_REDACT_IDS and the EDID files under it are listed
+mkdir -p "$SRS_TEST_REDACT_ROOT/sys/class/drm"
 SRS_TEST_REDACT_IDS=0000000000000001,000000001537 page
 grep -q 'PSTATE_STATUS  *0000000000000001 ' "$TMP/out" && ok "a long zero-padded placeholder serial (0000000000000001) is not masked" \
     || bad "placeholder serial masked: $(grep PSTATE_STATUS "$TMP/out" | head -1)"
@@ -98,27 +101,41 @@ cp "$R/msrs.txt" "$TMP/msrs.keep"
     row 0x00000010 TSC 00001234 01010101
     row 0xC0010063 PSTATE_STATUS 00000001 0000000000000001
 } >"$R/msrs.txt"
-mkdir -p "$TMP/drm-none"
-SRS_TEST_REDACT_DRM=$TMP/drm-none SRS_TEST_REDACT_IDS=00001234 page   # no monitor of this PC in the list
+SRS_TEST_REDACT_IDS=00001234 page
 grep -q '^0x00000010  *TSC  *XXXXXXXX  *01010101 *$' "$TMP/out" && ! grep -q '00001234' "$TMP/out" \
     && ok "an 8-digit zero-padded all-digit identifier (00001234, a monitor-sized number) is masked: the placeholder rule needs 12 digits" \
     || bad "8-digit zero-padded identifier not masked: $(grep '^0x00000010' "$TMP/out" | head -1)"
 mkedid() {   # mkedid NAME B12 B13 B14 B15: a made-up 128-byte EDID whose numeric serial (bytes 12..15, little-endian) is given
-    mkdir -p "$TMP/drm/$1"
-    { printf '\x00\xff\xff\xff\xff\xff\xff\x00'; head -c 4 /dev/zero; printf "\\x$2\\x$3\\x$4\\x$5"; head -c 112 /dev/zero; } >"$TMP/drm/$1/edid"
+    mkdir -p "$TMP/pc2/sys/class/drm/$1"
+    { printf '\x00\xff\xff\xff\xff\xff\xff\x00'; head -c 4 /dev/zero; printf "\\x$2\\x$3\\x$4\\x$5"; head -c 112 /dev/zero; } >"$TMP/pc2/sys/class/drm/$1/edid"
 }
 mkedid card0-DP-1 01 01 01 01      # 0x01010101: the same byte four times, a filler
 mkedid card0-DP-2 01 00 00 00      # 0x00000001: a filler
 mkedid card0-HDMI-A-1 34 12 00 00  # 0x00001234: small, but a real serial can look like this
-[ "$(stat -c %s "$TMP/drm/card0-DP-1/edid")" = 128 ] && ok "made-up EDID files are 128 bytes" || bad "made-up EDID size"
-SRS_TEST_REDACT_DRM=$TMP/drm page
+[ "$(stat -c %s "$TMP/pc2/sys/class/drm/card0-DP-1/edid")" = 128 ] && ok "made-up EDID files are 128 bytes" || bad "made-up EDID size"
+SRS_TEST_REDACT_ROOT=$TMP/pc2 page   # a made-up PC with three monitors
 grep -q '^0x00000010  *TSC  *XXXXXXXX  *01010101 *$' "$TMP/out" && ! grep -q '00001234' "$TMP/out" \
     && ok "a monitor's small numeric serial (0x00001234) is masked; the filler 0x01010101 is not" \
     || bad "monitor serials: $(grep '^0x00000010' "$TMP/out" | head -1)"
 grep -q '^0xC0010063  *PSTATE_STATUS  *00000001  *0000000000000001 *$' "$TMP/out" \
     && ok "the filler monitor serial 0x00000001 does not blank a lone 00000001 elsewhere in the report" \
     || bad "filler 00000001 masked: $(grep '^0xC0010063' "$TMP/out" | head -1)"
+# the made-up PC is sealed: this PC's machine ID (an identifier SRS lists) is not masked with it, and is without it
+# (kept in the throw-away folder; a failure prints no value)
+mid=$(cat /etc/machine-id 2>/dev/null)
+if [ ${#mid} -ge 16 ]; then
+    { row MSR Name CPU-0 CPU-1; row 0x00000010 TSC "$mid" 0000000000000001; } >"$R/msrs.txt"
+    page
+    grep -qF -- "$mid" "$TMP/out" && ok "made-up PC: nothing of this PC is read (its machine ID is not in the list)" \
+        || bad "made-up PC: this PC's machine ID was masked, so this PC's identifiers were read (value not shown)"
+    env -u SRS_TEST_REDACT_ROOT "$BIN" "-save=[msrs]=STDOUT" >"$TMP/out" 2>"$TMP/err"
+    ! grep -qF -- "$mid" "$TMP/out" && ok "  ... and without SRS_TEST_REDACT_ROOT the same value is masked (the check can tell)" \
+        || bad "  ... without SRS_TEST_REDACT_ROOT the machine ID was not masked (value not shown)"
+else
+    printf '  skip  no /etc/machine-id: the made-up PC seal is not checked\n'
+fi
 cp "$TMP/msrs.keep" "$R/msrs.txt"
+unset SRS_TEST_REDACT_ROOT
 echo "== no cache: no table"
 rm -f "$R/msrs.txt"
 page --no-redact
