@@ -4,7 +4,7 @@
 # rows newest first, how each start-up ended (clean power off, ended abruptly, clean restart, running), the AMD reset reason
 # on the row of the start-up BEFORE the one that logged it, a fault reason in the summary, machine checks and pstore per
 # start-up, the arguments SRS gives journalctl (fixed fields and matches, no pattern search), the plain table when the JSON
-# list is not there, --boots, a PC without journalctl, test mode without the stand-in, a pstore folder only root may list,
+# list is not there (or journalctl ignores -o json), --boots, a PC without journalctl, test mode without the stand-in, a pstore folder only root may list,
 # and the window's item (read in a worker thread, then drawn) under Xvfb on a private bus.
 #
 #   tests/reset-history-test.sh SYSREPORT-SEARCH [SRS-GUI]
@@ -83,6 +83,7 @@ mkstand() {   # mkstand FILE [no-json|missing]
         echo 'case " $* " in'
         echo '  *" --list-boots "*)'
         if [ "${2:-}" = no-json ]; then echo "    case \" \$* \" in *\" -o json \"*) echo 'Unknown output format json' >&2; exit 1 ;; *) cat \"$TMP/boots.txt\" ;; esac ;;"
+        elif [ "${2:-}" = json-ignored ]; then echo "    cat \"$TMP/boots.txt\" ;;"   # an older journalctl that ignores -o json for the list
         else echo "    case \" \$* \" in *\" -o json \"*) cat \"$TMP/boots.json\" ;; *) cat \"$TMP/boots.txt\" ;; esac ;;"; fi
         echo "  *\" -k -b \"*) for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
         echo "  *MESSAGE_ID=*) cat \"$TMP/markers.json\" ;;"
@@ -93,6 +94,7 @@ mkstand() {   # mkstand FILE [no-json|missing]
 }
 mkstand "$TMP/journalctl"
 mkstand "$TMP/journalctl-nojson" no-json
+mkstand "$TMP/journalctl-jsonignored" json-ignored
 mkstand "$TMP/journalctl-missing" missing
 mkdir -p "$TMP/pstore/sys" "$TMP/pstore/var"
 echo made-up >|"$TMP/pstore/sys/dmesg-efi-177235380000001"; touch -d "2026-03-01 09:30:00 UTC" "$TMP/pstore/sys/dmesg-efi-177235380000001"
@@ -133,6 +135,11 @@ echo "== the plain table when there is no JSON boot list (older systemd)"
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-nojson SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out2" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q -- "--list-boots --no-pager -q" "$TMP/args.log" && ok "the JSON list failed: the plain table was read (exit 0)" || bad "fallback: exit $rc"
 diff <(grep -E '^2026-03-01' "$TMP/out1") <(grep -E '^2026-03-01' "$TMP/out2") >/dev/null && ok "  ... the same rows" || bad "the rows differ: $(diff <(grep -E '^2026' "$TMP/out1") <(grep -E '^2026' "$TMP/out2") | head -4)"
+
+: >|"$TMP/args.log"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-jsonignored SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out2b" 2>&1; rc=$?
+[ $rc = 0 ] && diff <(grep -E '^2026-03-01' "$TMP/out1") <(grep -E '^2026-03-01' "$TMP/out2b") >/dev/null \
+    && ok "a journalctl that ignores -o json (prints the plain table, exit 0): the same rows" || bad "json ignored: exit $rc, $(grep -cE '^2026' "$TMP/out2b") rows"
 
 echo "== --boots"
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets --boots 2 >|"$TMP/out3" 2>&1

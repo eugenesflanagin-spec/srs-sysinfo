@@ -3281,22 +3281,25 @@ search), and `journalctl -k -b ID -o cat` once per start-up (about 0.3 s for 20 
 in all). It lists `/sys/fs/pstore` and `/var/lib/systemd/pstore` (names, dates and sizes; never opened, never removed).
 Boot IDs are used for matching and never printed.
 
+On the made-up journal of `tests/reset-history-test.sh`: a start-up that ended abruptly (the next one logged a sync flood),
+then a clean restart:
+
 ```
 $ sysreport-search resets --boots 3
 Reset history - why did my PC restart?
 
-Start-ups shown  the newest 3 of the 19 the journal keeps (newest first)
+Start-ups shown  the newest 3 of the 4 the journal keeps (newest first)
 How they ended  1 clean, 1 ended abruptly
-Reset reasons  none of the logged ones points at a fault
-Machine checks  none in these start-ups' kernel lines
+Reset reasons  1 point at a fault (in red below)
+Machine checks  logged in 1 of these start-ups
 pstore  0 records (/sys/fs/pstore listed; /var/lib/systemd/pstore listed)
 
 Started           Ended              How it ended                Reset reason   Machine checks              pstore
-2026-12-17 10:26  running            Still running               -              none                        none
-2026-12-16 18:14  2026-12-17 10:26   Clean restart               0x01000800     none                        none
-    Reset reason 0x01000800, logged at the next start-up: system failed to boot before failed boot timer expired
-2026-12-16 16:36  2026-12-16 18:10   Ended abruptly              0x01100800     none                        none
-    Reset reason 0x01100800, logged at the next start-up: software wrote 0xE to reset control register 0xCF9; system failed to boot before failed boot timer expired
+2026-03-01 11:05  running            Still running               -              none                        none
+2026-03-01 10:05  2026-03-01 11:00   Clean restart               0x00300800     1 corrected                 none
+    Reset reason 0x00300800, logged at the next start-up: software wrote 0xE to reset control register 0xCF9; ACPI power state transition occurred
+2026-03-01 09:05  2026-03-01 10:00   Ended abruptly              0x08000800     none                        none
+    Reset reason 0x08000800, logged at the next start-up: an uncorrected error caused a data fabric sync flood event
 
 How to read this
 ...
