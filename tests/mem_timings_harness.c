@@ -125,13 +125,15 @@ static int gen(const char *dir)
     int e = 0;
     make_spd(spd, 1, 1);
     make_aod(aod, 30);
-    memset(pm, 0, sizeof pm);   /* Ryzen 7000 PM table 0x540104: FCLK 0x118, UCLK 0x128, MEMCLK 0x138, VSOC 0xD0, VDDP 0x430, MISC 0xB8 */
+    memset(pm, 0, sizeof pm);   /* Ryzen 7000 PM table 0x540104: FCLK 0x118, UCLK 0x128, MEMCLK 0x138, VSOC 0xD0, VDDP 0x430, MISC 0xE4 (index 57;
+                                   4.2.1: not 0xB8, index 46, which follows the core voltage: a different value there) */
     v = 2000.0f; memcpy(pm + 0x118, &v, 4);
     v = 1500.0f; memcpy(pm + 0x128, &v, 4);
     v = 3000.0f; memcpy(pm + 0x138, &v, 4);
     v = 1.25f;   memcpy(pm + 0xD0, &v, 4);
     v = 1.125f;  memcpy(pm + 0x430, &v, 4);
-    v = 1.0f;    memcpy(pm + 0xB8, &v, 4);
+    v = 1.0f;    memcpy(pm + 0xE4, &v, 4);
+    v = 1.1172f; memcpy(pm + 0xB8, &v, 4);
     e |= wr(dir, "spd.bin", spd, sizeof spd);
     e |= wr(dir, "aod.bin", aod, sizeof aod);
     e |= wr(dir, "pm_table", pm, sizeof pm);

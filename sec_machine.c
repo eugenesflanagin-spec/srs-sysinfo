@@ -3048,9 +3048,10 @@ typedef struct { int ok; float fclk, uclk, mclk, vsoc, vddp, vddg_iod, vddg_ccd,
 static void mt_pmt_read(mt_pmt *p)
 {
     /* PM table layouts: version, FCLK, UCLK, MCLK, VDDCR_SOC, CLDO_VDDP, VDDG_IOD, VDDG_CCD, MISC byte offsets
-       (ZenStates-Core PowerTable.cs); checked = seen right on a real PC here */
+       (ZenStates-Core PowerTable.cs); checked = seen right on a real PC here. Raphael's MISC is 0xE4 (index 57, as cpu_pm.c's
+       VDD_MISC) since 4.2.1: 0xB8 (index 46), used before, follows the core voltage */
     static const struct { unsigned v, mask; int f, u, m, soc, vddp, iod, ccd, misc, checked; } L[] = {
-        { 0x540100, 0xFFFFF0, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, 0xB8, 1 },    /* Ryzen 7000 (Raphael); 0x540104 checked */
+        { 0x540100, 0xFFFFF0, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, 0xE4, 1 },    /* Ryzen 7000 (Raphael); 0x540104 checked */
         { 0x621100, 0xFFFF00, 0x11C, 0x12C, 0x13C, 0xD8, 0x434, 0x40C, 0x414, 0xC0, 0 },   /* Ryzen 9000 (Granite Ridge), 1 CCD */
         { 0x621200, 0xFFFF00, 0x11C, 0x12C, 0x13C, 0xD8, 0x434, 0x40C, 0x414, 0xC0, 0 },   /* 2 CCDs */
     };
