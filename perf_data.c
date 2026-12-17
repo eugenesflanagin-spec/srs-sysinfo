@@ -1372,6 +1372,9 @@ void pd_power_total(const pd_snap *s, double *w, char *what, int n)
     int cpu = !isnan(s->cpu_w), ng = s->gpu_w >= 0 ? s->gpu_w_n : 0, miss = s->ngpu - ng;
     char g[48] = "", m[64] = "";
     *w = NAN;
+    /* the CPU has a source but no value this time (the first sample, a counter not moved yet, a failed read): no total
+       rather than a cards-only dip in the graph's Total line */
+    if (!cpu && s->cpu_w_state == PD_W_OK) { snprintf(what, (size_t)n, "Waiting for the CPU reading"); return; }
     if (cpu) *w = s->cpu_w;
     if (ng) *w = (isnan(*w) ? 0 : *w) + s->gpu_w;
     if (ng) snprintf(g, sizeof g, "%d GPU%s", ng, ng == 1 ? "" : "s");

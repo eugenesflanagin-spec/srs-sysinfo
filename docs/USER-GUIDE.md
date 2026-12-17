@@ -1397,7 +1397,8 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   card SRS could read this time. The tile's second line says what is in the total ("CPU + 1 GPU"),
   and what is missing when a part cannot be read ("CPU only (1 GPU not read)" for a card that is
   asleep or unreadable, "1 GPU only (CPU n/a)" when the CPU's power is not readable): SRS never shows
-  CPU-only watts as the total without saying so, and with nothing measured it says n/a, not 0 W. The
+  CPU-only watts as the total without saying so, and with nothing measured it says n/a, not 0 W
+  (for the first second or two, until the CPU's first reading, it says "Waiting for the CPU reading"). The
   meter bar is scaled the way the CPU bar was: against the highest total of the last 60 samples (at
   least 50 W), never as a % of a power limit. The graph shows the CPU package (filled, yellow), a
   **Total (measured)** line (light grey) and one line per graphics card (cyan). The figures:

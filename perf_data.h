@@ -206,7 +206,8 @@ void pd_fmt_mhz(double mhz, char *out, int n);
 void pd_fmt_uptime(double s, char *out, int n);
 
 /* 4.2.1: the measured total of s (CPU package + the graphics cards in gpu_w) into *w (NAN: nothing measured) and what it
-   holds into what (pd_snap.power_what); reads cpu_w, cpu_w_state, gpu_w, gpu_w_n, ngpu only */
+   holds into what (pd_snap.power_what); reads cpu_w, cpu_w_state, gpu_w, gpu_w_n, ngpu only. A CPU with a source
+   (PD_W_OK) but no value this time gives NAN, "Waiting for the CPU reading" (no cards-only dip in the Total line) */
 void pd_power_total(const pd_snap *s, double *w, char *what, int n);
 /* 4.2.1: one NVMe controller's power state as text: "n/a (needs root) · PCI D0 · APST off" (the NVMe power state
    itself is root-only; the PCI power state and APST are what a normal user can read) */

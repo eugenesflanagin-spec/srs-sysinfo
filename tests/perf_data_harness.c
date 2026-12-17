@@ -49,6 +49,7 @@ static int totals(void)
     total_case("gpu-cpuroot", nan, PD_W_ROOT, 120.0, 1, 1);
     total_case("gpu-cpuna", nan, PD_W_NONE, 120.0, 1, 1);
     total_case("nothing", nan, PD_W_NONE, -1, 0, 1);
+    total_case("cpu-waiting", nan, PD_W_OK, 120.0, 1, 1);
     nvme_case("apst-off", "live", "D0", 0);
     nvme_case("apst-on", "live", "D0", 100000);
     nvme_case("apst-any", "live", "D3hot", -1);

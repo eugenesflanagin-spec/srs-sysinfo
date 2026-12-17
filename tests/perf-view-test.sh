@@ -94,6 +94,7 @@ has "$T" "total cpu+1of2: 165.5 (CPU + 1 GPU (1 GPU not read))" "one card of two
 has "$T" "total gpu-cpuroot: 120.0 (1 GPU only (CPU needs root))" "CPU root-only: cards only, said so"
 has "$T" "total gpu-cpuna: 120.0 (1 GPU only (CPU n/a))" "CPU not measured: cards only, said so"
 has "$T" "total nothing: n/a (Nothing measured)" "nothing measured"
+has "$T" "total cpu-waiting: n/a (Waiting for the CPU reading)" "CPU source but no value yet: no total (no cards-only dip in the graph)"
 has "$T" "nvme apst-any: n/a (needs root) · PCI D3hot · APST allowed" "APST with no latency limit"
 has "$T" "nvme no-apst: n/a (needs root) · PCI D0 · no APST" "no APST file"
 
