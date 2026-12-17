@@ -45,7 +45,7 @@ The 4.0 "see everything" chain: a CPU Tuning window and five new report items th
 
 - `cpu checks` and the Checks tab now share one result rule: an unconfirmed clock basis (eCLK not 100 MHz while the PM table's clock basis is open) is exit 3 / orange, never 0.
 - `cpu status` exits 3 when the ryzen_smu driver's folder or the kernel log could not be read (the report is still printed); `cpu monitor --json` / `--csv` say `partial (N of 4 read)` for the limiter when only some limits were read, never `none`.
-- MSR Setup and the MSRs item never show RAPL rows, an energy unit or watts from an old cache; the RAPL line reads "not read (owner rule: RAPL is never read)".
+- MSR Setup and the MSRs item never show RAPL rows, an energy unit or watts from an old cache; the RAPL line reads "not read (SRS never reads RAPL)".
 - Copy: if hiding identifiers runs out of memory, nothing is copied and the window says "Copy failed".
 - A CPU check keeps at most about 4,000 samples (longer steps keep every n-th sample and fold the rest into it), so `--secs 600` on 32 threads stays under ~64 MB; the Checks tab keeps the only copy.
 - `srs-root --ec-sys status` takes srs-root's lock before it removes a stale marker. The test switches refuse to work when SRS_RSMU_DIR or SRS_TEST_SYSFS_ROOT names a real /sys path.

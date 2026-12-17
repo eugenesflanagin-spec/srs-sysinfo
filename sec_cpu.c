@@ -1600,7 +1600,7 @@ static void msr_decimal(srs_out *o, const char *text)
         snprintf(b, sizeof b, "Average clock = APERF / MPERF x the nominal clock %s MHz (ACPI CPPC nominal_freq, at the measured base clock).", d);
         so_note(o, b);
     }
-    so_note(o, "The RAPL energy counters are not shown: SRS never reads them (owner rule, PLATYPUS), and rows an older srs-root cached are left out.");
+    so_note(o, "The RAPL energy counters are not shown: SRS never reads them (the PLATYPUS attack), and rows an older srs-root cached are left out.");
     so_note(o, "P-states: P0 is the fastest, a higher number is slower. CPPC perf values are on the CPU's own 0-255 scale.");
     so_note(o, "Registers made of bit fields (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
                "for completeness; their flags and fields are decoded in MSR Setup (msr-setup).");
@@ -1623,7 +1623,7 @@ static void s_msrs(srs_out *o)
             { "HW_PSTATE_STATUS", "the hardware P-state in effect" },
             { "CPPC_CAP1", "CPPC performance levels: highest, nominal, lowest non-linear, lowest" },
             { "CPPC_ENABLE / REQUEST", "CPPC switched on, and the performance range the OS asks for" },
-            { "RAPL energy counters", "not read (owner rule: RAPL is never read)" },
+            { "RAPL energy counters", "not read (SRS never reads RAPL)" },
         };
         char *t, *kept;
         size_t k;
@@ -1812,7 +1812,7 @@ static void msr_setup_body(srs_out *o)
         for (k = 0; k < sizeof dec / sizeof dec[0]; k++)
             if ((r = msr_find(rows, nrow, dec[k].name)) && r->have[0] && (col = msr_fields(fam, dec[k].msr, r->v[0], fb, sizeof fb)) >= 0)
                 so_kvf(o, msr_field_label(dec[k].msr, lbl, sizeof lbl), col, "%s (0x%016llx)", fb, r->v[0]);
-        so_kv(o, "RAPL energy counters", C_GRAY, "not read (owner rule: RAPL is never read)");   /* PLATYPUS: no energy unit, no watts from an old cache */
+        so_kv(o, "RAPL energy counters", C_GRAY, "not read (SRS never reads RAPL)");   /* PLATYPUS: no energy unit, no watts from an old cache */
     }
     {   /* CPPC_CAP1 per CPU, ordered by highest performance like the kernel's amd_pstate preferred-core ranking */
         const msrrow *r = msr_find(rows, nrow, "CPPC_CAP1");

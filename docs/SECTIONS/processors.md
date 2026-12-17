@@ -1005,7 +1005,7 @@ once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register. At the end o
 power the CPU uses right now, the whole package and each core, from the `zenergy` driver (4.2.1; no
 root needed).
 
-**4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. Rows an older srs-root cached are filtered out before anything is shown: no RAPL row, energy unit or watts appears in MSRs or MSR Setup, whatever the file holds (MSR Setup says "RAPL energy counters: not read (owner rule: RAPL is never read)"), and an address register (APIC_BASE) is left out the same way. Live power is on Power & Cost and Sensors > Power status.
+**4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. Rows an older srs-root cached are filtered out before anything is shown: no RAPL row, energy unit or watts appears in MSRs or MSR Setup, whatever the file holds (MSR Setup says "RAPL energy counters: not read (SRS never reads RAPL)"), and an address register (APIC_BASE) is left out the same way. Live power is on Power & Cost and Sensors > Power status.
 
 **4.2.1:** the page shows CPU power again, but no longer from the MSRs. The watts now come from the
 `zenergy` hwmon driver (`/sys/class/hwmon/hwmonN`, the chip named `zenergy`): its energy counters
@@ -1029,7 +1029,7 @@ driver reads them and decides to share them; without it the page shows one line 
 - **Decoded** (CPU 0, raw hex in brackets): each **P-state** (enabled or not, and its MHz from AMD's
   PStateDef: CpuFid[7:0] / CpuDfsId[13:8] x 200), **Core Performance Boost** (HWCR CpbDis, bit 25),
   **AMD-V (SVM) in EFER** (SVME bit 12: on = the kernel or a hypervisor has enabled SVM), **CPPC**
-  (CPPC_ENABLE), and the line **RAPL energy counters: not read (owner rule: RAPL is never read)**. Package power and Core power
+  (CPPC_ENABLE), and the line **RAPL energy counters: not read (SRS never reads RAPL)**. Package power and Core power
   (2.4 to 3.2, from `rapl.txt`) are no longer shown, even from an old file. Live power: Power & Cost, Sensors > Power status.
 - **CPPC capabilities per CPU** - CPPC_CAP1's highest, nominal, lowest nonlinear and lowest performance
   for every CPU, highest first with a rank: the CPUs the scheduler prefers (amd_pstate preferred cores).

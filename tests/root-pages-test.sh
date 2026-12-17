@@ -109,7 +109,7 @@ else
     fi
 fi
 
-echo "== MSR Setup never shows RAPL (owner rule, PLATYPUS), whatever an older srs-root cached (msrs.txt, rapl.txt)"
+echo "== MSR Setup never shows RAPL (PLATYPUS), whatever an older srs-root cached (msrs.txt, rapl.txt)"
 { printf '%-12s %-34s %-18s %-18s\n' MSR Name CPU-0 CPU-1
   printf '%-12s %-34s %-18s %-18s\n' 0xC0010299 RAPL_PWR_UNIT 00000000000a1003 00000000000a1003; } > "$ROOT/msrs.txt"
 printf 'seconds 1.000000\npackage 0 6553600\ncpu0 0 655360\ncpu1 4294967280 327664\n' > "$ROOT/rapl.txt"
@@ -117,12 +117,12 @@ printf 'seconds 1.000000\npackage 0 6553600\ncpu0 0 655360\ncpu1 4294967280 3276
 # check the same on every PC (tests/msr-setup-power-test.sh checks the zenergy watts)
 mkdir -p "$TMP/nozen/sys/class/hwmon"
 SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$TMP/nozen page msr-setup
-has '^RAPL energy counters +not read \(owner rule: RAPL is never read\)' && ok "RAPL: not read (owner rule: RAPL is never read)" || bad "no RAPL row: $(grep -i 'rapl\|energy' <<<"$OUT")"
+has '^RAPL energy counters +not read \(SRS never reads RAPL\)' && ok "RAPL: not read (SRS never reads RAPL)" || bad "no RAPL row: $(grep -i 'rapl\|energy' <<<"$OUT")"
 ! has 'RAPL energy unit' && ! has 'Package power' && ! has 'Core power' && ! has 'Energy counters' && ! has 'reads them twice' && ok "no energy unit, no watts from an old cache, no \"Run as root reads them twice\" promise" || bad "old RAPL shown: $(grep -i 'energy\|power\|twice' <<<"$OUT")"
 has '^CPU power +not shown here: the zenergy driver is not loaded\. Sensors > Power status shows what this PC can measure\.$' && ! has '6553600|655360|327664' \
     && ok "without zenergy: one 'CPU power not shown here' line, never the old rapl.txt numbers" || bad "CPU power line: $(grep -i 'cpu power\|655' <<<"$OUT")"
 page msrs
-! has 'RAPL_PWR_UNIT' && ! has '0xC0010299' && has 'RAPL energy counters +not read \(owner rule: RAPL is never read\)' && ok "[msrs]: the old RAPL row is left out and the legend says not read" || bad "[msrs] RAPL: $(grep -i 'rapl' <<<"$OUT")"
+! has 'RAPL_PWR_UNIT' && ! has '0xC0010299' && has 'RAPL energy counters +not read \(SRS never reads RAPL\)' && ok "[msrs]: the old RAPL row is left out and the legend says not read" || bad "[msrs] RAPL: $(grep -i 'rapl' <<<"$OUT")"
 rm -f "$ROOT/rapl.txt"
 
 echo "== System CMOS with --redact (SRS_TEST_CMOS_FILE: a made-up image, the real CMOS is not read)"
