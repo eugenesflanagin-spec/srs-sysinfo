@@ -996,9 +996,21 @@ WRMSR instructions. They hold settings and counters that normal programs never s
 
 **In plain words.** How SRS gets at the CPU's model-specific registers (MSRs), and what the ones it
 read mean, in plain English. Everything comes from the root cache that **Menu > Run as root** writes
-once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
+once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register. At the end of the page: how much
+power the CPU uses right now, the whole package and each core, from the `zenergy` driver (4.2.1; no
+root needed).
 
 **4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. Rows an older srs-root cached are filtered out before anything is shown: no RAPL row, energy unit or watts appears in MSRs or MSR Setup, whatever the file holds (MSR Setup says "RAPL energy counters: not read (owner rule: RAPL is never read)"), and an address register (APIC_BASE) is left out the same way. Live power is on Power & Cost and Sensors > Power status.
+
+**4.2.1:** the page shows CPU power again, but no longer from the MSRs. The watts now come from the
+`zenergy` hwmon driver (`/sys/class/hwmon/hwmonN`, the chip named `zenergy`): its energy counters
+(`energyN_input`, in microjoules) are labelled `Esocket0` for the whole package and `Ecore000`,
+`Ecore001` ... for the cores, and any user may read them. SRS reads each counter twice and divides the
+energy used by the time in between - the same reading Sensors > Power status takes, so a reading that
+page took in the last 10 seconds is used as the start. SRS itself still never reads the RAPL MSRs
+(0xC0010299 - 0xC001029B), and this page never falls back to them or to the powercap RAPL files: the
+energy MSRs were used in the PLATYPUS attack, so no SRS program opens them. With `zenergy` the kernel
+driver reads them and decides to share them; without it the page shows one line instead of watts.
 
 **What you see.**
 - **msr driver** - built into the kernel or a module, and whether `/dev/cpu/N/msr` is there.
@@ -1013,17 +1025,38 @@ once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
 - **CPPC capabilities per CPU** - CPPC_CAP1's highest, nominal, lowest nonlinear and lowest performance
   for every CPU, highest first with a rank: the CPUs the scheduler prefers (amd_pstate preferred cores).
 - Voltages are not shown: the VID encoding of newer AMD CPUs (SVI3) could not be checked.
+- **CPU power (zenergy driver)** (4.2.1; shown with or without the MSR cache):
+  - **Package power** - the whole CPU package in watts (one line per socket, **Package power (socket N)**,
+    on a PC with more than one CPU).
+  - **All cores** - the cores added up, and how many there are ("(7 of 8 cores read)" when one had no
+    usable reading).
+  - **Core 0**, **Core 1** ... - each core in watts. The number is the driver's: `EcoreN` is the core
+    that CPU N belongs to.
+  - **Averaged over** - how long the two readings were apart: 0.20 s when the page reads them itself,
+    from 0.05 to 10 s when a recent Sensors > Power status reading is the start.
+  - **Source** - the driver and its hwmon folder, and that SRS does not read the RAPL MSRs.
+  - A note that the package counter also counts the parts outside the cores (cache, memory controller,
+    I/O), so it is higher than all cores together.
+  - Without `zenergy`: one line, **CPU power - not shown here: the zenergy driver is not loaded. Sensors >
+    Power status shows what this PC can measure.**
 
 **Healthy / typical values.** On the author's 7800X3D (family 19h): P0 4200 MHz (`0x800000004ab248a8`),
-P1 3000 MHz, P2 not used; boost on; SVM on; CPPC enabled; package 38.4 W, cores 18 W in all while Run
-as root ran; CPU0 181 / 138 / 98 / 14, the best cores 196.
+P1 3000 MHz, P2 not used; boost on; SVM on; CPPC enabled; CPU0 181 / 138 / 98 / 14, the best cores 196.
+CPU power near idle (4.2.1, zenergy): package 46.6 W, all cores 17.06 W (8 cores), each core 1.3 - 4.6 W,
+averaged over 0.20 s.
 
 **Unusual values and what they suggest.** Boost off: BIOS "Core Performance Boost" or a tool turned it
 off. No cache: run Menu > Run as root once. `module not loaded`: srs-root loads it; kernel lockdown
-(Secure Boot) can block it.
+(Secure Boot) can block it. **CPU power - not shown here**: the `zenergy` driver is not loaded (install
+it, or see Sensors > Power status for what this PC can measure). A core or package that reads **n/a -
+no usable reading this time**: its counter went down between the two readings twice in a row (it
+wrapped, or the driver was reloaded) or gave more than 1000 W; open the page again. A single drop is
+read again over a fresh interval, so it does not show.
 
 **Where Linux gets it.** `/dev/cpu/N/msr` (read by srs-root as root), `/lib/modules/<kernel>/modules.builtin`,
 the cache `~/.cache/srs/root/msrs.txt`, `rapl.txt` (only from an older srs-root, 2.4 to 3.2; since 4.0 not made) and `collected.txt`.
+CPU power (4.2.1): `/sys/class/hwmon/hwmonN/name` = `zenergy`, its `energyN_label` and `energyN_input`
+(microjoules), read as a normal user; never `/sys/class/powercap` and never an MSR.
 
 ---
 ## IBM/Cyrix MSRs  

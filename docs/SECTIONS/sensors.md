@@ -583,7 +583,9 @@ maximum. The only power supply is a game controller battery.
 - `cap` lower than `default` on a GPU: something (a tuning tool or a profile) has lowered the power
   limit, which can cut performance.
 - "No powercap energy zones": the `intel_rapl` powercap driver is not loaded (it is also used for AMD).
-- A watt value of `-`: the counter could not be read twice in time; open the item again.
+- A watt value of `-`: the counter could not be read twice in time, or it went down twice in a row (it
+  wrapped, or its driver was reloaded); open the item again. A single drop is read again over a fresh
+  200 ms interval (4.2.1).
 
 **Where Linux gets it.** `/sys/class/powercap/*/energy_uj` and `constraint_N_*`; hwmon `power*_average`,
 `power*_input`, `power*_cap*`, `energy*_input`, `curr*_input`; `/sys/class/power_supply`.
