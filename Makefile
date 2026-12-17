@@ -32,6 +32,7 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_tune.c co_run.c \
              memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c memtest_cli.c \
              cpu_pm.c cpu_mon.c mce_monitor.c cpu_hwread.c cpu_hwread_client.c cpu_checks.c cpu_pstate.c cpu_profile.c
+SECS      += gpu_energy.c sensor_log.c sensor_log_src.c   # 4.2.1 F2: the GPU energy counter (Power & Cost, the sensor log); the CSV sensor log
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_info.h slc.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_fill.h gpu_libscan.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
              gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_tune.h cpu_agree.h co_run.h \
@@ -39,6 +40,7 @@ SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_
              cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h
 HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
 SECHDRS   += gpu_coopmat.h   # 4.2 part B: gpu_vk.h includes it (cooperative-matrix shape and block layout)
+SECHDRS   += gpu_energy.h sensor_log.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -110,27 +112,34 @@ $(DIST)/win/SRS32X.exe: $(WINSRC) $(HDRS) $(DIST)/win/srs32.res.o
 GTKFLAGS := $(shell pkg-config --cflags gtk+-3.0 sqlite3)
 GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
-POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
+POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc gpu_energy.h
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
 GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c co_search_gui.c agree_dialog.c memtest_gui.c cpu_tuning_gui.c cpu_tuning_mon_gui.c cpu_tuning_checks_gui.c
+GUIX     += sensor_log_gui.c   # 4.2.1 F2: the Sensors tab's CSV sensor log
 # chain D's CPU Tuning pages (4.0 Task 13). NOT in GUIX: cpw_gui.c defines ctw_install_pages, which C's header declares weak, so a build that
 # also links tests/ctw_hook_probe.c (C's probe) would silently keep D's definition and lose the probe's. GUIXD goes only into the real srs-gui
 # links below (the release build and the native one); C's own test builds stay C-only
 GUIXD    := cpw_gui.c cpw_limits_gui.c cpw_co_gui.c cpw_profiles_gui.c
 GUIXDHDRS := cpw_gui.h
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h load_terms_gui.h
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h load_terms_gui.h sensor_log_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
 # unit tests of the power arithmetic and history database, with synthetic counter data; 4.2.1: Power & Cost's counter reader
-# with a driver that holds its value 1 - 2 s (tests/psrc_held_unit.c: a made-up counter file in a temp folder)
-test-power: $(DIST)/test/test_power $(DIST)/test/psrc-held-unit
+# with a driver that holds its value 1 - 2 s (tests/psrc_held_unit.c: a made-up counter file in a temp folder); 4.2.1 F2: the GPU
+# energy counter (tests/gpu_energy_unit.c)
+test-power: $(DIST)/test/test_power $(DIST)/test/psrc-held-unit $(DIST)/test/gpu-energy-unit
 	$(DIST)/test/test_power
 	$(DIST)/test/psrc-held-unit
-$(DIST)/test/psrc-held-unit: tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c power_src.h power_model.h srs.h
+	$(DIST)/test/gpu-energy-unit
+# 4.2.1 F2: the amdgpu gpu_metrics energy counter (gpu_energy.c) and Power & Cost's use of it, on made-up gpu_metrics blobs
+$(DIST)/test/gpu-energy-unit: tests/gpu_energy_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c power_src.h power_model.h gpu_energy.h gpu_top_metrics.inc srs.h
 	@mkdir -p $(@D)
-	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c -lm
+	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/gpu_energy_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c -lm
+$(DIST)/test/psrc-held-unit: tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c power_src.h power_model.h gpu_energy.h gpu_top_metrics.inc srs.h
+	@mkdir -p $(@D)
+	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/psrc_held_unit.c power_src.c power_model.c plat_posix.c gpu_energy.c -lm
 $(DIST)/test/test_power: tests/test_power.c power_model.c power_db.c power_model.h power_db.h
 	@mkdir -p $(@D)
 	$(CC) $(BASE) -D_DEFAULT_SOURCE $(shell pkg-config --cflags sqlite3) -o $@ tests/test_power.c power_model.c power_db.c $(shell pkg-config --libs sqlite3) -lm
@@ -275,7 +284,7 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
-ASANTESTS := tests/msrs-nonewline-test.sh tests/msr-setup-power-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh
+ASANTESTS := tests/msrs-nonewline-test.sh tests/msr-setup-power-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh tests/sensor-log-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-profile-unit
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
@@ -562,7 +571,7 @@ check-licence:
 # made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). 4.0: on a made-up /sys
 # with an RDNA4 card the OpenCL page runs only "clinfo -l" and says why and the DirectX page none, and plain clinfo without one (tests/report-clinfo-test.sh: a stand-in clinfo,
 # never the real one). 4.2.1: MSR Setup's CPU watts from a made-up zenergy hwmon chip, and the one line without it
-# (tests/msr-setup-power-test.sh). No GPU, no service, no load.
+# (tests/msr-setup-power-test.sh); the timed CSV sensor log on a made-up sensor tree (tests/sensor-log-test.sh). No GPU, no service, no load.
 test-reports: native
 	tests/item-count-check.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
@@ -572,7 +581,20 @@ test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msrs-nonewline-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/report-clinfo-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-setup-power-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/sensor-log-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
+
+# 4.2.1 F2: the timed CSV sensor log - its engine on made-up readings (tests/sensor_log_unit.c), then the command
+# (sysreport-search sensors) on a made-up hwmon / drm tree (tests/sensor-log-test.sh), then the Sensors tab's button under
+# Xvfb (tests/sensor-log-gui-test.sh). Reads no real sensor; no GPU, no load
+test-sensor-log: native $(DIST)/test/sensor-log-unit
+	$(DIST)/test/sensor-log-unit
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/sensor-log-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/sensor-log-gui-test.sh $(NATIVE)/srs-gui
+.PHONY: test-sensor-log
+$(DIST)/test/sensor-log-unit: tests/sensor_log_unit.c sensor_log.c sensor_log.h
+	@mkdir -p $(@D)
+	$(CC) $(BASE) -D_DEFAULT_SOURCE -o $@ tests/sensor_log_unit.c sensor_log.c -lm
 
 # 3.1.1 (review F8 of 3.1.0): the item count the docs and the package descriptions name is the one sysreport-search --list
 # gives (also run by make test-reports). Reads only --list and the repository's text files

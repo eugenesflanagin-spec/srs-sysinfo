@@ -616,6 +616,14 @@ For a counter that holds its value:
 - in the GUI SRS never waits longer than the 200 ms (the window would freeze); the page's next refresh
   has the watts. A saved report or the command line waits up to 6 s for two new values.
 
+**The graphics card's energy counter (4.2.1).** An AMD card also counts the energy it uses in its
+`gpu_metrics` file (`/sys/class/drm/cardN/device/gpu_metrics`, binary, field `energy_accumulator`, units of
+2^-16 J = 15.26 uJ). This page does not show it; **Power & Cost** uses it for the card's watts in place of
+`power1_average` once it is reported, moving and has agreed with `power1_average` for 20 s, and the sensor log
+adds a column for it. A firmware that does not fill it leaves it all ones (`0xFFFF...`): on RDNA4, Linux fills
+it on SMU 14.0.3 cards with power firmware 104.80 (0x00685000) or newer. `sysreport-search gpu-top --gpu-metrics`
+shows the decoded table.
+
 ---
 ## PWM export
 `pwm-export` - Linux data
@@ -676,6 +684,10 @@ reading:
 
 **Unusual values and what they suggest.** Filter out `not-connected` lines before you graph or average
 anything. They are not real temperatures (see [Sensor status](#sensor-status)).
+
+This is one snapshot. For the readings over time (a row every 0.5 - 60 s, a `run` column and a min / average /
+max summary) use the sensor log (4.2.1): **Log to file...** on the Sensor status tab, or
+`sysreport-search sensors --log FILE` ([Sensor status](#sensor-status), *Sensor log over time*).
 
 **Where Linux gets it.** All of `/sys/class/hwmon/hwmon*`.
 
@@ -783,6 +795,21 @@ as `(compute)`.
 **Where Linux gets it.** Every `/sys/class/hwmon/hwmon*` folder: `*_input`, `*_label`, `*_min`, `*_max`,
 `*_crit`, `*_alarm`, `power*_average`, `power*_cap`, `energy*_input` (sampled to watts), `pwmN`; labels,
 formulas and ignores from `/etc/sensors3.conf` and `/etc/sensors.d/*`.
+
+**Sensor log over time (4.2.1).** **Log to file...** above this tab (or `sysreport-search sensors --log FILE`)
+writes these readings to a CSV file every 0.5 to 60 s (1 s by default), until **Stop logging** or for a set time.
+Columns: `time` (ISO-8601 with milliseconds and the UTC offset), `elapsed [s]`, `run` (the SRS test running at
+that row, from SRS's one-load-at-a-time lock; empty when none), then one column per reading with its unit in
+brackets (`k10temp Tctl [C]`, `nct6799 fan2 [RPM]`). Besides this tab's readings it has each AMD card's busy %,
+memory busy % and VRAM used (`/sys/class/drm/cardN/device`), and the card's energy-counter watts when the
+firmware reports them ([Power status](#power-status); as read, not checked against `power1_average` as Power &
+Cost does, so compare it with the `amdgpu PPT [W]` column); with `--pm-table` (off by default) the CPU's PM table
+values. Energy counters give watts by the rule in *Counters that hold their value*; a reading that is missing
+(a sensor gone, a card asleep, a counter waiting) is an empty cell, never 0. Numbers always have a dot. Each row
+is flushed and synced to the disk as it is written, so a log cut short by a hard reset keeps its rows. When it
+ends, `FILE.summary.txt` beside it has the minimum, average and maximum of every column, for the whole log and
+for each test run. Neither file has the host name, user name, serials or folder paths. Logging reads the same
+files this tab does: a log running in the background also moves this tab's Minimum / Maximum columns.
 
 **Background.**
 - Tctl is the AMD "control" temperature that the CPU uses for fan and boost decisions. Tccd1 is the

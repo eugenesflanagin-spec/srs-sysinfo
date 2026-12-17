@@ -658,6 +658,7 @@ something on this PC.*
 | **Needs root data...** | Shown when part of the item can only be read as root and srs-root has not run yet. |
 | **Live** switch | Live items (sensors, clocks, counters ...) refresh by themselves while shown. Turn it off to freeze this tab. **Options -> Update interval** sets the rate for all. |
 | **Zero**, **Hide unused** | Sensor status only: start minimum / maximum again; hide sensors that read nothing. |
+| **Log to file...** / **Stop logging** | Sensor status only (4.2.1): write the sensors to a CSV file over time, with a summary at the end ([below](#the-sensor-log-csv)). |
 | **Refresh** | Read the item again (**F5**). |
 | **Reset view** | Only on tabs with tables: puts the tables back in the item's own order ([6.8](#68-sortable-tables)). Greyed until you sort. |
 | **Copy** | Copy all the text, in the item's own order even when a table is sorted. With **Options -> Redact** on, serials, UUIDs, MACs and the computer name are masked in the copy ([17](#17-privacy-before-you-share-a-report)). |
@@ -668,6 +669,55 @@ something on this PC.*
 
 *The Sensors page in the dark theme, with the Sensor status tab: the same text and colours as the
 classic Sensors panel, plus the Live switch and the Zero and Hide unused buttons.*
+
+#### The sensor log (CSV)
+
+**In plain words (4.2.1):** **Log to file...** on the Sensor status tab writes what the sensors say
+to a file, one line every second (or as often as you choose), for as long as you like. Open the file
+in a spreadsheet to see how temperatures, fan speeds and power changed during a game, a long test or
+the night, or to see what the sensors said just before the PC reset.
+
+1. Press **Log to file...**. Choose where to save it (the name starts as
+   `srs-sensors-DATE-TIME.csv` in your Documents folder) and, under the file list:
+   - **Every (seconds):** 0.5 to 60 (1 by default).
+   - **Stop after (minutes):** 0 = until you press **Stop logging**.
+   - **Only these sensors:** empty = every sensor; or patterns such as `k10temp*, *fan*, amdgpu*`
+     (upper and lower case are the same; a pattern can also match a column's key, such as
+     `nct6799-isa-0290/fan2`).
+   - **Add the CPU's PM table values** (off by default; needs the `ryzen_smu` driver, and SRS reads
+     the table at most once a second).
+2. Press **Start logging**. A line under the buttons says how it is going: *Logging 23 sensors every
+   1 s to srs-sensors-....csv, 4:12 so far (252 rows)*, and the name of a test while one runs.
+3. Press **Stop logging** (the same button) to end it, or let the time run out. The log goes on
+   while you look at other pages, and when SRS closes it ends properly with its summary.
+
+**What is in the file:** the first line names the columns: `time` (date and time, with
+milliseconds and the time zone, for example `2026-12-17T21:04:05.250-05:00`), `elapsed [s]`, `run`,
+then one column per sensor with its unit in brackets, such as `k10temp Tctl [C]` or
+`nct6799 fan2 [RPM]`. The sensors are the ones on the Sensor status tab, the zenergy CPU watts
+(worked out with the careful rule in [Power & Cost](#611-power--cost)), and each AMD graphics card's
+busy %, memory busy % and VRAM used; when the card's firmware reports its energy counter, its watts
+from that counter too (as read: unlike Power & Cost, the log does not first check it against the
+driver's power, so compare it with the card's `amdgpu PPT [W]` column).
+
+- **`run`** names the SRS test running at that moment (for example *CPU Benchmark*, *Stress &
+  Burnin*, *Memory Test*, *Core Cycler*), and is empty when none runs, so you can find a test's rows.
+- **A missing reading is an empty cell, never 0** (a sensor that went away, a card that is asleep, an
+  energy counter waiting for its second value: with a zenergy driver that makes a new value only every
+  1 - 2 s, the first 2 - 3 seconds of its column are empty, then each row has the latest watts). The
+  columns are fixed when the log starts.
+- **Numbers always use a dot** as the decimal mark, whatever language your desktop uses.
+- **Each line is saved to the disk as soon as it is read**, so a log cut short by a crash or a hard
+  reset keeps every line up to that moment. On a slow USB stick this costs a little time per line.
+- **Privacy:** the file has no computer name, user name, serial number or folder name in it, only the
+  sensor names (as the drivers give them) and their readings, plus the test names. Look it over
+  before you share it if you added your own sensor labels.
+
+**The summary:** when the log ends, SRS writes `FILE.summary.txt` beside it: when it started and
+ended and how it ended, the tests it saw, and for every column the number of readings, the minimum,
+the average and the maximum, for the whole log and then for each test run on its own.
+
+The command line has the same log: `sysreport-search sensors --log FILE` ([CLI reference](CLI-REFERENCE.md#sensors---sensor-log-the-sensors-to-a-csv-file-over-time-421)).
 
 Double-click a line with a PCI or USB ID to look it up (it opens as a tab on the Tools page).
 Right-click the text for Copy, Select All, the guide link and the Classic Menu. Click a column
@@ -1073,6 +1123,7 @@ read these files.**
 | amd_energy driver | the same counter (older driver) | normal users |
 | powercap RAPL (`/sys/class/powercap/intel-rapl:*`) | the CPU package counter, Intel and AMD | **root only since Linux 5.10**: energy readings can leak secrets (PLATYPUS, CVE-2020-8694/8695/12912). SRS uses it only if it is readable. |
 | amdgpu `power1_average` (PPT) | the graphics chip's power as the driver reports it | normal users |
+| amdgpu `gpu_metrics` energy counter (`energy_accumulator`) | the card's own count of the energy it used (4.2.1); used in place of PPT once reported, moving and checked (below) | normal users (a plain file read) |
 | Intel i915 / xe `energy1_input`, nouveau `power1_input` | graphics card energy or power | normal users |
 | NVIDIA (proprietary driver) | not read yet: the graphics card row of the parts list is used | |
 
@@ -1087,6 +1138,33 @@ adds a counter's energy up over at least 1.5 s once it has stood still, and show
 2.5 s without a new value - so no 0 W dips and no double-height spikes. No energy is dropped; it goes
 into the next reading. Sensors > Power status, MSR Setup and AMD Telemetry follow the same rule
 ([Power status](SECTIONS/sensors.md#power-status), *Counters that hold their value*).
+
+**The graphics card's energy counter (4.2.1).** An AMD card also keeps a running total of the
+energy it has used, the **energy accumulator** in the driver's `gpu_metrics` file. A total is
+better than `power1_average`: that is the power at one moment, sampled once per reading, so a short
+burst between two readings is missed; the total counts every joule. SRS reads the file (a plain
+read, nothing is written) and uses the counter for the graphics card's watts when:
+
+- the card's firmware fills it in. A firmware that does not leaves it all ones (`0xFFFF...`), which
+  SRS reads as "not reported". On RDNA4 cards (Radeon RX 9000) Linux fills it only for SMU 14.0.3
+  cards with power firmware 104.80 or newer; older firmware does not report it;
+- it is **moving**: it follows the same rules as the CPU counters above (the last reading is kept
+  while it holds its value, at least 1.5 s per reading, "waiting" rather than 0 W). A counter that
+  has not moved for 2.5 s is set aside and the sampled power is used until it moves again;
+- it **agrees with the sampled power**: for the first 20 s of a busy card (5 W or more on average)
+  SRS compares the two, and uses the counter only when its energy is within half and double of the
+  sampled power's. If it is not, SRS keeps the sampled power and says why ("not used: it read 10.00
+  times the sampled power during the check").
+
+The counter counts in units of 2^-16 joule (15.26 microjoules), the unit Linux states for this
+field. A counter the firmware keeps in 32 bits starts again from 0 after 65,536 J (about 3 minutes
+at 350 W); SRS counts that as a wrap, not as a drop.
+
+**Sources** says which is in use for each card: **GPU energy counter** (with the file it reads), or
+**sampled power** with the reason the counter is not used ("not reported by the card's firmware (all
+ones)", "waiting for its first reading", "being checked against the sampled power", "not moving").
+The line under the big number on **Now** names it too: *GPU energy counter (amdgpu)* or *sampled
+power, amdgpu PPT (energy counter: ...)*.
 
 #### Recording, sleep and restarts
 
@@ -1872,6 +1950,9 @@ Buttons:
 - **Power** - power readings (CPU package, GPU, battery...).
 - **Hide** - hides sensors that are unused or not connected; press again to show them.
 - Linux, Sensors, Volumes.
+
+The sensor log (**Log to file...**, 4.2.1) is on the main window's Sensor status tab
+([6.3](#the-sensor-log-csv)), not in this panel.
 
 Some motherboard inputs are not wired to anything and show nonsense values (for example 70-88 C,
 or 0 C). SRS greys them out and labels them "not connected". The Section Reference explains why:

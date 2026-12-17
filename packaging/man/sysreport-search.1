@@ -3,7 +3,7 @@
 sysreport-search \- search a native system report, render report items and look up PCI/USB IDs
 .SH SYNOPSIS
 .B sysreport-search
-[\fB\-h\fR] [\fB\-\-version\fR] [\fB\-\-report\-issue\fR] {\fBid\fR,\fBfind\fR,\fBdevices\fR,\fB\-save\fR,\fB\-\-list\fR,\fBguide\fR,\fBburn\fR,\fBcycle\fR,\fBmemtest\fR,\fBbench\fR,\fBipi\fR,\fBlatency\fR,\fBpi\fR,\fBcrypto\fR,\fBprime\fR,\fBcachemem\fR,\fBstorage\fR,\fBos\-latency\fR,\fBcompute\fR,\fBwork\fR,\fBnet\fR,\fBgpu\fR,\fBgpu\-burn\fR,\fBgpu\-compare\fR,\fBgpu\-tune\fR,\fBcpu\-tune\fR,\fBburner\fR,\fBcuda\-toolkit\fR,\fBgpu\-top\fR,\fBbig\-top\fR,\fBir\fR,\fBupdate\-lists\fR,\fBexplain\fR,\fBcpu\fR} ...
+[\fB\-h\fR] [\fB\-\-version\fR] [\fB\-\-report\-issue\fR] {\fBid\fR,\fBfind\fR,\fBdevices\fR,\fB\-save\fR,\fB\-\-list\fR,\fBguide\fR,\fBburn\fR,\fBcycle\fR,\fBmemtest\fR,\fBbench\fR,\fBipi\fR,\fBlatency\fR,\fBpi\fR,\fBcrypto\fR,\fBprime\fR,\fBcachemem\fR,\fBstorage\fR,\fBos\-latency\fR,\fBcompute\fR,\fBwork\fR,\fBnet\fR,\fBgpu\fR,\fBgpu\-burn\fR,\fBgpu\-compare\fR,\fBgpu\-tune\fR,\fBcpu\-tune\fR,\fBburner\fR,\fBcuda\-toolkit\fR,\fBgpu\-top\fR,\fBbig\-top\fR,\fBir\fR,\fBupdate\-lists\fR,\fBexplain\fR,\fBcpu\fR,\fBsensors\fR} ...
 .SH DESCRIPTION
 SIV-style search for the native system report written by
 .BR srs-sysreport (1),
@@ -20,6 +20,24 @@ regular-expression search across a report's sections with highlighted matches.
 .TP
 \fBdevices\fR [\fB\-\-bus\fR pci|usb|all]
 resolve every local PCI/USB device.
+.TP
+\fBsensors\fR \fB\-\-log\fR \fIFILE\fR|\fB\-\fR [\fB\-\-interval\fR \fIS\fR] [\fB\-\-duration\fR \fID\fR] [\fB\-\-sensors\fR \fIPATTERN\fR[,\fIPATTERN\fR...]] [\fB\-\-pm\-table\fR]
+.br
+\fBsensors\fR \fB\-\-columns\fR [\fB\-\-sensors\fR \fIPATTERN\fR[,...]] [\fB\-\-pm\-table\fR]
+.br
+(4.2.1, read only) Sensor log: writes the readings of the Sensors page (every hwmon chip, the zenergy CPU watts, each
+AMD card's busy %, memory busy %, VRAM used and, when its firmware reports it, its energy counter's watts) to \fIFILE\fR
+as CSV, one row every \fIS\fR seconds (default 1, 0.5..60), until Ctrl+C (SIGTERM, SIGHUP) or for \fID\fR
+(90, 90s, 10m, 2h, 1h30m). Columns: \fBtime\fR (ISO\-8601 with milliseconds and the UTC offset), \fBelapsed [s]\fR,
+\fBrun\fR (the SRS test running at that row, from its one\-load\-at\-a\-time lock; empty when none), then one per sensor
+with its unit in brackets. Numbers always use a dot; a missing reading is an empty cell, never 0; the columns are
+fixed at the start. Every row is written to the disk at once (fflush and fdatasync), so a log cut short by a crash or
+a reset keeps its rows. When it ends, \fIFILE\fR\fB.summary.txt\fR gets the minimum, average and maximum of every
+column, for the whole log and for each test run. \fIFILE\fR \fB\-\fR writes the CSV to standard output and the summary
+to standard error. \fB\-\-sensors\fR keeps only the columns whose name or key matches one of the shell\-style patterns
+(case ignored); \fB\-\-pm\-table\fR adds the CPU's PM table values (ryzen_smu; off by default); \fB\-\-columns\fR lists
+the columns, their value now and their key. No host name, user name, serial number or folder path is written.
+Exit 0 done, 1 a row could not be written, 2 usage or could not start.
 .TP
 \fB\-save\fR[=[\fIitem\fR][\fIitem\fR:\fIarg\fR]...][=\fIFILE\fR|STDOUT] [\fB\-\-no\-redact\fR | \fB\-\-redact\fR]
 render report items as text (no items = the default set, [all] = every item; since 3.1 [all] includes [problems], this start-up's warnings and errors with their explanations, where IP addresses and the user's name are masked too).

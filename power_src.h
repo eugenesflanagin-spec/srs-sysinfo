@@ -6,6 +6,7 @@
 #define SRS_POWER_SRC_H
 
 #include "power_model.h"
+#include "gpu_energy.h"
 
 #define PSRC_CH 8
 #define PSRC_LINES 24
@@ -18,6 +19,18 @@ typedef struct {
     char rt[320];         /* graphics cards: the PCI device's power/runtime_status; "suspended" = not read (n/a) */
     double acc_j, acc_dt; /* 4.2.1: energy and seconds not yet turned into watts (a driver that holds its value 1 - 2 s) */
     int held;             /* 4.2.1: this counter has stood still between two reads (zenergy as meant, amd_energy) */
+    /* 4.2.1, amdgpu graphics cards: the card's energy counter (gpu_metrics energy_accumulator, gpu_energy.h), used instead of
+       the sampled power reading (path) once it is reported, moves, and has passed the check against that reading */
+    char gm[320];         /* the card's gpu_metrics file ("" = none: the sampled power alone) */
+    pm_counter gc;        /* the counter in microjoules (32-bit firmware counters wrap at 2^32 counts) */
+    double g_acc_j, g_acc_dt, g_w;   /* the held-counter rule as for the CPU counters; g_w = the counter's last watts (NAN none) */
+    int g_held, g_still, g_wide;   /* g_still: it stood still 2.5 s (not moving) until its next new value; g_wide: a counter seen above 2^32 counts (a true 64-bit one: no wrap) */
+    int g_state;          /* the last read's GE_* (gpu_energy.h); -1 = not read yet */
+    int g_chk;            /* the check against the sampled power: 0 = running, 1 = passed (the counter is used), -1 = failed */
+    double chk_cj, chk_sj, chk_t;    /* the check's sums: the counter's joules, the sampled power's joules, the seconds */
+    double g_ratio;       /* the counter / sampled ratio the check ended with */
+    int g_use;            /* 1 = the last read's watts (w) came from the counter */
+    char how[160];        /* where w came from just now, in plain words (the Sources tab's live list) */
 } psrc_chan;
 
 typedef struct {

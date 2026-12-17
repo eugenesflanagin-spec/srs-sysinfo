@@ -392,6 +392,14 @@ int bench_lock_other(char *who, size_t wn, int *pid)
     return 1;
 }
 
+int bench_lock_holder(char *who, size_t wn)
+{
+    int p;
+    if (!lock_read(&p, who, wn)) return 0;
+    if (p != (int)getpid() && kill((pid_t)p, 0) < 0 && errno == ESRCH) { if (who && wn) who[0] = 0; return 0; }   /* stale */
+    return 1;
+}
+
 static char g_lock_prev[200];   /* the other live holder's line, put back when this run ends */
 
 void bench_lock_take(const char *test)
@@ -419,6 +427,7 @@ void bench_lock_release(void)
 }
 #else
 int bench_lock_other(char *who, size_t wn, int *pid) { (void)who; (void)wn; if (pid) *pid = 0; return 0; }
+int bench_lock_holder(char *who, size_t wn) { if (who && wn) who[0] = 0; return 0; }
 void bench_lock_take(const char *test) { (void)test; }
 void bench_lock_release(void) {}
 #endif

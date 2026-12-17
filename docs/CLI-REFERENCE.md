@@ -46,6 +46,8 @@ sysreport-search guide [ITEM] [--print]
 sysreport-search id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
 sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
 sysreport-search devices [--bus pci|usb|all]
+sysreport-search sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]   (4.2.1, read only)
+sysreport-search sensors --columns [--sensors PATTERN[,PATTERN...]] [--pm-table]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
 sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool] [--accept-current-co] [--yes]
@@ -123,7 +125,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -349,6 +351,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         reading and prints each new report.
         Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
         refused by the load gate, or not read completely; 130 a check was interrupted
+  sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]  |  sensors --columns
+        Sensor log: the Sensors page's readings to a CSV file every S seconds (default 1, 0.5..60) until Ctrl+C or for D
+        (10m, 2h); a "run" column names the SRS test running at each row; FILE.summary.txt gets min / average / max per
+        column when it ends. Each row is on the disk at once (survives a crash). Only reads; sensors --help says more
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.
@@ -595,6 +601,63 @@ Searching /home/you/sysreports/sysreport-20261017-050453 for "RX 9070"
 
 Numbers on the left are line numbers in that section file. When a section has more matches than
 `--max`, a line says `... N more (raise --max)`.
+
+### `sensors` - Sensor log: the sensors to a CSV file over time (4.2.1)
+
+Writes the readings of the **Sensors** page to a CSV file (a plain table that a spreadsheet opens), one row every
+second or at the interval you choose, until you press Ctrl+C or for a set time. Use it to see how temperatures,
+fan speeds and power change during a game, a long test or an overnight run, or to find what the sensors said just
+before the PC reset. It only reads; it changes nothing. The same log is on the Sensors tab of the window
+(**Log to file...**).
+
+| Argument / option | Meaning | Default |
+|---|---|---|
+| `--log FILE` | The CSV file (it is replaced if it is there). `-` writes the CSV to standard output and the summary to standard error | required (or `--columns`) |
+| `--interval S` | Seconds between rows, 0.5 to 60 | 1 |
+| `--duration D` | Stop after D: `90` or `90s` (seconds), `10m`, `2h`, `1h30m` | until Ctrl+C |
+| `--sensors PATTERN[,PATTERN...]` | Only the columns whose name or key matches one of these shell-style patterns, upper/lower case ignored (`k10temp*,*fan*`). Repeatable | every sensor |
+| `--pm-table` | Add the CPU's PM table values (needs the `ryzen_smu` driver; read at most once a second) | off |
+| `--columns` | List the columns a log would have (name and unit, the value now, the key) and end | |
+
+**What is in the file.** The first line names the columns: `time` (the date and time of the row, ISO-8601 with
+milliseconds and the UTC offset, for example `2026-12-17T21:04:05.250-05:00`), `elapsed [s]` (seconds since the
+first row), `run` (the SRS test running at that row, for example `CPU Benchmark` or `Stress & Burnin`; empty when
+none), then one column per sensor with its unit in brackets (`k10temp Tctl [C]`, `nct6799 fan2 [RPM]`,
+`amdgpu PPT [W]`). The sensors are every hwmon chip the Sensors page shows (temperatures, fans, voltages, power,
+current, clocks, PWM %), the zenergy CPU watts (worked out from its energy counters the same careful way as the
+Sensors page), and each AMD graphics card's busy %, memory busy % and VRAM used (MiB). When the card's firmware
+reports its energy counter (see Power & Cost), a `cardN GPU energy counter power [W]` column is added too: the
+counter as read (2^-16 J per count); unlike Power & Cost the log does not first check it against the driver's
+power, so compare it with the card's `amdgpu PPT [W]` column.
+
+- Numbers always use a dot as the decimal mark, whatever language the desktop uses; text with a comma or a quote
+  is quoted the usual CSV way.
+- A reading that is missing at a row is an **empty cell**, never 0: a sensor that went away, a card that is asleep,
+  or an energy counter that is still waiting for its second value (a zenergy driver that makes a new value only every
+  1 - 2 s leaves the first 2 - 3 seconds of its column empty; after that each row has its latest watts).
+- The columns are fixed when the log starts. A sensor that appears later is not added.
+- **Every row is written to the disk as soon as it is read**, so a log cut short by a crash or a hard reset keeps
+  every row up to that moment.
+- **Privacy:** no host name, user name, serial number or folder path is written, only sensor names (as the drivers
+  give them) and their readings.
+
+**The summary.** When the log ends (Ctrl+C, the duration, or a termination signal), SRS writes
+`FILE.summary.txt` beside it: when it started and ended, how it ended, the test runs it saw, and for every column
+the number of readings, the minimum, the average and the maximum, first for the whole log and then for each test run.
+
+```
+$ sysreport-search sensors --log tdp-test.csv --duration 10m --sensors 'k10temp*,zenergy*socket*,amdgpu*'
+Logging 9 sensors every 1 s to tdp-test.csv for 10:00. Ctrl+C stops it.
+Logged 9 sensors, 600 rows over 9:59 (the duration was reached). Summary: tdp-test.csv.summary.txt
+
+$ head -3 tdp-test.csv
+time,elapsed [s],run,k10temp Tctl [C],k10temp Tccd1 [C],zenergy Esocket0 power [W],amdgpu edge [C],...
+2026-12-17T21:04:05.250-05:00,0.000,,55.8,46.6,61.02,32.0,...
+2026-12-17T21:04:06.250-05:00,1.000,,55.9,44.0,60.98,32.0,...
+```
+
+Exit codes: 0 done, 1 a row could not be written (the rows before it are in the file), 2 a usage mistake or the
+log could not start (for example the folder cannot be written).
 
 ### `gpu-top` / `big-top` - The Big Top's GPU view
 
@@ -3713,6 +3776,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_HIP_LIB`, `SRS_CUDA_LIB`, `SRS_OPENCL_LIB` | GPU Burnin and the GPU Compute comparison: open this file instead of the ROCm / HIP, CUDA or OpenCL library (a name that does not exist = "not installed"; for tests). A CUDA library named here is loaded as named, also on a PC without an NVIDIA card |
 | `SRS_TEST_CUDA_DIRS` | Tests only (with `SRS_TESTING=1`): the only folders in which the CUDA back end looks for `libcuda` / `libnvrtc` / `libcublas` (colon-separated), with `SRS_PCI_SYSFS` as the PCI device list that says whether the PC has an NVIDIA card (3.0) |
 | `SRS_TEST_CLINFO` | Tests only, with `SRS_TESTING=1` (and a made-up root in `SRS_TEST_SYSFS_ROOT`): the absolute path of a stand-in `clinfo` that the report's OpenCL and DirectX pages run instead of the PC's own; without it a test never runs clinfo (4.0) |
+| `SRS_TEST_SENSOR_LOG`, `SRS_TEST_SENSOR_LOG_INTERVAL`, `SRS_TEST_SENSOR_LOG_SECONDS`, `SRS_TEST_SENSOR_LOG_SENSORS` | Tests only, with `SRS_TESTING=1`: the Sensors tab starts a sensor log to this file when it opens, without the file chooser, every INTERVAL seconds (0.5), for SECONDS (0 = until Stop or SRS ends), only the columns matching SENSORS (4.2.1) |
 | `SRS_TEST_ROCM_ANSWER` | Tests only, with `SRS_TESTING=1`: `allow` or `skip` answers the GUI's ROCm-on-RDNA4 question without a window (4.0) |
 | `SRS_TEST_CUDA_CONF` | Tests only (with `SRS_TESTING=1`): a made-up `ld.so.conf` that replaces `/etc/ld.so.conf` and the system folders in that lookup (`LD_LIBRARY_PATH` still comes first) (3.0) |
 | `SRS_HIP_RTC`, `SRS_CUDA_RTC`, `SRS_HIP_BLAS`, `SRS_CUDA_BLAS`, `SRS_CLBLAST_LIB` | Same, for the runtime compiler (hipRTC / NVRTC), the GEMM library (hipBLAS / cuBLAS) and CLBlast (for tests: `tests/gpu-stub-test.sh` runs against a fake runtime) |

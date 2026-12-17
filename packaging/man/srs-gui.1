@@ -114,6 +114,15 @@ a power-supply efficiency curve. It shows the cost at your price (flat, tiered o
 currency, or an offline area average), records one row per minute when asked (off, for a set time,
 or always), draws daily/weekly/monthly history, exports CSV and raises alarms as desktop
 notifications. \fBThese are estimates, not a meter reading or a bill.\fR
+4.2.1: on an AMD card whose firmware reports it (on RDNA4 Linux fills it on SMU 14.0.3 cards with power firmware 104.80 or newer), the card's watts come from its energy
+counter in \fIgpu_metrics\fR (the energy used over the whole interval) once it is moving and has agreed with the sampled
+power for 20 s; otherwise from the sampled power, as before. The Sources list says which is in use.
+.PP
+\fBSensors\fR: 4.2.1: \fBLog to file...\fR on the Sensors tab writes the sensors to a CSV file every 0.5 to 60 s, until
+\fBStop logging\fR or for a set time, with a \fBrun\fR column naming the SRS test running at each row and a summary
+(minimum, average, maximum) in \fIFILE\fR\fB.summary.txt\fR when it ends (also when SRS closes); a status line under the
+buttons shows how far it is. See \fBsensors \-\-log\fR in
+.BR sysreport-search (1).
 .PP
 The classic view is the SIV-style interface of SRS 1.1: a main window with SIV's button row and
 every item in its own panel. Open it with Menu \(-> Classic View, or start in it with
