@@ -1,0 +1,250 @@
+/* tests/reset_hist_unit.c - 4.2.1: Reset history (reset_hist.c), its pure parts on made-up journal text: the boot list (JSON and
+ * the plain table, old and new), the shutdown lines (logind, systemd's targets, journald's stop with and without a start after
+ * it, a soft reboot), each start-up's kernel lines (the AMD reset reason, machine checks), pstore records, how each start-up
+ * ended (clean, abrupt, a shutdown that ran on, not known, running), and the page: the reset reason on the row of the start-up
+ * BEFORE the one that logged it. Every boot ID and line here is made up; nothing is read from this PC.
+ * Build and run: make test-reports (or the target this file's own build line names in the Makefile)
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include "../reset_hist.h"
+#include "../sec.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+/* the page goes through sec_core.c's text output; its section registry is not part of this test */
+const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
+               sec_bus[1], sec_siv[1];
+
+static int g_fail, g_n;
+#define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* made-up boot IDs (32 hex digits) */
+#define B1 "11111111111111111111111111111111"
+#define B2 "22222222222222222222222222222222"
+#define B3 "33333333333333333333333333333333"
+#define B4 "44444444444444444444444444444444"
+#define B5 "55555555555555555555555555555555"
+#define B6 "66666666666666666666666666666666"
+#define B7 "77777777777777777777777777777777"
+
+/* 2026-01-10 00:00:00 UTC = 1768003200 s; each start-up an hour long, the next one a minute later */
+#define T0 1768003200LL
+#define US(s) ((long long)(s) * 1000000LL)
+#define START(i) (T0 + (long long)(i) * 3720)
+#define END(i) (START(i) + 3600)
+
+static char *json_boots(int n)
+{
+    static const char *ids[] = { B1, B2, B3, B4, B5, B6, B7 };
+    char *b = malloc(8192);
+    size_t u = 0;
+    int i;
+    u += (size_t)snprintf(b + u, 8192 - u, "[");
+    for (i = 0; i < n; i++)
+        u += (size_t)snprintf(b + u, 8192 - u, "%s{\"index\":%d,\"boot_id\":\"%s\",\"first_entry\":%lld,\"last_entry\":%lld}",
+                              i ? "," : "", i - (n - 1), ids[i], US(START(i)) + 123456, US(END(i)) + 654321);
+    snprintf(b + u, 8192 - u, "]\n");
+    return b;
+}
+
+static void marker(rh_report *r, const char *id, const char *mid, const char *unit, const char *msg, long long t_s)
+{
+    char j[600];
+    snprintf(j, sizeof j, "{\"_BOOT_ID\":\"%s\",\"__REALTIME_TIMESTAMP\":\"%lld\",\"MESSAGE_ID\":\"%s\"%s%s%s,\"MESSAGE\":\"%s\"}",
+             id, US(t_s), mid, unit ? ",\"UNIT\":\"" : "", unit ? unit : "", unit ? "\"" : "", msg);
+    rh_marker(r, j);
+}
+
+static rh_boot *by_id(rh_report *r, const char *id)
+{
+    int i;
+    for (i = 0; i < r->nboot; i++) if (!strcmp(r->boot[i].id, id)) return &r->boot[i];
+    return NULL;
+}
+
+/* the page as text */
+static char *page(const rh_report *r)
+{
+    char *buf = NULL;
+    size_t n = 0;
+    FILE *f = open_memstream(&buf, &n);
+    srs_out o;
+    memset(&o, 0, sizeof o);
+    so_text_init(&o, f);
+    rh_render(&o, r);
+    fclose(f);
+    return buf;
+}
+
+#define LOGIND "98268866d1d54a499c4e98921d93bc40"
+#define UNITSTART "39f53479d3a045ac8e11786248231fbf"
+#define JSTOP "d93fb3c9c24d451a97cea615ce59c00b"
+#define JSTART "f77379a8490b408bbe5f6940505a777b"
+
+static const char *KERNEL_PLAIN = "Linux version 6.99.0 (made-up)\nCommand line: quiet\nACPI: made-up line\n";
+
+int main(void)
+{
+    rh_report *r = calloc(1, sizeof *r);
+    char *j, *p;
+    rh_boot *b;
+    setenv("TZ", "UTC", 1);
+    tzset();
+
+    /* ---- the boot list ---- */
+    j = json_boots(7);
+    CHECK(rh_parse_boots(r, j, 20) == 7, "JSON: all 7 kept");
+    CHECK(r->nall == 7 && r->nboot == 7 && !strcmp(r->boot[0].id, B1) && r->boot[6].index == 0, "JSON: oldest first, index 0 last");
+    CHECK(r->boot[2].first_us == US(START(2)) + 123456 && r->boot[2].last_us == US(END(2)) + 654321, "JSON: times to the microsecond");
+    memset(r, 0, sizeof *r);
+    CHECK(rh_parse_boots(r, j, 3) == 3 && r->nall == 7 && !strcmp(r->boot[0].id, B5) && !strcmp(r->boot[2].id, B7), "JSON: the newest 3 of 7");
+    free(j);
+    memset(r, 0, sizeof *r);
+    CHECK(rh_parse_boots(r, "IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY\n"
+                            " -1 " B1 " Sat 2026-01-10 00:00:00 UTC Sat 2026-01-10 01:00:00 UTC\n"
+                            "  0 " B2 " Sat 2026-01-10 01:02:00 UTC Sat 2026-01-10 02:03:04 UTC\n", 20) == 2, "table with header");
+    CHECK(r->boot[0].first_us == US(T0) && r->boot[1].last_us == US(T0 + 7384) && r->boot[1].index == 0, "table: UTC times, index");
+    memset(r, 0, sizeof *r);
+    CHECK(rh_parse_boots(r, " -1 " B3 " Sat 2026-01-10 00:00:00 UTC\xe2\x80\x94Sat 2026-01-10 01:00:00 UTC\n", 20) == 1
+          && r->boot[0].last_us == US(T0 + 3600), "older systemd's table (an em dash between the times)");
+    memset(r, 0, sizeof *r);
+    CHECK(rh_parse_boots(r, "No journal files were found.\n", 20) == -1, "not a boot list: -1");
+    CHECK(rh_parse_boots(r, "[]", 20) == -1, "an empty JSON list: -1");
+    CHECK(rh_parse_boots(r, "[{\"index\":0,\"boot_id\":\"not-an-id\"}]", 20) == -1, "a bad boot ID is skipped");
+
+    /* ---- seven start-ups, each ending a different way ----
+       B1 clean restart (logind), the next start-up (B2) logs CF9 + ACPI
+       B2 clean shutdown from journald's stop alone (no start after it), B3 logs ACPI power state
+       B3 the initrd's journal stop and start at its beginning, then nothing: ended abruptly; B4 logs a sync flood
+       B4 logind "powering down", then the log goes on 20 minutes: began; B5 logs nothing (an Intel PC, an older kernel)
+       B5 no kernel lines, no shutdown line: not known; B6 has no kernel lines either, so B5's reason is not known
+       B6 systemd's reboot.target (no logind line) and a soft reboot earlier: clean restart; B7 logs the watchdog
+       B7 running */
+    memset(r, 0, sizeof *r);
+    j = json_boots(7);
+    rh_parse_boots(r, j, 20);
+    free(j);
+    r->ok = 1;   /* as rh_collect sets it once the boot list is in */
+    r->wanted = 20;
+    r->markers_read = 1;
+    marker(r, B1, LOGIND, NULL, "System is rebooting.", END(1 - 1) - 20);
+    marker(r, B1, JSTART, NULL, "Journal started", START(0) + 3);
+    marker(r, B1, JSTOP, NULL, "Journal stopped", START(0) + 2);          /* the initrd's stop, BEFORE its start: never counts */
+    marker(r, B2, JSTART, NULL, "Journal started", START(1) + 4);
+    marker(r, B2, JSTOP, NULL, "Journal stopped", END(1) - 5);
+    marker(r, B3, JSTOP, NULL, "Journal stopped", START(2) + 3);
+    marker(r, B3, JSTART, NULL, "Journal started", START(2) + 4);
+    marker(r, B4, LOGIND, NULL, "System is powering down.", END(3) - 1200);
+    marker(r, B6, LOGIND, NULL, "System is soft-rebooting.", START(5) + 600);   /* a soft reboot keeps the boot ID: not an end */
+    marker(r, B6, UNITSTART, "graphical.target", "Reached target Graphical Interface.", START(5) + 30);
+    marker(r, B6, UNITSTART, "reboot.target", "Reached target System Reboot.", END(5) - 2);
+    marker(r, "99999999999999999999999999999999", LOGIND, NULL, "System is rebooting.", END(2));   /* a boot not in the list */
+    rh_kernel_text(&r->boot[0], KERNEL_PLAIN);
+    rh_kernel_text(&r->boot[1], "x86/amd: Previous system reset reason [0x00300800]: software wrote 0xE to reset control register 0xCF9\n"
+                                "x86/amd: Previous system reset reason [0x00300800]: ACPI power state transition occurred\n"
+                                "mce: [Hardware Error]: Machine check events logged\n"
+                                "[Hardware Error]: Corrected error, no action required.\n"
+                                "[Hardware Error]: CPU:3 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150\n"
+                                "[Hardware Error]: IPID: 0x000300b020049600\n"
+                                "[Hardware Error]: Decode Unit Ext. Error Code: 1\n"
+                                "mce: [Hardware Error]: Machine check events logged\n"
+                                "[Hardware Error]: Corrected error, no action required.\n"
+                                "[Hardware Error]: CPU:2 (19:61:2) MC0_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000001\n"
+                                "[Hardware Error]: IPID: 0x000300b020049600\n"
+                                "[Hardware Error]: Load Store Unit Ext. Error Code: 2\n");
+    rh_kernel_text(&r->boot[2], "x86/amd: Previous system reset reason [0x00200800]: ACPI power state transition occurred\n");
+    rh_kernel_text(&r->boot[3], "x86/amd: Previous system reset reason [0x08000800]: an uncorrected error caused a data fabric sync flood event\n"
+                                "x86/amd: Previous system reset reason [0x01000800]: a second value, kept out\n"
+                                "mce: [Hardware Error]: Machine check events logged\n"
+                                "[Hardware Error]: Uncorrected, software restartable error.\n"
+                                "[Hardware Error]: CPU:4 (19:61:2) MC3_STATUS[-|UE|MiscV|-|PCC|-|-|-|-|-]: 0xbe20000000010150\n"
+                                "[Hardware Error]: IPID: 0x000300b020049600\n"
+                                "[Hardware Error]: Decode Unit Ext. Error Code: 1\n");
+    rh_kernel_text(&r->boot[4], KERNEL_PLAIN);
+    rh_kernel_text(&r->boot[5], "");
+    rh_kernel_text(&r->boot[6], "x86/amd: Previous system reset reason [0x02000800]: hardware watchdog timer expired\n");
+    b = &r->boot[1];
+    CHECK(b->fch_have && b->fch == 0x00300800 && !b->fch_other
+          && !strcmp(b->fch_text, "software wrote 0xE to reset control register 0xCF9; ACPI power state transition occurred"),
+          "the reset reason: one value, both of the kernel's lines, once each (got %08x '%s')", b->fch, b->fch_text);
+    CHECK(b->mce_corr == 2 && b->mce_other == 0 && b->kernel_lines == 12, "B2: 2 corrected machine checks, 12 kernel lines (got %d %d %d)", b->mce_corr, b->mce_other, b->kernel_lines);
+    CHECK(r->boot[3].fch == 0x08000800 && r->boot[3].fch_other && !strstr(r->boot[3].fch_text, "kept out"), "a second, different value: flagged, not mixed in");
+    CHECK(r->boot[3].mce_other == 1 && r->boot[3].mce_corr == 0, "B4: 1 not-corrected machine check (got %d %d)", r->boot[3].mce_corr, r->boot[3].mce_other);
+    CHECK(!r->boot[4].fch_have && r->boot[4].kernel_lines == 3, "B5: kernel lines, no reset reason");
+    CHECK(r->boot[5].kernel_lines == 0 && r->boot[5].kernel_read, "B6: read, but no kernel lines");
+    CHECK(rh_fch_fault(0x08000800) && rh_fch_fault(0x02000800) && rh_fch_fault(0x00000001) && rh_fch_fault(0x80000000)
+          && !rh_fch_fault(0x00300800) && !rh_fch_fault(0x01000800) && !rh_fch_fault(0x00010000) && !rh_fch_fault(0x00000002),
+          "fault bits: thermal, sync flood, watchdog, software sync flood yes; CF9, ACPI, boot timer, reset pin, power button no");
+    /* pstore: a firmware record written during B3, a systemd-pstore copy saved during B5 (so B4's) and one before the list */
+    rh_pstore_add(r, "dmesg-efi-176800000000001", START(2) + 1800, 1234, 0);
+    rh_pstore_add(r, "1768017000/dmesg-efi-176801700000001", START(4) + 40, 4321, 1);
+    rh_pstore_add(r, "dmesg-efi-100000000000001", T0 - 86400, 99, 0);
+    r->pstore_sys = 1; r->pstore_var = 1;
+    rh_classify(r);
+    CHECK(!strcmp(r->boot[0].id, B7) && !strcmp(r->boot[6].id, B1), "newest first after rh_classify");
+    CHECK(by_id(r, B7)->end == RH_RUNNING, "B7 running (got %d)", by_id(r, B7)->end);
+    CHECK(by_id(r, B1)->end == RH_RESTART, "B1 clean restart from logind (got %d)", by_id(r, B1)->end);
+    CHECK(by_id(r, B2)->end == RH_CLEAN, "B2 clean shutdown from journald's last stop (got %d)", by_id(r, B2)->end);
+    CHECK(by_id(r, B3)->end == RH_ABRUPT, "B3 abrupt: the initrd's stop has a start after it (got %d)", by_id(r, B3)->end);
+    CHECK(by_id(r, B4)->end == RH_BEGAN, "B4 a shutdown that ran on 20 minutes (got %d)", by_id(r, B4)->end);
+    CHECK(by_id(r, B5)->end == RH_ABRUPT, "B5 abrupt: kernel lines, no shutdown line (got %d)", by_id(r, B5)->end);
+    CHECK(by_id(r, B6)->end == RH_RESTART, "B6 clean restart from reboot.target; the soft reboot did not count (got %d)", by_id(r, B6)->end);
+    CHECK(by_id(r, B3)->pstore == 1 && by_id(r, B4)->pstore == 1 && by_id(r, B5)->pstore == 0, "pstore: the firmware's record to B3, systemd-pstore's copy to B4");
+
+    p = page(r);
+    if (getenv("RH_UNIT_SHOW")) fputs(p ? p : "", stdout);
+    CHECK(p && strstr(p, "Reset history - why did my PC restart?"), "the page's title");
+    CHECK(p && strstr(p, "the newest") == NULL && strstr(p, "7, all the journal keeps"), "all 7 shown");
+    CHECK(p && strstr(p, "3 clean, 2 ended abruptly, 1 where the log ran on after a shutdown began"), "the summary: B1, B2, B6 clean; B3, B5 abrupt; B4 ran on");
+    CHECK(p && strstr(p, "2 point at a fault"), "two reasons point at a fault (sync flood, watchdog)");
+    /* attribution: B3's row carries B4's sync flood, B6's row B7's watchdog; B7 (running) none; B4's row "none logged" (B5 logged none);
+       B5's row "not known" (B6 has no kernel lines) */
+    {
+        const char *r3 = p ? strstr(p, "1970") : NULL, *row;
+        (void)r3;
+        row = p ? strstr(p, "Ended abruptly") : NULL;   /* the first abrupt row, newest first = B5 */
+        CHECK(row && strstr(row, "not known") && strstr(row, "not known") < strstr(row, "\n"), "B5's row: reset reason not known (B6 has no kernel lines)");
+        row = p ? strstr(p, "Shutdown began, log ran on") : NULL;
+        CHECK(row && strstr(row, "none logged") && strstr(row, "none logged") < strstr(row, "\n"), "B4's row: none logged by B5");
+        CHECK(row && strstr(row, "A shutdown began at 2026-01-10 03:46, but the log goes on for 20 more minutes"), "B4: when the shutdown began and how long the log went on");
+        row = row ? strstr(row + 1, "Ended abruptly") : NULL;   /* B3 */
+        CHECK(row && strstr(row, "0x08000800") && strstr(row, "0x08000800") < strstr(row, "\n"), "B3's row: B4's sync flood value");
+        CHECK(row && strstr(row, "Reset reason 0x08000800, logged at the next start-up: an uncorrected error caused a data fabric sync flood event "
+                                 "(a second, different value was logged too)"), "  ... and the kernel's words under it");
+        row = p ? strstr(p, "Still running") : NULL;
+        CHECK(row && strstr(row, " -  ") && strstr(row, " -  ") < strstr(row, "\n"), "B7 running: no reason yet");
+        row = p ? strstr(p, "2026-01-10 05:10") : NULL;   /* B6 started at START(5) = 05:10 */
+        CHECK(row && strstr(row, "0x02000800") && strstr(row, "hardware watchdog timer expired"), "B6's row: B7's watchdog");
+        row = p ? strstr(p, "2026-01-10 00:00") : NULL;   /* B1 */
+        CHECK(row && strstr(row, "Clean restart") && strstr(row, "ACPI power state transition occurred"), "B1's row: clean restart, B2's CF9 + ACPI");
+        CHECK(p && strstr(p, "2 corrected"), "B2's machine checks: 2 corrected");
+        CHECK(p && strstr(p, "1 not corrected"), "B4's machine checks: 1 not corrected");
+        CHECK(p && strstr(p, "/sys/fs/pstore/dmesg-efi-176800000000001  (1234 bytes)") && strstr(p, "/var/lib/systemd/pstore/1768017000/dmesg-efi-176801700000001"),
+              "the pstore list");
+        CHECK(p && strstr(p, "How to read this") && strstr(p, "a tripped breaker"), "the plain-words footer");
+    }
+    free(p);
+
+    /* the shutdown lines could not be read: every start-up but the running one is not known */
+    memset(r, 0, sizeof *r);
+    j = json_boots(3);
+    rh_parse_boots(r, j, 20);
+    free(j);
+    rh_kernel_text(&r->boot[0], KERNEL_PLAIN);
+    rh_classify(r);
+    CHECK(r->boot[0].end == RH_RUNNING && r->boot[1].end == RH_UNKNOWN && r->boot[2].end == RH_UNKNOWN, "no shutdown lines read: not known, never abrupt");
+
+    /* no boot list: the page says why and shows no table */
+    memset(r, 0, sizeof *r);
+    snprintf(r->why, sizeof r->why, "there is no journalctl on this PC (not a systemd system?)");
+    p = page(r);
+    CHECK(p && strstr(p, "Not read: there is no journalctl on this PC") && !strstr(p, "How it ended"), "no boot list: the reason, no table");
+    free(p);
+
+    free(r);
+    printf("reset-hist-unit: %d checks, %d failed\n", g_n, g_fail);
+    return g_fail ? 1 : 0;
+}

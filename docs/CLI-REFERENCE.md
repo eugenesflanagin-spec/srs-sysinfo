@@ -21,7 +21,7 @@ SRS has four programs:
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
 > **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `co-search`, `memtest`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain` and `resets` (4.2.1).
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -95,6 +95,7 @@ sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
+sysreport-search resets [--boots N]                                                (4.2.1, read only)
 sysreport-search cpu status [--json]                                                (4.0, read only)
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
@@ -419,7 +420,7 @@ SRS sends nothing itself: only what you type or paste into the form leaves this 
 
 ### `--list`
 
-Lists every item SRS knows (569 lines), one per line:
+Lists every item SRS knows (570 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS
@@ -3354,6 +3355,54 @@ usb 1-2: device descriptor read/64, error -71
 Exit status: 0 the list was read, or at least one `--line` was explained; 3 no line given with `--line` was explained
 (SRS does not know them yet); 1 no log could be read, or the `--data` folder does not load; 2 usage error.
 
+### `resets` - Reset history (4.2.1)
+
+**In plain words.** Why did my PC restart? The last start-ups from the systemd journal: when each started and when its log
+ends, how it ended (a clean restart, power off or shutdown that the system logged, or a log that just stops), the AMD
+chipset's reset reason that the next start-up's kernel logged, machine checks and pstore crash records. Read only:
+nothing is changed and nothing is sent anywhere. The same as the `[resets]` item ([User Guide 6.18](USER-GUIDE.md#618-reset-history-why-did-my-pc-restart-421)).
+
+```
+sysreport-search resets [--boots N]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--boots N` | How many start-ups, newest first (1 to 100); fewer when the journal keeps fewer | 20 |
+
+What it runs, as you, with a fixed argument list and no shell: `journalctl --list-boots -o json` (the plain table on systemd
+older than 251), one `journalctl -o json` query for the shutdown lines of all those start-ups (by message ID, no pattern
+search), and `journalctl -k -b ID -o cat` once per start-up (about 0.3 s for 20 on the author's PC; 10 s at most each, 30 s
+in all). It lists `/sys/fs/pstore` and `/var/lib/systemd/pstore` (names, dates and sizes; never opened, never removed).
+Boot IDs are used for matching and never printed.
+
+On the made-up journal of `tests/reset-history-test.sh`: a start-up that ended abruptly (the next one logged a sync flood),
+then a clean restart:
+
+```
+$ sysreport-search resets --boots 3
+Reset history - why did my PC restart?
+
+Start-ups shown  the newest 3 of the 4 the journal keeps (newest first)
+How they ended  1 clean, 1 ended abruptly
+Reset reasons  1 point at a fault (in red below)
+Machine checks  logged in 1 of these start-ups
+pstore  0 records (/sys/fs/pstore listed; /var/lib/systemd/pstore listed)
+
+Started           Ended              How it ended                Reset reason   Machine checks              pstore
+2026-03-01 11:05  running            Still running               -              none                        none
+2026-03-01 10:05  2026-03-01 11:00   Clean restart               0x00300800     1 corrected                 none
+    Reset reason 0x00300800, logged at the next start-up: software wrote 0xE to reset control register 0xCF9; ACPI power state transition occurred
+2026-03-01 09:05  2026-03-01 10:00   Ended abruptly              0x08000800     none                        none
+    Reset reason 0x08000800, logged at the next start-up: an uncorrected error caused a data fabric sync flood event
+
+How to read this
+...
+```
+
+Exit status: 0 shown; 1 the journal's list of start-ups could not be read (no journalctl, or nothing this user may read:
+the reason is printed, no table); 2 usage error.
+
 ### `update-lists` - newer hardware name lists (2.4)
 
 ```
@@ -3754,8 +3803,8 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; `find` found matches; `burn` passed; `memtest` green; `explain` read the logs or explained a line; `co-search` finished, every searched core found and nothing makes it less certain |
-| 1 | `co-search` finished but a core has no found value or something makes the result less certain; `find` found no matches; lookup or benchmark failed; `burn` failed; `memtest` red (errors found, also after a stop); `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 0 | Success; `find` found matches; `burn` passed; `memtest` green; `explain` read the logs or explained a line; `resets` shown; `co-search` finished, every searched core found and nothing makes it less certain |
+| 1 | `resets`: the journal's list of start-ups could not be read; `co-search` finished but a core has no found value or something makes the result less certain; `find` found no matches; lookup or benchmark failed; `burn` failed; `memtest` red (errors found, also after a stop); `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
 | 3 | Defined per command. `explain --line`: no line was explained (SRS does not know them yet). `co-search` (4.0): a **safety stop** (a core's CO was not what SRS set, a read failed, the service stopped for safety; not resumed), or the search ended with the start values **not confirmed back** (check every core's CO; restart the PC). `memtest` (4.0): orange or no verdict (no error found, but the pass is less certain) |
 | 2 | Usage error (missing or unknown argument, bad value); `co-search` did not start (no agreement, no YES, a question that needs its flag, another load running); `find` found no report folder; `burn` had nothing to run; a benchmark or `memtest` was not started (answered No, or no terminal and no `--yes`, or a refusal); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C; `co-search` stopped (Ctrl+C, a signal, a Stop; resumable); `memtest` stopped by Ctrl+C, SIGTERM or SIGHUP and not red |

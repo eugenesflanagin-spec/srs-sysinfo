@@ -40,7 +40,7 @@ as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
 SRS adds 31 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, the CO Search, the Memory Test, the CPU Monitor, Machine Checks, UMC Registers, the MSR Viewer, EC Registers (live), Find,
-ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **569** in all.
+ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **570** in all.
 
 | Program | What |
 |---|---|
@@ -831,6 +831,10 @@ yet and not tried on a real system yet. SRS is not on Flathub either; see
 [packaging/flatpak/SUBMIT.md](packaging/flatpak/SUBMIT.md) and
 [packaging/snap/SETUP.md](packaging/snap/SETUP.md) for where that stands.
 
+**Fedora (Copr): coming once the author enables it.** The source has what Fedora's Copr build service needs
+(`.copr/Makefile`), but there is no Copr repository yet. When there is, `sudo dnf copr enable <owner>/srs-sysinfo`
+then `sudo dnf install srs-sysinfo` will install SRS and keep it updated; until then use the `.rpm` from the release.
+
 **A sandbox shows less.** Inside the Flatpak or the snap, **Run as root** is not possible (SMART
 drive health, memory SPD, DMI serial numbers, MSRs, ACPI tables and the kernel log cannot be
 collected there), The Big Top
@@ -899,6 +903,7 @@ window page has two entries with the same Alt+letter.
 | `tests/cycler_unit.c`, `tests/cpu_smu_unit.c`, `tests/burnerd-co-test.sh`, `tests/core-cycler-cli-test.sh`, `tests/core-cycler-gui-test.sh` | `make test-cycler`, `make test-cycler-gui` (3.2: the CO read against the made-up ryzen_smu driver of `tests/fake_sysfs.c`; `tests/burnerd-co-test.sh` and, 4.0, `tests/burnerd-co-write-test.sh` - the CPU CO session, its safety stops and the goldens of `tests/burnerd_cpu_golden` - run from `tests/burnerd-write-test.sh`): the Core Cycler on made-up cores, kernel logs and records (1 s per load). 4.0: `tests/cpu_smu_unit.c` (also in `make test-co-search`) covers the CO set too - the made-up SMU stores 0x06 in `fake_co`, has set faults (ignored, wrong core, off by one, busy, once / after N, another program, the core 0 echo, a short write), logs FORBIDDEN for any other message, a text opcode and any `mp1_smu_cmd` / `hsmp_smu_cmd` write, and INTERLEAVED when two threads' commands mix (`smu-args-pause-ms:N` holds each command open so the lock test is deterministic) |
 | `cpu_pm.c`, `cpu_pm.h`, `cpu_mon.c`, `cpu_mon.h` | (4.0) the SMU PM table's checked map and its one reader (open / read, at most once a second; "not read" is never 0), and the CPU Monitor's sample, the limiter ("Held back by") and its report |
 | `mce_monitor.c`, `mce_monitor.h` | (4.0) machine checks since boot per core, bank and kind, from `/dev/kmsg` as the user; (4.0.1) a wrapped log is completed from the systemd journal (`journalctl -k -b 0`); lost, unreadable logs and a wrapped log the journal cannot fill are said |
+| `reset_hist.c`, `reset_hist.h`, `tests/reset_hist_unit.c`, `tests/reset-history-test.sh` | (4.2.1) Reset history (`resets`, `sysreport-search resets`): the start-ups from `journalctl --list-boots`, how each ended (the shutdown lines by message ID), the AMD reset reason the next start-up logged, machine checks and pstore records per start-up; read only. Tests: made-up journal text (clean, abrupt, a reason, a machine check) in `make test-reports` |
 | `cpu_hwread.c`, `cpu_hwread.h`, `burnerd_hwread.c`, `burnerd_hwread.h` | (4.0) the client's side and the service's side of the four CPU reads (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`): the compiled lists (named UMC registers, allowed MSRs, no RAPL), the once-a-second limits, the one SMN function |
 | `cpu_checks.c`, `cpu_checks.h` | (4.0) the four CPU checks (boost by core count, clock stretch & frequency, V/F picture, efficiency), their run record and lock, and the verdict rules |
 | `cpu_tuning_gui.c`, `cpu_tuning_mon_gui.c`, `cpu_tuning_checks_gui.c`, `cpu_tuning_gui.h` | (4.0) the CPU Tuning window: the six tabs, the sampler thread, the Checks tab, the exit question for `ec_sys` |

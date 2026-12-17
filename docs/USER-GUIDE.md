@@ -24,7 +24,7 @@ I wanted a Linux version of SIV (System Information Viewer) for myself, so I bui
 
 Other pages:
 
-- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 569 items,
+- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 570 items,
   field by field, what each value means, what is normal and what is not. Start here to *learn*.
 - [CLI-REFERENCE.md](CLI-REFERENCE.md) - every command-line command and option.
 - [GLOSSARY.md](GLOSSARY.md) - every technical word, in plain English.
@@ -88,7 +88,7 @@ It also has tools:
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
 behaves like SIV, the long-running Windows tool, so they feel at home.
-It has all 538 of SIV 5.87's report items (569 in total with SRS's own extras):
+It has all 538 of SIV 5.87's report items (570 in total with SRS's own extras):
 
 - **364** show real Linux data.
 - **136** are hardware most PCs do not have (Itanium, IPMI, RAID cards...). On a normal PC they
@@ -354,6 +354,22 @@ about packages and services; files outside the home folder; GPU tests with ROCm 
 OpenCL; SRS Burner's changes (Try a setting and the four searches: the GPU service is not in the
 snap, and the tab says so).
 
+### 3.9 Fedora - Copr (coming)
+
+**In plain words:** Copr is Fedora's service where projects build their own packages; with it, `dnf`
+installs SRS and keeps it updated like any other package.
+
+**Status: coming once the author enables it.** The source already has what Copr needs (`.copr/Makefile`
+builds the source package from the release tag), but the Copr repository does not exist yet. When it does:
+
+```
+sudo dnf copr enable <owner>/srs-sysinfo
+sudo dnf install srs-sysinfo
+```
+
+`<owner>` will be the author's Fedora account name, given in the release notes. Until then, install the
+Fedora `.rpm` from the release page (`sudo dnf install ./srs-sysinfo-<version>-1.fc44.x86_64.rpm`).
+
 ## 4. First launch
 
 Open your application menu. SRS installs four entries (category System / Monitor):
@@ -542,7 +558,7 @@ The window follows your desktop's light or dark theme (see **Options -> Theme** 
 ### 6.1 The pages and the items on them
 
 Every page groups the items of one topic. "Item" is SRS's word for one table of information, such
-as **Sensor status** or **SMART drives**; there are 569 of them.
+as **Sensor status** or **SMART drives**; there are 570 of them.
 
 | Page | What it covers | Tabs |
 |---|---|---|
@@ -556,7 +572,7 @@ as **Sensor status** or **SMART drives**; there are 569 of them.
 | **Sensors** | Temperatures, fans, voltages, power | Sensor status, Hardware status, Cooling status (fans), Power status |
 | **Power & Cost** | How much power the PC uses, what it costs, history (estimates; see [6.11](#611-power--cost)) | Now, History, Sessions, Price, Setup, Alarms, Sources |
 | **USB & PCI devices** | Every device in or plugged into the PC | ALL Devices, PCI bus, USB bus, USB tree, HID bus, Thunderbolt, IR Blaster ([6.15](#615-ir-blaster)) |
-| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
+| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
 | **Benchmarks & Stress** | Measure or load the CPU, memory, drives, network and GPU | CPU Benchmarks, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency, Benchmark History (the last results) |
 | **Tools** | Look-ups, reports and SRS's own items; buttons for The Big Top ([6.13](#613-the-big-top-live-pc-and-gpu-activity)), Device ID Lookup, Find and more | About SRS, Help |
 
@@ -1894,6 +1910,68 @@ bug report, the Report tab's Copy and Save Report, the command line - removes id
 - **Redaction (identifiers removed)** - host name, serials, MAC and IP addresses and the user name replaced by X.
 
 [Section Reference](SECTIONS/linux-os.md#problems-and-errors).
+
+### 6.18 Reset history: why did my PC restart? (4.2.1)
+
+**In plain words.** When the PC restarted or switched off by itself, this item shows what the PC's own logs say about it.
+For each of the last 20 start-ups: when it started, when its log ends, and how it ended - a clean restart, power off or
+shutdown that the system logged, or a log that just stops (**Ended abruptly**: a crash, a reset or a power loss). On AMD
+Ryzen PCs with Linux 6.16 or newer it also shows the chipset's **reset reason**, in the kernel's own words. It only reads:
+nothing is changed and nothing is sent anywhere.
+
+**Where to find it.** Operating system page -> **All N items** -> **Reset history**, or type "reset" into the search box
+(Ctrl+F). From a terminal: `sysreport-search resets` ([CLI reference](CLI-REFERENCE.md#resets---reset-history-421)).
+In the window the journal is read in the background (the window keeps answering): "Reading the systemd journal (read
+only)..." shows for a moment, then the table. Refresh reads it again.
+
+**What you see.**
+
+- A summary: how many start-ups are shown (of how many the journal keeps), how they ended, whether a logged reset reason
+  points at a fault, machine checks, and pstore.
+- The table, newest first: **Started**, **Ended** (the last line the journal kept; *running* for this start-up), **How it
+  ended**, **Reset reason**, **Machine checks**, **pstore**. Under a row, in grey (red for a fault), the reset reason in
+  the kernel's words; and when a shutdown began but the log went on for minutes after it, when it began.
+- **How it ended:**
+  - *Clean restart*, *Clean power off*, *Clean halt*, *Clean shutdown* - the PC logged that it was shutting down
+    (systemd-logind's "System is rebooting." or "System is powering down.", systemd's shutdown targets, or the journal's
+    own "Journal stopped" at the end).
+  - *Ended abruptly* - the log just stops: nothing logged a shutdown.
+  - *Shutdown began, log ran on* - a shutdown line, then more than 5 minutes of log (a shutdown that took long or stalled).
+  - *Not known* - this user cannot read that start-up's system lines (see below), or the shutdown lines could not be read.
+  - *Still running* - the start-up SRS runs in.
+- **Reset reason** - the value the kernel logged at the NEXT start-up ("x86/amd: Previous system reset reason
+  [0x...]"), so each row shows what the start-up after it logged. *-* on the running start-up (it comes at the next one),
+  *none logged* (an Intel PC, an older kernel or a virtual machine), *not known* (no kernel lines of that start-up).
+- **Machine checks** - the CPU's own error reports in that start-up's kernel lines: *none*, *N corrected* (the hardware
+  fixed it), *N not corrected* (uncorrected, deferred or not decoded). The **Machine Checks** item has this start-up's details.
+- **pstore** - crash records the firmware kept (`/sys/fs/pstore`, which only root can list on most PCs: then *needs root*)
+  or that systemd-pstore saved at the next start-up (`/var/lib/systemd/pstore`). They are listed with their date and
+  size, never opened or removed. Most PCs keep none unless crash capture was turned on.
+
+**How to read it.**
+
+- *Ended abruptly* with no reset reason, or one that names no fault, usually means the power was cut (a tripped breaker,
+  a power supply problem) or a hard hang that the reset button or a watchdog ended. SRS cannot tell these apart.
+- A reset reason that names a thermal trip, an internal CPU shutdown event, the hardware watchdog, a sync flood or a
+  parity error points at hardware, overclocking or undervolting. It is shown in red.
+- "software wrote 0xE to reset control register 0xCF9" (a restart) and "ACPI power state transition occurred" (a power
+  off) are what normal restarts and power offs leave, so they show on clean rows too. Other words are shown as the
+  kernel logged them; SRS reads nothing more into them.
+- After a sudden end the last minutes of the log can be missing (the journal writes to disk every few minutes), so
+  *Ended* can be a little early.
+
+**Needs.** A systemd journal kept on disk (with a journal kept only in memory there is only this start-up). Reading the
+system's lines needs the `systemd-journal`, `adm` or `wheel` group (most desktop users are in one of them) or root;
+without it the rows say *Not known*.
+
+**Words used here.**
+
+- **Reset reason (FCH)** - why the PC last reset, kept by the AMD chipset (the FCH) across the reset; the kernel reads
+  it once at start-up and logs it.
+- **pstore** - a small store (in the firmware's memory) where the kernel can write its last messages when it crashes.
+- **Start-up (boot)** - one run of the PC from switching on to switching off.
+
+[Section Reference](SECTIONS/linux-os.md#reset-history).
 
 ## 7. The panels and their buttons
 
@@ -7666,7 +7744,7 @@ In the classic view:
 - **Menu -> Save Report...** (or **Ctrl+S**) saves SIV's default set of items as text.
   Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
   (the default since 3.0), `srs-<hostname>.txt` when you untick it.
-- **Menu -> Save All Items...** saves every one of the 569 items. Default name: `srs-report-all.txt`
+- **Menu -> Save All Items...** saves every one of the 570 items. Default name: `srs-report-all.txt`
   (`srs-<hostname>-all.txt` with Redact off). Since 3.1 every item includes **Problems and errors** (`[problems]`): this start-up's warnings and errors from the kernel log and the journal, with their explanations. Redacted like the rest (the default), and in this item also IP addresses and your user name.
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
@@ -7896,7 +7974,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 
 ## 16. Known limits and differences from SIV
 
-- **Two views, same data.** The main window and the classic view show the same 569 items with the
+- **Two views, same data.** The main window and the classic view show the same 570 items with the
   same text. The classic panels' extra buttons (for example Features, ARP, PnP Dev) are items in
   their own right: in the main window find them under **All N items** on the page, or with the
   search box. **Open in window** shows any tab as the classic panel with its button row.

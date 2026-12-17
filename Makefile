@@ -31,13 +31,14 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpu_rocm.c gpu_libscan.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
              gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_tune.c co_run.c \
              memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c memtest_cli.c \
-             cpu_pm.c cpu_mon.c mce_monitor.c cpu_hwread.c cpu_hwread_client.c cpu_checks.c cpu_pstate.c cpu_profile.c
+             cpu_pm.c cpu_mon.c mce_monitor.c cpu_hwread.c cpu_hwread_client.c cpu_checks.c cpu_pstate.c cpu_profile.c \
+             reset_hist.c
 SECS      += gpu_energy.c sensor_log.c sensor_log_src.c   # 4.2.1 F2: the GPU energy counter (Power & Cost, the sensor log); the CSV sensor log
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_info.h slc.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_fill.h gpu_libscan.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
              gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_tune.h cpu_agree.h co_run.h \
              memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc \
-             cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h
+             cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h reset_hist.h
 HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
 SECHDRS   += gpu_coopmat.h   # 4.2 part B: gpu_vk.h includes it (cooperative-matrix shape and block layout)
 SECHDRS   += gpu_energy.h sensor_log.h
@@ -284,7 +285,7 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
-ASANTESTS := tests/msrs-nonewline-test.sh tests/msr-setup-power-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh tests/sensor-log-test.sh
+ASANTESTS := tests/msrs-nonewline-test.sh tests/msr-setup-power-test.sh tests/reset-history-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh tests/sensor-log-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-profile-unit
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
@@ -571,9 +572,12 @@ check-licence:
 # made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). 4.0: on a made-up /sys
 # with an RDNA4 card the OpenCL page runs only "clinfo -l" and says why and the DirectX page none, and plain clinfo without one (tests/report-clinfo-test.sh: a stand-in clinfo,
 # never the real one). 4.2.1: MSR Setup's CPU watts from a made-up zenergy hwmon chip, and the one line without it
-# (tests/msr-setup-power-test.sh); the timed CSV sensor log on a made-up sensor tree (tests/sensor-log-test.sh). No GPU, no service, no load.
-test-reports: native
+# (tests/msr-setup-power-test.sh); the timed CSV sensor log on a made-up sensor tree (tests/sensor-log-test.sh). 4.2.1: Reset history on made-up journal text (tests/reset_hist_unit.c, tests/reset-history-test.sh).
+# No GPU, no service, no load.
+test-reports: native $(DIST)/test/reset-hist-unit
 	tests/item-count-check.sh $(NATIVE)/sysreport-search
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/reset-hist-unit
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/reset-history-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
@@ -583,6 +587,12 @@ test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-setup-power-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/sensor-log-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
+# 4.2.1: Reset history (reset_hist.c): its pure parts on made-up journal text (tests/reset_hist_unit.c), and `sysreport-search
+# resets`, `-save=[resets]` and the window's item against a stand-in journalctl and made-up pstore folders
+# (tests/reset-history-test.sh; never the real journal)
+$(DIST)/test/reset-hist-unit: tests/reset_hist_unit.c reset_hist.c reset_hist.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/reset_hist_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
 
 # 4.2.1 F2: the timed CSV sensor log - its engine on made-up readings (tests/sensor_log_unit.c), then the command
 # (sysreport-search sensors) on a made-up hwmon / drm tree (tests/sensor-log-test.sh), then the Sensors tab's button under

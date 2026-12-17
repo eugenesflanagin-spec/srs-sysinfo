@@ -1,0 +1,68 @@
+# Build and test srs-sysinfo on every push and pull request (4.2.1).
+#
+# What it checks:
+#   * build: make -B native CFLAGS="-O2 -Werror" (no compiler warning is allowed), then the
+#     headless tests: licence strings, the item count, the guide map, Power & Cost, the packaging
+#     hooks, the reports (also Reset history), the CPU command line and items, and the GPU search
+#     on made-up cards (lavapipe, Mesa's CPU Vulkan driver: a runner has no graphics card), and the
+#     AppStream metainfo.
+#   * asan: the AddressSanitizer + UBSan build of sysreport-search and its tests (make test-asan).
+#
+# Every step calls packaging/ci.sh, which you can also run on your own PC in a fresh Ubuntu 24.04
+# container (see packaging/README.md, "Checks on every push (CI)"). Releases are built by
+# release.yml (on tags), not here.
+#
+# It needs no secrets and only reads the repository.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']   # a tag runs release.yml instead
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request stops the older run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (-Werror) and headless tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test tools
+        run: packaging/ci.sh deps
+
+      - name: Build (make -B native CFLAGS="-O2 -Werror")
+        run: packaging/ci.sh build
+
+      - name: Headless tests
+        run: packaging/ci.sh gates
+
+  asan:
+    name: AddressSanitizer + UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test tools
+        run: packaging/ci.sh deps
+
+      - name: ASan + UBSan build and its tests (make test-asan)
+        run: packaging/ci.sh asan
