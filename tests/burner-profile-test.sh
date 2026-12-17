@@ -76,7 +76,7 @@ svc_start() {   # svc_start [ENV=V...]: the service's test build (extra variable
     : >"$WLOG"
     rm -f "$SOCK"
     env "$@" ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
-        SRS_BURNERD_TEST_QUIET_MS=200 LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
+        SRS_BURNERD_TEST_QUIET_MS=${BD_QUIET_MS:-200} LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
     for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
     [ -S "$SOCK" ] || { bad "the service's test build did not start"; tail -5 "$TMP/burnerd.log"; }
 }
@@ -708,6 +708,18 @@ sleep 0.5
 newboot; : >"$WLOG"
 S startup run --delay 0 >"$TMP/g7" 2>&1
 grep -q "^burner startup run: off" "$TMP/g7" && [ -z "$(writes)" ] && ok "  ... and the next boot writes nothing" || { bad "next boot after a reset during the apply: writes $(writes)"; cat "$TMP/g7"; }
+S startup on "uv again" --yes >/dev/null 2>&1
+# (F3 Q1) the reset ends the write itself: with a 5 s quiet wait the commit after the reset is refused ("not written: the
+#  kernel reported a GPU reset"), so the apply fails - its reason must still be the reset, never only "write-failed"
+BD_QUIET_MS=5000 newboot FAKE_SYSFS_DELAY_MS=1500
+S startup run --delay 0 >"$TMP/g8" 2>&1 & HP=$!
+for i in $(seq 1 100); do grep -q "^applying = 0123" "$STATE/boot-profile" 2>/dev/null && break; sleep 0.05; done
+reset_ev "$PCI"
+wait $HP
+waitstate off && grep -q "^burner startup run: failed" "$TMP/g8" && grep -q '^why = the kernel reported a reset of the graphics card while the start-up profile was being applied' "$STATE/boot-profile" \
+    && ok "a reset that ends the start-up apply's write: failed, turned off, and the reason recorded is the reset (not only the write's error)" || { bad "a reset that ends the write"; cat "$TMP/g8" "$STATE/boot-profile"; }
+sleep 0.5
+newboot
 S startup on "uv again" --yes >/dev/null 2>&1
 
 echo "== triple check: two start-up requests at once, SIGTERM during an apply, a restart inside a boot"

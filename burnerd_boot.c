@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 #include "burnerd_boot.h"
 #include "burnerd_session.h"
+#include "burnerd_watch.h"
 #include "burner_card.h"
 #include "burner_plan.h"
 
@@ -688,6 +689,27 @@ static const char *back_words(const char *err)
     return "SRS cannot say from here whether the earlier values were put back: see the GPU service's log (journalctl -u srs-burnerd)";
 }
 
+/* a reset-kind event of this card (a GPU reset, a GPU that needs recovery, a lost NVIDIA card) that came in at or after
+   since_boot_s. The reset watch notes the quiet wait before it calls bb_note_reset, so a write can be answered "not
+   written: the kernel reported a GPU reset" (and the apply end) before bb_note_reset has run: the apply asks the
+   watch itself, so that reset is still recorded as the reason (F3 Q1). Lost device events name no card: not counted */
+static int card_reset_since(const char *pci, double since_boot_s)
+{
+    rw_event ev[16];
+    int i, n = rw_events(ev, 16, pci, since_boot_s);
+    for (i = 0; i < n; i++)
+        if (ev[i].pci[0] && !strcmp(ev[i].pci, pci) &&
+            (!strcmp(ev[i].kind, "gpu-reset") || !strcmp(ev[i].kind, "gpu-wedged") || !strcmp(ev[i].kind, "gpu-lost"))) return 1;
+    return 0;
+}
+
+static double boot_now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
 static void a_apply(bd_ctx *ctx, bd_buf *o)
 {
     bd_request rq;
@@ -698,6 +720,7 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
     char msg[1200], code[40] = "", t[64], l[400];
     const char *boot = bs_boot_id();
     int n, i, found = -1, ok, lact_now, reset_seen, sfl;
+    double t0;
     pthread_mutex_lock(&blk);
     if (busy) { pthread_mutex_unlock(&blk); bd_error(o, "busy", "the start-up profile is being applied right now"); return; }
     live();
@@ -719,6 +742,7 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
     r = R;
     busy = 1;
     reset_in_apply = 0;
+    t0 = boot_now_s();
     pthread_mutex_unlock(&blk);
 
     /* guard 1: LACT, running now or set to start */
@@ -796,7 +820,8 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
 
     pthread_mutex_lock(&blk);
     busy = 0;
-    reset_seen = reset_in_apply;
+    /* (the watch's own record too: a reset that ended the write may reach bb_note_reset only after this) */
+    reset_seen = reset_in_apply || card_reset_since(r.pci, t0);
     reset_in_apply = 0;
     R.applying[0] = 0;
     now_text(t, sizeof t);
@@ -834,7 +859,10 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
                writes and what was set back - into the service's log */
             answer_error(wb.b, err, sizeof err);
             snprintf(R.applied_boot, sizeof R.applied_boot, "%s", boot);
-            snprintf(w, sizeof w, "the start-up apply failed (%s); %s", code[0] ? code : "error", back_words(err));
+            if (reset_seen)   /* the reset is the reason, whatever the write answered (F3 Q1) */
+                snprintf(w, sizeof w, "the kernel reported a reset of the graphics card while the start-up profile was being applied, "
+                                      "so the apply did not finish (%s); %s", code[0] ? code : "error", back_words(err));
+            else snprintf(w, sizeof w, "the start-up apply failed (%s); %s", code[0] ? code : "error", back_words(err));
         }
         else snprintf(w, sizeof w, "the start-up apply was refused (%s) and would be refused again", code[0] ? code : "error");
         snprintf(l, sizeof l, "%s: %s; turned off", t, w);
