@@ -1347,7 +1347,7 @@ the device, its driver and firmware, and the programs using it. Without one it s
 after the programs running on it, the way a task manager does. A list on the left picks the page:
 **Summary**, **Performance**, **Processes**, **Startup Apps**, **Users** and **Services**. The window
 follows your desktop's light or dark theme; the meters and graphs are dark instrument panels (CPU
-green, kernel time red, memory magenta, CPU power yellow, temperatures orange, disks green, network
+green, kernel time red, memory magenta, power yellow, temperatures orange, disks green, network
 and GPU cyan).
 
 It reads the PC at the **Performance Update Speed** (every second by default;
@@ -1358,7 +1358,9 @@ Which page opens first is **Default Start Page** in the settings (Summary at fir
 
 Everything on Summary and Performance is read without root, except the CPU package power on PCs
 where only the root-only RAPL counter exists ("n/a (needs root)"; the `zenergy` driver makes it
-readable). A graphics card that is asleep is not woken: it says "Suspended (not woken)".
+readable) and an NVMe drive's own power state (PS0, PS1 ...: only root may ask the drive, so SRS
+says "n/a (needs root)"). A graphics card that is asleep is not woken: it says "Suspended (not
+woken)".
 
 **The pages that change things** - Processes, Startup Apps, Users and Services - only act when you
 click, and ask first for anything that ends, stops or turns something off.
@@ -1380,7 +1382,7 @@ Task Manager settings.
 <a id="perf-performance"></a>
 #### 6.14.2 Performance
 
-A list of resources with small graphs: **CPU**, **Memory**, **CPU Power**, **Thermals**, every disk,
+A list of resources with small graphs: **CPU**, **Memory**, **Power Usage**, **Thermals**, every disk,
 every network adapter and every graphics card. Pick one for its big meter, graphs and figures.
 
 - **CPU:** one graph per logical CPU (user time green, kernel time red), Utilization, Speed,
@@ -1390,8 +1392,25 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   a **Base Clock** line (for example 104.0 MHz) says so (2.6.0).
 - **Memory:** In Use, Available, Committed, Cached, Swap, Free, Buffers, Shared, Kernel Slab, Dirty,
   Memory Stalls, and a swap graph.
-- **CPU Power:** the processor package and each graphics card, with a graph and where each figure
-  comes from.
+- **Power Usage** (4.2.1; called **CPU Power** before): what this PC's power really measures, added
+  up. Its tile and big meter bar show the **measured total** now: the CPU package plus every graphics
+  card SRS could read this time. The tile's second line says what is in the total ("CPU + 1 GPU"),
+  and what is missing when a part cannot be read ("CPU only (1 GPU not read)" for a card that is
+  asleep or unreadable, "1 GPU only (CPU n/a)" when the CPU's power is not readable): SRS never shows
+  CPU-only watts as the total without saying so, and with nothing measured it says n/a, not 0 W. The
+  meter bar is scaled the way the CPU bar was: against the highest total of the last 60 samples (at
+  least 50 W), never as a % of a power limit. The graph shows the CPU package (filled, yellow), a
+  **Total (measured)** line (light grey) and one line per graphics card (cyan). The figures:
+  Measured Total, CPU Package, Graphics Cards, **Included** (what the total holds), CPU Source (the
+  driver it comes from), each card's watts and power limit, and a note: the rest of the PC (board,
+  drives, RAM, fans, PSU losses) is not measured. Each NVMe drive has a **Power State** row as text
+  only, never in watts, never in the total or the graph (Linux has no live NVMe watts): its NVMe
+  power state is "n/a (needs root)", followed by what a normal user can read - its **PCI** power
+  state (D0 = on, D3hot = asleep) and **APST** (the drive's own idle power saving): "APST allowed
+  (wake-up up to 100000 µs)" when the kernel lets the drive use it, "APST off" when the kernel turned
+  it off (`nvme_core.default_ps_max_latency_us=0`), "no APST" when the drive does not offer it.
+  For example, on a PC with zenergy and one card the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W";
+  a drive row reads `nvme0 Power State: n/a (needs root) · PCI D0 · APST off`.
 - **Thermals:** every temperature sensor: CPU, GPU hotspot and edge, NVMe drives, hard disks.
 - **Disks** (not loop, RAM, zram, device-mapper, RAID or optical devices, nor empty card readers):
   active time, average response, read / write speed, capacity, type, device and totals since start.
