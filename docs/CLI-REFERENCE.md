@@ -66,7 +66,7 @@ sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
-sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
@@ -75,7 +75,7 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search burner curve [--pci ADDR] [--json]                                (3.0, NVIDIA, read only, untested)
-sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--pulse ON:OFF] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0; --confirm start=W 3.1.0)
 sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend vulkan] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
@@ -223,8 +223,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         latency (us), every result checked;
         ~18 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
-           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
-           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes]
+           [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted
         (0 = PASS), live temperature / power / clock; stops at the temperature limit (default
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
@@ -670,8 +670,8 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
-                                         [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C]
-                                         [--override-lact] [--confirm to=MV] [--without-service-watch]
+                                         [--final-check S] [--final-load S] [--final-pause S] [--pulse ON:OFF] [--backend B]
+                                         [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch]
                                          [--plan] [--yes] [--events]
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
@@ -843,7 +843,7 @@ they ask the service. (The Big Top's GPU tabs and gpu-top read an NVIDIA card th
 #### `burner plan` - what SRS's GPU service would write (3.0)
 
 Shows the writes `srs-burnerd` would make for the values you name, **in the service's own order** (memory clock,
-core clock offset, voltage offset, commit, power limit last) and **by the service's own checks** - the same code
+core clock offset, voltage offset, then the power limit, then the commit) and **by the service's own checks** - the same code
 (`burner_plan.c`) runs inside the service, and a test checks that the service then writes exactly this list.
 **Nothing is written**; nothing is sent to the service but the two read requests of `status`. If a check would
 refuse, it says which one and why; above the factory power limit and for an undervolt it shows the damage
@@ -874,9 +874,24 @@ $ sysreport-search burner plan --voltage-offset -100 --power-limit 330 --above-f
 ...
 The service would write, in this order (the kernel's own commands):
   echo 'vo -100' > /sys/class/drm/card0/device/pp_od_clk_voltage
-  echo 'c' > /sys/class/drm/card0/device/pp_od_clk_voltage
+  echo 's 300' > /sys/class/drm/card0/device/pp_od_clk_voltage
+  echo 'm 1 1375' > /sys/class/drm/card0/device/pp_od_clk_voltage
   echo '330000000' > /sys/class/drm/card0/device/hwmon/hwmon4/power1_cap
+  echo 'c' > /sys/class/drm/card0/device/pp_od_clk_voltage
 ```
+
+**Why the power limit comes before the commit (4.2.1).** On Linux before 7.3.9 (and the 7.4 release candidates before
+rc1), writing `power1_cap` *after* an OverDrive commit could make the card's firmware silently drop the voltage offset
+while `pp_od_clk_voltage` still showed it (drm/amd issue 5935; fixed by kernel commits 44d0d3031e and 9b0890e72d). So
+the service writes the power limit between the staged lines and the commit, and stages the card's other OverDrive
+values (core clock offset, memory clock, voltage offset) again with it, as they are - that is the `s 300` and
+`m 1 1375` above, the card's own values. A **power limit alone** on a card with a voltage or core clock offset is
+written the same way: the card's values staged again, the power limit, a commit (the *re-commit*). A card with no
+offsets gets the power limit alone, one write, as before. When a commit puts a raised power limit back to the
+firmware's own (older kernels do), the service first stages the values again, writes the earlier limit and commits
+once more; only if that does not hold does it write the earlier limit alone and say that on older kernels this can
+drop the undervolt. Reading the values back shows the driver's file, not what the card runs: the note says so after a
+change that leaves an undervolt. On newer kernels either order works; the new one costs one extra commit at most.
 
 #### `burner agree` - the one-time GPU tuning agreement (3.0)
 
@@ -1196,6 +1211,7 @@ are removed at a search's start. The run record is written when the session open
 | `--margin MV` | The suggestion's margin, 10 to 50 (default 20) |
 | `--final-check S` | The final check's seconds of load at the suggestion (default 600; 0 = none, "not checked"). At most 7200 s and at most 60 load cycles: when it would need more, make each load longer (`--final-load`) |
 | `--final-load S` / `--final-pause S` | Its cycles (default 60 / 15; load 1 to 3600 s, pause 0 to 600 s) |
+| `--pulse ON:OFF` | (4.2.1) A **pulsed load**: every load of the search - each step and each load of the final check - is ON seconds of full load, then OFF seconds idle, again and again (whole seconds, 1 to 30 each; the window's *Pulsed load* is `2:2`). Some cards fail on a sudden change from idle to full load (a hang or a GPU reset) and not under a steady load; this finds an undervolt that also survives those changes. Each step still lasts `--seconds`, idle parts included (a step must last at least one whole pulse). Every watch goes on in the idle parts - the kernel log, the service's reset watch, the card's presence, the temperature limit - and a GPU reset in an idle part fails that step. `--plan` says *load: pulsed - ...*; the run record's `plan` has `load` (`steady` / `pulsed`), `pulse_on_s` and `pulse_off_s`, the result record's `checked_by` `pulse_on_s` / `pulse_off_s`, and `burner history` adds *(pulsed load)*. The undervolt search only |
 | `--backend B` | GPU Burnin's back end: vulkan (default), hip, cuda, opencl |
 | `--allow-rocm-rdna4` / `--skip-rocm-rdna4` | (4.0) With `--backend hip` or `opencl` when ROCm would reach an RDNA4 card (any AMD card in the PC that is RDNA4, whichever card is searched; older cards alone are not asked): your answer to the ROCm (HIP and OpenCL) warning, passed to every step's `gpu-burn` (carry on / skip ROCm on that card: the step runs on the Vulkan back end, or on another OpenCL platform's entry for that card). The earlier names `--allow-rocm-opencl-rdna4` / `--skip-rocm-opencl-rdna4` still work. Without one, the first step is refused by `gpu-burn` ("not started", with the warning) and the search stops there; nothing was opened on ROCm. The SRS Burner window searches on Vulkan only, so it never asks |
 | `--limit C` | The temperature limit, 50 to 100 °C (default 95): the hotspot (junction) when the card has that sensor, else the edge. 3.1: 101 up to the card's own critical temperature minus 5 °C (at most 110) with `--accept-high-limit`; without a critical temperature at most 100. The window's *Temperature limit* box is the same setting |
@@ -1222,7 +1238,7 @@ time.
 
 The event lines (`--events`, and always in `~/.local/state/srs/burner-runs/RUN.jsonl`): `search_start` (values,
 card, limits, kernel_watch; `now`: the card's value of the searched setting at the start; 3.1.0: `final_load_s` and
-`final_pause_s`, one load of the final check and the pause after it), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
+`final_pause_s`, one load of the final check and the pause after it; 4.2.1: `pulse_on_s` and `pulse_off_s`, 0 for a steady load), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
 (verdict pass / fail / none / limit, failure, detail, seconds, gflops, errors, hot_c, power_w), `quiet_wait`, `step_back`,
 `final_check`, `final_result`, `note` (text), `session_end` (ok, pending; `service_gone` when the service stopped
 running), `search_end` (ending completed / failure / limit / no-verdict / not-started, failure, last_good, suggestion,
@@ -1245,6 +1261,18 @@ bandwidth-fell, no-bandwidth, probe-changed, vram-incomplete, memory-counters-un
 A search is confirmed back on its start values when the session's return worked and the card reads them: each value
 is compared only when it was readable at the start, and the search's own value must read back (so a card without a
 voltage-offset line, or the efficiency search, can be confirmed back too).
+
+**Did the undervolt take effect? (4.2.1)** The driver's file shows the value SRS wrote whether or not the card runs it
+(on Linux before 7.3.9 the voltage offset could be dropped silently, drm/amd issue 5935), so the undervolt search
+measures it with the load it runs anyway: GPU Burnin reports the card's core voltage (`vddgfx_mv`), and when the search
+begins at 0 mV its first step is the measurement without an offset. After every later step that passed it compares the
+voltage **at the same core clock** (a card held by its power limit may run a higher clock with an undervolt instead, so
+the voltage is never compared across clocks) and says one line: *the undervolt took effect* (at least half the offset
+measured), *may NOT be active* (about the same voltage as at 0 mV), *unclear*, or why it **cannot tell** - the search
+did not begin at 0 mV, the card reports no core voltage, too few samples at the same clock, or an offset under 20 mV
+(smaller than the reading varies). It never makes a step fail and adds no load of its own; with a pulsed load only the
+full-load parts count. The run record's `undervolt_check` has `result` (`lower`, `not-lower`, `unclear`,
+`cannot-compare`), `value` (the deepest step compared), `measured_mv` and `text`.
 
 Files: the run record `~/.local/state/srs/burner-runs/RUN.json` (format `srs-burner-run` 1: plan, every step, the
 card at the start and the end), `RUN.log` (GPU Burnin's messages), and with a suggestion the **result record**
@@ -2897,8 +2925,8 @@ See [tools.md](SECTIONS/tools.md#gpu-benchmark).
 ```
 sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]
                           [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]
-                          [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
-                          [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+                          [--accept-high-limit] [--pulse ON:OFF] [--list] [--yes] [--json] [--json-live]
+                          [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 ```
 
 Keeps the GPU fully busy with large matrix multiplications and counts every result that differs
@@ -2923,6 +2951,7 @@ voltages or fans.** It never burns a software renderer such as llvmpipe as a GPU
 | `--fp32` / `--fp64` | Precision of the multiplications (default FP32) |
 | `--load L` | `compute` (default): the matrix multiplications. `vram` (3.0): **VRAM pattern (checked)**, see below. Vulkan only (`--backend vulkan` or `auto`; another back end is refused, exit 2); `--fp64` does not go with it |
 | `--probe-reps N` | Only with `--load vram` (3.0): the copies in each timed run of the bandwidth probe, 1-256 (default: worked out from the first copy). `burner search vram` passes the count of its first step that passed to every later step, so every step's probe is the same. With the compute load it is refused (exit 2) |
+| `--pulse ON:OFF` | (4.2.1) A **pulsed load**, the compute load only: ON seconds of full load, then OFF seconds idle, again and again (whole seconds, 1 to 30 each, as in `2:2`), so the GPU goes through many sudden changes from idle to full load. `--seconds` counts the idle parts too. Every check and stop goes on in the idle parts (the temperature limit, Ctrl+C, `--watch-kernel`); the report has a *Pulsed load* line and a `--json-live` sample `"pulse":"load"` or `"idle"`. With `--load vram` it is refused (exit 2) |
 | `--limit C` | Stop at this GPU temperature in °C, 50-100 (default 100; hotspot / junction when the card reports it, else edge; with `--load vram` also the memory's own sensor when the card has one); 101-110 only with `--accept-high-limit` (2.4; before 2.4 the range was 50-120). `--limit-c` is the same |
 | `--mem-limit C` | (3.1) `--load vram`: stop at this memory temperature instead of `--limit`, 50 to the `--limit`. SRS Burner's VRAM search sets it to the memory's own critical temperature minus 5 °C when that is below its limit |
 | `--accept-high-limit` | Allow a `--limit` of 101-110 °C (above 100 °C many GPUs are already at or near their own maximum; you accept that risk) |
@@ -3031,7 +3060,9 @@ The result object (one line; shown wrapped here, with example values from an old
 | `kernel_other` | Driver error lines seen that SRS does not know as a reset (shown, not counted) |
 
 A `--json-live` line: `{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0,
-"gflops":2712.0,"edge_c":61,"junction_c":79,"power_w":331,"clock_mhz":3105}`.
+"gflops":2712.0,"edge_c":61,"junction_c":79,"power_w":331,"clock_mhz":3105,"vddgfx_mv":905}` - 4.2.1: `vddgfx_mv`, the
+GPU core voltage (hwmon `in0_input`, `null` when the card does not report it), and with `--pulse` `"pulse":"load"` or
+`"pulse":"idle"`.
 
 **`--watch-kernel` (2.6).** A GPU that is undervolted or overclocked too far often does not fail inside the
 test program. The driver notices that the GPU stopped answering one of its work queues (a *ring timeout*),
@@ -3079,6 +3110,7 @@ $ sysreport-search gpu-burn --seconds 600 --limit 95
 $ sysreport-search gpu-burn --backend hip --fp64 --seconds 120
 $ sysreport-search gpu-burn --seconds 900 --limit 105 --accept-high-limit
 $ sysreport-search gpu-burn --pci 0000:03:00.0 --seconds 60 --yes --json --watch-kernel
+$ sysreport-search gpu-burn --seconds 60 --pulse 2:2      # (4.2.1) 2 s of full load, 2 s idle, again and again
 ```
 
 Since 2.4 every back end uses a register-blocked matrix multiply (64 x 64 tiles, 4 x 4 results per

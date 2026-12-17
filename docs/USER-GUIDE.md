@@ -4402,8 +4402,23 @@ refused this way: putting your start values back must always work.) A successful
    staged values), so it would go along: close fan tools while you change a card's settings.
 
 *How it writes.* One change at a time; the kernel's own commands in a fixed order - memory clock, core clock
-offset, voltage offset, commit, power limit last (on some cards a commit resets the power limit, so the service
-checks it after the commit and writes it back). The driver first *stages* the three OverDrive values and only the
+offset, voltage offset, then the power limit, then the commit.
+
+*Why the power limit comes before the commit (4.2.1).* In plain words: on Linux before 7.3.9, raising or changing
+the power limit **after** an undervolt was committed could make the card's firmware silently forget the undervolt -
+the card ran at full voltage again while the driver's file still showed the offset, so nothing looked wrong (amdgpu
+issue 5935, fixed in Linux 7.3.9 and 7.4). So since 4.2.1 SRS's GPU service writes the power limit **before** the
+commit, and stages the card's other values (voltage offset, core clock offset, memory clock - as they are) again
+with it, so the firmware gets all of them together. When **only the power limit** changes on a card that has a
+voltage or clock offset, the service does the same: the card's values staged again, the power limit, then a commit
+(a *re-commit*); the answer says so. A card with no offsets gets the power limit alone, as before. On some cards a
+commit puts a raised power limit back to the factory one: the service checks it after the commit and puts the
+earlier one back by staging the values again, writing the limit and committing once more; only if that does not
+hold does it write the limit alone and say that on an older kernel this can drop the undervolt. On a newer kernel
+either order is fine; the new one costs one extra commit at most. **What it cannot prove:** reading the values back
+shows the driver's file, not what the card runs, so after a change that leaves an undervolt the answer says that
+the file's value cannot prove the card runs it - *Find a safe undervolt* measures it (see *Did the undervolt take
+effect?* below). The driver first *stages* the three OverDrive values and only the
 commit puts them on the card - and the driver's file shows the staged values, not what the card runs. So the
 service stages and commits every value you ask for. If the driver refuses a value before the commit, **nothing
 reached the card**; the service puts the staged values back to what they were (without committing; also a refused
@@ -4534,7 +4549,7 @@ safety margin and suggests that.
    the safety margin (20 mV), the final check (10 minutes) and the most minutes of full load (the whole search
    takes somewhat longer: pauses and waits come on top).
 2. Read the warning. Under **Options** you can change the seconds per step, the final check's minutes (0 = none:
-   the result then says *not checked*) and the first and last value. The last value goes down to the GPU service's
+   the result then says *not checked*), the first and last value, and (4.2.1) tick **Pulsed load** (see below). The last value goes down to the GPU service's
    floor: **−110 mV** unless the administrator moved it (see *Searching past −110 mV* below).
 3. Save your work, close other programs, tick **I have saved my work and closed other programs**, and press
    **Start the search...**. The warning comes once more; **Cancel** is the default (Enter cancels). **Start the
@@ -4828,6 +4843,30 @@ to confirm it. With the default floor nothing changes.
 | Last value | −110 mV | Where it ends at the latest: down to the GPU service's floor; past −110 mV only with the value typed at Start ([Searching past −110 mV](#searching-past-110-mv)) |
 | Step, margin, back end | 10 mV, 20 mV, Vulkan | Command line only: `--step`, `--margin`, `--backend` |
 | Temperature limit | 95 °C (hotspot / junction) | Options > Temperature limit (3.1; shared with every search and Quick tune, remembered); `--limit` |
+| Pulsed load (4.2.1) | off (a steady load) | 2 s of full load, then 2 s idle, again and again, for every load of the search; `--pulse ON:OFF` (1 to 30 s each) |
+
+*Pulsed load (4.2.1).* In plain words: some cards do not fail under a long steady load but on a **sudden change**
+from idle to full load - the moment a game or a program starts drawing, the chip's power jumps and the voltage
+dips for an instant; with an undervolt that dip can be too deep, and the card hangs or resets (amdgpu issue 6122).
+A steady load goes through that change only once per step. With **Pulsed load** every load of the search - each
+step and each load of the final check - is switched on and off: 2 s of full load, then 2 s idle, again and again,
+so each 60 s step has about 15 such changes. It is the same GPU Burnin load, only on a schedule; each step still
+lasts its seconds, idle parts included. Everything that watches a step goes on during the idle parts too (the
+kernel log, the GPU service's reset watch, the card's presence, the temperature limit), and a GPU reset during an
+idle part fails that step. The plan (`--plan`), the run record, the result and `burner history` say *pulsed load*.
+A pulsed search can find a shallower undervolt than a steady one: that is the point - it is the value that also
+survives the changes.
+
+*Did the undervolt take effect? (4.2.1)* The driver's file shows the value SRS wrote whether or not the card really
+runs it (see *Why the power limit comes before the commit* above), so SRS measures it with the load the search runs
+anyway. GPU Burnin reads the card's core voltage (*vddgfx*) under load. When the search begins at 0 mV, its first
+step is the measurement without an offset, and after every later step that passed one line in the log compares
+them **at the same core clock** (a card held by its power limit may run a higher clock with an undervolt instead, so
+SRS never compares voltages across clocks): *the undervolt took effect* (at least half the offset measured), *may
+NOT be active* (about the same voltage as at 0 mV - then use a newer kernel, or go back to factory settings and set
+it again), *unclear*, or why it **cannot tell** (the search did not begin at 0 mV, the card reports no core voltage,
+too few readings at the same clock, or an offset under 20 mV, which is smaller than the reading varies). It never
+makes a step fail and adds no load of its own. The run record keeps the deepest step's result (`undervolt_check`).
 
 *From the command line:* `sysreport-search burner search undervolt --plan` shows the values and the limits and
 changes nothing (it makes no file or folder, and it also works while a search runs). `burner search undervolt`
