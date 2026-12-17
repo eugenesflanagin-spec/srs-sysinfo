@@ -242,11 +242,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         library, and FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel), multiply-add,
         copy, upload / download, launch time) through every installed back end on the same GPU, side by
         side: fastest marked, % of Vulkan; asks first, --yes starts at once. --matrix-large
-        4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size after the 1024 ones (default
+        4096|8192|auto adds the FP32 / FP16 matrix rows at that size after the 1024 ones (default
         off).
         ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is
-        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;
-        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
+        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (the
+        earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
   burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)
         SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock
         offset, memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service
@@ -331,7 +331,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Remote's remotes.json (shared with that app); --send and --learn ask first, --yes starts at once
   explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]
   explain --line TEXT [--line TEXT ...] [--json]      (--line - reads lines from standard input)
-        Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats
+        Problems and errors: the PC's warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
   cpu status [--json]
