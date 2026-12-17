@@ -9,6 +9,6 @@
   window looks as before, with no scroll bar. The GPU tuning agreement (**Unlock GPU tuning...**) uses the same window and
   is fixed too. Nothing else changes: **Cancel** is still the default, Escape still cancels, and Enter in the field still
   goes ahead only when the box is ticked and `I ACCEPT` is typed.
-- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the owner's PC's packaging flags): the one
+- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the author's PC's packaging flags): the one
   "may be used uninitialized" warning (the Curve Optimizer page of CPU Tuning, a false alarm) is gone. Nothing changes in
   what SRS does.

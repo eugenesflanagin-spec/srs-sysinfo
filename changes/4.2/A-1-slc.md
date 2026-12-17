@@ -77,7 +77,7 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
 
 ### The real-drive runs (owner, 2026-12-14 and 2026-12-15)
 
-Three NVMe drives of the owner's PC, all btrfs, 80 to 86 % full, each run with the owner's OK; no file was left behind.
+Three NVMe drives of the author's PC, all btrfs, 80 to 86 % full, each run with the owner's OK; no file was left behind.
 
 | Drive | Fill | Build | Result |
 |---|---|---|---|

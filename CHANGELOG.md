@@ -28,7 +28,7 @@ pinned the subgroup size to 32 and RADV built the kernel at 32; its final machin
 (matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of shared memory. SRS's own device checks (the
 code that decides whether the row runs) also ran against RADV under the drm-shim: cooperative matrices on, 16 x 16 x 16,
 subgroups of 32, 128 threads per workgroup. The block layout and the check positions of that path are covered by a unit
-test. Then, on the owner's PC (Ryzen 7 7800X3D, ASUS X870, Radeon RX 9070 XT with RADV, the card at its default
+test. Then, on the author's PC (Ryzen 7 7800X3D, ASUS X870, Radeon RX 9070 XT with RADV, the card at its default
 settings except a raised power limit of 374 W, so not stock numbers), a 4.2 test build ran GPU Compute twice with all five
 back ends (ROCm allowed), 20 s per test, once with Large matrices on Auto (8192) and once with 4096. The how-it-ran line
 read as planned, "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in,
@@ -209,7 +209,7 @@ What was tested, and where. Everything below was built and tested with SRS's aut
 Mesa's software Vulkan driver (lavapipe), with the real graphics card hidden from the tests: the new rows on every back end,
 the large-matrix rows with their time and memory checks, the library-file scan on made-up library folders, the FP16 bound of
 the test pattern up to 8192, and the window handing the Large matrices choice to its test process. The packed and one-value
-shaders were checked in the driver's machine code with a stand-in for the card. On the owner's PC (Ryzen 7 7800X3D, ASUS X870,
+shaders were checked in the driver's machine code with a stand-in for the card. On the author's PC (Ryzen 7 7800X3D, ASUS X870,
 Radeon RX 9070 XT with the owner's everyday overclock and undervolt, so not stock numbers) a 4.1 test build ran the GPU
 Benchmark and GPU Compute with all five back ends (Vulkan, ROCm / HIP, CUDA through ZLUDA 7-preview.23, OpenCL on ROCm and on
 Rusticl): every new row ran without a crash, the matrix units gave about 148 TFLOPS at 4096 x 4096, and 8192 x 8192 ran with the
@@ -249,7 +249,7 @@ versions.
   matrix-unit row)". SRS reads only the names of rocBLAS's kernel files and the kernel names listed in them - no GPU, no GPU
   library loaded for it; the card's id is the one ROCm itself uses, from the kernel's KFD topology in /sys - and writes the line
   only when every FP16 file for the card is one of rocBLAS's generic "fallback" files and none of their kernels uses the matrix
-  units; otherwise nothing is said. On the owner's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them): 91 FP16 kernels
+  units; otherwise nothing is said. On the author's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them): 91 FP16 kernels
   for gfx1201, none with matrix units; hipBLASLt has 4,363 matrix-unit FP16 kernels for gfx1201. The line claims no fixed
   FP16 / FP32 ratio: on the RX 9070 XT that row measured 0.8x the FP32 library row at 1024 and 8192 and 1.6x at 4096.
 - **Large matrices in GPU Compute (optional; off by default, so results stay comparable).** Window: a **Large matrices**
@@ -392,7 +392,7 @@ comparison ran on the real RX 9070 XT without errors; no GPU load, Burner search
   even when that column said "not mapped". It now explains only the clocks that are shown: the requested clock only while
   its column is there, the SMU's effective clock only when the PM table was read.
 - **Machine checks "since the oldest kernel line still kept" a quarter of an hour after boot.** On some PCs the kernel keeps
-  only a small log, and it had already wrapped 15 minutes after boot on the owner's PC, so the machine-check counts could
+  only a small log, and it had already wrapped 15 minutes after boot on the author's PC, so the machine-check counts could
   not cover the whole boot. When the kernel log has wrapped, SRS now also reads this boot's kernel lines from the systemd
   journal (`journalctl -k -b 0`, as you, read only, at most 10 seconds) and counts the journal's lines that are older than
   the kernel log's oldest line, so nothing is counted twice, and it says which source it used. Only when the journal
@@ -403,7 +403,7 @@ comparison ran on the real RX 9070 XT without errors; no GPU load, Burner search
   new `journal` field). In the window the journal is read in the background: the kernel log's counts show first, with
   "for now (reading the journal...)", and update when the journal's part is in. The CPU checks are unchanged: they count
   only what is logged during a run.
-- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the owner's PC's packaging flags): the one
+- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the author's PC's packaging flags): the one
   "may be used uninitialized" warning (the Curve Optimizer page of CPU Tuning, a false alarm) is gone. Nothing changes in
   what SRS does.
 
@@ -2856,7 +2856,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     own unticked ones too, is outside its limits, naming the value ("LACT would apply its own voltage offset again
     (-150 mV, a row you did not tick) ...") (third Fable check M2, the owner's default); the warnings cover what
     changes on the card. The owner's decision "Keep LACT's own power": with the power row not ticked, LACT's own
-    power limit is kept as it is, even above factory (on the owner's PC 374 W against a factory 304 W) - it is
+    power limit is kept as it is, even above factory (on the author's PC 374 W against a factory 304 W) - it is
     LACT's setting re-applied, not SRS raising it - and the power line says "374 W (unchanged: LACT's own setting,
     above the factory 304 W; SRS does not change it)"; a ticked power row is still at most the factory limit, also
     below LACT's own ("SRS only sets a power limit up to the factory 304 W; leave the power row unticked to keep
@@ -2871,7 +2871,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     before anything is sent). LACT's revert puts its old values back, which have the same power limit, so after
     *Put the old ones back* SRS says plainly where the card is left ("The card's power limit is now 374 W, not the
     290 W it had before ..."); after Keep it says "The card's power limit went from 290 W to 374 W: LACT's own
-    setting." When the card already has LACT's value (the owner's PC today), nothing changes: no tick, "unchanged".
+    setting." When the card already has LACT's value (the author's PC today), nothing changes: no tick, "unchanged".
     A LACT value lower than the card's is said on the line, with no tick. If the card's power limit changes while the
     dialog is open, nothing is sent. Fourth Fable check L1: after a refused confirmation or revert, the wait for
     LACT's own timer counts from when LACT answered the change (LACT starts its timer only after its apply), not from
