@@ -1,7 +1,8 @@
 /* perf_data.h - the sampler behind the GPU Top window's Performance tab (a live task-manager view):
  * CPU (total and per logical CPU, user and kernel time), clocks, CPU temperature and package power,
  * memory, pressure stall information, disks, network adapters, GPUs (through the gpu_top.h data
- * layer, GRBM performance counters always off) and every process.
+ * layer, GRBM performance counters always off), every process and (4.2.1) the measured power total
+ * (CPU package + graphics cards) with the NVMe drives' power state as text.
  *
  * One pd_sampler is driven by one thread (pd_sample about once a second); pd_snap_copy() makes a
  * private copy for another thread. Nothing here needs root: what only root may read is reported
@@ -97,6 +98,19 @@ typedef struct {
     pd_ring h_busy, h_vram, h_power, h_temp;   /* %, % of total VRAM, W, C */
 } pd_gpu;
 
+/* 4.2.1: an NVMe controller's power, as text only (Linux has no live NVMe watts). Its NVMe power state (PS0, PS3 ...)
+   needs an NVMe admin command on /dev/nvmeN, which only root may send: SRS does not send it. What a normal user can read
+   is its PCI power state and whether the kernel lets it use APST (Autonomous Power State Transitions). */
+#define PD_MAX_NVME 8
+typedef struct {
+    char name[16];                 /* "nvme0" */
+    char model[64];
+    char state[16];                /* controller state: "live", "resetting", ... ("" unknown) */
+    char pci[12];                  /* PCI power state: "D0", "D3hot" ("" not a PCI drive or unreadable) */
+    long apst_us;                  /* power/pm_qos_latency_tolerance_us: 0 = APST off, > 0 = allowed (most wake-up time, us),
+                                      -1 = allowed, no limit ("any" / "auto"), -2 = no such file (no APST) */
+} pd_nvme;
+
 typedef struct {
     char label[40];                /* "CPU (Tctl)", "GPU 1 Hotspot", "nvme0 Composite" */
     double c;                      /* NAN n/a */
@@ -146,6 +160,15 @@ typedef struct {
     double disk_rd, disk_wr, disk_busy;   /* sums; busy = busiest disk */
     double net_rx, net_tx;
     double gpu_w;                  /* all sampled GPUs, < 0 n/a */
+    int gpu_w_n;                   /* 4.2.1: how many cards are in gpu_w (the rest were not read this time) */
+    /* 4.2.1 Power Usage: the measured total = CPU package + every graphics card read this time (NAN: nothing measured);
+       power_what says what is in it and what is missing ("CPU + 1 GPU", "1 GPU only (CPU n/a)"). The rest of the PC
+       (board, drives, RAM, fans, PSU losses) is not measured. NVMe drives: text only, never in the total. */
+    double total_w;
+    char power_what[96];
+    pd_ring h_total_w;
+    int nnvme;
+    pd_nvme nvme[PD_MAX_NVME];
     int gpu_busy, gpu_temp;        /* busiest GPU %, hottest edge C; -1 n/a */
     pd_ring h_disk, h_net, h_gpu;
     /* processes (heap array; pd_snap_copy / pd_snap_free manage it) */
@@ -181,6 +204,14 @@ void pd_fmt_rate(double bps, char *out, int n);
 void pd_fmt_bits(double bps, char *out, int n);   /* bytes per second shown as bits: "12.3 Mbps" */
 void pd_fmt_mhz(double mhz, char *out, int n);
 void pd_fmt_uptime(double s, char *out, int n);
+
+/* 4.2.1: the measured total of s (CPU package + the graphics cards in gpu_w) into *w (NAN: nothing measured) and what it
+   holds into what (pd_snap.power_what); reads cpu_w, cpu_w_state, gpu_w, gpu_w_n, ngpu only. A CPU with a source
+   (PD_W_OK) but no value this time gives NAN, "Waiting for the CPU reading" (no cards-only dip in the Total line) */
+void pd_power_total(const pd_snap *s, double *w, char *what, int n);
+/* 4.2.1: one NVMe controller's power state as text: "n/a (needs root) · PCI D0 · APST off" (the NVMe power state
+   itself is root-only; the PCI power state and APST are what a normal user can read) */
+void pd_nvme_text(const pd_nvme *d, char *out, int n);
 
 /* plain-text dump of a snapshot for tests (one "key: value" per line) */
 int pd_dump(const pd_snap *s, char *buf, int len);

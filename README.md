@@ -94,7 +94,7 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     each graphics card.
     - **Performance** tab, a task manager: **Summary** (LED meters, CPU overview, top processes,
       memory, pressure, network, disk and GPU tiles), **Performance** (CPU per logical CPU, memory,
-      CPU power, thermals, every disk, adapter and GPU, with graphs), **Processes** (grouped,
+      power usage, thermals, every disk, adapter and GPU, with graphs), **Processes** (grouped,
       sortable, filterable; End Task, Force Kill, End Process Tree, Suspend / Resume, Priority, CPU
       Affinity, Properties - always asking first, never touching PID 1 or kernel threads, other users'
       processes through a polkit password; zombies explained, with End Parent Process),

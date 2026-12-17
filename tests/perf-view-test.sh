@@ -75,6 +75,29 @@ N=$(SRS_TEST_GPU_ROOT=$PWD/tests/gpu_top_fixtures/rx9070xt XDG_DATA_DIRS=$F "$TM
 grep -qx 'procs: 0' <<<"$N" && grep -q '^gpu 0: open=1 .*vram=[0-9]*/17095983104' <<<"$N" && ok "pd_set_procs(0): no process walk, GPU still sampled (gt no_fdinfo)" \
     || bad "pd_set_procs(0)"
 
+echo "== 4.2.1 Power Usage: the measured total (CPU package + graphics cards) and the NVMe power state as text"
+has "$G" "power_total: 27.0 (1 GPU only (CPU n/a))" "total = the card's 27 W; CPU not read in test mode, said so"
+has "$O" "power_total: n/a (Nothing measured)" "no CPU, no card: total n/a, never 0 W"
+has "$O" "nvme nvme0: model=Fixture NVMe 1TB power state n/a (needs root) · PCI D0 · APST allowed (wake-up up to 100000 µs)" \
+    "NVMe: power state root-only, PCI state and APST latency (from sysfs)"
+has "$O" "nvme nvme1: model=Fixture NVMe 2TB power state n/a (needs root) · PCI D3hot · APST off" \
+    "NVMe: asleep in D3hot, APST off read at the second sample (state re-read every sample)"
+has "$O" "nvme nvme10: model=Fixture NVMe Ten power state n/a (needs root) · controller resetting · no APST" \
+    "NVMe: controller not live, no PCI file, no APST file"
+grep -q '^nvme.* W\b' <<<"$O$G" && bad "NVMe line with watts" || ok "no NVMe watts anywhere"
+T=$("$TMP/pdh" --total)
+has "$T" "total cpu+1gpu: 165.8 (CPU + 1 GPU)" "CPU 45.5 + card 120.25"
+has "$T" "total cpu+2gpus: 345.5 (CPU + 2 GPUs)" "CPU + two cards"
+has "$T" "total cpu-nocard: 45.5 (CPU only (no graphics card found))" "no card in the PC"
+has "$T" "total cpu-cardasleep: 45.5 (CPU only (1 GPU not read))" "card asleep / unreadable: said, not a silent CPU-only total"
+has "$T" "total cpu+1of2: 165.5 (CPU + 1 GPU (1 GPU not read))" "one card of two read"
+has "$T" "total gpu-cpuroot: 120.0 (1 GPU only (CPU needs root))" "CPU root-only: cards only, said so"
+has "$T" "total gpu-cpuna: 120.0 (1 GPU only (CPU n/a))" "CPU not measured: cards only, said so"
+has "$T" "total nothing: n/a (Nothing measured)" "nothing measured"
+has "$T" "total cpu-waiting: n/a (Waiting for the CPU reading)" "CPU source but no value yet: no total (no cards-only dip in the graph)"
+has "$T" "nvme apst-any: n/a (needs root) · PCI D3hot · APST allowed" "APST with no latency limit"
+has "$T" "nvme no-apst: n/a (needs root) · PCI D0 · no APST" "no APST file"
+
 echo "== a process that exec()s keeps its PID and start time: the name is read again"
 cp "$(command -v sleep)" "$TMP/srs-exec-after"
 sh -c "sleep 1.2; exec \"$TMP/srs-exec-after\" 300" & EX=$!
@@ -125,7 +148,7 @@ time.sleep(300)' & PY=$!
         || bad "renice argv: $RA"
 fi
 
-echo "== the six pages under xvfb, 10 s each"
+echo "== the six pages (and Performance on Power Usage) under xvfb, 10 s each"
 if ! command -v xvfb-run >/dev/null || ! pkg-config --exists gtk+-3.0; then
     echo "  skip  no xvfb-run or GTK 3 development files"
 else
@@ -140,18 +163,36 @@ else
     themes="Adwaita"
     [ -n "${SRS_PERF_SHOTS:-}" ] && { mkdir -p "$SRS_PERF_SHOTS"; themes="Adwaita Adwaita:dark"; }
     for th in $themes; do
-        for pg in summary performance processes startup users services; do
+        for pg in summary performance power processes startup users services; do
             res=cpu; [ "$pg" = performance ] && [ "$th" != Adwaita ] && res=gpu
+            # 4.2.1: "power" = the Performance page on Power Usage (SRS_PERF_RES keeps its old token "power"), labels printed
+            [ "$pg" = power ] && res=power
             shot=""; [ -n "${SRS_PERF_SHOTS:-}" ] && shot="$SRS_PERF_SHOTS/$pg-${th/:/-}.png"
             out=$(env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 NO_AT_BRIDGE=1 GTK_THEME="$th" HOME="$H" XDG_CONFIG_HOME="$H/.config" \
                 XDG_CACHE_HOME="$H/.cache" XDG_DATA_HOME="$H/.local/share" XDG_STATE_HOME="$H/.local/state" \
                 XDG_CONFIG_DIRS="$PWD/tests/autostart_fixtures/sys" SRS_TEST_AUTOSTART_NO_ETC=1 XDG_CURRENT_DESKTOP=KDE \
                 SRS_TEST_SYSTEMCTL="$PWD/tests/fake-systemctl.sh" SRS_TEST_LOGINCTL="$PWD/tests/fake-systemctl.sh" \
                 FAKE_SYSTEMCTL_DIR="$TMP/fake" FAKE_SYSTEMCTL_LOG="$TMP/fake/log" \
-                SRS_TEST_GPU_ROOT="$PWD/tests/gpu_top_fixtures/rx9070xt" SRS_PERF_PAGE=$pg SRS_PERF_RES=$res SRS_PERF_DEMO_SECONDS=11 \
-                xvfb-run -a -s "-screen 0 1400x900x24" bash -c "\"$TMP/demo\" & P=\$!; sleep 9; [ -n \"$shot\" ] && import -window root \"$shot\"; wait \$P; echo exit=\$?" 2>&1)
+                SRS_TEST_GPU_ROOT="$PWD/tests/gpu_top_fixtures/rx9070xt" SRS_PERF_PAGE=${pg/power/performance} SRS_PERF_RES=$res \
+                SRS_PERF_DEMO_SECONDS=11 SRS_PERF_DEMO_LABELS=$([ "$pg" = power ] && echo 1 || echo 0) xvfb-run -a -s "-screen 0 1400x900x24" bash -c "\"$TMP/demo\" & P=\$!; sleep 9; [ -n \"$shot\" ] && import -window root \"$shot\"; wait \$P; echo exit=\$?" 2>&1)
             if grep -q '^exit=0$' <<<"$out" && ! grep -qE 'CRITICAL|Segmentation|Aborted|AddressSanitizer' <<<"$out"; then ok "$pg ($th)"
             else bad "$pg ($th)"; printf '%s\n' "$out" | tail -5 | sed 's/^/        /'; fi
+            if [ "$pg" = power ]; then
+                n=$(grep -cxF 'label: Power Usage' <<<"$out")
+                [ "$n" = 2 ] && ok "Power Usage: the tile and the page title ($th)" || bad "Power Usage label x$n, wanted 2 ($th)"
+                lp=$(grep -nxF 'label: Power Usage' <<<"$out" | head -1 | cut -d: -f1); lt=$(grep -nxF 'label: Thermals' <<<"$out" | head -1 | cut -d: -f1)
+                lm=$(grep -nxF 'label: Memory' <<<"$out" | head -1 | cut -d: -f1)
+                [ -n "$lp" ] && [ -n "$lt" ] && [ -n "$lm" ] && [ "$lm" -lt "$lp" ] && [ "$lp" -lt "$lt" ] \
+                    && ok "Power Usage listed between Memory and Thermals ($th)" || bad "list order Memory $lm / Power Usage $lp / Thermals $lt ($th)"
+                grep -q '^label: CPU Power$' <<<"$out" && bad "old name CPU Power still shown ($th)" || ok "no \"CPU Power\" left ($th)"
+                has "$out" "label: Included:" "Included row ($th)"
+                # the window reads this PC's /proc and /sys (CPU watts if zenergy etc. is there) and the fixture card
+                grep -qE '^label: (CPU \+ 1 GPU|1 GPU only \(CPU (n/a|needs root)\))$' <<<"$out" \
+                    && ok "tile line 2 and Included say what the total holds ($th)" || bad "what the total holds ($th)"
+                if [ -d /sys/class/nvme/nvme0 ]; then has "$out" "label: nvme0 Power State:" "NVMe row ($th)"
+                else ok "no NVMe drive on this PC: no NVMe row checked ($th)"; fi
+                has "$out" "label: The rest of the PC (board, drives, RAM, fans, PSU losses) is not measured" "Note row ($th)"
+            fi
         done
     done
     grep -E ' (start|stop|restart|enable|disable|terminate-session) ' "$TMP/fake/log" && bad "a change was asked of systemctl / loginctl" \
