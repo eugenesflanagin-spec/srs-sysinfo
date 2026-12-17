@@ -1,4 +1,4 @@
-Names and redaction (4.1): the last changes before the release, after the owner's hands-on test and the release check.
+Names and redaction (4.1): the last changes before the release, after the author's hands-on test and the release check.
 
 ### Changed
 

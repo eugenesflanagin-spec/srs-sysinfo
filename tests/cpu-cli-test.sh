@@ -382,9 +382,15 @@ f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w"
 }
 release() { [ -n "$K" ] && { kill "$K" 2>/dev/null; wait "$K" 2>/dev/null; }; K=; }
 holdflock core-cycler.lock
+snap() { ls "$XDG_CACHE_HOME/srs"/cpu-check-*.txt 2>/dev/null; cksum <"$REC" 2>/dev/null; }   # the saved tables and the run record
+before=$(snap)
 run cpu checks boost --yes
 [ $rc = 3 ] && has "$out" "Core Cycler" "core-cycler.lock held by another process: exit 3, names the Core Cycler" || { bad "core-cycler.lock: exit $rc"; echo "$out"; }
 hasntx "$out" "Boost by core count" "  ... no table, nothing ran"
+# 4.2.1 (Fable 4.1.0 M-5b): the whole-line match above cannot see a status line that names the check (one that started and
+# died before its table); the refusal never names it, so no line may, and no table is saved and the run record is unchanged
+hasnt "$out" "Boost by core count" "  ... no line names the check (nothing started)"
+[ "$(snap)" = "$before" ] && ok "  ... no table saved, the run record unchanged" || bad "a refused check saved a table or changed the run record"
 release
 holdflock cpu-check.lock
 run cpu checks boost --yes

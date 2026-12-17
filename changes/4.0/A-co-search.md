@@ -230,10 +230,10 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
 - **One PC tested.** The CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (see
   Checked on real hardware), and so was a short search on that one core; a full 8-core search has not yet run on real
   hardware. It is one machine with one kind of processor.
-- **Dragon Range (laptop Ryzen) is read only** (owner Q8), and so is a two-CCD CPU.
+- **Dragon Range (laptop Ryzen) is read only** (the author's answer Q8), and so is a two-CCD CPU.
 - **A Raphael with fewer than 8 cores in its CCD** (Ryzen 5 7600X / 7600 / 7500F) is read only (V1): which physical slot is
   which core is not verified.
-- **A positive CO has never been seen** on real hardware (Fable N5); a positive BIOS CO is not searched (owner Q6).
+- **A positive CO has never been seen** on real hardware (Fable N5); a positive BIOS CO is not searched (the author's answer Q6).
 - **The shared buffer works both ways** (Fable N4): the ryzen_smu driver has one command buffer and no lock between programs,
   so SRS can overwrite another program's command as well as the other way round.
 - **V6: a busy SMU mailbox can hang the ryzen_smu driver.** Its timeout returns are dead code, and a program that drives the
@@ -241,7 +241,7 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
   can wait for billions of polls with every SMU user blocked. Stop other SMU tools before a search; the warning names the
   program it found.
 - **V3: no `smn` in 4.0**, so SRS cannot read the SMU's reply register: on core 0 a value of 0 cannot be confirmed (an
-  unanswered read gives the same 0). **Owner ruling 2026-12-07: core-0-at-0 = not confirmed back.** A search that writes core 0 and puts
+  unanswered read gives the same 0). **The author's ruling 2026-12-07: core-0-at-0 = not confirmed back.** A search that writes core 0 and puts
   it back to 0 ends red ("Check the CO values", also in other windows of the same boot), the command line exits 3 and the report says
   that Core 0 can't be confirmed (check it in the BIOS, or reboot). Such a search can never end green. The service says it too: an added
   field `core0_unconfirmed` in `status` `cpu.last_return` (protocol minor 7 unchanged), true only when the session moved Core 0 (a set that

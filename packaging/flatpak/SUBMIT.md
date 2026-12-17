@@ -5,10 +5,10 @@
 - **Set up, not run on GitHub yet:** every release run is meant to build
   `srs-sysinfo-<version>-x86_64.flatpak` and attach it to the GitHub release (the `flatpak` and
   `flatpak-release` jobs). Those jobs have never run on GitHub; `build-flatpak.sh` built the bundle
-  once on the owner's PC (2026-11-29) and `sysreport-search --version` ran in its sandbox. Anyone can
+  once on the author's PC (2026-11-29) and `sysreport-search --version` ran in its sandbox. Anyone can
   install that one file with Flatpak. Nothing to submit.
 - **Not done, and not automatic:** listing SRS on **Flathub**. Flathub is a separate catalog with
-  its own review by people. Three things have to be settled by the owner first, and the first one
+  its own review by people. Three things have to be settled by the author first, and the first one
   cannot be solved by a tool:
   1. **Flathub does not accept manifests written with AI help**, and it forbids AI-written
      submission texts. The manifest in this folder was written with AI help. So it may not be
@@ -178,7 +178,7 @@ update by itself: a new version means downloading and installing the new file.
 make a folder that any static web host can serve (GitHub Pages can). Users add it once with a
 `.flatpakref` file and then get updates with `flatpak update`, like from Flathub. The release
 workflow could publish it on every tag. It needs a GPG key for signing (a new secret) and a
-`gh-pages` branch, so it is a decision for the owner, not something this branch does.
+`gh-pages` branch, so it is a decision for the author, not something this branch does.
 
 ## 7. If you go to Flathub: the steps (from Flathub's submission page)
 

@@ -114,7 +114,9 @@
         multiply-add row on every back end, a line that says when the FP16 vendor library has no matrix-unit kernels
         for the card (read from the library's own files), and optional large matrices (4096, 8192 or Auto, off by
         default) that grow only while each piece of GPU work stays under half a second. FP16 results stay exactly
-        checkable up to 8192 x 8192. Fixed: GPU Compute's OpenCL line no longer shows a stray space on Rusticl, and saved reports no longer blank out small zero-padded numbers that some USB chips report as their serial, and they now hide a monitor's numeric serial number too.</p>
+        checkable up to 8192 x 8192. Fixed: GPU Compute's OpenCL line no longer shows a stray space on Rusticl.
+        Saved reports no longer blank out small zero-padded numbers that some USB chips report as their serial,
+        and they now hide a monitor's numeric serial number too.</p>
         <p>Tested on one PC: automated tests on a fake GPU runtime and Mesa's software Vulkan driver, and the GPU
         Benchmark and GPU Compute on a real Radeon RX 9070 XT (overclocked and undervolted) with Vulkan, ROCm / HIP,
         CUDA through ZLUDA and OpenCL. Known limits: on that card OpenCL (Rusticl) once showed a wrong result in its

@@ -28,7 +28,7 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   at the end of each column's `large N:` part. It is 0 where the row is not available.
 - **Honest limits.** On lavapipe (Mesa's Vulkan that runs on the CPU) the "matrix units" are emulated on the CPU, so that
   number says nothing about a graphics card; the how-it-ran line says so. SRS checked in RADV's own machine code that this kernel runs on the matrix units
-  (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only, offline, without using the card; on the owner's card the
+  (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only, offline, without using the card; on the author's card the
   row then ran with those tiles and every result right (see "The real-card run" below). On other drivers and cards SRS cannot tell whether the driver uses the matrix units or ordinary vector
   instructions for it.
 
@@ -68,7 +68,7 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
 
 ### Known limits
 
-- The 16 x 16 x 16 path ran on one card only (the owner's Radeon RX 9070 XT with RADV, two runs): the fastest at 1024 x
+- The 16 x 16 x 16 path ran on one card only (the author's Radeon RX 9070 XT with RADV, two runs): the fastest at 1024 x
   1024 there, but at 4096 and 8192 the vendor libraries were well ahead (hipBLASLt 137.8 and 99.1 TFLOPS against 78.8
   and 61.7). That it uses the matrix units was read in RADV's machine code, built offline (eight WMMA instructions,
   subgroups of 32, no spills); the run on the card shows the speed and that every result was right. Lavapipe runs only
@@ -78,9 +78,9 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
 - On lavapipe the "matrix units" are emulated on the CPU.
 - BF16 and FP8 are not measured; the matrix-unit rows are FP16 only.
 
-### The real-card run (owner, 2026-12-14)
+### The real-card run (the author, 2026-12-14)
 
-The owner's Radeon RX 9070 XT with RADV, the card at its default settings except a raised power limit (374 W), so these
+The author's Radeon RX 9070 XT with RADV, the card at its default settings except a raised power limit (374 W), so these
 are not stock numbers. A 4.2 test build ran GPU Compute twice with all five back ends (ROCm allowed), 20 s per test:
 once with Large matrices on Auto (it chose 8192), once with 4096. The how-it-ran line read as planned: "FP16 matrix
 units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per

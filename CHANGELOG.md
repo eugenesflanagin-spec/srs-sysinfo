@@ -28,7 +28,7 @@ pinned the subgroup size to 32 and RADV built the kernel at 32; its final machin
 (matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of shared memory. SRS's own device checks (the
 code that decides whether the row runs) also ran against RADV under the drm-shim: cooperative matrices on, 16 x 16 x 16,
 subgroups of 32, 128 threads per workgroup. The block layout and the check positions of that path are covered by a unit
-test. Then, on the owner's PC (Ryzen 7 7800X3D, ASUS X870, Radeon RX 9070 XT with RADV, the card at its default
+test. Then, on the author's PC (Ryzen 7 7800X3D, ASUS X870, Radeon RX 9070 XT with RADV, the card at its default
 settings except a raised power limit of 374 W, so not stock numbers), a 4.2 test build ran GPU Compute twice with all five
 back ends (ROCm allowed), 20 s per test, once with Large matrices on Auto (8192) and once with 4096. The how-it-ran line
 read as planned, "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in,
@@ -172,7 +172,7 @@ sizes, and the new GPU Compute row on any card other than that RX 9070 XT.
 
 ### Known limits
 
-- **The 16 x 16 x 16 path ran on one card only** (the owner's Radeon RX 9070 XT with RADV, two runs): the fastest at
+- **The 16 x 16 x 16 path ran on one card only** (the author's Radeon RX 9070 XT with RADV, two runs): the fastest at
   1024 x 1024 there, but at 4096 and 8192 the vendor libraries were well ahead (hipBLASLt 137.8 and 99.1 TFLOPS against
   78.8 and 61.7). That it uses the matrix units (WMMA) was read in RADV's machine code, built offline under the drm-shim;
   the run on the card shows the speed and that every result was right. Lavapipe can run only 8 x 8 x 8.
@@ -200,7 +200,7 @@ a Problem, D-1: the menu icons).
 SRS 4.1 is about the GPU compute tests and one question: **why is FP16 not faster than FP32 on my Radeon?** SRS's FP16
 multiply-add test has always worked on **pairs** of FP16 numbers ("packed"); the GPU Benchmark now says so and adds the same
 test one value at a time. On Radeon RX 7000 and 9000 cards packed FP16 at about the FP32 speed is expected, not a fault (on
-the owner's Radeon RX 9070 XT the GPU Benchmark measured about 1.04x in five runs); on these cards FP16 is faster mainly through
+the author's Radeon RX 9070 XT the GPU Benchmark measured about 1.04x in five runs); on these cards FP16 is faster mainly through
 the card's **matrix units**, which GPU Compute now reaches through hipBLASLt / cuBLASLt. GPU Compute also says when the FP16
 vendor library has no matrix-unit kernels for the card (from the library's own files), and can run its matrix rows at 4096 or
 8192 (off by default). Nothing here changes a service, an agreement or a setting of the card or the CPU.
@@ -209,8 +209,8 @@ What was tested, and where. Everything below was built and tested with SRS's aut
 Mesa's software Vulkan driver (lavapipe), with the real graphics card hidden from the tests: the new rows on every back end,
 the large-matrix rows with their time and memory checks, the library-file scan on made-up library folders, the FP16 bound of
 the test pattern up to 8192, and the window handing the Large matrices choice to its test process. The packed and one-value
-shaders were checked in the driver's machine code with a stand-in for the card. On the owner's PC (Ryzen 7 7800X3D, ASUS X870,
-Radeon RX 9070 XT with the owner's everyday overclock and undervolt, so not stock numbers) a 4.1 test build ran the GPU
+shaders were checked in the driver's machine code with a stand-in for the card. On the author's PC (Ryzen 7 7800X3D, ASUS X870,
+Radeon RX 9070 XT with the author's everyday overclock and undervolt, so not stock numbers) a 4.1 test build ran the GPU
 Benchmark and GPU Compute with all five back ends (Vulkan, ROCm / HIP, CUDA through ZLUDA 7-preview.23, OpenCL on ROCm and on
 Rusticl): every new row ran without a crash, the matrix units gave about 148 TFLOPS at 4096 x 4096, and 8192 x 8192 ran with the
 half-second check leaving out the cells that would have taken too long. **Not checked on real hardware:** a GPU Compute run
@@ -249,7 +249,7 @@ versions.
   matrix-unit row)". SRS reads only the names of rocBLAS's kernel files and the kernel names listed in them - no GPU, no GPU
   library loaded for it; the card's id is the one ROCm itself uses, from the kernel's KFD topology in /sys - and writes the line
   only when every FP16 file for the card is one of rocBLAS's generic "fallback" files and none of their kernels uses the matrix
-  units; otherwise nothing is said. On the owner's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them): 91 FP16 kernels
+  units; otherwise nothing is said. On the author's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them): 91 FP16 kernels
   for gfx1201, none with matrix units; hipBLASLt has 4,363 matrix-unit FP16 kernels for gfx1201. The line claims no fixed
   FP16 / FP32 ratio: on the RX 9070 XT that row measured 0.8x the FP32 library row at 1024 and 8192 and 1.6x at 4096.
 - **Large matrices in GPU Compute (optional; off by default, so results stay comparable).** Window: a **Large matrices**
@@ -322,7 +322,7 @@ versions.
 
 ### Known limits
 
-- **One card.** Everything on real hardware ran on one Radeon RX 9070 XT with the owner's everyday overclock and undervolt.
+- **One card.** Everything on real hardware ran on one Radeon RX 9070 XT with the author's everyday overclock and undervolt.
   The FP16 notes rest on that card; other Radeon RX 7000 / 9000 cards and Radeon graphics built into processors with the same
   graphics core were not measured.
 - **hipBLASLt on an RDNA4 card is new ROCm work.** ROCm compute has hung the RX 9070 XT before; the matrix-unit row runs only
@@ -392,7 +392,7 @@ comparison ran on the real RX 9070 XT without errors; no GPU load, Burner search
   even when that column said "not mapped". It now explains only the clocks that are shown: the requested clock only while
   its column is there, the SMU's effective clock only when the PM table was read.
 - **Machine checks "since the oldest kernel line still kept" a quarter of an hour after boot.** On some PCs the kernel keeps
-  only a small log, and it had already wrapped 15 minutes after boot on the owner's PC, so the machine-check counts could
+  only a small log, and it had already wrapped 15 minutes after boot on the author's PC, so the machine-check counts could
   not cover the whole boot. When the kernel log has wrapped, SRS now also reads this boot's kernel lines from the systemd
   journal (`journalctl -k -b 0`, as you, read only, at most 10 seconds) and counts the journal's lines that are older than
   the kernel log's oldest line, so nothing is counted twice, and it says which source it used. Only when the journal
@@ -403,7 +403,7 @@ comparison ran on the real RX 9070 XT without errors; no GPU load, Burner search
   new `journal` field). In the window the journal is read in the background: the kernel log's counts show first, with
   "for now (reading the journal...)", and update when the journal's part is in. The CPU checks are unchanged: they count
   only what is logged during a run.
-- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the owner's PC's packaging flags): the one
+- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the author's PC's packaging flags): the one
   "may be used uninitialized" warning (the Curve Optimizer page of CPU Tuning, a false alarm) is gone. Nothing changes in
   what SRS does.
 
@@ -433,7 +433,7 @@ changes are written only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD an
 
 What was tested, and where. Everything below was built and tested with SRS's automated tests on made-up hardware (a
 made-up SMU, PM table, ryzen_smu driver, cpufreq tree, MSRs, EC, kernel logs and memory areas, and the service's test
-build). On the owner's PC (Ryzen 7 7800X3D, ASUS X870 board, RX 9070 XT) these were also checked for real: the CPU
+build). On the author's PC (Ryzen 7 7800X3D, ASUS X870 board, RX 9070 XT) these were also checked for real: the CPU
 readings (MSRs, the memory controller's timings, voltages, clocks, the EC reader, the PBO limits and the clock basis) and
 all four CPU checks; the CO read; a first CO write (one core one step toward 0 and back) and a short CO Search on one core;
 the CPU Tuning changes, read back - a core's CO one step toward 0 and back, several cores' CO set by hand, PPT, TDC, EDC and
@@ -570,10 +570,10 @@ board or graphics card.
 
 ### Fixed
 
-Found while 4.0 was built, reviewed and tried on the owner's PC; every one is in a feature new in 4.0, so none
+Found while 4.0 was built, reviewed and tried on the author's PC; every one is in a feature new in 4.0, so none
 was ever in a released version.
 
-- **PPT, TDC and EDC under the BIOS "Motherboard" setting** (found on the owner's PC): the SMU stores those 1000 W / 1000 A
+- **PPT, TDC and EDC under the BIOS "Motherboard" setting** (found on the author's PC): the SMU stores those 1000 W / 1000 A
   limits as 1000.00006, which SRS took as out of range ("PPT not read", no limits part in a CPU session). A limit now
   accepts up to 0.01 above its top.
 - **The SMU's effective clock read about 2 % high at a base clock of 102 MHz** (4 % at 104): only the requested clock needs
@@ -582,11 +582,11 @@ was ever in a released version.
 - **A lowering of TDC or EDC from a "Motherboard" 1000 A was refused** above the default maximum of 500 A; a value up to
   the session's start value is now always allowed.
 - **ROCm's HIP on an RDNA4 card was not covered** by the first version of the ROCm warning (skipping ROCm's OpenCL still
-  ran the HIP column, which hung the GPU on the owner's PC); the choice now covers every ROCm path on the card.
-- The CPU checks, from the owner's real runs: the clock stretch verdict takes the smaller of its two measures (seven of
+  ran the HIP column, which hung the GPU on the author's PC); the choice now covers every ROCm path on the card.
+- The CPU checks, from the author's real runs: the clock stretch verdict takes the smaller of its two measures (seven of
   eight healthy cores were called "possible stretching"), the V/F slope is fitted only on readings with the core awake,
   and SRS's own processes and short spikes no longer raise the "another program is using the CPU" warning.
-- The Memory Test, from the owner's first real runs: the lock figures after the area was reduced, a false swap warning,
+- The Memory Test, from the author's first real runs: the lock figures after the area was reduced, a false swap warning,
   time estimates (worked out per kind of test, cycles no longer counted twice), and programs listed only by name while
   they use under 100 MB.
 - Smaller fixes from the release checks: the Tools page's CPU Tuning launcher no longer says "Only reads"; the CPU
@@ -635,7 +635,7 @@ The detailed notes of each part are in `changes/4.0/`.
 The Core Cycler: a test for one CPU core at a time, to find the core that is not stable at its Curve Optimizer (CO)
 setting. It tests and reads each core's CO (read only); it changes no CPU setting (letting SRS find each core's best
 CO is planned for 3.3). Everything below was tested on made-up CPU layouts (2 cores x 2 threads) and made-up kernel
-logs with 1 second per load. On real hardware (owner's hands-on test, Ryzen 7 7800X3D): three Quick runs (one thread
+logs with 1 second per load. On real hardware (the author's hands-on test, Ryzen 7 7800X3D): three Quick runs (one thread
 per core, all six loads), all 8 cores passed with 0 machine-check errors, the last one with the CO read live (-10)
 and the full wait for late errors. No Standard, Overnight or Custom run on a real PC, and no real failing core,
 machine-check error or crash with Resume, was part of the tests.
@@ -700,7 +700,7 @@ machine-check error or crash with Resume, was part of the tests.
   verdict as the tab, and saves the summary. Ctrl+C (SIGTERM, SIGHUP) stops it. Exit codes: 1 a core failed (also
   after a stop), else 130 stopped or ended early, 0 no core failed, 2 not started or a usage error. Test:
   tests/core-cycler-cli-test.sh.
-- **New: the Core Cycler reads each core's Curve Optimizer value from the CPU** (owner's hands-on test of 3.1.99: "the
+- **New: the Core Cycler reads each core's Curve Optimizer value from the CPU** (the author's hands-on test of 3.1.99: "the
   core cycler section isnt reading the CO"; design section 13). Read only: there is no CO write anywhere in SRS 3.2.
   - Through the **ryzen_smu** driver and SRS's GPU service: srs-burnerd has one new read request, `cpu_co_read`
     (protocol 1.6, ability `cpu-co-read-v1`; no fields - the client cannot name an SMU message, a core or a value; no
@@ -739,7 +739,7 @@ machine-check error or crash with Resume, was part of the tests.
     service (Setup on the SRS Burner page)" - and nothing else changes. `sysreport-search cycle` prints the CO line
     before the run. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh, tests/core-cycler-cli-test.sh (with
     srs-burnerd's test build and the made-up ryzen_smu driver of tests/fake_sysfs.c; never the real driver).
-- **Core Cycler: a pass whose wait for late errors was cut short is orange, not green** (owner's hands-on test of
+- **Core Cycler: a pass whose wait for late errors was cut short is orange, not green** (the author's hands-on test of
   3.1.99-2). The grey note ("The wait for late errors was cut short: a core may still fail later.") stays; the tab's
   verdict line now takes the report's colour. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh.
 - **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
@@ -768,7 +768,7 @@ machine-check error or crash with Resume, was part of the tests.
   read's real-hardware wording names both real values (-25 applied by a boot-time tool, -10 from the BIOS), and guide
   9.24 says the CO shown is the value in effect, which can differ from the BIOS. Test: tests/cpu_smu_unit.c
   (0xFFFFFFF6 -> -10).
-- **Planned for later versions** (owner's hands-on test of 3.1.99; not in 3.2.0):
+- **Planned for later versions** (the author's hands-on test of 3.1.99; not in 3.2.0):
   - Alt+letter shortcuts for the 7 Core Cycler buttons;
   - an optional `srs-core-cycler.desktop` menu entry that opens SRS on the Core Cycler tab;
   - the other pages (Stress & Burnin, the benchmarks, GPU Compute) waiting for a Core Cycler run in another SRS
@@ -777,7 +777,7 @@ machine-check error or crash with Resume, was part of the tests.
 
 ## 3.1.1 - 2026-12-03
 
-Fixes from the independent review of 3.1.0 (F2, F3, F4, F8 and one note on the fix round) and the owner's notes.
+Fixes from the independent review of 3.1.0 (F2, F3, F4, F8 and one note on the fix round) and the author's notes.
 Nothing was tried on a real graphics card: the SRS Burner fixes were tested on made-up cards only, the GPU Compute
 changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner search was run for this version.
 
@@ -810,7 +810,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   command line - made the search page say "the whole check takes about 0 min"; it now says "under a minute".
 - **Sensors > Synthetic sensors setup: rows for chips this PC does not have now say "chip not present"** in Raw
   (greyed) instead of leaving Raw and Computed empty, and the note says that the stock /etc/sensors3.conf lists many old
-  chips, so that is normal (the owner asked whether an all-empty table was normal; it is).
+  chips, so that is normal (the author asked whether an all-empty table was normal; it is).
 - **GPU Compute comparison, the "how it ran" line read backwards.** It said "FP32 own kernels built for 64-wide
   waves ... (SRS_GPU_WAVE=32: the compiler's default)", which looked as if the kernels had been built the compiler's
   way. It now says "... (set SRS_GPU_WAVE=32 to use the compiler's default, 32-wide waves, instead)", and with
@@ -821,7 +821,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   matrices are too small to keep a big card busy, so the library rows (FP16 most of all) stay well below the rated
   peak. The size itself is unchanged (not run again for this change). The note is shown only when a column has a vendor
   library (release check; test: tests/gpu-stub-test.sh, OpenCL without CLBlast).
-- **GPU Compute comparison: a note on ROCm OpenCL "debug" builds** (the owner's question). Arch's ROCm OpenCL
+- **GPU Compute comparison: a note on ROCm OpenCL "debug" builds** (the author's question). Arch's ROCm OpenCL
   (rocm-opencl-runtime 10.2-1) reports its version as "OpenCL 2.1 AMD-APP.dbg (3686.0)". ROCm adds ".dbg" when the
   runtime was built without NDEBUG - its extra checks and asserts switched on (rocclr/utils/versions.hpp) - not
   necessarily without optimisation. Under an OpenCL column whose platform version contains ".dbg" a note line now
@@ -829,7 +829,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   one, is built this way); builds without them may be a little faster (not measured)". No speed difference was measured. Test:
   tests/gpu-stub-test.sh (a fake OpenCL platform with that version text, and one without it; no GPU).
 - **The window could not be made narrower than 1672 pixels with stock GTK 3 and the tabs in a side list** (the
-  owner's limit is 1600). With GTK 3 as most distributions ship it (Arch's gtk3 1:3.24.52-2.1 replaced gtk3-classic on
+  author's limit is 1600). With GTK 3 as most distributions ship it (Arch's gtk3 1:3.24.52-2.1 replaced gtk3-classic on
   the test PC) the window's smallest width went from 1591 to 1672 pixels in the tests (3.1.0 the same; its natural
   width grew about twice as much, which points at wider text rather than more padding - not checked further). What
   set it, measured: with Tab bar: Side list, the Benchmarks & Stress page's tab column, as wide as its widest tab
@@ -876,7 +876,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     `--all`, `--json`) and `sysreport-search explain --line "<the line>"` (or `--line -` for standard input);
     `--entries` lists the explanations, `--data DIR` tries new ones. Exit 0 / 3 (no line explained) / 1 / 2.
   - The report item `[problems]` (the page's Report tab, Copy, Save Report). `-save=[all]` and Save All Items include it
-    (the owner's decision), redacted by default like the rest of a report and there also IP addresses and the user's name.
+    (the author's decision), redacted by default like the rest of a report and there also IP addresses and the user's name.
     In the window its Report tab (and an *Open in window* panel) reads the logs in a worker thread, like the page
     itself, so showing the report never makes the window wait for `journalctl`: "Reading the kernel log and the journal (read only)..." until
     the lines are in; Copy pressed meanwhile (the tab's, the panel's, Menu -> Copy This Tab) copies the finished report.
@@ -884,7 +884,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     thread; and Copy pressed during a slow reading copies the report, not "Reading ..." (tests/explain-gui-test.sh).
   - Where the lines come from: `/dev/kmsg` as your user; where only root may read it, srs-root's saved copy when it was
     saved after this start-up - srs-root now also saves `dmesg -r` as `dmesg-raw.txt`, with each line's level, which is
-    used first (the owner's decision); a cache from an older SRS has only `dmesg.txt` without levels (then only known
+    used first (the author's decision); a cache from an older SRS has only `dmesg.txt` without levels (then only known
     lines and lines that look like problems are shown) - else the journal's copy; `journalctl -o json --priority=warning` with a fixed argument list (no
     libsystemd, no shell). Information lines are left out unless SRS knows them as a real problem.
   - Identifiers removed by default everywhere the text leaves the page (Copy for a bug report, the command line, a
@@ -930,7 +930,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     may change such a file and systemd uses it - for a system unit, a program run as root. The advice is the same safe
     kind: look at the file first (read only), then `sudo chmod o-w` followed by the file's path, in words; no command
     holds the path from the log line.
-- **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
+- **MSRs: a second table, "Values in decimal (and units)"** (the author's request): under the hex table, the same
   registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
   clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,
   with the 32-bit wrap explained; the P-state numbers of `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT`;
@@ -939,7 +939,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   56713) and the Family 15h BKDG (42301): unchanged, now cited in the section reference. In the window, Copy and saved reports alike; a report's
   redaction is unchanged (the item holds no identifier). Tested on a made-up cache (tests/msr-decimal-test.sh, make
   test-reports).
-- **SRS Burner: the searches' temperature limit can be set** (the owner's request: the searches kept stopping at the
+- **SRS Burner: the searches' temperature limit can be set** (the author's request: the searches kept stopping at the
   fixed 95 °C on a card built to run its hotspot hotter). A *Temperature limit (°C)* box on the four search pages
   (Options) and in Quick tune (Durations), one setting for all, remembered for you (SRSDEF.ini `Search Temperature
   Limit`); the default stays 95 °C for everyone. Range: 70 °C up to the card's own critical temperature of the watched
@@ -955,7 +955,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   - Tests: made-up hwmon with and without critical files (tests/burner-search-test.sh), the page's range, the typed
     confirmation, Cancel and the remembered value (tests/burner-search-gui-test.sh), Quick tune's row
     (tests/burner-quick-test.sh).
-- **SRS Burner: Find best efficiency can start above factory** (the owner's request after his hands-on test: "I wish I
+- **SRS Burner: Find best efficiency can start above factory** (the author's request after his hands-on test: "I wish I
   could test over 304", RX 9070 XT at 374 W - LACT's - with a factory limit of 304 W and a maximum of 374 W). On a
   card whose power limit NOW is above its factory limit, a tick on the Efficiency page - **Start at your present
   limit, 374 W (above the factory 304 W) - Start asks you to type 374** - lets the table start there (or at any First
@@ -971,7 +971,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     refused). The plan says plainly that it starts above factory; the run record has `start_above_factory_confirmed`.
   - Quick tune's power row: **Find best...** and **Test...** take a value up to the limit the card has now; above
     factory the Start dialog asks for the typed number.
-  - Tests: tests/burner-power-above-test.sh (the owner's card numbers: 212 / 304 / 374 W at 374 W), the page under
+  - Tests: tests/burner-power-above-test.sh (the author's card numbers: 212 / 304 / 374 W at 374 W), the page under
     Xvfb (tests/burner-search-gui-test.sh), Quick tune (tests/burner-quick-test.sh), tests/burner_search_unit.c.
 - A new issue form, **Suggest an explanation**: the log line, what it means, the source link.
   - For developers: `make check-explain` (in the release workflow): every entry loads with SRS's own strict loader,
@@ -987,11 +987,11 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
 
 ### Fixed
 
-- **Fixed: the final check looked endless, so it was stopped after its loads had passed.** (The owner's hands-on test
+- **Fixed: the final check looked endless, so it was stopped after its loads had passed.** (The author's hands-on test
   of 3.1.0 on 2026-12-01: two undervolt searches, 15:30 and 16:40, were stopped during the final check - after 5 of
   its 10 loads at −180 mV had passed, and after 1 at −130 mV - so both ended without a suggestion.) The final check is
   10 loads of 60 s with a 15 s pause between two loads (with a few seconds to start and end each load, about 13
-  minutes; the owner's runs: 65 s per load), but the running row showed only "running: 56 s
+  minutes; the author's runs: 65 s per load), but the running row showed only "running: 56 s
   of 60", which began again with every load, and "load 1 of 10" sat small in the line on top. Now the line on top
   shows the whole check: "Final check at -130 mV: load 4 of 10 - 3 passed - about 9 min left. Its length: Options,
   Final check (minutes).", and between two loads "load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10
@@ -1034,7 +1034,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   this run began") and its rows say "at the start" instead of "now" until it reads the card again. Tests:
   tests/burner-search-gui-test.sh (during the run: start and now, no stale "now"; after the end: read again),
   tests/burner-quick-test.sh (during Find best voltage: the values named as read before the run; after it: read again).
-- **Fixed: a search put back start values that had just crashed the card - and the card crashed again.** (The owner's
+- **Fixed: a search put back start values that had just crashed the card - and the card crashed again.** (The author's
   hands-on test of 3.1.0-0.1 on 2026-12-01, SRS's GPU service journal: a Quick tune stress test at −150 mV ended in a
   GPU reset at 12:17, and the search's end put its start values - −150 mV, +400 MHz - back at 12:17:42; the next
   undervolt search began from −150 mV, went −150, −160, −170 mV (a GPU reset), stepped back, suggested −140 mV and
@@ -1090,14 +1090,14 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     before the history check.
   - The tests' check that the real /run/user/UID/srs was not touched (tests/private-runtime.sh) no longer fails when
     only bench.lock came or went while the user's own installed SRS runs (its search takes the lock for each step):
-    gate run 4 ran while the owner's SRS searched on the real card. Any other change still fails.
+    gate run 4 ran while the author's SRS searched on the real card. Any other change still fails.
   - Quick tune's result line says what was put back instead once, after its own sentence. (The first version of this
     fix broke the line: a dangling `else` after the new lines in gpu_tune_quick_gui.c run_end overwrote every result
     without such a text with "... found no suggestion: ...", so "Find a safe undervolt suggests -50 mV" and "Test of
     -50 mV: passed" were never shown - caught by tests/burner-quick-test.sh; a search's summary also begins with the
     text, so it would have been said twice. tests/burner-quick-test.sh now checks both: a search and a Test... whose
     start value crashed the card, the words said once.)
-  - Tests: tests/burner-safe-return-test.sh replays the owner's sequence on a made-up card (an earlier checked −100 mV;
+  - Tests: tests/burner-safe-return-test.sh replays the author's sequence on a made-up card (an earlier checked −100 mV;
     a stress test at −150 mV with a GPU reset: −100 mV put back, not −150 mV; a search from −150 mV with a reset at
     −170 mV and −140 mV checked: −140 mV put back, the warning before the first step; nothing checked known: factory
     settings; a start value that never crashed: put back as before) - it fails on the code before this fix
@@ -1106,7 +1106,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   with": a table of one row was refused). It now runs one row and measures it (speed, power drawn, work per watt), and
   suggests nothing, as a test should.
 - **Fixed: Find best VRAM speed could start BELOW the card's current VRAM speed, and that change could freeze the PC.**
-  (Found by the owner's hands-on test of 3.0.99 on 2026-12-01: the card was at 1375 MHz, the search was started from
+  (Found by the author's hands-on test of 3.0.99 on 2026-12-01: the card was at 1375 MHz, the search was started from
   1259 MHz, so its very first change LOWERED the memory clock - and the whole PC froze; the graphics card's display
   engine stopped answering while the memory was being retrained.) Where the 1259 came from: the run's own record shows
   the window handed the search a start of 1259 MHz, while the card read 1375 MHz; SRS never takes the start from the
@@ -1133,11 +1133,11 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   - After upgrading from 3.0, restart SRS's GPU service once (`sudo systemctl restart srs-burnerd.service`) or the PC:
     an older service still running does not know the "memory clock up only" field, so Find best VRAM speed does not
     start and says exactly that (nothing is changed).
-  - Tests: the owner's card's exact tables (OD_MCLK 500 / 1375 MHz, range 97 .. 1500 MHz, `pp_dpm_mclk` top 1258 MHz):
+  - Tests: the author's card's exact tables (OD_MCLK 500 / 1375 MHz, range 97 .. 1500 MHz, `pp_dpm_mclk` top 1258 MHz):
     `--start 1259` refused with nothing written, a 50 MHz search writes 1425 first and nothing below 1375 MHz, the
     service refuses 1259 / 1350 MHz and the factory reset in an up-only session (tests/burner-vram-test.sh); Quick
     tune with 1201 MHz in the box and the page's box both still start at the card's 1258 MHz, and Quick tune on the
-    owner's tables shows "Find best: 1375 MHz to 1500 MHz" before anything is typed (tests/burner-quick-test.sh,
+    author's tables shows "Find best: 1375 MHz to 1500 MHz" before anything is typed (tests/burner-quick-test.sh,
     tests/burner-search-gui-test.sh); the plain warning in the plan, the search warning and the apply dialog. The 3.0
     test that pinned "a start below the card's own value is sent like any other" now expects the refusal. The new
     checks fail on the code before this fix (the 3.1.0 candidate 76dd5d8).
@@ -1149,20 +1149,20 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   memory of them is kept 24 hours and is not written to disk (a restart of the service forgets it). It knows no value
   the window or a search checked, so a crashed offset goes back to 0 (factory). The window's and the search's own end
   reads the run records and markers of the last 24 hours and knows more.
-- **Known risk - any live VRAM speed change:** on the owner's RX 9070 XT a single live change of the memory clock (with
+- **Known risk - any live VRAM speed change:** on the author's RX 9070 XT a single live change of the memory clock (with
   LACT running and a -115 mV / +450 MHz setting) froze the PC; SRS cannot tell beforehand which cards or which changes
   do that. The fix above keeps a search from ever lowering the memory clock and warns before every change, but every
-  step UP is still such a change. The fixed search was tested only on made-up cards, not yet on the owner's card.
+  step UP is still such a change. The fixed search was tested only on made-up cards, not yet on the author's card.
 
-- **Not yet tried by the owner on the real PC** (only in the automatic tests, under Xvfb and on made-up logs and
+- **Not yet tried by the author on the real PC** (only in the automatic tests, under Xvfb and on made-up logs and
   made-up `/sys` files): the Problems and errors page on this PC's real kernel log and journal, the Explain an
   Error... entries (window Menu, classic Menu, tray, desktop action), the searches' temperature limit above 100 °C
-  being reached (the owner's searches on the 3.1 test builds ran with a 105 °C limit, but the card never got hotter
+  being reached (the author's searches on the 3.1 test builds ran with a 105 °C limit, but the card never got hotter
   than 98 °C) and its typed confirmation on the release build, Find best efficiency (and Quick tune's power row)
-  starting above factory (the owner's one efficiency search on the 3.1 test build began at the factory 304 W), and
+  starting above factory (the author's one efficiency search on the 3.1 test build began at the factory 304 W), and
   the MSRs item's decimal table on a real srs-root cache. The Burner changes made after the 3.1 test build
   3.1.0-0.1 (the final check's progress and Stop text, the header, the safe return, Quick tune's Test of one power
-  limit, Find best efficiency above factory) were tested on made-up cards only (the owner's searches on the 3.1 test
+  limit, Find best efficiency above factory) were tested on made-up cards only (the author's searches on the 3.1 test
   builds found the problems).
 - The explanations were checked against Linux v6.12, 7.3 and 7.4-rc5 and systemd v257 (older or newer tags where
   cited); older kernels, other systemd versions and NVIDIA drivers other than 560.35.03 were not checked, so some
@@ -2726,7 +2726,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     ticked and I ACCEPT is typed exactly; otherwise it says "Not yet: tick the box above and type I ACCEPT exactly
     (capital letters), then press Enter or Unlock GPU tuning." and never cancels. The dialog says "Type I ACCEPT (in
     capital letters) to unlock:". The words must still match exactly; Cancel stays the default button.
-  - **New: Limits and LACT...** (the owner: "the gui needs to make it easier to override lact"). The Limits box of Try a
+  - **New: Limits and LACT...** (the author: "the gui needs to make it easier to override lact"). The Limits box of Try a
     setting has a button in place of the hint: it shows srs-burnerd's undervolt floor, core clock ceiling and whether
     Test anyway may be used while LACT runs, with where they come from, and changes them (each number with a Default
     button). A limit past its default (a floor below -110 mV, a ceiling above +1000 MHz, Test anyway allowed) shows
@@ -2744,7 +2744,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     `srs-burnerd --set-limit`) moves it. Before, a search that stopped at -110 mV looked broken.
   - The LACT refusals of Try a setting, the searches and the service now name Limits and LACT... (Allow testing while
     LACT runs) beside the command.
-  - **A search while LACT runs, from the window** (owner's report: with tests allowed, Try a setting offered Test
+  - **A search while LACT runs, from the window** (the author's report: with tests allowed, Try a setting offered Test
     anyway but the search pages only said "only possible from the command line", and Start did nothing). When the
     administrator allows tests while LACT runs, the four search pages show the same warning as Try a setting's Test
     anyway (one text) and a box **Test anyway while LACT runs**; Start the search... works only with it ticked, the
@@ -2755,7 +2755,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     automatic-return answer no longer reads "LACT is running (LACT is running ...)". Changing a number on a search
     page no longer turns Start on past the orange line that says why it cannot start (Start looked usable and did
     nothing); whenever Start is grey, the page shows why.
-  - **The fan and CoolerControl (owner's report):** SRS no longer refuses every graphics-card fan change just because
+  - **The fan and CoolerControl (the author's report):** SRS no longer refuses every graphics-card fan change just because
     CoolerControl runs. Many people run CoolerControl only for their case fans and use the card as a temperature
     source. SRS's GPU service now reads CoolerControl's own settings (`/etc/coolercontrol/config.toml`, root only, with
     a small, strict line reader - no network, no API) and leaves a card's fan to CoolerControl only when a
@@ -2773,7 +2773,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     a CoolerControl line ("running, does not control this card's fan (it only reads its temperature)" or "running,
     controls a graphics card's fan (device settings for amdgpu)"). LACT's rules are unchanged. SRS never changes
     CoolerControl or switches it off.
-  - **The undervolt search follows a moved floor** (the owner's decision). When the administrator moved SRS's floor
+  - **The undervolt search follows a moved floor** (the author's decision). When the administrator moved SRS's floor
     below −110 mV (`srs-burnerd --set-limit voltage-floor=MV`), the window's **Last value** now goes down to that
     floor (before, it stopped at −110 mV and only the command line could go deeper); past −110 mV, **Start the
     search** asks for the last value typed (as `--confirm to=MV`), and Enter in that field starts only when it is
@@ -2782,7 +2782,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     this out from its own limits and reports it (`burner status`: *Deepest Suggested Voltage Offset*); a floor moved
     back up turns a deeper start-up profile off at its next apply. With the default floor nothing changes: −110 mV.
     Try a setting keeps its tick for a value deeper than −110 mV.
-  - **Programs that conflict with GPU tuning** (the owner's request: SRS 3.0 replaces Tux Burner, and the two cannot
+  - **Programs that conflict with GPU tuning** (the author's request: SRS 3.0 replaces Tux Burner, and the two cannot
     run together). Unlock GPU tuning... and `sysreport-search burner agree` name, above the tick box, the programs
     that must not change a card at the same time as SRS: Tux Burner's service `tux-burnerd` (also when it is only
     installed and enabled, not running), CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy or
@@ -2808,7 +2808,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     systemctl (nothing found: no section and no call; Tux Burner found: the text and exactly one call after I ACCEPT,
     none without it; the password not given; LACT and CoolerControl never in the call; Tux Burner's files unchanged;
     the CoolerControl line for each answer of the service) and the set-up path.
-  - **New: Quick tune, the first page of SRS Burner** (the owner, after testing the RTM build: "an easier to understand
+  - **New: Quick tune, the first page of SRS Burner** (the author, after testing the RTM build: "an easier to understand
     setup to test different GPU limits, like Tux Burner", "for every item like VRAM, GPU clock testing etc", and "we
     just need to get the auto testing to an easier working status"). One screen, after Tux Burner's tuning page:
     **Card now** on the left (the voltage offset, core clock offset, highest memory clock, power limit with factory and
@@ -2828,7 +2828,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     profile...** (shown only when there is a value to use). A test's run id carries "test" (the plan's stress test
     "plan"), so the history lists it as a test with its value and whether it passed; the search page's boxes are put
     back after a Start from Quick tune. A test (or the plan's stress test) is never offered as a search result (the
-    owner's answer): its record has a search's suggestion (the tested value plus the margin), so Profiles -> Import a
+    author's answer): its record has a search's suggestion (the tested value plus the margin), so Profiles -> Import a
     search result and the search pages' history leave it out, `burner profile import-result` refuses it, and
     `burner history` lists it as a Quick tune test with no suggestion (`--json`: `quick_tune`, `suggestion` null);
     the runner still writes the record (gtr_run_is_test: the window's own AXIS-test- / AXIS-plan- run names). Ticks: *Allow values past the suggested floor (your floor: X mV)* (typed floor), *Test anyway while
@@ -2845,7 +2845,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     opens with an NVIDIA card: third Fable check L11). After Apply... or Apply now..., Quick tune's output says how
     Try a setting's Apply ended (done and what the card reads, not made and why, cancelled) (L11); Stress test the
     plan... on a card without a voltage offset says so instead of a meaningless number (L11).
-  - **New: Apply through LACT...** (the owner: "keep the ability to manually adjust settings like lact. Make it where
+  - **New: Apply through LACT...** (the author: "keep the ability to manually adjust settings like lact. Make it where
     it can override lact, change lacts values"). While LACT runs, Quick tune can write the plan INTO LACT, so LACT
     owns and keeps the values (no conflict, no Test anyway). SRS checks the values against its own limits first (as
     Save for LACT: the card's ranges, the floor and ceiling, no raised voltage, no power limit above factory, no clock
@@ -2854,14 +2854,14 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     values LACT will apply, now -> new, the unticked ones marked "unchanged, LACT re-applies it" (and where the card
     differs now), and SRS refuses - nothing sent - when the voltage offset, core clock offset or memory clock, LACT's
     own unticked ones too, is outside its limits, naming the value ("LACT would apply its own voltage offset again
-    (-150 mV, a row you did not tick) ...") (third Fable check M2, the owner's default); the warnings cover what
-    changes on the card. The owner's decision "Keep LACT's own power": with the power row not ticked, LACT's own
-    power limit is kept as it is, even above factory (on the owner's PC 374 W against a factory 304 W) - it is
+    (-150 mV, a row you did not tick) ...") (third Fable check M2, the author's default); the warnings cover what
+    changes on the card. The author's decision "Keep LACT's own power": with the power row not ticked, LACT's own
+    power limit is kept as it is, even above factory (on the author's PC 374 W against a factory 304 W) - it is
     LACT's setting re-applied, not SRS raising it - and the power line says "374 W (unchanged: LACT's own setting,
     above the factory 304 W; SRS does not change it)"; a ticked power row is still at most the factory limit, also
     below LACT's own ("SRS only sets a power limit up to the factory 304 W; leave the power row unticked to keep
     LACT's own 374 W"). Save for LACT (the file export) keeps its rule. (Fourth Fable check M1, the coordinator's
-    default under the owner's rule "never more power without an explicit choice") When the power row is not ticked
+    default under the author's rule "never more power without an explicit choice") When the power row is not ticked
     and the card's power limit is not LACT's value just now (set with Try a setting, or after Go back to factory
     settings), the click makes LACT set the CARD to its own value: the power line says so ("Power limit: LACT will
     set the power limit to 374 W (the card has 290 W now; factory 304 W). This is LACT's own setting, not SRS's."),
@@ -2871,7 +2871,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     before anything is sent). LACT's revert puts its old values back, which have the same power limit, so after
     *Put the old ones back* SRS says plainly where the card is left ("The card's power limit is now 374 W, not the
     290 W it had before ..."); after Keep it says "The card's power limit went from 290 W to 374 W: LACT's own
-    setting." When the card already has LACT's value (the owner's PC today), nothing changes: no tick, "unchanged".
+    setting." When the card already has LACT's value (the author's PC today), nothing changes: no tick, "unchanged".
     A LACT value lower than the card's is said on the line, with no tick. If the card's power limit changes while the
     dialog is open, nothing is sent. Fourth Fable check L1: after a refused confirmation or revert, the wait for
     LACT's own timer counts from when LACT answered the change (LACT starts its timer only after its apply), not from
@@ -2918,7 +2918,7 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
     0.10.1's source: it reads every request line as LACT's serde types do (request.rs, config.rs: the tag and args
     of each command, struct and newtype variants, the type of every field of the card's settings) and answers an
     unreadable line with LACT's own "Failed to deserialize" before it looks at anything pending; the test proves it
-    refuses SRS's old confirm line. The first real use is the owner's, with LACT's own revert timer as the backup.
+    refuses SRS's old confirm line. The first real use is the author's, with LACT's own revert timer as the backup.
   - Under the hood: `gtune_search_begin` starts a search page's own Start from another page; `gtune_tool_press` presses
     Try a setting's own buttons; `gtune_profiles_offer` opens the Profiles page's Save and Save for LACT dialogs for
     values that are not a profile yet; `lact_api.c` is the LACT client (its test seam: `SRS_TEST_LACTD_SOCKET`, only
@@ -2950,7 +2950,7 @@ parts were **not tried on real hardware** and may have a bug or two; please repo
 
 - **Every change SRS Burner makes, apart from one manual change** (voltage, clocks, memory clock, power limit, fan,
   profiles, the start-up profile, the searches, Apply through LACT): made-up cards only (a made-up amdgpu driver that
-  behaves like the kernel's and records every write). On the author's RX 9070 XT (owner's report, 2026-11-29), one
+  behaves like the kernel's and records every write). On the author's RX 9070 XT (the author's report, 2026-11-29), one
   manual change with Try a setting (LACT running, Test anyway) was set correctly, and the author checked the value in
   LACT; GPU Compute ran on that card on all 5 back ends. The searches, the start-up profile, the fan controls, Apply
   through LACT and NVIDIA cards were not tried on a real card.

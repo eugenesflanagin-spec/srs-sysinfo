@@ -1749,7 +1749,7 @@ the box is only there.
 | **Copy for a bug report** | Copies the line, how often it was seen and its explanation, **with identifiers removed** (host name, serial numbers, MAC and IP addresses, your user name) - ready for a forum post or a bug report. "Copied - identifiers removed" confirms it. |
 | **Explain a line** | Paste one line or many (up to 200) and press **Explain**. They are added at the top of the list as *pasted*; choose one to see its explanation. Prefixes such as `[    3.141592]`, `Nov 28 10:00:00 MYPC kernel:` or a `/dev/kmsg` header are understood and removed. **Clear pasted lines** removes them again. |
 
-![Explain a line: the owner's boot line pasted](images/problems-explain-line.png)
+![Explain a line: the author's boot line pasted](images/problems-explain-line.png)
 
 **The levels.**
 
@@ -2124,7 +2124,7 @@ what was tried; in short, not tried on real hardware so far:
   crash with Resume, a TestMem5 profile, the Heavy and Extreme profiles and a second PC; the base amount of work of each
   test was calibrated on that one PC, and Heavy's and Extreme's times are estimates.
 - **CPU Tuning** (4.0, [9.27](#927-cpu-tuning)): the automated tests use a made-up CPU, ryzen_smu driver, MSRs, EC and
-  kernel log, and 1 second per check step. Checked on a real Ryzen 7 7800X3D (reads 2026-12-06 on a busy PC; the owner's BIOS answers and Boost by
+  kernel log, and 1 second per check step. Checked on a real Ryzen 7 7800X3D (reads 2026-12-06 on a busy PC; the author's BIOS answers and Boost by
   core count 2026-12-07): the MSRs on all 16 threads, the memory controller's timings and clocks, the voltages, FCLK / UCLK /
   MCLK, the read-only EC reader (loaded, read and unloaded), the power, current and temperature limits and values, the
   Tctl-like index, the clock basis, and all four CPU checks (Boost by core count first, then Clock stretch & frequency, V/F
@@ -4694,7 +4694,7 @@ marked *NOT checked*. At the end the tuning session puts the
 card back on **the values it had when the search began**. If SRS itself dies during a search, the GPU service does
 that by itself after its quiet wait.
 
-*Start values that crashed the card are never put back* (new in 3.1.0, found by the owner's hands-on test: a stress
+*Start values that crashed the card are never put back* (new in 3.1.0, found by the author's hands-on test: a stress
 test at −150 mV ended in a GPU reset, the search put −150 mV back, the next search began there, found and checked
 −140 mV - and at its end put −150 mV back again, and the card crashed a third time). At the end of every search (and
 of Quick tune's *Test...* and *Stress test the plan...*) SRS first asks: did the start voltage offset or core clock
@@ -4703,7 +4703,7 @@ in this run, or in a run of the last 24 hours (a GPU reset, a hang, the GPU no l
 value as deep or as high), or is a step that never finished noted there? If so it does **not** put that value back.
 Instead, in this order:
 
-1. this search's own suggestion, when it **passed its final check** just now (−140 mV in the owner's case);
+1. this search's own suggestion, when it **passed its final check** just now (−140 mV in the author's case);
 2. else **the last value SRS checked** on this card for that setting (a search result whose final check passed, from
    any earlier search, that never crashed the card since, and that was checked **with the same other values** the
    card would keep now - as a checked profile holds only for those);
@@ -5040,7 +5040,7 @@ limit it had. That is a write above the factory limit, made by SRS's GPU service
 the search chose; the limit may then read up to one percent step lower. To avoid it, set the limit to factory before
 the search.
 
-*Start at your present limit* (new in 3.1.0, the owner's request: "I wish I could test over 304"). On such a card the
+*Start at your present limit* (new in 3.1.0, the author's request: "I wish I could test over 304"). On such a card the
 page shows a tick: **Start at your present limit, 374 W (above the factory 304 W) - Start asks you to type 374**.
 It is never ticked by itself, and it is only there when the card's limit now is above factory.
 
@@ -5104,7 +5104,7 @@ only goes **up**: it never lowers the memory clock.
 
 > **Changing the VRAM speed can freeze the whole PC on some cards - save your work first.** Every change of the memory
 > clock - up or down, even to a speed the memory handles - makes the card retrain its memory while the screen is on,
-> and on some cards (an RX 9070 XT in the owner's test) that alone locks the PC up. So the first step of the search
+> and on some cards (an RX 9070 XT in the author's test) that alone locks the PC up. So the first step of the search
 > measures the card **as it is, without any change**; the first change is one step up. (3.0.99 could start below the
 > card's memory clock when a lower value was in the box: its first change lowered the memory clock and froze the PC.
 > Fixed in 3.1.0.)
@@ -6562,7 +6562,7 @@ the same, which is why every write is read back on every core and a mismatch end
 - **A core 0 that starts at 0 (the BIOS default) is never confirmed back.** SRS cannot tell a real 0 from an unanswered read
   (it cannot read the SMU's reply register in 4.0), so when a search writes core 0 and puts it back to 0, the search ends
   **red** ("Check the CO values", in every window of the same boot), the command line exits **3**, and the report says:
-  "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." (owner ruling 2026-12-07; the service's `status` says it too, so `co-search status` and a window with no record are red as well). Searching core 0 on a PC whose core 0 is at 0 can therefore never end green.
+  "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." (the author's ruling 2026-12-07; the service's `status` says it too, so `co-search status` and a window with no record are red as well). Searching core 0 on a PC whose core 0 is at 0 can therefore never end green.
 - A positive CO has never been seen by SRS on real hardware, and a positive BIOS CO is not searched.
 
 ### 9.26 Memory Test
@@ -6907,7 +6907,7 @@ The window reads once a second while it is shown, and nothing while it is hidden
 
 **How far this has been checked (4.0).** The reads were checked on one real PC (reads only): MSRs on all 16 threads, the memory
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read and unloaded again).
-On 2026-12-07 the owner's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
+On 2026-12-07 the author's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
 core count run on the same Ryzen 7 7800X3D confirmed the power (PPT), current (TDC, EDC) and temperature (THM) limits and the
 values, the "THM / Tctl" reading (named "THM (the SMU's own reading)" since 4.0.1) and the clock basis, so they now show numbers and "Held back by" works. The SoC VDDP voltage
 is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All four checks have run on the same Ryzen 7
@@ -6979,7 +6979,7 @@ SRS asks first: "This runs a CPU load for about N minutes. Save your work first.
 **Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped"). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 - **Boost by core count**: 1, 2, 3 ... all cores loaded one after another (best core first), 15 s each; a row per step (average and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks) and a plot of the clock against the busy cores.
-- **Clock stretch & frequency**: one core at a time, best-ranked core first (the CPPC order, so the table and the result list the cores in that order, for example 1, 5, 3, 4, 0, 2, 7, 6), 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The requested clock is worked out at a 100 MHz base clock and multiplied by the measured eCLK; the effective clock is measured and already real MHz (4.0 release fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real stretching). An effective clock more than 1 % **above** the requested clock cannot be right (the two are on different bases): it is then not used, the row says so, and the timed chain alone says at most "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)
+- **Clock stretch & frequency**: one core at a time, best-ranked core first (the CPPC order, so the table and the result list the cores in that order, for example 1, 5, 3, 4, 0, 2, 7, 6), 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The requested clock is worked out at a 100 MHz base clock and multiplied by the measured eCLK; the effective clock is measured and already real MHz (4.0 release fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real stretching). An effective clock more than 1 % **above** the requested clock cannot be right (the two are on different bases): it is then not used, the row says so, and the timed chain alone says at most "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the author's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)
 - **V/F picture**: each core under light and heavy loads, 8 s a step; a row and a plot of the voltage the CPU used at each clock it reached. It is what the PM table reported, not the SMU's own curve, and says so while the clock's basis is unconfirmed. The **slope** (mV per 100 MHz) is fitted only on the readings where the core was awake the whole time (its effective clock at least 95 % of its own requested clock; a reading where the core also slept, such as an Idle-to-load burst, sits far left at the same voltage and would flatten the line). It is shown only when at least 5 such readings span at least 300 MHz (10th to 90th percentile); otherwise the row says "no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling ...)" or "too few readings with the core awake". On a desktop CPU whose loaded cores all run at their boost ceiling this is the usual answer: the check shows the highest clock and its voltage, not a curve.
 - **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run. Efficiency needs the package-power (PPT) row. It was refused while that row was provisional; PPT was confirmed on a Ryzen 7 7800X3D on 2026-12-07, so Efficiency runs now (on a table whose PPT is not confirmed it still says so instead of starting).
 
@@ -7925,6 +7925,9 @@ it (`--no-redact`, or untick the option). Published constants such as GPT partit
 are not masked, and neither are placeholder serial numbers that identify nothing: "Default string",
 "To be filled by O.E.M." and the like, and small zero-padded numbers such as `0000000000000001` that some
 USB chips report (all digits, at least 12 of them, at least half leading zeros, at most 4 digits after them).
+A monitor's numeric serial is not masked when it is a filler that many monitors carry instead of a real one:
+`0x00000001`, or the same byte four times such as `0x01010101` (4.2.1). Any other numeric serial is masked, small
+ones such as `0x00001234` too.
 
 The **System CMOS** item (2.4) shows the CMOS RAM, which can hold the BIOS password check value: with
 Redact on (the default), its bytes (and every hexdump line in copied text) become `XX`. The ACPI evaluation log
