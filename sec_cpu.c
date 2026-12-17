@@ -1496,7 +1496,7 @@ static void msr_decimal(srs_out *o, const char *text)
     static char all[MD_LINES][MD_CPUS][48];
     static char lab[MD_LINES][40];
     char hdr[MD_CPUS][16], *t, *save = NULL, *line;
-    int nrow = 0, ncpu = 0, w[MD_CPUS], r, c, nl = 0, l;
+    int nrow = 0, ncpu = 0, w[MD_CPUS] = {0}, r, c, nl = 0, l;
     const mdrow *ap = NULL, *mp = NULL;
     double nominal = 0;
     if (!text || !(t = strdup(text))) return;
