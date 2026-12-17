@@ -64,6 +64,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 - [Remote registry paths](#remote-registry-paths) `reg-path`
 - [Remote registry service](#remote-registry-service) `reg-srv`
 - [Text converter render format](#text-converter-render-format) `render-format`
+- [Reset history](#reset-history) `resets`
 - [Intel RST service](#intel-rst-service) `rst-srv`
 - [Scheduling](#scheduling) `scheduling`
 - [Driver services](#driver-services) `services-drv`
@@ -1085,6 +1086,54 @@ Big Top's Performance tab: [User Guide 6.14.3](../USER-GUIDE.md#6143-processes).
 **In plain words.** SIV lists the Windows text-converter render formats (an Office/WordPad document-conversion feature). Linux has nothing comparable, so SRS shows a stub.
 
 **What you see.** `Status - Windows-only item in SIV`, `Linux equivalent - none`. That is expected.
+
+---
+## Reset history
+`resets` - Linux data
+
+**In plain words.** Why did my PC restart? For each of the last 20 start-ups (SRS 4.2.1): when it started, when its log
+ends, how it ended (a clean restart, power off or shutdown that the system logged, or a log that just stops), the AMD
+chipset's reset reason that the next start-up logged, machine checks and pstore crash records. Read only. See
+[User Guide 6.18](../USER-GUIDE.md#618-reset-history-why-did-my-pc-restart-421).
+
+**What you see.**
+- `Start-ups shown` - how many rows, of how many start-ups the journal keeps.
+- `How they ended` - how many ended clean, abruptly, with a shutdown that ran on, or not known.
+- `Reset reasons` - whether a logged reason points at a fault; "none logged" when the PC logs none (only AMD Ryzen PCs with Linux 6.16 or newer do).
+- `Machine checks` - in how many of these start-ups the kernel logged machine-check reports.
+- `pstore` - how many records, and whether each folder could be listed ("needs root").
+- `Note` lines - what could not be read and why.
+- The table, newest first: `Started`, `Ended` (the last line the journal kept; `running`), `How it ended` (`Clean restart`,
+  `Clean power off`, `Clean halt`, `Clean restart (kexec)`, `Clean shutdown`, `Ended abruptly`, `Shutdown began, log ran on`,
+  `Not known`, `Still running`), `Reset reason` (the value the NEXT start-up logged, `-`, `none logged` or `not known`),
+  `Machine checks` (`none`, `N corrected`, `N not corrected`, `not known`), `pstore` (`N records`, `none`, `needs root`).
+  Under a row: the reset reason in the kernel's words (red for a fault), and when a shutdown began if the log went on after it.
+- The pstore records (date, path, size) and a "How to read this" block in plain words.
+
+**Healthy / typical values.** Every row *Clean restart* or *Clean power off* (and *Still running* on top). On an AMD Ryzen PC
+with a recent kernel the clean rows show "software wrote 0xE to reset control register 0xCF9" (a restart) or "ACPI power
+state transition occurred" (a power off); on the author's PC many rows also carry "system failed to boot before failed boot
+timer expired" (bit 24), shown as the kernel words it, with no more read into it. Machine checks none, pstore none.
+
+**Unusual values and what they suggest.** *Ended abruptly* with no reset reason, or one that names no fault: usually the
+power was cut (a tripped breaker, a power supply problem) or a hard hang that the reset button or a watchdog ended - SRS
+cannot tell these apart. A reason in red (a thermal trip, an internal CPU shutdown event, the hardware watchdog, a data
+fabric or software sync flood, a parity error, the FCH / MP1 handshake): hardware, overclocking or undervolting. Machine
+checks in the start-up that ended abruptly: look at that start-up's lines (`journalctl -k -b -N`). *Not known* on every
+row: this user cannot read the system journal (the `systemd-journal`, `adm` or `wheel` group, or root, can).
+
+**Where Linux gets it.** `journalctl --list-boots -o json` (the plain table on systemd older than 251); one query for the
+shutdown lines of every start-up by their message IDs (systemd-logind's shutdown line 98268866..., systemd's "Reached target"
+39f53479... with `UNIT=` shutdown / reboot / poweroff / halt / kexec / final.target, journald's "Journal stopped" d93fb3c9... and
+"Journal started" f77379a8...: a stop followed by a start - the initrd handing over, an update restarting journald - is not an
+end); `journalctl -k -b ID -o cat` per start-up (the kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
+printed by `arch/x86/kernel/cpu/amd.c` from the FCH's S5 reset status register, and the machine-check lines, counted like the
+Machine Checks item); `/sys/fs/pstore` and `/var/lib/systemd/pstore` (listed only). All as the user, a fixed argument list,
+no shell; nothing is written. Boot IDs are used for matching and never shown.
+
+**Background.** `sysreport-search resets [--boots N]` prints the same (see the
+[CLI reference](../CLI-REFERENCE.md#resets---reset-history-421)). The journal keeps what fits its size limit, so the oldest
+start-ups drop out over time. Crash capture (pstore, a watchdog that resets a hung PC) is off on most PCs; SRS does not turn it on.
 
 ---
 ## Intel RST service  

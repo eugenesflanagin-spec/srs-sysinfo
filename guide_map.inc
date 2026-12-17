@@ -397,6 +397,7 @@
 { "reg-path", "sections-linux-os--remote-registry-paths" },
 { "reg-srv", "sections-linux-os--remote-registry-service" },
 { "render-format", "sections-linux-os--text-converter-render-format" },
+{ "resets", "sections-linux-os--reset-history" },
 { "rgb-debug", "sections-srs-items--colour-rgb-debug" },
 { "rocket-raid", "sections-storage--rocketraid" },
 { "routing", "sections-network--routing-table" },

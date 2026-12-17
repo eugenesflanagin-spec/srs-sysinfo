@@ -38,7 +38,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,resets} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -251,6 +251,11 @@ static const char *HELP =
     "        Problems and errors: the PC's warnings and errors from the kernel log and the journal, repeats\n"
     "        grouped, each explained in plain words or marked unknown; --line explains one line from any PC;\n"
     "        --entries lists the explanations. Read only; identifiers removed unless --no-redact\n"
+    "  resets [--boots N]\n"
+    "        Reset history (why did my PC restart?): the last N start-ups (default 20, at most 100) from the systemd\n"
+    "        journal - when each started and ended, how it ended (a clean restart, power off or shutdown, or a log\n"
+    "        that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore\n"
+    "        records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage\n"
     "  cpu status [--json]\n"
     "  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
     "  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
@@ -8928,6 +8933,36 @@ static int cmd_gpu_top(int argc, char **argv)
     return rc;
 }
 
+/* ---- resets (SRS 4.2.1, "Reset history"): the last start-ups, how each ended, the AMD reset reason, machine checks, pstore ----
+   Read only (journalctl as the user; the pstore folders are listed). Exit: 0 shown; 1 the boot list could not be read; 2 usage. */
+#include "reset_hist.h"
+
+static int cmd_resets(int argc, char **argv)
+{
+    static const char *const use = "usage: sysreport-search resets [--boots N]     (N = 1 .. 100, default 20)";
+    srs_out o;
+    rh_report *r;
+    int i, n = RH_DEFAULT_BOOTS, ok;
+    for (i = 2; i < argc; i++) {
+        const char *a = argv[i];
+        char *end;
+        long v;
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts(use); return 0; }
+        if (!strcmp(a, "--boots") && i + 1 < argc) {
+            v = strtol(argv[++i], &end, 10);
+            if (*end || end == argv[i] || v < 1 || v > RH_MAX_BOOTS) { fprintf(stderr, "resets: --boots takes a number from 1 to %d\n%s\n", RH_MAX_BOOTS, use); return 2; }
+            n = (int)v;
+        } else { fprintf(stderr, "resets: unknown or incomplete option '%s'\n%s\n", a, use); return 2; }
+    }
+    if (!(r = malloc(sizeof *r))) { fprintf(stderr, "resets: out of memory\n"); return 1; }
+    rh_collect(r, n);
+    so_text_init(&o, stdout);
+    rh_render(&o, r);
+    ok = r->ok;
+    free(r);
+    return ok ? 0 : 1;
+}
+
 /* ---- explain (SRS 3.1, "Problems and errors"): the PC's warnings and errors, explained; or explain given lines ----
    Read only. Its output is redacted by default (log lines carry host names, serials, addresses and the user's name),
    like a saved report: --no-redact keeps them. Exit: 0 = done (a list) or at least one line explained; 3 = only lines
@@ -9329,6 +9364,7 @@ int srs_cli_main(int argc, char **argv)
         srs_redact = redact_opt != 0;
         return cmd_explain(argc, argv);
     }
+    if (!strcmp(cmd, "resets")) return cmd_resets(argc, argv);   /* 4.2.1: Reset history, read only */
     if (!strcmp(cmd, "intel-imc-dump")) return mt_intel_dump(stdout);   /* srs-root only (root): Intel memory timings, read-only */
 #endif
     if (!strcmp(cmd, "guide")) {
