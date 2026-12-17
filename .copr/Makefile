@@ -6,7 +6,7 @@
 # This makes the source package (SRPM) in DIR the way packaging/build-rpm.sh does for the release workflow: the source
 # tarball from git (git archive, the committed tree), the man pages, and packaging/rpm/srs-sysinfo.spec with the version
 # from srs.h and the date from CHANGELOG.md written in. Copr then builds the binary packages from it in each chroot
-# (fedora-rawhide, 43, 42 x86_64), which installs the spec's BuildRequires there. See packaging/README.md, "Fedora Copr".
+# (fedora-rawhide, 44, 43, 42 x86_64), which installs the spec's BuildRequires there. See packaging/README.md, "Fedora Copr".
 #
 # On your own PC (needs git and rpmbuild): make -f .copr/Makefile srpm outdir=/tmp/srpm
 #

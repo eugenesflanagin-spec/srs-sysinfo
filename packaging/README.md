@@ -473,7 +473,8 @@ make -f .copr/Makefile srpm outdir=/tmp/srpm
 1. **Account and project.**
    - Make a Fedora account (FAS) at `accounts.fedoraproject.org` and log in to `copr.fedorainfracloud.org` with it.
    - Choose **New Project**. Name: `srs-sysinfo`.
-   - Chroots: `fedora-rawhide-x86_64`, `fedora-43-x86_64`, `fedora-42-x86_64`. SRS is x86-64 only: the spec has
+   - Chroots: `fedora-rawhide-x86_64`, `fedora-44-x86_64`, `fedora-43-x86_64`, `fedora-42-x86_64` (44 is the Fedora the
+     release workflow builds its `.rpm` on). SRS is x86-64 only: the spec has
      `ExclusiveArch: x86_64`.
    - Description and instructions: copy them from the top of `README.md`.
 2. **Build source.** In the project, go to **Packages**, then **New package**, then **SCM**:
@@ -485,7 +486,7 @@ make -f .copr/Makefile srpm outdir=/tmp/srpm
    - SRPM build method: **make_srpm**
    - Tick the package's **auto-rebuild** option (Copr's documentation: "Make sure the package auto-rebuild option is checked").
 
-   Save, then run **Rebuild** once by hand to check that all three chroots build.
+   Save, then run **Rebuild** once by hand to check that all four chroots build.
 3. **GitHub webhook.**
    - In Copr, open the project's **Settings** tab, then **Integrations**. Copy the GitHub webhook URL:
      `https://copr.fedorainfracloud.org/webhooks/github/<ID>/<UUID>/`.
