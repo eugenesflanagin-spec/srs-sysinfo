@@ -237,6 +237,73 @@ int main(void)
     rh_classify(r);
     CHECK(r->boot[0].end == RH_RUNNING && r->boot[1].end == RH_UNKNOWN && r->boot[2].end == RH_UNKNOWN, "no shutdown lines read: not known, never abrupt");
 
+    /* ---- Fable review of 4.2.1, findings 4 and 8 ---- */
+    /* (4) a 20,000-character machine-check line: the buffer grows by as many doublings as the line needs (ASan: no overflow;
+       before the fix the first 16 KB buffer was written past) */
+    memset(r, 0, sizeof *r);
+    j = json_boots(2);
+    rh_parse_boots(r, j, 20);
+    free(j);
+    {
+        size_t L = 20000, o = 0;
+        char *t = malloc(L + 400);
+        /* (the long line first: the buffer's first size, 16 KB, doubled once is still too small for it) */
+        o += (size_t)snprintf(t + o, L + 400 - o, "[Hardware Error]: ");
+        memset(t + o, 'x', L); o += L;
+        o += (size_t)snprintf(t + o, L + 400 - o, "\nmce: [Hardware Error]: Machine check events logged\n[Hardware Error]: Corrected error, no action required.\n"
+                                                  "[Hardware Error]: CPU:3 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150\n");
+        rh_kernel_text(&r->boot[0], t);
+        CHECK(r->boot[0].mce_corr == 1 && r->boot[0].kernel_lines == 4, "a 20,000-character machine-check line: read, counted (corr %d, lines %d)",
+              r->boot[0].mce_corr, r->boot[0].kernel_lines);
+        free(t);
+    }
+    /* (8) logind's "System userspace is rebooting." is a soft reboot (the boot ID stays): not an end */
+    memset(r, 0, sizeof *r);
+    j = json_boots(3);
+    rh_parse_boots(r, j, 20);
+    free(j);
+    r->ok = 1; r->wanted = 20; r->markers_read = 1;
+    marker(r, B1, LOGIND, NULL, "System userspace is rebooting.", START(0) + 600);
+    marker(r, B2, LOGIND, NULL, "System userspace is rebooting.", START(1) + 600);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 10);
+    rh_kernel_text(&r->boot[0], KERNEL_PLAIN); rh_kernel_text(&r->boot[1], KERNEL_PLAIN); rh_kernel_text(&r->boot[2], KERNEL_PLAIN);
+    rh_classify(r);
+    CHECK(by_id(r, B1)->end == RH_ABRUPT, "a soft reboot (\"System userspace is rebooting.\") is not a clean restart: B1 ended abruptly (got %d)", by_id(r, B1)->end);
+    CHECK(by_id(r, B2)->end == RH_POWEROFF, "... and does not hide a later power off (got %d)", by_id(r, B2)->end);
+    /* (8) more than 4096 start-ups: the NEWEST are kept, never the oldest 4096 */
+    {
+        int N = 5000, i, k;
+        size_t cap = (size_t)N * 160 + 16, u = 0;
+        char *big = malloc(cap), want[40];
+        u += (size_t)snprintf(big + u, cap - u, "[");
+        for (i = 0; i < N; i++)
+            u += (size_t)snprintf(big + u, cap - u, "%s{\"index\":%d,\"boot_id\":\"%032x\",\"first_entry\":%lld,\"last_entry\":%lld}",
+                                  i ? "," : "", i - (N - 1), i + 1, US(START(i)), US(END(i)));
+        snprintf(big + u, cap - u, "]");
+        memset(r, 0, sizeof *r);
+        k = rh_parse_boots(r, big, 20);
+        snprintf(want, sizeof want, "%032x", N);
+        CHECK(k == 20 && r->nall == N && !strcmp(r->boot[19].id, want) && r->boot[19].index == 0,
+              "5000 start-ups: the newest 20 kept (the last one %s, index %d; nall %d)", r->boot[19].id, r->boot[19].index, r->nall);
+        snprintf(want, sizeof want, "%032x", N - 19);
+        CHECK(!strcmp(r->boot[0].id, want), "  ... in order, oldest of them first (%s)", r->boot[0].id);
+        free(big);
+    }
+    /* (8) absurd numbers are not cast: a time of 1e300 us is "not known" (0), a pstore time past the year 9999 too, and a
+       marker time with 30 digits does not overflow (UBSan) */
+    memset(r, 0, sizeof *r);
+    CHECK(rh_parse_boots(r, "[{\"index\":0,\"boot_id\":\"" B1 "\",\"first_entry\":1e300,\"last_entry\":-5}]", 20) == 1
+          && r->boot[0].first_us == 0 && r->boot[0].last_us == 0, "JSON times 1e300 and -5: not known (got %lld %lld)", r->boot[0].first_us, r->boot[0].last_us);
+    rh_pstore_add(r, "dmesg-efi-1", 99999999999999LL, 10, 0);
+    rh_pstore_add(r, "dmesg-efi-2", -7, 10, 0);
+    CHECK(r->npstore == 2 && r->ps[0].t == 0 && r->ps[1].t == 0, "pstore times past 9999 or before 1970: not known");
+    marker(r, B1, LOGIND, NULL, "System is rebooting.", 0);
+    rh_marker(r, "{\"_BOOT_ID\":\"" B1 "\",\"__REALTIME_TIMESTAMP\":\"999999999999999999999999999999\",\"MESSAGE_ID\":\"" JSTOP "\",\"MESSAGE\":\"Journal stopped\"}");
+    CHECK(r->boot[0].jstop_us > 0, "a 30-digit marker time: read without overflow (saturated)");
+    p = page(r);
+    CHECK(p != NULL, "the page with absurd times is drawn");
+    free(p);
+
     /* no boot list: the page says why and shows no table */
     memset(r, 0, sizeof *r);
     snprintf(r->why, sizeof r->why, "there is no journalctl on this PC (not a systemd system?)");

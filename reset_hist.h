@@ -1,4 +1,4 @@
-/* reset_hist.h - Reset history: "Why did my PC restart?" (SRS 4.2.1, owner item 20b).
+/* reset_hist.h - Reset history: "Why did my PC restart?" (SRS 4.2.1).
  *
  * For each recent start-up (boot) of this PC: when it started and when its log ends, how it ended (a clean restart, power off
  * or shutdown that the system logged, or a log that just stops), the AMD chipset's reset reason that the NEXT start-up's kernel

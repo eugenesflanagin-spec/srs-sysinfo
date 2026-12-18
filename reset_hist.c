@@ -38,6 +38,8 @@ static long long now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static void when(long long us, char *b, size_t n);
+
 static void note(rh_report *r, const char *s)
 {
     int i;
@@ -78,6 +80,13 @@ static long long parse_when(const char *p, const char **end)
     return (long long)timegm(&tm) * 1000000LL;
 }
 
+/* a time in microseconds from the journal's JSON, as a whole number; 0 (not known) for one that is not finite, negative or
+   past the year 9999 (no cast of an absurd value: 1e300 would not fit in a long long) */
+static long long us_ok(double d)
+{
+    return d == d && d > 0 && d < 253402300800e6 ? (long long)d : 0;
+}
+
 int rh_parse_boots(rh_report *r, const char *text, int wanted)
 {
     rh_boot *all;
@@ -86,21 +95,23 @@ int rh_parse_boots(rh_report *r, const char *text, int wanted)
     while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
     if (!(all = calloc((size_t)cap, sizeof *all))) return -1;
     if (*p == '[') {   /* journalctl --list-boots -o json */
-        const char *e;
-        for (i = 0; (e = tj_at(p, i)) && n < cap; i++) {
+        /* the array walked element by element (tj_at stops at TJ_MAX_ELEMS, which would keep the OLDEST 4096; a journal
+           can list more start-ups than that: Fable review finding 8). Every step moves on, so the walk ends */
+        const char *e = tj_ws(p + 1), *nx;
+        for (; *e && *e != ']' && (nx = tj_skip(e, 0)); e = tj_ws(nx), e = *e == ',' ? tj_ws(e + 1) : e) {
             const char *v;
             double d;
             int idx;
-            rh_boot *b = &all[n];
+            rh_boot *b = &all[n % cap];   /* (a ring: past cap entries the oldest are overwritten, so the newest stay) */
             memset(b, 0, sizeof *b);
             if (!(v = tj_key(e, "boot_id")) || !tj_text(v, b->id, sizeof b->id) || !is_id(b->id)) continue;
             if ((v = tj_key(e, "index")) && tj_num(v, &idx)) b->index = idx;
-            if ((v = tj_key(e, "first_entry")) && tj_decimal(v, &d) != v) b->first_us = (long long)d;
-            if ((v = tj_key(e, "last_entry")) && tj_decimal(v, &d) != v) b->last_us = (long long)d;
+            if ((v = tj_key(e, "first_entry")) && tj_decimal(v, &d) != v) b->first_us = us_ok(d);
+            if ((v = tj_key(e, "last_entry")) && tj_decimal(v, &d) != v) b->last_us = us_ok(d);
             n++;
         }
     } else {   /* the plain table: "IDX BOOT ID FIRST ENTRY LAST ENTRY" (or none), then " -1 <id> <when> <when>" ("—" between them on older systemd) */
-        while (*p && n < cap) {
+        while (*p) {
             const char *nl = strchr(p, '\n'), *q;
             char line[512], id[64];
             int idx, k = 0;
@@ -109,13 +120,16 @@ int rh_parse_boots(rh_report *r, const char *text, int wanted)
             memcpy(line, p, len); line[len] = 0;
             p = nl ? nl + 1 : p + strlen(p);
             if (sscanf(line, " %d %63s%n", &idx, id, &k) != 2 || !is_id(id)) continue;
-            memset(&all[n], 0, sizeof all[n]);
-            snprintf(all[n].id, sizeof all[n].id, "%s", id);
-            all[n].index = idx;
-            q = line + k;
-            if ((all[n].first_us = parse_when(q, &q))) {
-                while (*q == ' ' || (unsigned char)*q >= 0x80) q++;   /* " ", or "—" (an em dash) */
-                all[n].last_us = parse_when(q, NULL);
+            {
+                rh_boot *b = &all[n % cap];
+                memset(b, 0, sizeof *b);
+                snprintf(b->id, sizeof b->id, "%s", id);
+                b->index = idx;
+                q = line + k;
+                if ((b->first_us = parse_when(q, &q))) {
+                    while (*q == ' ' || (unsigned char)*q >= 0x80) q++;   /* " ", or "—" (an em dash) */
+                    b->last_us = parse_when(q, NULL);
+                }
             }
             n++;
         }
@@ -125,7 +139,7 @@ int rh_parse_boots(rh_report *r, const char *text, int wanted)
     if (keep > n) keep = n;
     r->nboot = keep;
     r->nall = n;
-    memcpy(r->boot, all + (n - keep), (size_t)keep * sizeof *all);   /* journalctl lists the oldest first: keep the newest */
+    for (i = 0; i < keep; i++) r->boot[i] = all[(n - keep + i) % cap];   /* journalctl lists the oldest first: keep the newest */
     free(all);
     return keep;
 }
@@ -134,7 +148,9 @@ int rh_parse_boots(rh_report *r, const char *text, int wanted)
 
 static int kind_of_message(const char *m)
 {
-    if (strstr(m, "soft-reboot")) return 0;   /* a soft reboot keeps the kernel and the boot ID: not an end */
+    /* a soft reboot keeps the kernel and the boot ID: not an end. logind says "System userspace is rebooting." for it
+       (systemd 254 and newer), which would otherwise match "rebooting" below */
+    if (strstr(m, "soft-reboot") || strstr(m, "userspace is rebooting") || strstr(m, "userspace reboot")) return 0;
     if (strstr(m, "kexec")) return RH_KEXEC;
     if (strstr(m, "rebooting")) return RH_RESTART;
     if (strstr(m, "powering down") || strstr(m, "power off") || strstr(m, "powering off")) return RH_POWEROFF;
@@ -166,7 +182,7 @@ void rh_marker(rh_report *r, const char *json)
     if ((v = tj_key(json, "MESSAGE"))) tj_text(v, msg, sizeof msg);
     if ((v = tj_key(json, "__REALTIME_TIMESTAMP"))) tj_text(v, ts, sizeof ts);
     if (!(b = find_boot(r, id))) return;
-    t = atoll(ts);
+    t = strtoll(ts, NULL, 10);   /* (saturates on an absurd value instead of overflowing) */
     if (!strcmp(mid, ID_JOURNAL_STOP)) { if (t > b->jstop_us) b->jstop_us = t; return; }
     if (!strcmp(mid, ID_JOURNAL_START)) { if (t > b->jstart_us) b->jstart_us = t; return; }
     if (!strcmp(mid, ID_LOGIND_SHUTDOWN)) kind = kind_of_message(msg);
@@ -211,6 +227,7 @@ static void k_line(kacc *a, const char *line)
     if (a->used + l + 2 > a->cap) {
         char *x;
         size_t nc = a->cap ? a->cap * 2 : 1 << 14;
+        while (nc < a->used + l + 2) nc *= 2;   /* (Fable review finding 4: one long line can need more than one doubling) */
         if (nc > (8u << 20) || !(x = realloc(a->mce, nc))) return;   /* more than 8 MB of machine-check lines: the rest uncounted */
         a->mce = x; a->cap = nc;
     }
@@ -242,17 +259,18 @@ void rh_kernel_text(rh_boot *b, const char *text)
 {
     kacc a = { b, NULL, 0, 0 };
     const char *p = text ? text : "";
-    char line[4096];
+    char *line;
     b->kernel_read = 1;
+    if (!(line = malloc(strlen(p) + 1))) return;   /* (any line length, as the journal gives them: up to 1 MB) */
     while (*p) {
         const char *nl = strchr(p, '\n');
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        if (len >= sizeof line) len = sizeof line - 1;
         memcpy(line, p, len); line[len] = 0;
         if (len && line[len - 1] == '\r') line[len - 1] = 0;
         k_line(&a, line);
         p = nl ? nl + 1 : p + strlen(p);
     }
+    free(line);
     k_done(&a);
 }
 
@@ -263,6 +281,7 @@ void rh_pstore_add(rh_report *r, const char *name, long long t, long long size, 
     rh_pstore *s;
     if (r->npstore >= RH_MAX_PSTORE) { r->pstore_more++; return; }
     s = &r->ps[r->npstore++];
+    if (t < 0 || t > 253402300799LL) t = 0;   /* a time before 1970 or past the year 9999: not known (never multiplied past a long long) */
     snprintf(s->name, sizeof s->name, "%s", name);
     s->t = t; s->size = size; s->var = var;
 }
@@ -341,8 +360,9 @@ static const char *journalctl_path(void)
 
 typedef void (*line_fn)(void *ctx, char *line);
 
-/* journalctl with argv (argv[0] = "journalctl"), each line of its output to fn. 1 = ran (exit 0, or lines came), 0 = no
-   journalctl here (why says so), -1 = it failed (why says why). secs = this run's time limit */
+/* journalctl with argv (argv[0] = "journalctl"), each line of its output to fn. 1 = ran (exit 0, or lines came; when it
+   ended with an error status or was killed after some lines, why says so: what came may be incomplete), 0 = no journalctl
+   here (why says so), -1 = it failed (why says why). secs = this run's time limit */
 static int run_journal(const char *const *argv, line_fn fn, void *ctx, int secs, char *why, size_t wn)
 {
     /* a small fixed environment: no colours, no pager, the C locale, times in UTC (the plain boot list is read in UTC) */
@@ -351,7 +371,7 @@ static int run_journal(const char *const *argv, line_fn fn, void *ctx, int secs,
     const char *prog = journalctl_path();
     char *buf;
     size_t cap = 1 << 16, used = 0, total = 0;
-    int pfd[2], st = 0, timed_out = 0, too_big = 0, broken = 0, reaped = 0, search = 0, lines = 0;
+    int pfd[2], st = 0, timed_out = 0, too_big = 0, broken = 0, reaped = 0, search = 0, lines = 0, skip = 0;
     long long deadline = now_ms() + (long long)secs * 1000;
     pid_t pid;
     why[0] = 0;
@@ -395,25 +415,34 @@ static int run_journal(const char *const *argv, line_fn fn, void *ctx, int secs,
         if (pr < 0) { if (errno == EINTR) continue; broken = 1; break; }
         if (used + 4096 > cap) {
             char *x;
-            if (cap >= (1u << 20)) used = 0;   /* one line over 1 MB: dropped */
+            if (cap >= (1u << 20)) { used = 0; skip = 1; }   /* one line over 1 MB: dropped, up to its end (its tail is no line of its own) */
             else { cap *= 2; if (!(x = realloc(buf, cap))) { broken = 1; break; } buf = x; }
         }
         l = read(pfd[0], buf + used, cap - used - 1);
         if (l < 0 && errno == EINTR) continue;
         if (l < 0) { broken = 1; break; }
         if (l == 0) break;
+        {   /* (a NUL byte in a line would hide the rest of what was read: shown as a space) */
+            size_t k;
+            for (k = used; k < used + (size_t)l; k++) if (!buf[k]) buf[k] = ' ';
+        }
         used += (size_t)l;
         total += (size_t)l;
         buf[used] = 0;
         {
             char *s = buf, *nl;
-            while ((nl = strchr(s, '\n'))) { *nl = 0; fn(ctx, s); lines++; s = nl + 1; }
+            while ((nl = strchr(s, '\n'))) {
+                *nl = 0;
+                if (skip) skip = 0;   /* (the end of a dropped line) */
+                else { fn(ctx, s); lines++; }
+                s = nl + 1;
+            }
             used = strlen(s);
             memmove(buf, s, used + 1);
         }
         if (total > (64u << 20)) { too_big = 1; break; }
     }
-    if (buf && used && !timed_out && !too_big && !broken) { fn(ctx, buf); lines++; }   /* a last line without its newline */
+    if (buf && used && !skip && !timed_out && !too_big && !broken) { fn(ctx, buf); lines++; }   /* a last line without its newline */
     close(pfd[0]);
     free(buf);
     if (!timed_out && !too_big && !broken)
@@ -433,6 +462,10 @@ static int run_journal(const char *const *argv, line_fn fn, void *ctx, int secs,
     if (too_big) { snprintf(why, wn, "the systemd journal gave more than 64 MB; the rest was not read"); return -1; }
     if (broken) { snprintf(why, wn, "the systemd journal could not be read to the end (out of memory or a read error)"); return -1; }
     if (WIFEXITED(st) && WEXITSTATUS(st) && !lines) { snprintf(why, wn, "journalctl ended with status %d and gave nothing", WEXITSTATUS(st)); return -1; }
+    if (WIFSIGNALED(st) && !lines) { snprintf(why, wn, "journalctl was ended by signal %d and gave nothing", WTERMSIG(st)); return -1; }
+    /* (Fable review finding 8: an error status or a signal after some lines - what came may be only part of it) */
+    if (WIFEXITED(st) && WEXITSTATUS(st)) snprintf(why, wn, "journalctl ended with status %d after %d line%s", WEXITSTATUS(st), lines, lines == 1 ? "" : "s");
+    else if (WIFSIGNALED(st)) snprintf(why, wn, "journalctl was ended by signal %d after %d line%s", WTERMSIG(st), lines, lines == 1 ? "" : "s");
     return 1;
 }
 
@@ -487,6 +520,11 @@ void rh_collect(rh_report *r, int nboots)
     const char *list_text[] = { "journalctl", "--list-boots", "--no-pager", "-q", NULL };
     gbuf g = { NULL, 0, 0, 0 };
     long long start = now_ms();
+    int total = RH_TOTAL_SECS;
+    if (testing() && getenv("SRS_TEST_RESETS_TOTAL_SECS")) {   /* (a test's shorter limit: the slow stand-in journal) */
+        int t = atoi(getenv("SRS_TEST_RESETS_TOTAL_SECS"));
+        if (t > 0 && t < RH_TOTAL_SECS) total = t;
+    }
     int rc, i, n;
     memset(r, 0, sizeof *r);
     r->wanted = nboots < 1 ? RH_DEFAULT_BOOTS : nboots > RH_MAX_BOOTS ? RH_MAX_BOOTS : nboots;
@@ -501,6 +539,11 @@ void rh_collect(rh_report *r, int nboots)
         n = rc == 1 && !g.oom ? rh_parse_boots(r, g.p, r->wanted) : -1;
     }
     free(g.p);
+    if (n > 0 && why[0]) {   /* (it ran, but ended with an error status or a signal: the newest start-ups may be missing) */
+        char b[300];
+        snprintf(b, sizeof b, "The list of start-ups may be incomplete (%s).", why);
+        note(r, b);
+    }
     if (n <= 0) {
         if (rc == 1) snprintf(r->why, sizeof r->why, "the systemd journal gave no list of start-ups (it may keep none, or this user may not read it)");
         else snprintf(r->why, sizeof r->why, "%s", why[0] ? why : "the systemd journal could not be read");
@@ -526,25 +569,47 @@ void rh_collect(rh_report *r, int nboots)
         argv[a++] = "UNIT=halt.target"; argv[a++] = "UNIT=kexec.target"; argv[a++] = "UNIT=final.target";
         argv[a] = NULL;
         rc = run_journal(argv, marker_line, r, RH_JOURNAL_SECS, why, sizeof why);
-        if (rc == 1) r->markers_read = 1;
-        else {
+        if (rc == 1) {
+            r->markers_read = 1;
+            if (why[0]) {
+                char b[300];
+                snprintf(b, sizeof b, "The shutdown lines may be incomplete (%s), so a start-up may show \"Ended abruptly\" "
+                         "though it was shut down cleanly.", why);
+                note(r, b);
+            }
+        } else {
             char b[300];
             snprintf(b, sizeof b, "The shutdown lines could not be read (%s), so how each start-up ended is not known.", why);
             note(r, b);
         }
     }
 
-    /* 3. each start-up's kernel lines: the reset reason the next start-up logged, and the machine checks */
-    for (i = 0; i < r->nboot; i++) {
+    /* 3. each start-up's kernel lines: the reset reason the next start-up logged, and the machine checks. Newest first (the
+       list is oldest first here): when time runs out, the oldest start-ups are the ones left out, never the newest, whose
+       reset reason tells why the PC last restarted (Fable review finding 5) */
+    for (i = r->nboot - 1; i >= 0; i--) {
         rh_boot *b = &r->boot[i];
         kacc acc = { b, NULL, 0, 0 };
         const char *argv[] = { "journalctl", "-k", "-b", b->id, "-o", "cat", "--no-pager", "-q", NULL };
-        int left = RH_TOTAL_SECS - (int)((now_ms() - start) / 1000);
-        if (left <= 0) { note(r, "Reading the journal took too long: the older start-ups' kernel lines were not read."); break; }
+        int left = total - (int)((now_ms() - start) / 1000);
+        if (left <= 0) {
+            char nb[300], a[32], z[32];
+            when(r->boot[0].first_us, a, sizeof a);
+            when(b->first_us, z, sizeof z);
+            if (i == 0) snprintf(nb, sizeof nb, "Reading the journal took too long: the kernel lines of the oldest start-up shown (started %s) "
+                                 "were not read, so its machine checks are not known.", a);
+            else snprintf(nb, sizeof nb, "Reading the journal took too long: the kernel lines of the %d oldest start-ups shown (started %s "
+                          "to %s) were not read, so their machine checks, and the reset reasons they logged for the start-ups before "
+                          "them, are not known.", i + 1, a, z);
+            note(r, nb);
+            break;
+        }
         rc = run_journal(argv, kernel_line, &acc, left < RH_JOURNAL_SECS ? left : RH_JOURNAL_SECS, why, sizeof why);
         k_done(&acc);
-        if (rc == 1) b->kernel_read = 1;
-        else { char nb[300]; snprintf(nb, sizeof nb, "Kernel lines not read: %s.", why); note(r, nb); }
+        if (rc == 1) {
+            b->kernel_read = 1;
+            if (why[0]) note(r, "The kernel lines of some start-ups may be incomplete (journalctl ended with an error status or was killed).");
+        } else { char nb[300]; snprintf(nb, sizeof nb, "Kernel lines not read: %s.", why); note(r, nb); }
     }
     {
         int any = 0;

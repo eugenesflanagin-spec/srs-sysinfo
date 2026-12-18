@@ -75,7 +75,7 @@ x86/amd: Previous system reset reason [0x00300800]: software wrote 0xE to reset 
 x86/amd: Previous system reset reason [0x00300800]: ACPI power state transition occurred
 EOF
 # the stand-in journalctl (SRS runs it with a fixed environment, so every path is written into it)
-mkstand() {   # mkstand FILE [no-json|missing]
+mkstand() {   # mkstand FILE [no-json|json-ignored|missing|slow|list-fails]
     {
         echo '#!/bin/sh'
         [ "${2:-}" = missing ] && echo 'exit 127'
@@ -84,7 +84,9 @@ mkstand() {   # mkstand FILE [no-json|missing]
         echo '  *" --list-boots "*)'
         if [ "${2:-}" = no-json ]; then echo "    case \" \$* \" in *\" -o json \"*) echo 'Unknown output format json' >&2; exit 1 ;; *) cat \"$TMP/boots.txt\" ;; esac ;;"
         elif [ "${2:-}" = json-ignored ]; then echo "    cat \"$TMP/boots.txt\" ;;"   # an older journalctl that ignores -o json for the list
+        elif [ "${2:-}" = list-fails ]; then echo "    cat \"$TMP/boots.json\"; exit 1 ;;"   # the list, then an error status
         else echo "    case \" \$* \" in *\" -o json \"*) cat \"$TMP/boots.json\" ;; *) cat \"$TMP/boots.txt\" ;; esac ;;"; fi
+        [ "${2:-}" = slow ] && echo "  *\" -k -b \"*) sleep 2; for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
         echo "  *\" -k -b \"*) for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
         echo "  *MESSAGE_ID=*) cat \"$TMP/markers.json\" ;;"
         echo 'esac'
@@ -96,6 +98,8 @@ mkstand "$TMP/journalctl"
 mkstand "$TMP/journalctl-nojson" no-json
 mkstand "$TMP/journalctl-jsonignored" json-ignored
 mkstand "$TMP/journalctl-missing" missing
+mkstand "$TMP/journalctl-slow" slow
+mkstand "$TMP/journalctl-listfails" list-fails
 mkdir -p "$TMP/pstore/sys" "$TMP/pstore/var"
 echo made-up >|"$TMP/pstore/sys/dmesg-efi-177235380000001"; touch -d "2026-03-01 09:30:00 UTC" "$TMP/pstore/sys/dmesg-efi-177235380000001"
 
@@ -140,6 +144,22 @@ diff <(grep -E '^2026-03-01' "$TMP/out1") <(grep -E '^2026-03-01' "$TMP/out2") >
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-jsonignored SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out2b" 2>&1; rc=$?
 [ $rc = 0 ] && diff <(grep -E '^2026-03-01' "$TMP/out1") <(grep -E '^2026-03-01' "$TMP/out2b") >/dev/null \
     && ok "a journalctl that ignores -o json (prints the plain table, exit 0): the same rows" || bad "json ignored: exit $rc, $(grep -cE '^2026' "$TMP/out2b") rows"
+
+echo "== Fable review finding 5: a slow journal - the newest start-ups' kernel lines first, the skipped oldest named"
+# 2 s per kernel-line query and a 5 s limit (SRS_TEST_RESETS_TOTAL_SECS, test mode only; 30 s normally): D and C are read,
+# B's run is cut at the limit, A is not started. The reasons that tell why the PC LAST restarted (logged by D and C) are there
+SRS_TEST_RESETS_TOTAL_SECS=5 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-slow SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out8" 2>&1; rc=$?
+[ $rc = 0 ] && ok "slow journal: exit 0" || bad "slow journal: exit $rc"
+grep -E '^2026-03-01 10:05 +2026-03-01 11:00 +Clean restart +0x00300800 +1 corrected' "$TMP/out8" >/dev/null \
+    && ok "  ... the newest start-ups read first: D's reset reason on C's row, C's machine check" || bad "  ... C's row: $(grep '^2026-03-01 10:05' "$TMP/out8")"
+grep -E '^2026-03-01 09:05 .*0x08000800' "$TMP/out8" >/dev/null && ok "  ... C's sync flood on B's row (the fault that ended B)" || bad "  ... B's row: $(grep '^2026-03-01 09:05' "$TMP/out8")"
+has "$TMP/out8" "the kernel lines of the oldest start-up shown (started 2026-03-01 08:00) were not read" "  ... the note names the oldest start-up as the one skipped"
+grep -q "newest start-up" "$TMP/out8" && bad "  ... a note about the newest" || ok "  ... no newest start-up skipped"
+
+echo "== finding 8: journalctl ends with an error status after the list"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-listfails SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out9" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(grep -cE '^2026-03-01 [0-9:]+ +(running|2026-)' "$TMP/out9")" = 4 ] && ok "the list that came is shown (4 rows)" || bad "list then status 1: exit $rc, $(grep -cE '^2026-03-01' "$TMP/out9") rows"
+has "$TMP/out9" "The list of start-ups may be incomplete (journalctl ended with status 1 after 1 line)." "  ... and the note says it may be incomplete"
 
 echo "== --boots"
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets --boots 2 >|"$TMP/out3" 2>&1
