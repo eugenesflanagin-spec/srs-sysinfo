@@ -347,13 +347,16 @@ static void one_ctrl(const char *root, const char *key, bn_ps *o, char *bo, size
 /* Each controller has a slot. A pass starts a reader thread for every controller that is not being read already and not backed
    off, then waits at most BN_WAIT_MS for them. A reader that is still in the kernel then (a drive that does not answer) is left
    to finish on its own: the controller is answered "still waiting for the drive's answer", and no second command is sent to
-   it while its reader runs. The service's connection thread is therefore never held longer than BN_WAIT_MS, whatever a drive
+   it while its reader runs. A later pass does not wait for that reader again (follow-up M-a): it answers "still waiting" at
+   once, so one hung drive never slows the others' answers. When the reader has finished, the next pass gives its late answer
+   once (fresh), without a new command; after that the back-off, if the answer was slow, applies. The service's connection thread is therefore never held longer than BN_WAIT_MS, whatever a drive
    does, so the service's stuck check and systemd's watchdog are never tripped by a drive. */
 typedef struct {
     int used, busy;                 /* busy: a reader thread is asking this controller now */
     char ctrl[16], key[BN_KEY];     /* the drive (serial|model) the back-off belongs to */
     unsigned long long gen;         /* finished reads */
     bn_ps res;                      /* the last finished read */
+    int fresh;                      /* res came after its pass had stopped waiting and has not been answered yet */
     long long backoff_until;        /* monotonic ms; 0 = none */
     char backoff_why[96];
 } bn_slot;
@@ -385,6 +388,7 @@ static void *reader_main(void *arg)
         snprintf(bs.s[j->k].backoff_why, sizeof bs.s[j->k].backoff_why, "%s", bo);
     }
     bs.s[j->k].busy = 0;
+    bs.s[j->k].fresh = 1;
     bs.s[j->k].gen++;
     pthread_cond_broadcast(&bs.cv);
     pthread_mutex_unlock(&bs.mu);
@@ -476,10 +480,21 @@ int bn_nvme_read(const char *root, bn_ps *out, int max)
         }
         s = &bs.s[k[i]];
         g0[i] = s->gen;
-        if (s->busy) { wait[i] = 1; pthread_mutex_unlock(&bs.mu); continue; }   /* its reader still runs: wait for it, send nothing */
-        if (strcmp(s->key, key)) {   /* another drive under this name: no back-off of the old one */
+        if (s->busy) {   /* its reader, from an earlier pass, still runs: send nothing, and do not wait for it again (M-a) */
+            pthread_mutex_unlock(&bs.mu);
+            snprintf(out[i].why, sizeof out[i].why, "still waiting for the drive's answer");
+            continue;
+        }
+        if (strcmp(s->key, key)) {   /* another drive under this name: no back-off of the old one, nor its late answer */
             snprintf(s->key, sizeof s->key, "%s", key);
             s->backoff_until = 0;
+            s->fresh = 0;
+        }
+        if (s->fresh) {   /* the late answer of an earlier pass's reader: given once, with no new command */
+            out[i] = s->res;
+            s->fresh = 0;
+            pthread_mutex_unlock(&bs.mu);
+            continue;
         }
         /* (c) backed off after a slow answer or a failed command */
         if (s->backoff_until && bn_mono_ms() < s->backoff_until) {
@@ -518,7 +533,7 @@ int bn_nvme_read(const char *root, bn_ps *out, int max)
     }
     for (i = 0; i < n; i++) {
         if (!wait[i]) continue;
-        if (bs.s[k[i]].gen != g0[i]) out[i] = bs.s[k[i]].res;
+        if (bs.s[k[i]].gen != g0[i]) { out[i] = bs.s[k[i]].res; bs.s[k[i]].fresh = 0; }
         else snprintf(out[i].why, sizeof out[i].why, "still waiting for the drive's answer");
     }
     pthread_mutex_unlock(&bs.mu);

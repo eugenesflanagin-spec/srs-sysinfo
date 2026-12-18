@@ -76,7 +76,7 @@ static int ask(const char *req, const char *what, int wait_ms, char **line, chr_
         else if (!strcmp(what, "the EC"))   /* (task 11: 256 EC transactions can take a moment; the service keeps the reading) */
             snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (reading the EC's 256 registers can take a moment, or the "
                      "service is just starting); try again in a second", wait_ms / 1000.0);
-        else if (!strcmp(what, "the NVMe power states"))   /* (4.2.2: the service answers within about 2 s whatever the drives do) */
+        else if (!strcmp(what, "the NVMe power states"))   /* (4.2.2: the service answers within about 0.7 s whatever the drives do) */
             snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (it may be just starting); try again in a few seconds",
                      wait_ms / 1000.0);
         else

@@ -108,8 +108,9 @@ void chr_nvme_na_fmt(const char *why, char *out, size_t n);
    whole process (every row of a report shares that answer), waiting at most wait_ms (the GTK main thread renders the items) */
 #define CHR_NVME_ITEM_MS 5000
 /* the items render on the GTK main thread: at most 1 s, as the [ec-live] item (CHR_EC_ITEM_WAIT_MS). A healthy drive answers in
-   milliseconds; a drive the service is still waiting for (it waits up to 2 s, BN_WAIT_MS) gives no row this time, and the
-   service keeps its answer for the next ask */
+   milliseconds. The service waits at most 0.7 s for the drives (BN_WAIT_MS) and answers the rest "still waiting for the drive's
+   answer", so a slow or hung drive gets "n/a (still waiting ...)" and the healthy ones keep their rows; only a service that does
+   not answer within 1 s at all (just starting, or stuck) gives no row */
 #define CHR_NVME_ITEM_WAIT_MS 1000
 int chr_nvme_ps_item(const char *ctrl, int wait_ms, char *out, size_t n);
 /* task 10: one MSR on every CPU SRS's GPU service was handed a descriptor for. ok[i] 1 = v[i] read; 0 = "not readable" (the CPU

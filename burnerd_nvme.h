@@ -15,7 +15,8 @@
 #define BURNERD_NVME_H
 
 #define BN_MAX_CTRL 32              /* controllers answered at most */
-#define BN_WAIT_MS 2000             /* bn_nvme_read waits at most this long for the drives (well inside the client's 3.2 s) */
+#define BN_WAIT_MS 700              /* bn_nvme_read waits at most this long for the drives: inside the report item's 1 s
+                                       (CHR_NVME_ITEM_WAIT_MS), so one slow drive never costs the others their rows (follow-up M-c) */
 #define BN_PSD_BASE 2048            /* Identify Controller: power state descriptor 0 starts at this byte ... */
 #define BN_PSD_SIZE 32              /* ... each one is 32 bytes ... */
 #define BN_PSD_MAX 32               /* ... and there are at most 32 of them (states 0 .. 31) */
@@ -45,7 +46,8 @@ int bn_psd_parse(const unsigned char *idctrl4096, int ps, double *max_w, int *no
    them. A controller that cannot be asked (not live, not PCIe, no device node, an error from the drive), that is backed off (a
    command took longer than 1 s or failed: no command for 10 minutes, or until another drive takes its name) or whose reader is
    still waiting for the drive is returned with ok 0 and a short reason; the others are still answered. A reader that is still
-   waiting is left to finish on its own, and no second command is sent to that controller meanwhile */
+   waiting is left to finish on its own, no second command is sent to that controller meanwhile, and later calls do not wait
+   for it again; its late answer is returned once by the next call */
 int bn_nvme_read(const char *root, bn_ps *out, int max);
 
 #endif

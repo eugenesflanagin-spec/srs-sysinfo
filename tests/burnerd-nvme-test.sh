@@ -250,12 +250,32 @@ ms=$(( (t1 - t0) / 1000000 ))
 [ "$ms" -lt 1500 ] && ok "hung: the ask came back in $ms ms (the service waits 0.4 s here, never the drive's 2.5 s)" || bad "hung: the ask took $ms ms"
 jsok "$TMP/h1.json" 'd["ok"] is True and d["nvme"][0]["ok"] is False and "still waiting" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True and d["nvme"][1]["ps"] == 2' "hung: nvme0 \"still waiting for the drive's answer\", nvme1 answered (PS2)"
 c1=$(cn nvme1); c0=$(cn nvme0)
-ask '{"method":"nvme_ps_read"}' >"$TMP/h2.json"
+t0=$(date +%s%N); ask '{"method":"nvme_ps_read"}' >"$TMP/h2.json"; t1=$(date +%s%N)
+ms=$(( (t1 - t0) / 1000000 ))
+# follow-up M-a: a controller whose reader is left from an earlier pass is answered at once, not waited for again
+[ "$ms" -lt 250 ] && ok "hung: the next ask is not held by the hanging nvme0 again ($ms ms; the wait is 0.4 s)" || bad "hung: the next ask took $ms ms (waited for nvme0's old reader again)"
 jsok "$TMP/h2.json" 'd["nvme"][0]["ok"] is False and "still waiting" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True' "hung: a new ask while nvme0 still hangs: nvme0 still waiting, nvme1 fresh"
 [ "$(cn nvme0)" = "$c0" ] && [ "$(cn nvme1)" -gt "$c1" ] && ok "hung: ... no second command was sent to the hanging nvme0; nvme1 was asked again" || bad "hung: nvme0 $(cn nvme0) (was $c0), nvme1 $(cn nvme1) (was $c1)"
 sleep 2.5
+c0=$(cn nvme0)
 ask '{"method":"nvme_ps_read"}' >"$TMP/h3.json"
-jsok "$TMP/h3.json" 'd["nvme"][0]["ok"] is False and "slow answer" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True' "hung: once its answer came (2.5 s), nvme0 is backed off as slow"
+# follow-up M-a: the late answer is not thrown away: the next pass gives it (once), then the drive is backed off as slow
+jsok "$TMP/h3.json" 'd["nvme"][0]["ok"] is True and d["nvme"][0]["ps"] == 0 and d["nvme"][1]["ok"] is True' "hung: once its answer came (2.5 s), the next ask gives nvme0's late answer (PS0)"
+[ "$(cn nvme0)" = "$c0" ] && ok "hung: ... without asking nvme0 again" || bad "hung: nvme0 was asked again ($(cn nvme0), was $c0)"
+ask '{"method":"nvme_ps_read"}' >"$TMP/h4.json"
+jsok "$TMP/h4.json" 'd["nvme"][0]["ok"] is False and "slow answer" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True' "hung: after that, nvme0 is backed off as slow"
+[ "$(cn nvme0)" = "$c0" ] && ok "hung: ... and still not asked" || bad "hung: nvme0 asked while backed off"
+
+echo "== slow_default (follow-up M-c): with the real wait, a drive 1.5 s slow never holds the answer for 1 s (the report's limit)"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"; ctrl nvme1 2 2 "800,0 500,0 100,2"
+echo 1500 >"$F/nvme0/delay_0a"
+start SRS_TEST_NVME_CACHE_MS=0 || exit 1
+t0=$(date +%s%N); ask '{"method":"nvme_ps_read"}' >"$TMP/d1.json"; t1=$(date +%s%N)
+ms=$(( (t1 - t0) / 1000000 ))
+[ "$ms" -lt 950 ] && ok "slow_default: answered in $ms ms (under the report's 1 s)" || bad "slow_default: took $ms ms"
+jsok "$TMP/d1.json" 'd["nvme"][0]["ok"] is False and "still waiting" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True and d["nvme"][1]["ps"] == 2' "slow_default: the healthy nvme1 answered, nvme0 still waiting"
+stop
 
 echo "== second_ask (I2d): while a read is in flight, another ask gets the last answer with its age, or busy, at once"
 fresh_root

@@ -398,6 +398,45 @@ PY
     O=$(SRS_TESTING=1 SRS_BURNERD_SOCKET=$TMP/old.sock run '[stornvme]')
     hasnt "$O" "Power state" "an older service (unknown method): no power-state row, no error - the 4.2.1 report"
     kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+    # follow-up (the report's 1 s limit): a service that takes the connection and never answers - the report waits 1 s, no row
+    python3 -I - "$TMP/mute.sock" <<'PY' &
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(sys.argv[1]); s.listen(8); s.settimeout(20)
+held = []
+try:
+    while True:
+        c, _ = s.accept(); held.append(c)
+except Exception:
+    pass
+PY
+    DPID=$!
+    for i in $(seq 1 50); do [ -S "$TMP/mute.sock" ] && break; sleep 0.05; done
+    t0=$(date +%s%N); O=$(SRS_TESTING=1 SRS_BURNERD_SOCKET=$TMP/mute.sock run '[stornvme]'); t1=$(date +%s%N); ms=$(( (t1 - t0) / 1000000 ))
+    hasnt "$O" "Power state" "a service that never answers: no power-state row (the 4.2.1 report)"
+    [ "$ms" -lt 1600 ] && ok "... the report waited at most about 1 s for it ($ms ms for the whole report)" || bad "the report took $ms ms with a mute service"
+    kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+    # follow-up M-c: one slow drive (1.5 s) or one hung drive never blanks the healthy drives' rows
+    if [ $# -ge 2 ]; then
+        printf 'live\n' >"$R/sys/class/nvme/$2/state"; rm -f "$NF/opcodes.log"
+        for dl in 1500 9000; do
+            echo "$dl" >"$NF/$1/delay_0a"
+            SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh \
+                FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent SRS_TEST_NVME_CACHE_MS=0 "$BDT" >"$TMP/daemon.log" 2>&1 &
+            DPID=$!
+            for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && break; sleep 0.05; done
+            for pass in 1 2; do
+                t0=$(date +%s%N); O=$(SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK run '[stornvme]'); t1=$(date +%s%N); ms=$(( (t1 - t0) / 1000000 ))
+                nps=$(grep -cE "^Power state +PS4, up to 0\.05 W \(sleeping\)$" <<<"$O"); nwt=$(grep -cE "^Power state +n/a \(still waiting for the drive's answer\)$" <<<"$O")
+                if [ $pass = 2 ] && [ $dl = 1500 ]; then want="2 0"; what="both rows: the slow drive's late answer and the healthy one"
+                else want="1 1"; what="the healthy row, and \"n/a (still waiting for the drive's answer)\" for the slow one"; fi
+                [ "$nps $nwt" = "$want" ] && ok "$1 ${dl} ms slow, report $pass: $what ($ms ms)" \
+                    || { bad "$1 ${dl} ms slow, report $pass: wanted $want PS4 / still-waiting rows, got $nps $nwt ($ms ms)"; grep -F "Power state" <<<"$O"; }
+                [ $pass = 1 ] && sleep 1.5   # a new report (a new process: no client cache; the service keeps none here)
+            done
+            kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+            rm -f "$NF/$1/delay_0a"
+        done
+    fi
 else
     echo "  skip  [stornvme] through the service (no NVMe controller on this PC, or no SRS-BURNERD-TEST given)"
 fi
