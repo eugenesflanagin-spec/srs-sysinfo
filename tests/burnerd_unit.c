@@ -104,7 +104,8 @@ static void plan_tests(void)
     checks++;
     if (L.floor_mv != -110 || L.ceiling_mhz != 1000 || L.suggested_cap_mhz != 500 || L.suggested_floor_mv != -110) { printf("  FAIL  default limits\n"); fails++; }
 #define W(...) (memset(&w, 0, sizeof w), (void)(__VA_ARGS__), &w)
-    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100), 0, "vo -100|c", NULL);
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100), 0, "vo -100|s 300|m 1 1375|c", NULL);   /* (Fable review finding 1: every commit
+                                                                                         stages the other lines again) */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -111), 0, NULL, "below-floor");
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -121), 0, NULL, "below-floor");          /* LACT's own value: still below SRS's floor */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -201), 0, NULL, "out-of-range");         /* the range is checked first */
@@ -112,7 +113,7 @@ static void plan_tests(void)
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501), 0, NULL, "needs-confirmation");
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501, w.past_suggested_cap = 1), 0, NULL, "foreign-value");   /* LACT's -121 mV would go along */
     g.vo_mv = -50;
-    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501, w.past_suggested_cap = 1), 0, "s 501|c", NULL);
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501, w.past_suggested_cap = 1), 0, "s 501|vo -50|m 1 1375|c", NULL);
     g.vo_mv = -121;
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 1001, w.past_suggested_cap = 1), 0, NULL, "out-of-range");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305), 0, NULL, "needs-confirmation");
@@ -120,7 +121,10 @@ static void plan_tests(void)
     g.vo_mv = -50;   /* 4.2.1 (drm/amd 5935): a power limit alone with an undervolt - the table staged again, the power limit, the commit */
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, "vo -50|s 300|m 1 1375|305000000|c", NULL);
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1, w.no_recommit = 1), 0, "305000000", NULL);   /* (power_back, a fan staged) */
-    { bc_card z = g; z.vo_mv = 0; z.sclk_off_mhz = 0;   /* no offsets: the power limit alone, one write */
+    { bc_card z = g; z.vo_mv = 0; z.sclk_off_mhz = 0;   /* no offsets, but a memory clock line: staged again too (Fable finding 1:
+                                                           the power-limit upload of older kernels resets the memory clock) */
+      plan(&z, &L, W(w.has_power = 1, w.power_w = 250), 0, "vo 0|s 0|m 1 1375|250000000|c", NULL);
+      z.mclk_max_mhz = z.mclk_min_mhz = BC_NONE;          /* no offsets and no memory clock line: the power limit alone, one write */
       plan(&z, &L, W(w.has_power = 1, w.power_w = 250), 0, "250000000", NULL); }
     { bp_want x; memset(&x, 0, sizeof x); x.has_power = 1; x.power_w = 305; x.rewrite = x.above_factory_power = 1; g.vo_mv = -121;   /* the service's own write-back: exempt */
       plan(&g, &L, &x, 0, "305000000", NULL); }
@@ -136,7 +140,7 @@ static void plan_tests(void)
     {
         bp_limits LA = L;
         LA.allow_lact_override = 1;
-        plan(&g, &LA, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, "vo -50|c", NULL);
+        plan(&g, &LA, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, "vo -50|s 300|m 1 1375|c", NULL);
         plan(&g, &LA, W(w.reset = 1, w.override_lact = 1), 1, "r|c|304000000", NULL);
         plan(&g, &LA, W(w.has_vo = 1, w.vo_mv = -50), 1, NULL, "lact-running");
     }
@@ -156,7 +160,7 @@ static void plan_tests(void)
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");
     plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, NULL, "foreign-value");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "foreign-value");       /* RTM M30 (owner, 2026-11-28): refused too */
-    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_sclk = 1, w.sclk_off_mhz = 200), 0, "s 200|vo -100|c", NULL);   /* it sets the voltage itself */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_sclk = 1, w.sclk_off_mhz = 200), 0, "s 200|vo -100|m 1 1375|c", NULL);   /* it sets the voltage itself */
     plan(&g, &L, W(w.reset = 1), 0, "r|c|304000000", NULL);                         /* r replaces the whole table */
     {
         const char *c = NULL;
@@ -168,10 +172,10 @@ static void plan_tests(void)
         }
         g.vo_mv = -50;
         checks++;
-        if (bp_make(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, &p, &c, m, sizeof m) || p.nc != 3) { printf("  FAIL  carried: %d (%s)\n", p.nc, m); fails++; }
+        if (bp_make(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, &p, &c, m, sizeof m) || p.nc != 1 || p.restaged != 2) { printf("  FAIL  carried: %d (%s)\n", p.nc, m); fails++; }
         bp_carry_text(p.carry, p.nc, t, sizeof t);
         checks++;
-        if (strcmp(t, "voltage offset -50 mV, memory clock (highest) 1375 MHz, memory clock (lowest) 1375 MHz")) { printf("  FAIL  carry text: %s\n", t); fails++; }
+        if (strcmp(t, "memory clock (lowest) 1375 MHz")) {   /* (the voltage offset and the highest memory clock are staged again: plan values) */ printf("  FAIL  carry text: %s\n", t); fails++; }
         /* right before the commit: SRS's own value must show as staged */
         {
             bc_card t2 = g;
@@ -179,7 +183,7 @@ static void plan_tests(void)
             char why2[300];
             t2.sclk_off_mhz = 200;
             checks++;
-            if (bp_carried(&t2, &L, &p, 1, &k, NULL, why2, sizeof why2) || k != 3) { printf("  FAIL  carried before the commit: %s\n", why2); fails++; }
+            if (bp_carried(&t2, &L, &p, 1, &k, NULL, why2, sizeof why2) || k != 1) { printf("  FAIL  carried before the commit: %s\n", why2); fails++; }
             t2.sclk_off_mhz = 250;
             checks++;
             if (!bp_carried(&t2, &L, &p, 1, &k, NULL, why2, sizeof why2) || !strstr(why2, "another program")) { printf("  FAIL  a changed staged value: %s\n", why2); fails++; }
@@ -191,7 +195,7 @@ static void plan_tests(void)
     g.vo_mv = 5;  plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");   /* overvolt (the range is 0 at most: outside it) */
     g.r_vo[1] = 50; plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value"); g.r_vo[1] = 0;   /* inside a +50 range: still an overvolt */
     g.vo_mv = -50; g.sclk_off_mhz = 800;
-    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60), 0, "vo -60|c", NULL);              /* +800 MHz: inside the default +1000 ceiling */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60), 0, "vo -60|s 800|m 1 1375|c", NULL);   /* +800 MHz: inside the default +1000 ceiling */
     {
         bp_limits LC = L;
         LC.ceiling_mhz = LC.suggested_cap_mhz = 300;
@@ -199,13 +203,13 @@ static void plan_tests(void)
     }
     g.sclk_off_mhz = 300; g.mclk_min_mhz = 1450;
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60), 0, NULL, "foreign-value");         /* lowest memory clock above the highest */
-    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60, w.has_mclk = 1, w.mclk_max_mhz = 1460), 0, "m 1 1460|vo -60|c", NULL);
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60, w.has_mclk = 1, w.mclk_max_mhz = 1460), 0, "m 1 1460|vo -60|s 300|c", NULL);
     g.mclk_min_mhz = 1375; g.r_vo[0] = g.r_vo[1] = BC_NONE;
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");   /* a voltage offset without a reported range */
     /* re-check A: amdgpu assigns a highest memory clock before refusing one below the lowest: never sent */
     card9070(&g); g.vo_mv = -50;
     plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1374), 0, NULL, "out-of-range");
-    plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1375), 0, "m 1 1375|c", NULL);
+    plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1375), 0, "m 1 1375|vo -50|s 300|c", NULL);
     g.mclk_min_mhz = BC_NONE;
     plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, NULL, "no-range");
     {
@@ -231,7 +235,7 @@ static void plan_tests(void)
     r3 = g; r3.sclk_off_mhz = BC_NONE; r3.r_sclk[0] = r3.r_sclk[1] = BC_NONE; r3.sclk_max_mhz = 2900; r3.r_sclk_abs[0] = 500; r3.r_sclk_abs[1] = 5000;
     plan(&r3, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 100), 0, NULL, "not-supported");
     r3.sclk_min_mhz = 500; r3.mclk_min_mhz = 97; r3.mclk_max_mhz = 1249; r3.vo_mv = 0;
-    plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, "vo -50|c", NULL);             /* RDNA 3: its clocks inside their ranges go along */
+    plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, "vo -50|m 1 1249|c", NULL);    /* RDNA 3: its clocks inside their ranges go along */
     r3.sclk_max_mhz = 5100;
     plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "foreign-value");
     r3.sclk_max_mhz = 2900; r3.sclk_min_mhz = 3000;
@@ -261,7 +265,7 @@ static void plan_tests(void)
         bp_limits L3;
         if (bp_limits_parse("allow_lact_override = 1\n", &L3, why, sizeof why) || !L3.allow_lact_override) { printf("  FAIL  allow_lact_override = 1: %s\n", why); fails++; }
     }
-    plan(&g, &L2, W(w.has_vo = 1, w.vo_mv = -125), 0, "vo -125|c", NULL);
+    plan(&g, &L2, W(w.has_vo = 1, w.vo_mv = -125), 0, "vo -125|s 300|m 1 1375|c", NULL);
     plan(&g, &L2, W(w.has_sclk = 1, w.sclk_off_mhz = 301, w.past_suggested_cap = 1), 0, NULL, "above-ceiling");
     {
         static const char *const badf[] = { "voltage_floor_mv = -501\n", "voltage_floor_mv = 1\n", "voltage_floor_mv = -130mV\n", "voltage_floor_mv = \n",
@@ -301,7 +305,10 @@ static void plan_tests(void)
         now = was; now.mclk_max_mhz = 1400; now.mclk_min_mhz = 1375;
         bp_make(&was, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, &p, &(const char *){ NULL }, why, sizeof why);
         checks++;
-        if (bp_restore(&now, &was, &L, &p, &back, sk, sizeof sk) || back.n || !strstr(sk, "below the card's lowest memory clock")) {
+        /* (Fable finding 1: the plan staged -50 mV and +300 MHz again, so the put-back commits them at those values, with the
+           memory clock the card shows now staged again too - it cannot go back, and an upload without it would reset it) */
+        if (bp_restore(&now, &was, &L, &p, &back, sk, sizeof sk) || back.n != 4 || strcmp(back.w[2].text, "m 1 1400") || strcmp(back.w[3].text, "c") ||
+            !strstr(sk, "below the card's lowest memory clock")) {
             printf("  FAIL  restore of a memory clock below the lowest: %d writes, skipped '%s'\n", back.n, sk); fails++;
         }
     }

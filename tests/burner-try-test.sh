@@ -523,16 +523,16 @@ if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
     ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >"$TMP/burnerd.log" 2>&1 & DPID=$!
     for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
     S apply --voltage-offset -80 --yes >"$TMP/e1" 2>&1; rc=$?
-    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV: the service wrote vo -80, then c" || { bad "e2e apply: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1"; }
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|s 0|m 1 1250|c" ] && ok "apply -80 mV: the service wrote vo -80, staged the other lines again as they are, then c" || { bad "e2e apply: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1"; }
     : >"$WLOG"
     S apply --voltage-offset -80 --yes >"$TMP/e1b" 2>&1; rc=$?
-    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && grep -q "^Done\. The card reads" "$TMP/e1b" && ok "apply -80 mV again (the file shows it): staged and committed again, vo -80, c; the answer says done" || { bad "e2e apply again: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1b"; }
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|s 0|m 1 1250|c" ] && grep -q "^Done\. The card reads" "$TMP/e1b" && ok "apply -80 mV again (the file shows it): staged and committed again, vo -80, c; the answer says done" || { bad "e2e apply again: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1b"; }
     : >"$WLOG"
     S apply --power-limit 330 --yes --confirm power=330 >"$TMP/e2" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "power1_cap" "$WLOG" && ok "power 330 W confirmed: written by the service (above_factory_power accepted)" || { bad "e2e power: exit $rc"; cat "$TMP/e2"; cat "$WLOG"; }
     : >"$WLOG"
     S apply --sclk-offset 650 --yes --confirm clock=650 >"$TMP/e2b" 2>&1; rc=$?
-    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "s 650|c" ] && ok "clock +650 MHz confirmed: past_suggested_cap accepted by the service, it wrote s 650, c" || { bad "e2e clock: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e2b"; }
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "s 650|vo -80|m 1 1250|c" ] && ok "clock +650 MHz confirmed: past_suggested_cap accepted by the service, it wrote s 650, c" || { bad "e2e clock: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e2b"; }
     : >"$WLOG"
     S restore stock --yes >"$TMP/e2c" 2>&1; rc=$?
     [ $rc = 0 ] && cut -f2 "$WLOG" | paste -sd'|' | grep -q '^r|c|304000000$' && ok "restore stock: gpu_reset_defaults accepted, the service wrote r, c, then the factory power limit" || { bad "e2e restore stock: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e2c"; }
@@ -1208,7 +1208,7 @@ EOF
         for i in $(seq 1 300); do grep -q "script: holding" "$TMP/gui-kill.log" 2>/dev/null && break; sleep 0.1; done
         has "$TMP/gui-kill.log" "session: open" "the window applied -80 mV in its tuning session"
         has "$TMP/gui-kill.log" "session-line: Tuning session: open. If this window closes unexpectedly" "and the page says what happens if it closes unexpectedly"
-        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "the service wrote vo -80, c" || bad "kill test, first writes: $(cut -f2 "$WLOG" | paste -sd'|')"
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|s 0|m 1 1250|c" ] && ok "the service wrote vo -80, c" || bad "kill test, first writes: $(cut -f2 "$WLOG" | paste -sd'|')"
         sleep 8   # the window's heartbeats (every 5 s) keep the session open past the service's 7 s
         S status --json >"$TMP/k1.json" 2>/dev/null
         python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] and d["session"]["state"] == "open" and d["session"]["yours"] else 1)' "$TMP/k1.json" \
@@ -1219,7 +1219,7 @@ EOF
         # wait for the return's commit (vo -60, then c: up to 30 s on a busy PC), then a moment for any write that should not come
         for i in $(seq 1 300); do grep -q "vo -60" "$WLOG" && [ "$(sed -n '/vo -60/,$p' "$WLOG" | wc -l)" -ge 2 ] && break; sleep 0.1; done
         sleep 0.3
-        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -60|c" ] && ok "the window was killed: the service put the start value back by itself (vo -60, c)" || bad "after the kill: $(cut -f2 "$WLOG" | paste -sd'|')"
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -60|s 0|m 1 1250|c" ] && ok "the window was killed: the service put the start value back by itself (vo -60, c)" || bad "after the kill: $(cut -f2 "$WLOG" | paste -sd'|')"
         S status --json >"$TMP/k2.json" 2>/dev/null
         python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] is None and d["last_return"]["ok"] is True and d["now"]["voltage_offset_mv"] == -60 else 1)' "$TMP/k2.json" \
             && ok "burner status: no session, the last return worked, the card reads -60 mV" || { bad "after the kill: status"; head -c 900 "$TMP/k2.json"; }
@@ -1233,7 +1233,7 @@ EOF
         python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] is None else 1)' "$TMP/k4.json" \
             && ok "right after the window ended normally its session is closed (ended with keep, not given up)" || { bad "session still open after a normal end"; head -c 600 "$TMP/k4.json"; }
         sleep 10   # longer than the heartbeat time + quiet wait: a wrongful return would have come by now
-        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -90|c" ] && ok "a window that ends normally: its session ends with keep, the card stays at -90 mV" || bad "normal end: $(cut -f2 "$WLOG" | paste -sd'|')"
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -90|s 0|m 1 1250|c" ] && ok "a window that ends normally: its session ends with keep, the card stays at -90 mV" || bad "normal end: $(cut -f2 "$WLOG" | paste -sd'|')"
         # a reset reported by the kernel: the page says changes wait (the service again, with the real 15 s quiet wait)
         svc_stop; : >"$TMP/uevents"
         ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$TMP/state SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
@@ -1263,7 +1263,7 @@ EOF
         printf 'set voltage -40\nclick apply\ndialog\ndialog-press Apply -40 mV\ndialog-type 0 NO RETURN\ndialog-press Go on without automatic return\ndialog-press Close\ndump\nquit\n' >"$TMP/script-noret1"
         gui noret1
         has "$TMP/gui-noret1.log" "session-line: Tuning session: open WITHOUT an automatic return (you typed NO RETURN)" "typed NO RETURN: the session is begun without an automatic return, and the page says so plainly"
-        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -40|c" ] && ok "... and the change was made (vo -40, c)" || bad "no-return change: $(cut -f2 "$WLOG" | paste -sd'|')"
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -40|s 0|m 1 1250|c" ] && ok "... and the change was made (vo -40, c)" || bad "no-return change: $(cut -f2 "$WLOG" | paste -sd'|')"
         rm -f "$TMP/etc/limits.conf"
         grep -q BLOCKED "$WLOG" && bad "a real /sys path was opened for writing" || ok "no real /sys path was opened for writing"
         svc_stop

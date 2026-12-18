@@ -159,7 +159,7 @@ cp "$TMP/od.keep" "$D0/pp_od_clk_voltage"
 printf 'show\nselect uv found\nclick apply\nend\n' >"$TMP/script-apply"
 printf 'wait-profile\ndialog-press Apply -60 mV\ndump\nquit\n' >"$TMP/try-apply"
 gui apply
-[ "$(writes)" = "vo -60|c" ] && ok "Apply -60 mV in that dialog: the service wrote vo -60, c" || { bad "apply from the profile: writes $(writes)"; tail -30 "$TMP/try-apply.log"; }
+[ "$(writes)" = "vo -60|s 0|m 1 1258|c" ] && ok "Apply -60 mV in that dialog: the service wrote vo -60 (the other lines staged again as they are), c" || { bad "apply from the profile: writes $(writes)"; tail -30 "$TMP/try-apply.log"; }
 : >"$LOG"
 
 echo "== Save for LACT: a new file; LACT's names refused; LACT's file unchanged"

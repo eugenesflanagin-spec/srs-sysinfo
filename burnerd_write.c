@@ -411,6 +411,27 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
             }
             if (nc && carry) { *nc = k; memcpy(carry, cc, sizeof cc); }
         }
+        if (p->restaged && i >= p->restage_at && i < p->restage_at + p->restaged && p->w[i].file == BPF_OD && !(w->ctx && w->ctx->internal)) {
+            /* (Fable review of 4.2.1, finding 1) a line staged again only so that the upload carries it: right before it the
+               table must still show the value planned, else another program staged that line meanwhile - SRS's write would
+               overwrite it unseen, and the check before the commit could no longer tell. (Not in a session's automatic
+               return: what it stages are the start values, which it puts back whatever another program staged, as it does
+               for the lines it changes) */
+            bc_card t;
+            int v = 0, now = BC_NONE;
+            const char *what = "", *unit = "";
+            if (reread(w, &t) || t.asleep) { snprintf(why, n, "the card's table cannot be read right before \"%s\" (is it going to sleep?); nothing was committed", p->w[i].text); RET(-1); }
+            if (sscanf(p->w[i].text, "vo %d", &v) == 1) { now = t.vo_mv; what = "voltage offset"; unit = "mV"; }
+            else if (sscanf(p->w[i].text, "s %d", &v) == 1) { now = t.sclk_off_mhz; what = "core clock offset"; unit = "MHz"; }
+            else if (sscanf(p->w[i].text, "m 1 %d", &v) == 1) { now = t.mclk_max_mhz; what = "memory clock"; unit = "MHz"; }
+            if (what[0] && now != v) {
+                if (now == BC_NONE) snprintf(why, n, "right before staging the %s again (as it was, so that the commit keeps it) the line is gone "
+                                         "from the driver's table (another program changed the table)", what);
+                else snprintf(why, n, "right before staging the %s again (as it was, so that the commit keeps it) the driver's table shows "
+                              "%s %d %s, not the %d %s it showed at the start of this change (another program changed the table)", what, what, now, unit, v, unit);
+                RET(-3);
+            }
+        }
         err = write_one(w, p->w[i].file, p->w[i].text, Lg, &reached);
         if (err) {
             if (staged && reached && p->w[i].file == BPF_OD && !is_commit(&p->w[i])) *staged = i + 1;   /* it may have changed the table anyway */
@@ -1018,7 +1039,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bc_card t;
         if (!reread(&W, &t) && !t.asleep && t.od == BC_OD_OFFSETS) {   /* (run_plan checks again that the start values show as staged) */
             bp_plan rest = plan;
-            int c2 = 0, s2 = 0, nc2 = 0, k;
+            int c2 = 0, s2 = 0, nc2 = 0, k, ci0 = L.commit_i;
             bp_carry cr[BP_MAX_CARRY];
             char why2[600];
             rest.n = 0;
@@ -1034,6 +1055,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             } else {
                 size_t wl = strlen(why);
                 L.commit_unknown = 1;
+                if (L.commit_i >= 0) L.commit_i += ci0;   /* (rest's index as plan's: what failed is named below) */
                 if (c2) committed = 1;
                 snprintf(why + wl, sizeof why - wl, "; SRS committed the start values once more and that failed too: %s", why2);
             }
@@ -1130,9 +1152,13 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             else if (!gone && (reread(&W, &fin) || fin.asleep)) ps = -2;
             if (ps == -2) { gone = 1; after_read = 0; }   /* (never the values from before as "what the file shows now") */
             values_text(&fin, wx, sizeof wx);
-            l = (size_t)snprintf(msg, sizeof msg, "%s.%s", why, committed ? "" : " The driver reported this error after the commit was handed to it: amdgpu "
-                                 "can send the table to the card before it reports an error, so the start values may or may not have reached the card - "
-                                 "SRS cannot tell from the file, which shows the staged table either way.");
+            /* (Fable review of 4.2.1, finding 12: the failed write may be the power limit, which uploads the table on older kernels) */
+            int pw = L.commit_i >= 0 && L.commit_i < plan.n && plan.w[L.commit_i].file == BPF_POWER;
+            l = (size_t)snprintf(msg, sizeof msg, "%s.%s%s%s", why, committed ? "" : " The driver reported this error after ",
+                                 committed ? "" : pw ? "the power-limit write was handed to it (on Linux before 7.3.9 that write sends the staged "
+                                                       "table to the card, as a commit does)" : "the commit was handed to it",
+                                 committed ? "" : ": amdgpu can send the table to the card before it reports an error, so the start values may or "
+                                 "may not have reached the card - SRS cannot tell from the file, which shows the staged table either way.");
             if (gone) ADD(" The card %s now, so SRS wrote nothing more to it.", after_read ? "is asleep (powered down by the kernel)" : "cannot be read");
             else ADD(" SRS writes nothing more: the values the card had before this return are the session's trial values, and putting those back "
                      "would undo the return. The card's file now shows: %s.", wx);
@@ -1211,10 +1237,10 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         if (L.cap_repair && l < sizeof note)   /* (4.2.1, drm/amd 5935) */
             l += (size_t)snprintf(note + l, sizeof note - l, L.cap_repair == 1 ?
                                   "%sthe commit put the power limit back to the firmware's own (older kernels do that), so SRS staged the values "
-                                  "again, wrote the earlier power limit and committed once more - the order that keeps the undervolt" :
+                                  "again, wrote the earlier power limit and committed once more - the order that keeps the card's values" :
                                   "%sthe commit put the power limit back to the firmware's own and SRS could only write the earlier limit again "
-                                  "after it: on Linux before 7.3.9 that can drop the undervolt while the file still shows it - check the card's "
-                                  "voltage under load, or use a newer kernel", l ? "; " : "");
+                                  "after it: on Linux before 7.3.9 that can put the card's voltage and clock values back to factory while the file still "
+                                  "shows them - check the card's voltage under load, or use a newer kernel", l ? "; " : "");
         if (retried && l < sizeof note)   /* (RTM fix F1 M2) */
             l += (size_t)snprintf(note + l, sizeof note - l, "%sthe driver answered the first commit with an error (it may or may not have reached the "
                                   "card), so the start values, still staged, were committed once more and read back", l ? "; " : "");

@@ -305,9 +305,13 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
         if (w->has_vo) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
         n_req = od_writes;
         if (!w->no_recommit) {
-            if (writes_power && od_writes) restage = 1;   /* the power-limit upload carries the table's other lines too */
-            else if (writes_power && ((g->vo_mv != BC_NONE && g->vo_mv) || (g->sclk_off_mhz != BC_NONE && g->sclk_off_mhz)))
-                restage = 1;                              /* a power limit alone with an undervolt or a clock offset: the re-commit */
+            /* (Fable review of 4.2.1, finding 1) on the older kernels EVERY OverDrive upload - the commit as well as the
+               power-limit write - resets each feature that was not staged since the last upload, so every plan that
+               commits stages the table's other lines again, with or without a power limit */
+            if (od_writes) restage = 1;
+            else if (writes_power && ((g->vo_mv != BC_NONE && g->vo_mv) || (g->sclk_off_mhz != BC_NONE && g->sclk_off_mhz) ||
+                                      g->mclk_max_mhz != BC_NONE))
+                restage = 1;                              /* a power limit alone on a card with OverDrive lines: the re-commit */
         }
         if (restage) {   /* the table's other lines at the values it shows - only when every one is inside SRS's limits */
             bp_plan t = *p;
@@ -315,6 +319,7 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
             int k, nk = 0;
             char bad[600];
             if (bp_carried(g, L, &t, 0, &nk, kc, bad, sizeof bad)) restage = 0;
+            p->restage_at = p->n;
             for (k = 0; restage && k < nk; k++) {
                 if (!strcmp(kc[k].key, "mclk_max_mhz") && p->want_mclk == BC_NONE) { add(p, BPF_OD, "m 1 %lld", kc[k].value, 0, 1); p->want_mclk = kc[k].value; p->restaged++; }
                 else if (!strcmp(kc[k].key, "sclk_offset_mhz") && p->want_sclk == BC_NONE) { add(p, BPF_OD, "s %lld", kc[k].value, 0, 1); p->want_sclk = kc[k].value; p->restaged++; }
@@ -361,9 +366,15 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
                                           "(often the factory limit), so it may read up to %d W less", p->want_power_w / 100 + 1);
     if (p->n && p->restaged) {
         size_t l = strlen(p->note);
-        snprintf(p->note + l, sizeof p->note - l, "%sthe card's other OverDrive values were staged again and the power limit written before the commit, so the card "
-                 "keeps its undervolt: on Linux before 7.3.9 a power-limit change after a commit could silently drop it while the file "
-                 "still showed it", l ? "; " : "");
+        if (p->want_power_w != BC_NONE)
+            snprintf(p->note + l, sizeof p->note - l, "%sthe card's other OverDrive values were staged again as they are and the power limit "
+                     "written before the commit, so the card keeps its other values: on Linux before 7.3.9 a commit or a power-limit "
+                     "change could silently put a value that was not staged with it back to factory while the file still showed it",
+                     l ? "; " : "");
+        else
+            snprintf(p->note + l, sizeof p->note - l, "%sthe card's other OverDrive values were staged again as they are before the commit, "
+                     "so the card keeps its other values: on Linux before 7.3.9 a commit could silently put a value that was not "
+                     "staged with it back to factory while the file still showed it", l ? "; " : "");
     }
     return 0;
 }

@@ -83,6 +83,9 @@ svc_start() {   # svc_start [ENV=V...]: the service's test build (extra variable
 svc_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; }          # SIGTERM: a clean stop
 svc_kill() { [ -n "$DPID" ] && { kill -9 "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$SOCK"; }   # no clean stop
 writes() { cut -f2 "$WLOG" | paste -sd'|'; }
+# a voltage offset alone: "vo X", the card's other lines staged again as they are (the core clock offset 0, the memory clock
+# at the fixture's value), then "c" - since the 4.2.1 review's finding 1 every commit carries the whole table
+vo_only() { [[ "$(writes)" =~ ^vo\ $1\|s\ 0\|m\ 1\ [0-9]+\|c$ ]]; }
 S() { "$BIN" burner "$@"; }
 printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 P=$XDG_CONFIG_HOME/srs/gpu-profiles
@@ -169,7 +172,7 @@ echo "== apply: the warnings and one request to the service (as burner apply)"
 S profile apply "uv found" </dev/null >"$TMP/a0" 2>&1; rc=$?
 [ $rc = 2 ] && [ -z "$(writes)" ] && ok "apply without a terminal and without --yes: nothing sent" || { bad "apply no tty: exit $rc, writes $(writes)"; cat "$TMP/a0"; }
 S profile apply "uv found" --yes >"$TMP/a1" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(writes)" = "vo -60|c" ] && grep -q "Lower the GPU voltage" "$TMP/a1" && ok "apply \"uv found\": the voltage warning, then the service wrote vo -60, c" || { bad "apply: exit $rc, writes $(writes)"; cat "$TMP/a1"; }
+[ $rc = 0 ] && vo_only -60 && grep -q "Lower the GPU voltage" "$TMP/a1" && ok "apply \"uv found\": the voltage warning, then the service wrote vo -60, c" || { bad "apply: exit $rc, writes $(writes)"; cat "$TMP/a1"; }
 : >"$WLOG"
 S profile apply "typed 250W" --yes >"$TMP/a2" 2>&1; rc=$?
 [ $rc = 0 ] && writes | grep -q "^vo -70|.*250000000|c$" && ok "apply \"typed 250W\": voltage and the lower power limit, the power limit before the commit (4.2.1; no typed number needed below factory)" || { bad "apply typed: exit $rc, writes $(writes)"; cat "$TMP/a2"; }
@@ -400,7 +403,7 @@ fixture 0 0 1250 304; svc_stop; boot 0123abcd-0000-4000-8000-000000000002
 grep -q "clean = 1" "$STATE/tuned" 2>/dev/null && ok "a clean stop of the service is noted (tuned: clean = 1)" || { bad "no clean note"; cat "$STATE/tuned" 2>/dev/null; }
 svc_start
 S startup run --delay 0 >"$TMP/b1" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "applied" "$TMP/b1" && [ "$(writes)" = "vo -60|c" ] && ok "after a clean shutdown and a new boot: applied (vo -60, c)" || { bad "boot apply: exit $rc, writes $(writes)"; cat "$TMP/b1"; tail -3 "$TMP/burnerd.log"; }
+[ $rc = 0 ] && grep -q "applied" "$TMP/b1" && vo_only -60 && ok "after a clean shutdown and a new boot: applied (vo -60, c)" || { bad "boot apply: exit $rc, writes $(writes)"; cat "$TMP/b1"; tail -3 "$TMP/burnerd.log"; }
 : >"$WLOG"
 S startup run --delay 0 >"$TMP/b2" 2>&1
 grep -q "already" "$TMP/b2" && [ -z "$(writes)" ] && ok "a second login in the same boot: not again" || { bad "second run"; cat "$TMP/b2"; }
@@ -415,7 +418,7 @@ rm -rf "$R/etc/systemd"
 S startup status >"$TMP/b5" 2>&1
 has "$TMP/b5" "State      ON" "  ... a skip does not turn it off"
 S startup run --delay 0 >"$TMP/b6" 2>&1
-grep -q "applied" "$TMP/b6" && [ "$(writes)" = "vo -60|c" ] && ok "LACT gone: applied at the next login of this boot" || { bad "after lact"; cat "$TMP/b6"; }
+grep -q "applied" "$TMP/b6" && vo_only -60 && ok "LACT gone: applied at the next login of this boot" || { bad "after lact"; cat "$TMP/b6"; }
 
 echo "== the start-up profile: a PC that went down without shutting down SKIPS it once; it stays on (owner's decision 2026-11-28)"
 B3=0123abcd-0000-4000-8000-000000000003 B4=0123abcd-0000-4000-8000-000000000004
@@ -449,7 +452,7 @@ S startup run --delay 0 >"$TMP/c3" 2>&1
 grep -q "^burner startup run: skipped" "$TMP/c3" && [ -z "$(writes)" ] && ok "  ... a restart of the service in that boot: still skipped (the skip is on disk)" || { bad "restart in the skipped boot: writes $(writes)"; cat "$TMP/c3"; }
 svc_stop; boot 0123abcd-0000-4000-8000-0000000000a1; svc_start; : >"$WLOG"   # a clean shutdown, a new boot
 S startup run --delay 0 >"$TMP/c4" 2>&1
-grep -q "^burner startup run: applied" "$TMP/c4" && [ "$(writes)" = "vo -60|c" ] && ok "the next start after a clean shutdown: applied again (vo -60, c)" || { bad "after the skip: writes $(writes)"; cat "$TMP/c4"; }
+grep -q "^burner startup run: applied" "$TMP/c4" && vo_only -60 && ok "the next start after a clean shutdown: applied again (vo -60, c)" || { bad "after the skip: writes $(writes)"; cat "$TMP/c4"; }
 svc_kill; boot 0123abcd-0000-4000-8000-0000000000a2; svc_start; : >"$WLOG"
 S startup run --delay 0 >"$TMP/c5" 2>&1
 grep -q "^burner startup run: skipped" "$TMP/c5" && [ -z "$(writes)" ] && [ "$(grep '^state = ' "$STATE/boot-profile")" = "state = on" ] && ok "unclean again: skipped again, still on" || { bad "second unclean: writes $(writes)"; cat "$TMP/c5"; }
@@ -459,7 +462,7 @@ S startup run --delay 0 >"$TMP/c6" 2>&1
 grep -q "^burner startup run: skipped" "$TMP/c6" && [ -z "$(writes)" ] && ok "  ... a change by hand in the skipped boot and another unclean end: skipped once more (never turned off by it)" || { bad "third unclean: writes $(writes)"; cat "$TMP/c6"; }
 svc_kill; boot 0123abcd-0000-4000-8000-0000000000a4; svc_start; : >"$WLOG"
 S startup run --delay 0 >"$TMP/c7" 2>&1
-grep -q "^burner startup run: applied" "$TMP/c7" && [ "$(writes)" = "vo -60|c" ] && ok "  ... an unclean end of a boot in which SRS changed nothing: not counted, applied (as before)" || { bad "unclean without a change: writes $(writes)"; cat "$TMP/c7"; }
+grep -q "^burner startup run: applied" "$TMP/c7" && vo_only -60 && ok "  ... an unclean end of a boot in which SRS changed nothing: not counted, applied (as before)" || { bad "unclean without a change: writes $(writes)"; cat "$TMP/c7"; }
 S startup on "uv found" --yes >/dev/null 2>&1 && grep -q '^state = on$' "$STATE/boot-profile" && ok "choosing it again keeps it on" || bad "re-choose"
 
 echo "== an apply that never ended, another card"
@@ -508,7 +511,7 @@ S startup run --delay 0 >"$TMP/h2" 2>&1
 wait $HP
 grep -q "^burner startup run: skipped: " "$TMP/h2" && grep -q "session" "$TMP/h2" && [ -z "$(writes)" ] && ok "a tuning session holds the card: skipped (the session's gate), nothing written" || { bad "session open"; cat "$TMP/h2" "$TMP/h2s"; }
 S startup run --delay 0 >"$TMP/h3" 2>&1
-grep -q "^burner startup run: applied" "$TMP/h3" && [ "$(writes)" = "vo -60|c" ] && ok "  ... then, at the next login of the same boot: applied" || { bad "after skips"; cat "$TMP/h3"; }
+grep -q "^burner startup run: applied" "$TMP/h3" && vo_only -60 && ok "  ... then, at the next login of the same boot: applied" || { bad "after skips"; cat "$TMP/h3"; }
 newboot FAKE_SYSFS_FAULT=reject-commit
 S startup run --delay 0 >"$TMP/h4" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "^burner startup run: failed: the start-up apply failed (write-failed)" "$TMP/h4" && [ "$(bootstate)" = off ] && ok "a commit the driver rejects (writes began): failed, turned off - never recorded as applied" || { bad "reject-commit: exit $rc"; cat "$TMP/h4"; cat "$STATE/boot-profile"; }
@@ -574,7 +577,7 @@ S startup run --delay 0 >"$TMP/k2" 2>&1; rc=$?
     && ok "  ... the profile file gone: skipped too (SRS cannot check what it was checked with)" || { bad "  ... file gone: exit $rc"; cat "$TMP/k2"; }
 mv "$TMP/uv-found.keep" "$P/uv-found.json"
 S startup run --delay 0 >"$TMP/k3" 2>&1
-grep -q "^burner startup run: applied" "$TMP/k3" && [ "$(writes)" = "vo -60|c" ] && ok "  ... back as it was searched: applied in the same boot (the skips did not use the boot up)" || { bad "  ... apply after the skips"; cat "$TMP/k3"; }
+grep -q "^burner startup run: applied" "$TMP/k3" && vo_only -60 && ok "  ... back as it was searched: applied in the same boot (the skips did not use the boot up)" || { bad "  ... apply after the skips"; cat "$TMP/k3"; }
 
 echo "== turning it off, deleting it"
 S startup on "uv found" --yes >/dev/null 2>&1
@@ -639,7 +642,7 @@ reset_ev "$PCI"; sleep 0.4
 [ "$(bootstate)" = on ] && ok "a reset in the boot it was only CHOSEN in (not applied): it stays on" || bad "reset after choosing turned it off"
 newboot
 S startup run --delay 0 >"$TMP/g1" 2>&1
-grep -q "^burner startup run: applied" "$TMP/g1" && [ "$(writes)" = "vo -60|c" ] && grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" \
+grep -q "^burner startup run: applied" "$TMP/g1" && vo_only -60 && grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" \
     && ok "applied; the record notes the boot it was applied in" || { bad "apply before the reset"; cat "$TMP/g1" "$STATE/boot-profile"; }
 reset_ev 0000:44:00.0; sleep 0.4
 [ "$(bootstate)" = on ] && ok "a reset of ANOTHER card: it stays on" || bad "another card's reset turned it off"
@@ -730,7 +733,7 @@ raw '{"method":"apply_boot_profile"}' '{"method":"clear_boot_profile"}' "{\"meth
 wait $K1
 # (the made-up driver holds its lock while it "writes", so a request may also be let in only after the apply: then it is
 #  answered "already" / done in order. Never a second "applied", never a second set of writes)
-grep -q "^True applied" "$TMP/k1" && sed -n 1p "$TMP/k2" | grep -q "^False busy\|^True already" && ! grep -q "applied" "$TMP/k2" && [ "$(writes)" = "vo -60|c" ] \
+grep -q "^True applied" "$TMP/k1" && sed -n 1p "$TMP/k2" | grep -q "^False busy\|^True already" && ! grep -q "applied" "$TMP/k2" && vo_only -60 \
     && ok "two applies at once: one is answered \"applied\", the other \"busy\" (or \"already\"); exactly one vo -60, c" || { bad "concurrent requests: writes $(writes)"; cat "$TMP/k1" "$TMP/k2"; }
 raw '{"method":"status"}' >"$TMP/k3" 2>&1
 python3 -I - "$SOCK" >"$TMP/k4" 2>&1 <<'PYEOF'
@@ -746,7 +749,7 @@ newboot FAKE_SYSFS_DELAY_MS=4000
 S startup run --delay 0 >"$TMP/k5" 2>&1 & HP=$!
 for i in $(seq 1 100); do grep -q "^applying = 0123" "$STATE/boot-profile" 2>/dev/null && break; sleep 0.05; done
 kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=; wait $HP
-grep -q "^burner startup run: applied" "$TMP/k5" && grep -q '^applying = -$' "$STATE/boot-profile" && grep -q "clean = 1" "$STATE/tuned" && [ "$(writes)" = "vo -60|c" ] \
+grep -q "^burner startup run: applied" "$TMP/k5" && grep -q '^applying = -$' "$STATE/boot-profile" && grep -q "clean = 1" "$STATE/tuned" && vo_only -60 \
     && ok "SIGTERM during an apply: the change is finished and answered, \"applying\" is cleared, the stop is noted as clean" || { bad "SIGTERM during an apply: writes $(writes)"; cat "$TMP/k5" "$STATE/boot-profile" "$STATE/tuned"; }
 : >"$UEV"; svc_start   # the same boot: a restart of the service
 S startup run --delay 0 >"$TMP/k6" 2>&1
@@ -765,7 +768,7 @@ chmod 700 "$STATE"; : >"$WLOG"
 S startup off >/dev/null 2>&1
 rm -f "$STATE/tuned"; chmod 500 "$STATE"
 S apply --voltage-offset -20 --yes >"$TMP/w4" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(writes)" = "vo -20|c" ] && ok "  ... with NO start-up profile kept there is nothing to guard: the change goes ahead as before" || { bad "apply without a start-up profile: exit $rc, writes $(writes)"; cat "$TMP/w4"; }
+[ $rc = 0 ] && vo_only -20 && ok "  ... with NO start-up profile kept there is nothing to guard: the change goes ahead as before" || { bad "apply without a start-up profile: exit $rc, writes $(writes)"; cat "$TMP/w4"; }
 chmod 700 "$STATE"
 fixture 0 0 1250 304
 S startup on "uv again" --yes >/dev/null 2>&1
@@ -785,7 +788,7 @@ S restore stock --yes >"$TMP/w6" 2>&1; rc=$?
     && ok "  ... the skip is written as soon as the folder takes it (at the next request), before this boot's own note replaces the earlier one" || { bad "the skip was not written: exit $rc"; cat "$TMP/w6" "$STATE/boot-profile" "$STATE/tuned"; }
 newboot; : >"$WLOG"
 S startup run --delay 0 >"$TMP/w7" 2>&1
-[ "$(bootstate)" = on ] && grep -q "^burner startup run: applied" "$TMP/w7" && [ "$(writes)" = "vo -60|c" ] && ok "  ... so after a change, a CLEAN stop and a new boot it is applied again (skipped only once)" || { bad "after the skip with a read-only folder: writes $(writes)"; cat "$TMP/w7" "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
+[ "$(bootstate)" = on ] && grep -q "^burner startup run: applied" "$TMP/w7" && vo_only -60 && ok "  ... so after a change, a CLEAN stop and a new boot it is applied again (skipped only once)" || { bad "after the skip with a read-only folder: writes $(writes)"; cat "$TMP/w7" "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
 S startup on "uv again" --yes >/dev/null 2>&1
 chmod 500 "$STATE"
 S startup off >"$TMP/w8" 2>&1; rc=$?
@@ -895,7 +898,7 @@ SRS_TEST_STARTUP_WAIT_S=20 S startup run --delay 0 >"$TMP/q3" 2>&1 & HP=$!
 sleep 1.2
 svc_start   # the service comes up late (a slow socket start at login)
 wait $HP; rc=$?
-[ $rc = 0 ] && grep -q "^burner startup run: applied" "$TMP/q3" && [ "$(writes)" = "vo -60|c" ] && ok "a service that comes up 1.2 s late: asked again, applied (before: silently not applied until the next login)" || { bad "late service: exit $rc, writes $(writes)"; cat "$TMP/q3"; }
+[ $rc = 0 ] && grep -q "^burner startup run: applied" "$TMP/q3" && vo_only -60 && ok "a service that comes up 1.2 s late: asked again, applied (before: silently not applied until the next login)" || { bad "late service: exit $rc, writes $(writes)"; cat "$TMP/q3"; }
 
 echo "== triple check: on a PC where LACT runs or is set to start, the start-up profile is skipped every time - said"
 mkdir -p "$R/etc/systemd/system/multi-user.target.wants"; ln -s /nonexistent/lactd.service "$R/etc/systemd/system/multi-user.target.wants/lactd.service"

@@ -263,8 +263,8 @@ waits_again "LACT started during the session: the return is refused (no \"test a
 w gpu_apply_power_limit '"power_limit_w":300'
 jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "session-returning" and "could not be put back yet" in d["error"] and "tries again" in d["error"]' "... meanwhile the card stays held, and the refusal says why and that it tries again"
 rm -f "$R/run/lactd.sock"
-waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|c" ] && [ "$(sclk)" = "300Mhz" ] \
-    && ok "LACT stopped: after the next quiet wait the start values come back (s 300, c)" || { bad "return after LACT stopped: $(since)"; cat "$TMP/s.json"; }
+waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|vo -100|m 1 1375|c" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ok "LACT stopped: after the next quiet wait the start values come back (s 300; the other lines staged again as they are, then c)" || { bad "return after LACT stopped: $(since)"; cat "$TMP/s.json"; }
 : >"$R/run/lactd.sock"
 w gpu_apply_settings '"sclk_offset_mhz":300'
 ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/a.json"
@@ -282,7 +282,7 @@ js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "already had the 
 HOLD_BEGIN='"override_lact":true' hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":150,\"override_lact\":true,\"session\":\"@TOKEN@\"}"
 mark; kill_client
 waitfor 10 'd["result"]["session"] is None' >/dev/null
-js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|c" ] && ok "begun with \"test anyway\": its return uses it too while LACT runs (design 7.v item 2, decided 2026-11-25)" || { bad "override return: $(since)"; cat "$TMP/s.json"; }
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|vo -100|m 1 1375|c" ] && ok "begun with \"test anyway\": its return uses it too while LACT runs (design 7.v item 2, decided 2026-11-25)" || { bad "override return: $(since)"; cat "$TMP/s.json"; }
 rm -f "$R/run/lactd.sock" "$LIM"
 hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":300,\"session\":\"@TOKEN@\"}" "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":200,\"session\":\"@TOKEN@\"}"
 printf 'suspended\n' >"$D0/power/runtime_status"
@@ -292,16 +292,17 @@ printf 'active\n' >"$D0/power/runtime_status"
 waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(sclk)" = "300Mhz" ] \
     && ok "... the card woke up: the start values come back after the next quiet wait ($(since))" || { bad "return after waking: $(since)"; cat "$TMP/s.json"; }
 w gpu_apply_settings '"sclk_offset_mhz":300'
-# another program stages -150 mV in the driver's table during the session, on a line the return sets: the return stages
+# another program stages -150 mV in the driver's table during the return, on a line the return sets: the return stages
 # its start value over it (-100 mV) and commits only values inside the limits; the card ends at its start values
-stop; fixture; start $FAST FAKE_SYSFS_FOREIGN="2:vo -150" || exit 1
+stop; fixture; start $FAST FAKE_SYSFS_FOREIGN="5:vo -150" || exit 1   # (once the return has begun: the session's change is s 200, vo, m 1, c - and its
+                                                                      # read-back would catch -150 on a line it wrote - then the return's s 300)
 hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":200,\"session\":\"@TOKEN@\"}"
 mark; kill_client
 waitfor 10 'd["result"]["session"] is None' >/dev/null
-js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|vo -100|c" ] && [ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] \
-    && ok "another program staged -150 mV on the voltage line meanwhile: the return sets that line to its start value too (s 300, vo -100, c)" || { bad "foreign on a returned line: $(since)"; cat "$TMP/s.json"; }
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|vo -100|m 1 1375|c" ] && [ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ok "another program staged -150 mV on the voltage line during the return: the return stages that line's start value over it (s 300, vo -100, m 1 1375, c)" || { bad "foreign on a returned line: $(since)"; cat "$TMP/s.json"; }
 # ... and on a line the return does not set (the LOWEST memory clock above the highest): its commit would carry it
-stop; fixture; start $FAST FAKE_SYSFS_FOREIGN="2:m 0 1450" || exit 1
+stop; fixture; start $FAST FAKE_SYSFS_FOREIGN="4:m 0 1450" || exit 1
 hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":200,\"session\":\"@TOKEN@\"}"
 mark; kill_client
 after_return "another program staged a lowest memory clock above the highest meanwhile: the return's commit would carry it, so it is refused (foreign-value), nothing written"
@@ -643,14 +644,14 @@ fresh; start $FAST || exit 1
 begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\""
 stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails-once || exit 1   # (the return's commit is this service's first)
 waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
-[ "$(since)" = "vo -100|c|c" ] && [ "$(vo)" = "-100mV" ] && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' \
-    && ok "the return's commit errors once: the start values, still staged, are committed once more (vo -100, c, c) - never vo -60 again; the card ends at -100 mV" \
+[ "$(since)" = "vo -100|s 300|m 1 1375|c|c" ] && [ "$(vo)" = "-100mV" ] && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' \
+    && ok "the return's commit errors once: the start values, still staged, are committed once more (vo -100, the other lines as they are, c, c) - never vo -60 again; the card ends at -100 mV" \
     || { bad "F1 M2 retry: $(since) vo $(vo)"; cat "$TMP/s.json"; }
 fresh; start $FAST || exit 1
 begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\""
 stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails || exit 1
 waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
-[ "$(since)" = "vo -100|c|c" ] && ! since | grep -q "vo -60" \
+[ "$(since)" = "vo -100|s 300|m 1 1375|c|c" ] && ! since | grep -q "vo -60" \
     && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"] and "restore start" in d["result"]["last_return"]["message"] and "restore stock" in d["result"]["last_return"]["message"]' \
     && ok "... and when the second commit errors too: nothing more is written (no vo -60), the outcome says the start values may or may not have reached the card" \
     || { bad "F1 M2 twice: $(since)"; cat "$TMP/s.json"; }
@@ -707,7 +708,7 @@ js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "but NOT the volt
     && [ "$(vo)" = "0mV" ] && [ "$(sclk)" = "0Mhz" ] && [ "$(cap)" = 290000000 ] \
     && ok "a reset on the start values (-100 mV, +300 MHz), then the client died: both offsets back to 0 (factory), NOT the values that crashed the card; 290 W as it was" \
     || { bad "reset on the start values: the card is on $(vo) / $(sclk) / $(cap) (writes $(since))"; head -c 1500 "$TMP/s.json"; echo; }
-! since | tr '|' '\n' | grep -qE '^m |^[0-9]+$' && ok "... the memory clock and the power limit were not written (as they were)" || bad "... writes: $(since)"
+[ "$(since)" = "s 0|vo 0|m 1 1375|c" ] && ok "... the power limit was not written and the memory clock only staged again as it was (s 0, vo 0, m 1 1375, c)" || bad "... writes: $(since)"
 grep -q "<4>srs-burnerd: a GPU reset of the card at PCI 0000:03:00.0 during the tuning session of user id $ME, while the card had voltage offset -100 mV, core clock offset +300 MHz" "$TMP/daemon.log" \
     && grep -q "<4>srs-burnerd: tuning session of user id $ME on the card at PCI 0000:03:00.0: its automatic return does not put back a start value that crashed the card" "$TMP/daemon.log" \
     && ok "... the journal says it plainly: the reset and the values the card had, then what the return did not put back" || { bad "... journal"; tail -6 "$TMP/daemon.log"; }
@@ -735,8 +736,8 @@ HOLD_BEGIN='"memory_clock_up_only":true' hold 0.3 "{\"method\":\"gpu_apply_setti
 reset_ev; sleep 1.7   # a reset at 1450 MHz in a VRAM search's session (memory clock up only)
 gone_return
 js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "NOT" not in d["result"]["last_return"]["message"]' && [ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] \
-    && ! since | tr '|' '\n' | grep -qE '^(vo|s) ' && since | tr '|' '\n' | grep -q '^m 1 1375' \
-    && ok "a reset at 1450 MHz in a VRAM search's session: the memory clock back to 1375 MHz as it was, no voltage or core clock line written (the offsets were not changed: never blamed)" \
+    && [ "$(since)" = "m 1 1375|vo -100|s 300|c" ] \
+    && ok "a reset at 1450 MHz in a VRAM search's session: the memory clock back to 1375 MHz as it was; the offsets only staged again at the card's values (-100 mV, +300 MHz: not changed, never blamed)" \
     || { bad "VRAM session: $(vo) / $(sclk), writes $(since)"; head -c 1500 "$TMP/s.json"; echo; }
 
 # 3.1.1 (review F3 of 3.1.0): a reset while nothing was changed blamed both offsets as they were - also a 0. The record

@@ -29,13 +29,15 @@
  * commit therefore silently reset the voltage offset (and the clock offset and memory clock) to factory while
  * pp_od_clk_voltage still showed them. Written while SRS's lines are staged, the power-limit upload carries them, and
  * the commit after it sends them again with the power bit still set; on 7.4 the power-limit write sends the committed
- * table and the commit the staged one, so the order is harmless there. So that the upload carries every value the card
- * runs, a plan that writes the power limit and commits also stages again the table's other lines (voltage offset, core
- * clock offset, highest memory clock) at the value the table shows (bp_plan.restaged; their own values must still show
- * as staged at the commit); a power limit alone on a card whose table shows a voltage or core clock offset other than 0
- * becomes those lines, the power limit and a commit (a re-commit). A voltage, clock or memory-clock change alone keeps
- * its lines and one commit: on older kernels a commit without the power bit can put a power limit above factory back to
- * the firmware's own, and the service then repairs it (burnerd_write.c, step 6: the lines and the other values staged
+ * table and the commit the staged one, so the order is harmless there. The same older upload also serves the commit
+ * itself: it carries only the feature bits staged since the last upload, so a commit after "s 200" alone put the voltage
+ * offset and the memory clock back to factory (Fable review of 4.2.1, finding 1). So that every upload carries every
+ * value the card runs, EVERY plan that commits also stages again the table's other lines (voltage offset, core clock
+ * offset, highest memory clock) at the value the table shows (bp_plan.restaged; their own values must still show as
+ * staged at the commit): a clock change alone is "s 200", "vo -50", "m 1 1375", "c". A power limit alone on a card whose
+ * table shows a voltage or core clock offset other than 0, or a memory clock line, becomes those lines, the power limit
+ * and a commit (a re-commit). On older kernels a commit without the power bit can put a power limit above factory back
+ * to the firmware's own, and the service then repairs it (burnerd_write.c, step 6: the lines and the other values staged
  * again, the earlier power limit, one more commit) instead of writing the power limit alone after the commit. None of
  * this when the table holds a value outside SRS's limits (the usual refusals apply), for the service's own single
  * write-back of a power limit, or on a card marked fan-staged (bp_want.no_recommit). The fan
@@ -139,9 +141,12 @@ typedef struct {
     int commit;                     /* the plan commits the OverDrive table (its power limit is then checked again) */
     /* what the card must read afterwards (BC_NONE = not checked) */
     int want_vo, want_sclk, want_mclk, want_power_w;
-    char note[480];                 /* a plain remark for the answer, "" = none */
+    char note[640];                 /* a plain remark for the answer, "" = none */
     int restaged;                   /* 4.2.1: how many OverDrive lines the plan stages again at the value the table shows,
-                                       only so that the power-limit write carries them (see the head of this file) */
+                                       only so that the commit (and a power-limit write) carries them (see the head of this file) */
+    int restage_at;                 /* the index in w[] of the first of those lines (they follow each other); the service checks
+                                       right before each that the table still shows the value planned (else another program
+                                       staged that line meanwhile, and SRS would overwrite it unseen) */
     int nc;                         /* the commit also sends these (as the card's file showed them when planned) */
     bp_carry carry[BP_MAX_CARRY];
 } bp_plan;
