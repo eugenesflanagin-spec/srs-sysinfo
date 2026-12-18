@@ -64,8 +64,8 @@ IPAddressDeny=any
 # AF_NETLINK only for the reset watch (3.0 phase 5): the kernel's device events (uevents) tell srs-burnerd when amdgpu
 # has reset a card (the DRM "WEDGED" event), so it writes nothing to that card for 15 s and waits for quiet before it
 # puts a silent tuning session's start values back. It reads only messages the kernel itself sent. The kernel log is
-# NOT read: /dev/kmsg would need PrivateDevices=no, ProtectKernelLogs=no and, where kernel.dmesg_restrict = 1, the
-# CAP_SYSLOG capability. The kernel delivers these events to the private network namespace of PrivateNetwork=yes too
+# NOT read: /dev/kmsg is kept out by DevicePolicy=closed and ProtectKernelLogs=yes (it would need both lifted and, where kernel.dmesg_restrict = 1, the
+# CAP_SYSLOG capability). The kernel delivers these events to the private network namespace of PrivateNetwork=yes too
 # (namespaces owned by the first user namespace get them; lib/kobject_uevent.c) [OWNER check: "events_seen" in
 # "sysreport-search burner status --json" grows when a USB stick is plugged in while the service runs].
 # TRIPWIRE: never add PrivateUsers= to this unit. It would put the service in a user namespace of its own, and the
@@ -106,11 +106,12 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # with either form of it.) /dev stays read-only for the service (ReadOnlyPaths=/dev above): opening an NVIDIA device node
 # read-write is not a write to that file system.
 # Not checked without an NVIDIA card: whether NVML needs anything else here (MemoryDenyWriteExecute=, the system call
-# filter); a tester's report decides. See man 8 srs-burnerd, NVIDIA.
-# TRIPWIRE: with CAP_SYS_ADMIN (the NVIDIA drop-in's second form), mount calls could undo ProtectSystem=, ProtectHome=,
-# PrivateTmp= and the read-only /sys. What stops them is the system call filter below (no @mount in @system-service; bpf
-# and chroot removed by ~@privileged) and RestrictNamespaces=yes. So while the NVIDIA drop-in exists, NEVER add @mount to
-# SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged line and NEVER remove RestrictNamespaces=yes
+# filter, ReadOnlyPaths=/dev, NoExecPaths=/dev); a tester's report decides. See man 8 srs-burnerd, NVIDIA.
+# TRIPWIRE: this unit holds CAP_SYS_ADMIN (4.2.2, always, with or without the NVIDIA drop-in), so mount calls could undo
+# ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev (ReadOnlyPaths=/dev). What stops them is
+# the system call filter below (no @mount in @system-service; bpf and chroot removed by ~@privileged) and RestrictNamespaces=yes.
+# So NEVER add @mount (or any mount-related system call) to SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged
+# line and NEVER remove RestrictNamespaces=yes
 # (tests/burnerd-nvidia-test.sh checks these lines).
 # The CPU's Curve Optimizer (3.2 reads it for the Core Cycler's CO column; 4.0 adds the CO Search's one write): the ryzen_smu
 # driver's two command files, smu_args and rsmu_cmd (root, mode 0644, like the cards' files: no capability needed). Through

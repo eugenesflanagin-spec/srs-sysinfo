@@ -1334,8 +1334,8 @@ static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL
    until the GPU tuning agreement is accepted the drop-in gives ONLY the device files, and a --setup that keeps the agreement
    adds the CapabilityBoundingSet=CAP_SYS_ADMIN line. Since 4.2.2 (owner decision 2026-12-18) the unit itself holds CAP_SYS_ADMIN
    (the NVMe power-state read needs it), so that line only restates it, and the service no longer gives the capability up at
-   its start (the old drop needed the capset system call, which the unit's ~@privileged filter blocks; the drop-in's
-   SystemCallFilter=capset was removed with it). On an NVIDIA PC without an accepted agreement the agreement check in this program
+   its start (the old drop needed the capability-set system call, which the unit's ~@privileged filter blocks; the drop-in's
+   system call filter line was removed with it). On an NVIDIA PC without an accepted agreement the agreement check in this program
    is therefore the only barrier to NVML writes. */
 #define NV_DROPIN_HEAD \
     "# srs-burnerd.service: drop-in for NVIDIA cards (SRS 3.0; NVIDIA support is UNTESTED on real cards).\n" \
@@ -1344,9 +1344,9 @@ static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL
     "# device policy does not list: the device policy lets the service open only the pseudo devices (null, zero, random, ...),\n" \
     "# the MSR and NVMe files of the unit and the NVIDIA device files listed here.\n"
 #define NV_DROPIN_TRIP \
-    "# TRIPWIRE: while this drop-in exists, never add @mount to the unit's system call filter and never remove its\n" \
-    "# RestrictNamespaces= or SystemCallFilter=~@privileged lines (with CAP_SYS_ADMIN they are what keeps mount calls from\n" \
-    "# undoing ProtectSystem=, ProtectHome=, PrivateTmp= and the read-only /sys). See man 8 srs-burnerd, NVIDIA.\n"
+    "# TRIPWIRE: the unit holds CAP_SYS_ADMIN (4.2.2, with or without this file), so never add @mount to the unit's system call\n" \
+    "# filter and never remove its RestrictNamespaces= or SystemCallFilter=~@privileged lines (they are what keeps mount calls\n" \
+    "# from undoing ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev). See man 8 srs-burnerd, NVIDIA.\n"
 #define NV_DROPIN_DEV \
     "[Service]\n" \
     "PrivateDevices=no\n" \

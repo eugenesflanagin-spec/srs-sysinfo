@@ -3,7 +3,7 @@
 #   - 256 lines OpenFile=/dev/cpu/N/msr:msrN:read-only,graceful (N = 0 .. 255), nothing else opened that way;
 #   - 4.2.2: PrivateDevices=no + DevicePolicy=closed and CapabilityBoundingSet=CAP_SYS_ADMIN (owner decision 2026-12-18; 3.2 to 4.2.1 had PrivateDevices=yes and no capability); AmbientCapabilities= stays empty;
 #   - the ryzen_smu smn file writable (task 9), no msr path in ReadWritePaths= or ReadOnlyPaths=;
-#   - exactly one DeviceAllow=, "char-cpu/msr r" (read only, no "w", no other device);
+#   - exactly two DeviceAllow= lines, "char-cpu/msr r" and (4.2.2) "char-nvme r" (read only, no "w", no other device); ReadOnlyPaths=/dev and NoExecPaths=/dev present;
 #   - Wants=modprobe@msr.service and After=modprobe@msr.service in [Unit] (ruling C1-4: systemd drops a DeviceAllow=char-<group>
 #     whose group is not in /proc/devices when the unit starts, so msr is loaded first);
 #   - 3.2's comment sentence carries "smn: see the umc_read block below" (F14);

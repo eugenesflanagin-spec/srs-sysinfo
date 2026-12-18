@@ -421,10 +421,10 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreeme
     && ok "--setup --accept-agreement=1: the drop-in now adds the CAP_SYS_ADMIN line (no capset: nothing drops the capability any more), reload and restart" || { bad "setup drop-in (agreement): exit $rc"; cat "$TMP/su"; cat "$DROP"; }
 n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$' "$DROP")
 [ "$n" = 0 ] && ok "  ... it holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
-grep -q "^# TRIPWIRE: while this drop-in exists, never add @mount" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount, never drop RestrictNamespaces= or ~@privileged)" || bad "no TRIPWIRE in the drop-in"
+grep -q "^# TRIPWIRE: the unit holds CAP_SYS_ADMIN (4.2.2, with or without this file), so never add @mount" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount, never drop RestrictNamespaces= or ~@privileged)" || bad "no TRIPWIRE in the drop-in"
 U=$HERE/../srs-burnerd.service.in
 grep -qx 'RestrictNamespaces=yes' "$U" && grep -qx 'SystemCallFilter=~@privileged @resources' "$U" && grep -qx 'SystemCallFilter=@system-service' "$U" \
-    && ! grep -E '^SystemCallFilter=' "$U" | grep -q '@mount' && grep -q "^# TRIPWIRE: with CAP_SYS_ADMIN" "$U" && grep -q "NEVER add @mount" "$U" \
+    && ! grep -E '^SystemCallFilter=' "$U" | grep -q '@mount' && grep -q "^# TRIPWIRE: this unit holds CAP_SYS_ADMIN" "$U" && grep -q "NEVER add @mount" "$U" \
     && ok "the unit keeps the lines CAP_SYS_ADMIN's sandbox depends on (RestrictNamespaces=yes, ~@privileged, no @mount) and its TRIPWIRE says so" || bad "the unit's TRIPWIRE lines"
 if command -v systemd-analyze >/dev/null; then   # the unit with the drop-in, parsed (nothing is installed or started)
     mkdir -p "$TMP/unit/srs"; printf '#!/bin/sh\nexit 0\n' >"$TMP/unit/srs/srs-burnerd"; chmod 755 "$TMP/unit/srs/srs-burnerd"
@@ -467,9 +467,9 @@ echo "== the capability is never given up at the service's start (4.2.2, owner d
 # Get Features read needs it on every PC. The test build has no capabilities to observe, so this is a static check of the program and the
 # unit: no capset / PR_CAPBSET_DROP call anywhere in srs_burnerd.c (a drop added again would fail here), no capset in the unit or the drop-in.
 SRC=$HERE/../srs_burnerd.c
-! grep -qE 'SYS_capset|PR_CAPBSET_DROP' "$SRC" \
+! (cd "$HERE/.." && grep -vE '^[[:space:]]*(/\*|\*)' $(sed -n 's/^BURNERD *:= *//p' Makefile | sed 's/\$(DIST)[^ ]*//g') | grep -E '\bcapset\b|cap_set_proc|PR_CAPBSET_DROP|SYS_capset') | grep -q . \
     && ok "srs_burnerd.c makes no capset / PR_CAPBSET_DROP call (the start-time drop of CAP_SYS_ADMIN is gone)" || { bad "srs_burnerd.c drops capabilities again"; grep -nE 'SYS_capset|PR_CAPBSET_DROP' "$SRC"; }
-! grep -E '^SystemCallFilter=capset' "$U" "$DROP" 2>/dev/null | grep -q . && ok "neither the unit nor the drop-in allows capset (nothing drops the capability)" || bad "capset allowed again"
+! { grep -hE '^SystemCallFilter=' "$U" "$DROP" 2>/dev/null; grep -hE '"SystemCallFilter=' "$SRC"; } | grep -qE '\bcapset\b'   && ok "neither the unit nor the drop-in allows capset (nothing drops the capability)" || bad "capset allowed again"
 echo "== --remove: the drop-in first"
 fixture
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >/dev/null 2>&1
