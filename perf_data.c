@@ -438,7 +438,7 @@ static void nvme_scan(pd_sampler *s)
    Final review: a refusal (not allowed, not set up, bad settings) stops the asking until the page is opened again (M2: each one
    is a line in the service's log); "busy" keeps the last answer's rows (I2e: the service says busy while another ask is reading
    and it has no answer yet - one such ask must not blank the drives). The ask waits at most CHR_WAIT_MS (3.2 s, as in 4.2.1);
-   the service itself answers within about 2 s whatever the drives do (burnerd_nvme.c's BN_WAIT_MS), so it is not reached. */
+   the service itself answers within 0.7 s (BN_WAIT_MS) whatever the drives do (burnerd_nvme.c's BN_WAIT_MS), so it is not reached. */
 #define PD_NVME_PS_MS 5000
 static void nvme_ps_ask(pd_sampler *s)
 {
