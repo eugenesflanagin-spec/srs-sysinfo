@@ -45,17 +45,23 @@ static int try(unsigned op, unsigned nsid, unsigned c10, unsigned c11, int *err)
 
 int main(void)
 {
-    char dir[] = "/tmp/srsgateXXXXXX", p[PATH_MAX + 64];
+    char dir[PATH_MAX], p[PATH_MAX + 64];
+    const char *tmp = getenv("TMPDIR");
     unsigned op, n, bad = 0;
     int e, r;
     FILE *f;
+    snprintf(dir, sizeof dir, "%s/srsgateXXXXXX", tmp && tmp[0] == '/' ? tmp : "/tmp");
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
     snprintf(p, sizeof p, "%s/fake-nvme", dir); mkdir(p, 0700);
     snprintf(p, sizeof p, "%s/fake-nvme/nvme0", dir); mkdir(p, 0700);
     snprintf(p, sizeof p, "%s/fake-nvme/nvme0/idctrl.bin", dir);
-    f = fopen(p, "wb"); { static unsigned char z[BN_ID_BYTES]; fwrite(z, 1, sizeof z, f); fclose(f); }
+    f = fopen(p, "wb");
+    if (!f) { perror(p); return 2; }
+    { static unsigned char z[BN_ID_BYTES]; fwrite(z, 1, sizeof z, f); fclose(f); }
     snprintf(p, sizeof p, "%s/fake-nvme/nvme0/ps", dir);
-    f = fopen(p, "w"); fputs("2\n", f); fclose(f);
+    f = fopen(p, "w");
+    if (!f) { perror(p); return 2; }
+    fputs("2\n", f); fclose(f);
     snprintf(fake_dir, sizeof fake_dir, "%s", dir);
     snprintf(fake_ctrl, sizeof fake_ctrl, "nvme0");
 

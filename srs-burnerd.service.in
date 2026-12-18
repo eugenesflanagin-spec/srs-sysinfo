@@ -53,6 +53,12 @@ PrivateTmp=yes
 # be opened; no disk, GPU or other device. (Block nodes /dev/nvme0n1 are not allowed: the service only talks to the controller.)
 PrivateDevices=no
 DevicePolicy=closed
+# PrivateDevices=yes also gave the service a read-only /dev; keep that (owner decision 2026-12-18): the host's /dev is mounted read-only
+# for the service (and nothing in it can be executed). Opening an existing device node is not a write to the file system, so the
+# NVMe read, the NVIDIA nodes of the drop-in (rw) and the MSR descriptors systemd hands over are not affected; /dev/shm and
+# /dev/mqueue are read-only too, which the service never uses (no shm_open, mq_open, sem_open or memfd anywhere in it).
+ReadOnlyPaths=/dev
+NoExecPaths=/dev
 PrivateNetwork=yes
 IPAddressDeny=any
 # AF_NETLINK only for the reset watch (3.0 phase 5): the kernel's device events (uevents) tell srs-burnerd when amdgpu
@@ -82,22 +88,23 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # is changed through NVML, see below.) A card that appears
 # after the start is not writable until the service starts again. systemd does not expand patterns such as pci*
 # in these settings, hence the list.
-# NVIDIA (SRS 3.0; UNTESTED on real cards): this unit as shipped gives the service NO NVIDIA device file (4.2.2: it now holds
-# CAP_SYS_ADMIN for the NVMe power state, see above, but the closed device policy still hides the NVIDIA device files), so NVIDIA's
-# library (NVML) cannot work in it. "srs-burnerd --setup" writes a drop-in,
+# NVIDIA (SRS 3.0; UNTESTED on real cards): this unit as shipped gives the service NO NVIDIA device file (DevicePolicy=closed lists
+# only the MSR files and the NVMe controllers), so NVIDIA's library (NVML) cannot work in it. "srs-burnerd --setup" writes a drop-in,
 # /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf, ONLY on a PC where it finds an NVIDIA card (vendor 0x10de,
 # driver nvidia), in one of two forms:
-#   - before the GPU tuning agreement is accepted: PrivateDevices=no with DevicePolicy=closed and DeviceAllow= for
-#     /dev/nvidiactl and /dev/nvidia0 .. 7 only (the rest of /dev stays closed to the service, but the pseudo devices
-#     null, zero, random): NVML can read the card, nothing more, and the service has no capability at all;
-#   - once the agreement is accepted, also CapabilityBoundingSet=CAP_SYS_ADMIN, the one capability the NVIDIA driver
-#     checks before it lets a program change clocks or power limits (as NVIDIA's open kernel module's source reads; not yet
-#     checked on a real card), and SystemCallFilter=capset, so the service can drop it again at its start when it finds
-#     no NVIDIA card or no accepted agreement. A --setup that does not keep the agreement writes the first form again.
+#   - before the GPU tuning agreement is accepted: DeviceAllow= for /dev/nvidiactl and /dev/nvidia0 .. 7 (rw), with the
+#     PrivateDevices=no and DevicePolicy=closed lines this unit has already: NVML can read the card;
+#   - once the agreement is accepted, the same plus a CapabilityBoundingSet=CAP_SYS_ADMIN line. Since 4.2.2 this unit holds that
+#     capability for the NVMe power state anyway, so the line only restates it (the NVIDIA driver checks CAP_SYS_ADMIN before it
+#     lets a program change clocks or power limits, as NVIDIA's open kernel module's source reads; not yet checked on a real
+#     card). NOTE for an NVIDIA PC: with the agreement NOT accepted the service still holds CAP_SYS_ADMIN (it no longer gives it
+#     up at its start, and the drop would need the capset system call, which ~@privileged blocks), so there the code's
+#     agreement check in srs-burnerd is the only barrier to NVML writes (owner decision 2026-12-18).
 # Everything else in this unit stays as it is. The drop-in is written only when its content changes. "srs-burnerd
 # --remove" removes it, and so does --setup on a PC without an NVIDIA card; removing the package removes it too.
-# An AMD-only PC never gets it. (systemd-analyze security --offline: exposure 1.1 without the drop-in, 1.3 with the first
-# form, 1.7 with the second; it also confirms the second form allows capset again.)
+# An AMD-only PC never gets it. (systemd-analyze security --offline, measured 4.2.2: exposure 1.6 without the drop-in, and 1.6
+# with either form of it.) /dev stays read-only for the service (ReadOnlyPaths=/dev above): opening an NVIDIA device node
+# read-write is not a write to that file system.
 # Not checked without an NVIDIA card: whether NVML needs anything else here (MemoryDenyWriteExecute=, the system call
 # filter); a tester's report decides. See man 8 srs-burnerd, NVIDIA.
 # TRIPWIRE: with CAP_SYS_ADMIN (the NVIDIA drop-in's second form), mount calls could undo ProtectSystem=, ProtectHome=,
@@ -136,9 +143,10 @@ ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn
 # RAPL energy counters). A read-only descriptor cannot write an MSR (the kernel refuses a write on it with EBADF). "graceful":
 # a CPU that does not exist, or the msr driver not loaded, is skipped; msr_read then says "load the msr driver ..., then restart
 # SRS's GPU service". On an older systemd the OpenFile= lines are unknown keys that systemd logs and ignores.
-# DeviceAllow=char-cpu/msr r: systemd opens these files from inside this unit's cgroup, whose device policy (closed, from
-# PrivateDevices=yes) would refuse char 202:N. "r" allows reading only and adds no capability; the private /dev still has no
-# msr node, so the service cannot open one itself.
+# DeviceAllow=char-cpu/msr r: systemd opens these files from inside this unit's cgroup, whose device policy (DevicePolicy=closed
+# above) would refuse char 202:N. "r" allows reading only and adds no capability. (4.2.2: /dev is now the host's, so the msr nodes
+# ARE visible to the service; the reason it cannot open one itself is the kernel's msr_open check for CAP_SYS_RAWIO, which is not
+# in CapabilityBoundingSet= - CAP_SYS_ADMIN, the one capability it has, does not replace it.)
 DeviceAllow=char-cpu/msr r
 # 4.2.2 (nvme_ps_read, burnerd_nvme.c): the NVMe controllers' character devices (/dev/nvmeN), opened O_RDONLY. As for msr: systemd
 # drops the line silently when "nvme" is not in /proc/devices at the start (the nvme driver is not loaded: then there is no

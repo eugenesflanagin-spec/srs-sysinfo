@@ -7,7 +7,7 @@
 #   - Wants=modprobe@msr.service and After=modprobe@msr.service in [Unit] (ruling C1-4: systemd drops a DeviceAllow=char-<group>
 #     whose group is not in /proc/devices when the unit starts, so msr is loaded first);
 #   - 3.2's comment sentence carries "smn: see the umc_read block below" (F14);
-#   - systemd-analyze verify clean, and systemd-analyze security --offline exposure not above 1.7 (4.2.2: CAP_SYS_ADMIN, owner decision 2026-12-18; was 1.1) (each when present;
+#   - systemd-analyze verify clean, and systemd-analyze security --offline exposure not above 1.6 (4.2.2: measured with CAP_SYS_ADMIN, owner decision 2026-12-18; was 1.1) (each when present;
 #     both run on a scratch copy with @LIBDIR@ filled in and ExecStart= pointing at a scratch program - nothing is installed,
 #     started or reloaded, the real system's units are not touched).
 #
@@ -47,6 +47,10 @@ check(all(where[l] == "[Service]" for l in of), "OpenFile= outside [Service]")
 # 4.2.2 (owner decision 2026-12-18): CAP_SYS_ADMIN, and only it, for the NVMe Get Features read; the devices are closed, not private
 check(keys("PrivateDevices") == ["PrivateDevices=no"], "PrivateDevices=no changed")
 check(keys("DevicePolicy") == ["DevicePolicy=closed"], "DevicePolicy=closed changed")
+# 4.2.2 (owner decision 2026-12-18): PrivateDevices=yes used to give the service a read-only /dev; the line below keeps that
+check("ReadOnlyPaths=/dev" in keys("ReadOnlyPaths"), "ReadOnlyPaths=/dev is missing (the host's /dev must be read-only for the service)")
+check("NoExecPaths=/dev" in keys("NoExecPaths"), "NoExecPaths=/dev is missing")
+check(where["ReadOnlyPaths=/dev"] == "[Service]" and where["NoExecPaths=/dev"] == "[Service]", "ReadOnlyPaths=/dev / NoExecPaths=/dev outside [Service]")
 check(keys("CapabilityBoundingSet") == ["CapabilityBoundingSet=CAP_SYS_ADMIN"], "CapabilityBoundingSet= is not exactly CAP_SYS_ADMIN")
 check(keys("AmbientCapabilities") == ["AmbientCapabilities="], "AmbientCapabilities= not empty")
 check(keys("NoNewPrivileges") == ["NoNewPrivileges=yes"], "NoNewPrivileges=yes changed")
@@ -107,7 +111,7 @@ if [ -n "$V" ]; then
     [ -z "$mine" ] && ok "systemd-analyze verify: no complaint about srs-burnerd.service" || { bad "systemd-analyze verify"; echo "$mine" | head -20; }
     sec=$("$V" security --offline=yes "$TMP/u/srs-burnerd.service" 2>/dev/null | grep -oE 'Overall exposure level for [^:]*: [0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+$')
     if [ -n "$sec" ]; then
-        awk -v s="$sec" 'BEGIN { exit !(s <= 1.7) }' && ok "systemd-analyze security --offline: exposure $sec (4.2.2: 1.6 with CAP_SYS_ADMIN and the closed device policy, owner decision 2026-12-18; 3.2 to 4.2.1 had 1.1; not above 1.7)" || bad "systemd-analyze security --offline: exposure $sec, above 4.2.2's 1.7 (3.2's 1.1"
+        awk -v s="$sec" 'BEGIN { exit !(s <= 1.6) }' && ok "systemd-analyze security --offline: exposure $sec (4.2.2: 1.6 measured with CAP_SYS_ADMIN and the closed device policy, owner decision 2026-12-18; 3.2 to 4.2.1 had 1.1; not above 1.6)" || bad "systemd-analyze security --offline: exposure $sec, above the 1.6 measured for 4.2.2 (3.2 had 1.1)"
     else
         echo "  skip  systemd-analyze security --offline gave no exposure level here"
     fi

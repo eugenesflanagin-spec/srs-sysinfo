@@ -405,9 +405,9 @@ printf 'allowed_uids = %s\n' "$ME" >| "$CONF"; chmod 644 "$CONF"   # no agreemen
 : >"$TMP/systemctl.log"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
 [ $rc = 0 ] && [ -f "$DROP" ] && grep -qx 'PrivateDevices=no' "$DROP" && grep -qx 'DevicePolicy=closed' "$DROP" && grep -qx 'DeviceAllow=/dev/nvidiactl rw' "$DROP" \
-    && ! grep -q '^CapabilityBoundingSet' "$DROP" && ! grep -q '^SystemCallFilter' "$DROP" && grep -q "added only once the GPU tuning agreement" "$TMP/su" && grep -q "UNTESTED" "$TMP/su" \
+    && ! grep -q '^CapabilityBoundingSet' "$DROP" && ! grep -q '^SystemCallFilter' "$DROP" && grep -q "refuses every NVIDIA change until the" "$TMP/su" && grep -q "UNTESTED" "$TMP/su" \
     && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" \
-    && ok "--setup before the agreement: the drop-in gives the NVIDIA device files ONLY (no capability), daemon-reload, a running service restarted, said untested" || { bad "setup drop-in (no agreement): exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
+    && ok "--setup before the agreement: the drop-in gives the NVIDIA device files ONLY (no capability line; the unit holds CAP_SYS_ADMIN itself since 4.2.2), daemon-reload, a running service restarted, said untested" || { bad "setup drop-in (no agreement): exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
 n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$' "$DROP")
 [ "$n" = 0 ] && ok "  ... it holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
 ino=$(stat -c '%i %Y' "$DROP"); : >"$TMP/systemctl.log"
@@ -416,10 +416,10 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1;
     && ok "a second --setup that changes nothing: the drop-in is not written again, no daemon-reload, no restart of a running service" || { bad "second setup: exit $rc"; cat "$TMP/systemctl.log"; }
 : >"$TMP/systemctl.log"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
-[ $rc = 0 ] && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" && grep -qx 'SystemCallFilter=capset' "$DROP" && grep -q "one capability, CAP_SYS_ADMIN" "$TMP/su" \
+[ $rc = 0 ] && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" && ! grep -q '^SystemCallFilter' "$DROP" && grep -q "a CAP_SYS_ADMIN line" "$TMP/su" \
     && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" \
-    && ok "--setup --accept-agreement=1: the drop-in now adds CAP_SYS_ADMIN (and capset, to drop it again), reload and restart" || { bad "setup drop-in (agreement): exit $rc"; cat "$TMP/su"; cat "$DROP"; }
-n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$|^SystemCallFilter=capset$' "$DROP")
+    && ok "--setup --accept-agreement=1: the drop-in now adds the CAP_SYS_ADMIN line (no capset: nothing drops the capability any more), reload and restart" || { bad "setup drop-in (agreement): exit $rc"; cat "$TMP/su"; cat "$DROP"; }
+n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$' "$DROP")
 [ "$n" = 0 ] && ok "  ... it holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
 grep -q "^# TRIPWIRE: while this drop-in exists, never add @mount" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount, never drop RestrictNamespaces= or ~@privileged)" || bad "no TRIPWIRE in the drop-in"
 U=$HERE/../srs-burnerd.service.in
@@ -462,22 +462,14 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreeme
 : >"$TMP/systemctl.log"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1
 ! grep -q "daemon-reload\|try-restart" "$TMP/systemctl.log" && ok "  ... once it worked, a further set-up does not reload or restart again" || { bad "  ... reload repeated"; cat "$TMP/systemctl.log"; }
-echo "== the capability at the service's start: never dropped (4.2.2, owner decision 2026-12-18: the unit holds CAP_SYS_ADMIN for the NVMe power state)"
-# Until 4.2.1 the service gave CAP_SYS_ADMIN up at its start without an NVIDIA card or an accepted agreement. It must not any more:
-# the NVMe Get Features read needs it on every PC. The old test switches (SRS_BURNERD_TEST_CAPDROP / _CAP_UNKNOWN) now change nothing.
-fixture
-printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
-start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
-! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "an NVIDIA card and the agreement: CAP_SYS_ADMIN is kept (nothing said)" || { bad "capability dropped with card and agreement"; grep CAP "$TMP/daemon.log"; }
-printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
-start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
-! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "no agreement: CAP_SYS_ADMIN is not dropped any more (the NVMe read needs it)" || { bad "capability dropped without agreement"; cat "$TMP/daemon.log"; }
-printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
-rm -rf "$DRM/card1"
-start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
-! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "no NVIDIA card: CAP_SYS_ADMIN is not dropped any more" || { bad "capability dropped without card"; cat "$TMP/daemon.log"; }
-start SRS_BURNERD_TEST_CAP_UNKNOWN=1 || exit 1; stop
-! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "capabilities that cannot be read: nothing is dropped, nothing said" || { bad "unknown capabilities: a drop was tried"; cat "$TMP/daemon.log"; }
+echo "== the capability is never given up at the service's start (4.2.2, owner decision 2026-12-18: the unit holds CAP_SYS_ADMIN for the NVMe power state)"
+# Until 4.2.1 the service gave CAP_SYS_ADMIN up at its start without an NVIDIA card or an accepted agreement. It must not any more: the NVMe
+# Get Features read needs it on every PC. The test build has no capabilities to observe, so this is a static check of the program and the
+# unit: no capset / PR_CAPBSET_DROP call anywhere in srs_burnerd.c (a drop added again would fail here), no capset in the unit or the drop-in.
+SRC=$HERE/../srs_burnerd.c
+! grep -qE 'SYS_capset|PR_CAPBSET_DROP' "$SRC" \
+    && ok "srs_burnerd.c makes no capset / PR_CAPBSET_DROP call (the start-time drop of CAP_SYS_ADMIN is gone)" || { bad "srs_burnerd.c drops capabilities again"; grep -nE 'SYS_capset|PR_CAPBSET_DROP' "$SRC"; }
+! grep -E '^SystemCallFilter=capset' "$U" "$DROP" 2>/dev/null | grep -q . && ok "neither the unit nor the drop-in allows capset (nothing drops the capability)" || bad "capset allowed again"
 echo "== --remove: the drop-in first"
 fixture
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >/dev/null 2>&1

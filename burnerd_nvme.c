@@ -34,7 +34,15 @@
 #define BN_GET_FEATURES 0x0A
 #define BN_FID_POWER 0x02
 #define BN_ID_BYTES 4096
-#define BN_TIMEOUT_MS 5000          /* each admin command: the kernel stops waiting for the drive after this */
+/* Each admin command's timeout (nvme_admin_cmd.timeout_ms; 0 would mean the kernel's admin timeout, about 60 s). The trade-off:
+   a drive that does not answer holds the request - and every request of the same user waiting for it behind the cache - for this
+   long, so 60 s was too long for a window that polls every 5 s. BUT, as I remember nvme_timeout() in the kernel's PCIe driver
+   (drivers/nvme/host/pci.c; NOT verified on this machine, no kernel source here), a timed-out ADMIN command is not just failed: the
+   driver shuts the controller down and resets it. So a timeout is not harmless, and it must never be hit by a healthy drive. 5 s is
+   far above what Identify or Get Features need, even from a deep non-operational state (the drive's own exit latencies are in
+   microseconds to milliseconds, the table this program reads says so), so only a hung drive reaches it - and a hung drive would
+   have been reset after 60 s anyway. If the owner's hands-on test ever shows a reset after waking a drive, raise this first. */
+#define BN_TIMEOUT_MS 5000
 #define BN_KEY 160                  /* "serial|model" of the drive an Identify block was read from */
 
 int bn_opcode_allowed(unsigned char opcode) { return opcode == BN_IDENTIFY || opcode == BN_GET_FEATURES; }

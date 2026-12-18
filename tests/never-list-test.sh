@@ -114,7 +114,7 @@ badmsr=$(grep -E '^OpenFile=/dev/cpu/' "$svc" | sed -E 's|^OpenFile=/dev/cpu/([0
 if [ -n "$devlines" ] || [ -n "$badmsr" ]; then
     fail "$svc grants a /dev path or a device beyond chain C's read-only MSR files (an active DeviceAllow, DevicePolicy or /dev/ line):"; echo "$devlines$badmsr"
 else
-    ok "$svc grants no /dev path and no device but chain C's read-only MSR hand-over (DeviceAllow=char-cpu/msr r, OpenFile= ...:read-only)"
+    ok "$svc grants no /dev path and no device but chain C's read-only MSR hand-over (DeviceAllow=char-cpu/msr r, OpenFile= ...:read-only) and 4.2.2's NVMe controllers (DeviceAllow=char-nvme r)"
 fi
 # the folder grants, outside chain D's block: no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)
 sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" >"$tmp/svc_outside.txt"

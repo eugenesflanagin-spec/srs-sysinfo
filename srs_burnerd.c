@@ -1327,20 +1327,22 @@ static const char *const sc_off[] = { "disable", "--now", "--", "srs-burnerd.soc
 static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL };
 
 /* 3.0, NVIDIA: the unit's drop-in. NVML talks to the NVIDIA driver through its device files (/dev/nvidiactl, /dev/nvidiaN),
-   which the unit's PrivateDevices=yes hides, and the driver lets only CAP_SYS_ADMIN change clocks and power limits
-   (as NVIDIA's open kernel module's source reads; not yet checked on a real card). Written ONLY on a PC where --setup
-   finds an NVIDIA card (vendor 0x10de, driver nvidia): an AMD-only PC keeps the unit exactly as shipped. 3.0 phase 11
-   triple check: TWO variants - until the GPU tuning agreement is accepted the drop-in gives ONLY the device files (NVML
-   can read the card; nothing can be changed anyway), and CAP_SYS_ADMIN (with the one system call that lets the service
-   drop it again, capset) is added only when the agreement is accepted, and taken away again by a --setup that does not
-   keep the agreement. The service also drops CAP_SYS_ADMIN itself at its start when it finds no NVIDIA card or no
-   accepted agreement (serve) */
+   which the unit's closed device policy does not list (4.2.2: DevicePolicy=closed with only the MSR files and the NVMe
+   controllers), and the driver lets only CAP_SYS_ADMIN change clocks and power limits (as NVIDIA's open kernel module's source
+   reads; not yet checked on a real card). Written ONLY on a PC where --setup finds an NVIDIA card (vendor 0x10de, driver
+   nvidia): an AMD-only PC keeps the unit exactly as shipped. 3.0 phase 11 triple check: TWO variants, kept as they were -
+   until the GPU tuning agreement is accepted the drop-in gives ONLY the device files, and a --setup that keeps the agreement
+   adds the CapabilityBoundingSet=CAP_SYS_ADMIN line. Since 4.2.2 (owner decision 2026-12-18) the unit itself holds CAP_SYS_ADMIN
+   (the NVMe power-state read needs it), so that line only restates it, and the service no longer gives the capability up at
+   its start (the old drop needed the capset system call, which the unit's ~@privileged filter blocks; the drop-in's
+   SystemCallFilter=capset was removed with it). On an NVIDIA PC without an accepted agreement the agreement check in this program
+   is therefore the only barrier to NVML writes. */
 #define NV_DROPIN_HEAD \
     "# srs-burnerd.service: drop-in for NVIDIA cards (SRS 3.0; NVIDIA support is UNTESTED on real cards).\n" \
     "# Written by \"srs-burnerd --setup\" because this PC has an NVIDIA card; removed by \"srs-burnerd --remove\", and by\n" \
-    "# --setup on a PC without one. NVIDIA's management library (NVML) needs the NVIDIA device files, which the unit's\n" \
-    "# PrivateDevices=yes hides: here the whole /dev becomes visible again, but the device policy lets the service open\n" \
-    "# only the pseudo devices (null, zero, random, ...) and the NVIDIA device files listed.\n"
+    "# --setup on a PC without one. NVIDIA's management library (NVML) needs the NVIDIA device files, which the unit's closed\n" \
+    "# device policy does not list: the device policy lets the service open only the pseudo devices (null, zero, random, ...),\n" \
+    "# the MSR and NVMe files of the unit and the NVIDIA device files listed here.\n"
 #define NV_DROPIN_TRIP \
     "# TRIPWIRE: while this drop-in exists, never add @mount to the unit's system call filter and never remove its\n" \
     "# RestrictNamespaces= or SystemCallFilter=~@privileged lines (with CAP_SYS_ADMIN they are what keeps mount calls from\n" \
@@ -1353,19 +1355,19 @@ static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL
     "DeviceAllow=/dev/nvidia0 rw\nDeviceAllow=/dev/nvidia1 rw\nDeviceAllow=/dev/nvidia2 rw\nDeviceAllow=/dev/nvidia3 rw\n" \
     "DeviceAllow=/dev/nvidia4 rw\nDeviceAllow=/dev/nvidia5 rw\nDeviceAllow=/dev/nvidia6 rw\nDeviceAllow=/dev/nvidia7 rw\n"
 static const char nv_dropin_dev[] = NV_DROPIN_HEAD
-    "# The GPU tuning agreement is NOT accepted on this PC, so the service gets NO capability: it can read the NVIDIA card,\n"
-    "# not change it. Accepting the agreement (srs-burnerd --setup --accept-agreement=V) writes this file again with the one\n"
-    "# capability the NVIDIA driver asks for before a change, CAP_SYS_ADMIN.\n"
+    "# The GPU tuning agreement is NOT accepted on this PC: the program refuses every NVIDIA change itself. (The unit holds\n"
+    "# CAP_SYS_ADMIN for the NVMe power state since 4.2.2, so this file adds no capability line yet.) Accepting the agreement\n"
+    "# (srs-burnerd --setup --accept-agreement=V) writes this file again with the capability line the NVIDIA driver's\n"
+    "# check for a change needs, CAP_SYS_ADMIN.\n"
     NV_DROPIN_TRIP NV_DROPIN_DEV;
 static const char nv_dropin_cap[] = NV_DROPIN_HEAD
     "# The GPU tuning agreement is accepted: the NVIDIA driver lets only a process with CAP_SYS_ADMIN change clocks and power\n"
-    "# limits (as NVIDIA's open kernel module's source reads; not yet checked on a real card), so the service gets that ONE\n"
-    "# capability, and the one system call (capset) it needs to drop it again at its start when it finds no NVIDIA card.\n"
+    "# limits (as NVIDIA's open kernel module's source reads; not yet checked on a real card), so the service needs that ONE\n"
+    "# capability. The unit already holds it (4.2.2, for the NVMe power state), so the line below only restates it.\n"
     "# CAP_SYS_ADMIN is the widest of root's split-off powers; every other setting of the unit stays. A --setup that does\n"
-    "# not keep the agreement writes the file again without it.\n"
+    "# not keep the agreement writes the file again without the line.\n"
     NV_DROPIN_TRIP NV_DROPIN_DEV
-    "CapabilityBoundingSet=CAP_SYS_ADMIN\n"
-    "SystemCallFilter=capset\n";
+    "CapabilityBoundingSet=CAP_SYS_ADMIN\n";
 
 static int nv_card_here(void)   /* an NVIDIA card with the nvidia driver under /sys (the hook is not set here: NVML is not asked) */
 {
@@ -1451,11 +1453,11 @@ static int nv_dropin_sync(int want, int restart)
             goto reload;
         }
         if (dropin_dir(dir) || write_file_in(dir, P.dropin, body, strlen(body))) return -1;
-        if (want == 2) printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files and one capability, CAP_SYS_ADMIN (the GPU\n"
-                              "tuning agreement is accepted) - %s. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
+        if (want == 2) printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files and a CAP_SYS_ADMIN line (the GPU\n"
+                              "tuning agreement is accepted; the unit holds that capability anyway since 4.2.2, for the NVMe power state) - %s. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
         else printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files, so it can read the card (%s).\n"
-                    "The capability the NVIDIA driver asks for before a change (CAP_SYS_ADMIN) is added only once the GPU tuning agreement\n"
-                    "is accepted. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
+                    "The unit holds CAP_SYS_ADMIN anyway (4.2.2, for the NVMe power state); this program refuses every NVIDIA change until the\n"
+                    "GPU tuning agreement is accepted. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
     } else if (have) {
         int fd;
         if (unlink(P.dropin)) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.dropin, strerror(errno)); return -1; }
@@ -2022,7 +2024,7 @@ static void usage(FILE *f)
         "\n"
         "  (no option)        serve; systemd starts it through srs-burnerd.socket\n"
         "  --setup            allow a user and switch the service on (as root: pkexec %s --setup); on a PC with an\n"
-        "                     NVIDIA card it also writes the unit's NVIDIA drop-in (device files, CAP_SYS_ADMIN)\n"
+        "                     NVIDIA card it also writes the unit's NVIDIA drop-in (device files, and a CAP_SYS_ADMIN line once the agreement is accepted)\n"
         "      --user NAME    the user to allow (default: the user who ran pkexec or sudo)\n"
         "      --accept-agreement=V\n"
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
