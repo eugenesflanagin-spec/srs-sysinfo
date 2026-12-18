@@ -10562,8 +10562,11 @@ holds an RDNA 3 card's fan at a fixed speed (hwmon
 not follow a curve then; SRS only reads that file, never writes it). The
 GPU service also refuses a fan change while another program left a value
 outside SRS's limits in the card's table (<code>foreign-value</code>; a
-fan change is committed with the driver's whole table), or when the
-curve was not confirmed with the typed temperature
+fan change is committed with the driver's whole table - on Linux before
+7.3.9 that commit can put your undervolt, clock offset and memory clock
+back to factory, so set them again after; see <a
+href="#user-guide--16-known-limits-and-differences-from-siv">Known limits</a>), or
+when the curve was not confirmed with the typed temperature
 (<code>not-confirmed</code>). It checks LACT and CoolerControl again
 right before every commit: if one of them starts in the middle, nothing
 is committed and SRS writes nothing more to the fan (not even the
@@ -52306,10 +52309,13 @@ RDNA 3 SRS only reads <code>pwm1_enable</code>),
 <code>fan_minimum_pwm</code>, <code>fan_target_temperature</code> or the
 acoustic thresholds. A fan commit sends the driver's whole OverDrive
 table, so a value outside SRS's limits in it refuses the change
-(<code>foreign-value</code>). If a curve did not reach the card as
-asked, the service puts the card's own automatic fan back; if even that
-cannot be written, the card is marked <code>fan-staged</code>. A
-zero-RPM change marks the card before its first write too (the stop
+(<code>foreign-value</code>). It does not stage the card's other values
+again: on Linux before 7.3.9 it can put the voltage offset, core clock
+offset and memory clock back to factory while the file still shows them
+(4.2.1 Known limit; the answer says so). If a curve did not reach the
+card as asked, the service puts the card's own automatic fan back; if
+even that cannot be written, the card is marked <code>fan-staged</code>.
+A zero-RPM change marks the card before its first write too (the stop
 temperature is staged before on / off, so an interrupted change never
 leaves "on" beside an earlier stop temperature above 50 C) and the mark
 goes when the change worked or its earlier values were staged back.
@@ -57341,8 +57347,11 @@ answer lists <code>writes</code> (each with its <code>result</code>),
 <code>before</code>, <code>after</code>, <code>changed</code> and
 <code>also_committed</code> (the other values of the driver's table the
 commit sent along, such as <code>mclk_min_mhz</code>; <code>{}</code>
-without a commit; the <code>note</code> names them too).
-<code>sysreport-search burner plan --json</code> has the same
+without a commit; the <code>note</code> names them too). For a fan
+commit and the line-by-line factory reset it lists the values the
+driver's table showed: those commits do not stage them again, so on
+Linux before 7.3.9 the commit may not keep them (see the 4.2.1 Known
+limit). <code>sysreport-search burner plan --json</code> has the same
 <code>also_committed</code>.</p>
 <p><strong>NVIDIA (3.0, protocol 1.5; UNTESTED on real cards).</strong>
 NVML (<code>libnvidia-ml.so.1</code>) and NVAPI

@@ -1749,7 +1749,9 @@ not for `burner fan auto`, which only moves the fan back). Never on a card that 
 asleep (`--wake` is refused). SRS writes only `fan_curve`, `fan_zero_rpm_enable` and
 `fan_zero_rpm_stop_temperature`, never hwmon `pwm1` / `pwm1_enable` (read-only on RDNA 4; on RDNA 3 SRS only reads
 `pwm1_enable`), `fan_minimum_pwm`, `fan_target_temperature` or the acoustic thresholds. A fan commit sends the
-driver's whole OverDrive table, so a value outside SRS's limits in it refuses the change (`foreign-value`). If a
+driver's whole OverDrive table, so a value outside SRS's limits in it refuses the change (`foreign-value`). It does not
+stage the card's other values again: on Linux before 7.3.9 it can put the voltage offset, core clock offset and memory
+clock back to factory while the file still shows them (4.2.1 Known limit; the answer says so). If a
 curve did not reach the card as asked, the service puts the card's own automatic fan back; if even that cannot be
 written, the card is marked `fan-staged`. A zero-RPM change marks the card before its first write too (the stop
 temperature is staged before on / off, so an interrupted change never leaves "on" beside an earlier stop
@@ -3749,7 +3751,9 @@ the value read, plus a watt); a failure after the commit puts the earlier values
 one outside the limits). `gpu_reset_defaults` is never undone. One change at a time (another waits up to 5 s, then
 `busy`); at SIGTERM a running change is finished first; SIGHUP is ignored (nothing to reload). The answer lists `writes` (each with its `result`), `before`, `after`, `changed` and `also_committed` (the
 other values of the driver's table the commit sent along, such as `mclk_min_mhz`; `{}` without a commit; the `note`
-names them too). `sysreport-search burner plan --json` has the same `also_committed`.
+names them too). For a fan commit and the line-by-line factory reset it lists the values the driver's table showed:
+those commits do not stage them again, so on Linux before 7.3.9 the commit may not keep them (see the 4.2.1 Known
+limit). `sysreport-search burner plan --json` has the same `also_committed`.
 
 **NVIDIA (3.0, protocol 1.5; UNTESTED on real cards).** NVML (`libnvidia-ml.so.1`) and NVAPI (`libnvidia-api.so.1`) are
 loaded at run time, never linked, and only for a card the service found under `/sys/class/drm` with vendor `0x10de`,

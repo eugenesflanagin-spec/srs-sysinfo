@@ -5727,7 +5727,9 @@ anything now (as for every change). Only **Fan curve...** is greyed ("Fan curve 
 above 50 C, or when a fan program holds an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` is not 2,
 automatic: the card's firmware does not follow a curve then; SRS only reads that file, never writes it). The GPU
 service also refuses a fan change while another program left a value outside SRS's limits in the card's table
-(`foreign-value`; a fan change is committed with the driver's whole table), or when the curve was not confirmed with
+(`foreign-value`; a fan change is committed with the driver's whole table - on Linux before 7.3.9 that commit can
+put your undervolt, clock offset and memory clock back to factory, so set them again after; see [Known
+limits](#16-known-limits-and-differences-from-siv)), or when the curve was not confirmed with
 the typed temperature (`not-confirmed`). It checks LACT and CoolerControl again right before every commit: if one
 of them starts in the middle, nothing is committed and SRS writes nothing more to the fan (not even the earlier
 values). Tux Burner's service and CoreCtrl's helper are checked again there too, as for every other change (not for
