@@ -7869,8 +7869,10 @@ back; the dialog says so and puts the others back</td>
 <td>The driver's own reset (voltage, clock, memory clock and the card's
 own fan settings), then the factory power limit. While LACT or
 CoolerControl controls the fan: the voltage and core clock offsets to 0
-and the factory power limit only - the fan and the memory clock stay as
-they are (said). Asks first; never undone by SRS</td>
+and the factory power limit only - the fan and the memory clock are not
+written (said; on Linux before 7.3.9 that commit can still put the
+memory clock back to factory while the file shows the old value). Asks
+first; never undone by SRS</td>
 </tr>
 <tr>
 <td><strong>Go back to LACT's settings...</strong></td>
@@ -8375,79 +8377,89 @@ commit, and stages the card's other values (voltage offset, core clock
 offset, memory clock - as they are) again with it, so the firmware gets
 all of them together. On those older kernels every upload to the card (a
 commit, and a power-limit write too) puts back to factory each value
-that was not staged since the last upload, so <strong>every change that
-commits</strong> stages the card's other values again: a clock change
-alone is written as "s 200", "vo -50", "m 1 1375", "c", and the answer
-says it stages them again "so the card keeps its other values". When
-<strong>only the power limit</strong> changes on a card that has a
-voltage or clock offset or a memory clock line, the service does the
-same: the card's values staged again, the power limit, then a commit (a
-<em>re-commit</em>); the answer says so. A card with none of those gets
-the power limit alone, as before. If another program changes one of the
-values being staged again while the service writes, it stops before the
-commit and says so. On some cards a commit puts a raised power limit
-back to the factory one: the service checks it after the commit and puts
-the earlier one back by staging the values again, writing the limit and
-committing once more; only if that does not hold does it write the limit
-alone and say that on an older kernel this can drop the undervolt. On a
-newer kernel either order is fine; the new one costs one extra commit
-and a few writes at most. <strong>What it cannot prove:</strong> reading
-the values back shows the driver's file, not what the card runs, so
-after a change that leaves an undervolt the answer says that the file's
-value cannot prove the card runs it - <em>Find a safe undervolt</em>
-measures it (see <em>Did the undervolt take effect?</em> below). The
-driver first <em>stages</em> the three OverDrive values and only the
-commit puts them on the card - and the driver's file shows the staged
-values, not what the card runs. So the service stages and commits every
-value you ask for. If the driver refuses a value before the commit,
-<strong>nothing reached the card</strong>; the service puts the staged
-values back to what they were (without committing; also a refused one -
-the driver can keep part of a refused memory clock), so its values do
-not wait in the driver for somebody else's commit, and tells you if that
-did not work. It puts back exactly what the driver held before, even
-LACT's -121 mV on my card (below the floor): that is only staged, never
-committed, so nothing new reaches the card. Only SRS's own values are
-put back; if another program changed one of them in the meantime,
-putting it back replaces that program's value too, and the answer says
-so. <strong>If the driver reports an error for the commit
-itself</strong>, the change <strong>may have reached the card
-anyway</strong>: the amdgpu driver sends the table to the card first and
-can report an error of the step after that, and its file shows the same
-staged values either way. So SRS treats it as a change that reached the
-card: it puts the earlier values back <strong>with a commit</strong> and
-reads them back (only values inside its limits - LACT's -121 mV would
-not be written back, and the answer says so), keeps the note of how the
-card was, and the answer says that the commit's result is not known. A
-commit can also move the power limit (on my card the driver can put it
-back to its factory value): after putting the values back SRS reads the
-power limit again and writes the earlier one back if it moved - the
-answer says "put back" only when the power limit reads as before too,
-and otherwise says what it reads now. The same holds for a fan commit.
-If the card is asleep (or cannot be read) by then, nothing more is
-written to it and the answer says the earlier values were not put back.
-For the tuning session's <strong>automatic return</strong> "the earlier
-values" would be the values you were trying, so SRS never puts those
-back: while the card still shows your start values staged it commits
-them once more, and if that fails too it writes nothing more and the
-outcome says your start values may or may not have reached the card. If
-the driver refuses a <strong>power limit</strong>, SRS reads the power
-limit again - the driver sets the card's own firmware limit before the
-step that can fail, so it may have moved - and if it moved, SRS writes
-the earlier value back and tells you what the card reads now. Then it
-<strong>reads every value back</strong> (above the factory power limit
-the driver keeps whole percent of the firmware's own limit, which it
-does not show - often the factory limit - so 330 W on a 304 W card can
-read 328 W; up to one such step lower counts as taken, never more than
-asked). If one does not read as written, the change fails ("another
-program may be changing this card") and the earlier values are put back
-- but never a value outside SRS's limits. Example: my card ran at -121
-mV set by LACT, which is below SRS's -110 mV floor; if a change failed,
-SRS would not write -121 mV back, and it says so. <strong>Back to
-factory settings</strong> uses the driver's own reset (which also resets
-the card's OverDrive fan settings) and then the factory power limit; it
-is never undone - if part of it fails, the answer says what the card
-shows. If the service is stopped in the middle of a change, it finishes
-that change first.</p>
+that was not staged since the last upload, so <strong>every voltage,
+clock, memory clock or power-limit change</strong> stages the card's
+other values again: a clock change alone is written as "s 200", "vo
+-50", "m 1 1375", "c", and the answer says it stages them again "so the
+card keeps its other values". When <strong>only the power limit</strong>
+changes on a card that has a voltage or clock offset or a memory clock
+line, the service does the same: the card's values staged again, the
+power limit, then a commit (a <em>re-commit</em>); the answer says so.
+The values staged again are the ones the driver's file shows, so a value
+another program staged and did not commit goes to the card with that
+commit too. A card with none of those gets the power limit alone, as
+before. <strong>Not yet for fan changes:</strong> a fan curve, zero RPM,
+<em>Fans back to automatic</em> and the factory reset done line by line
+(while LACT or CoolerControl controls the fan) commit without staging
+the other values again. On a kernel before 7.3.9 they can put the
+undervolt, core clock offset and memory clock back to factory while the
+file still shows them; their answers say so. After such a change on an
+older kernel, set those values again (see <a
+href="#user-guide--16-known-limits-and-differences-from-siv">Known limits</a>). If
+another program changes one of the values being staged again while the
+service writes, it stops before the commit and says so. On some cards a
+commit puts a raised power limit back to the factory one: the service
+checks it after the commit and puts the earlier one back by staging the
+values again, writing the limit and committing once more; only if that
+does not hold does it write the limit alone and say that on an older
+kernel this can drop the undervolt. On a newer kernel either order is
+fine; the new one costs one extra commit and a few writes at most.
+<strong>What it cannot prove:</strong> reading the values back shows the
+driver's file, not what the card runs, so after a change that leaves an
+undervolt the answer says that the file's value cannot prove the card
+runs it - <em>Find a safe undervolt</em> measures it (see <em>Did the
+undervolt take effect?</em> below). The driver first <em>stages</em> the
+three OverDrive values and only the commit puts them on the card - and
+the driver's file shows the staged values, not what the card runs. So
+the service stages and commits every value you ask for. If the driver
+refuses a value before the commit, <strong>nothing reached the
+card</strong>; the service puts the staged values back to what they were
+(without committing; also a refused one - the driver can keep part of a
+refused memory clock), so its values do not wait in the driver for
+somebody else's commit, and tells you if that did not work. It puts back
+exactly what the driver held before, even LACT's -121 mV on my card
+(below the floor): that is only staged, never committed, so nothing new
+reaches the card. Only SRS's own values are put back; if another program
+changed one of them in the meantime, putting it back replaces that
+program's value too, and the answer says so. <strong>If the driver
+reports an error for the commit itself</strong>, the change <strong>may
+have reached the card anyway</strong>: the amdgpu driver sends the table
+to the card first and can report an error of the step after that, and
+its file shows the same staged values either way. So SRS treats it as a
+change that reached the card: it puts the earlier values back
+<strong>with a commit</strong> and reads them back (only values inside
+its limits - LACT's -121 mV would not be written back, and the answer
+says so), keeps the note of how the card was, and the answer says that
+the commit's result is not known. A commit can also move the power limit
+(on my card the driver can put it back to its factory value): after
+putting the values back SRS reads the power limit again and writes the
+earlier one back if it moved - the answer says "put back" only when the
+power limit reads as before too, and otherwise says what it reads now.
+The same holds for a fan commit. If the card is asleep (or cannot be
+read) by then, nothing more is written to it and the answer says the
+earlier values were not put back. For the tuning session's
+<strong>automatic return</strong> "the earlier values" would be the
+values you were trying, so SRS never puts those back: while the card
+still shows your start values staged it commits them once more, and if
+that fails too it writes nothing more and the outcome says your start
+values may or may not have reached the card. If the driver refuses a
+<strong>power limit</strong>, SRS reads the power limit again - the
+driver sets the card's own firmware limit before the step that can fail,
+so it may have moved - and if it moved, SRS writes the earlier value
+back and tells you what the card reads now. Then it <strong>reads every
+value back</strong> (above the factory power limit the driver keeps
+whole percent of the firmware's own limit, which it does not show -
+often the factory limit - so 330 W on a 304 W card can read 328 W; up to
+one such step lower counts as taken, never more than asked). If one does
+not read as written, the change fails ("another program may be changing
+this card") and the earlier values are put back - but never a value
+outside SRS's limits. Example: my card ran at -121 mV set by LACT, which
+is below SRS's -110 mV floor; if a change failed, SRS would not write
+-121 mV back, and it says so. <strong>Back to factory settings</strong>
+uses the driver's own reset (which also resets the card's OverDrive fan
+settings) and then the factory power limit; it is never undone - if part
+of it fails, the answer says what the card shows. If the service is
+stopped in the middle of a change, it finishes that change first.</p>
 <p><strong>Limits and LACT...</strong> (new in 3.0)</p>
 <p><em>In plain words:</em> SRS's GPU service has three safety settings
 that only an administrator may move. The button <strong>Limits and
@@ -16021,6 +16033,18 @@ here, but it did not rule a hang out. After the card has been reset
 once, restart the PC before running more GPU tests; until then it hangs
 more easily.</li>
 </ul></li>
+<li><strong>SRS Burner's fan changes on kernels before 7.3.9
+(4.2.1).</strong> A fan curve, zero RPM or <em>Fans back to
+automatic</em> commits without staging the card's other values again, so
+on Linux before 7.3.9 it can put the undervolt, core clock offset and
+memory clock back to factory while the driver's file (and SRS) still
+show them. After such a change, apply your undervolt, clock offset and
+memory clock again (<em>Try a setting</em> or your profile). <em>Go back
+to factory settings</em> while LACT or CoolerControl controls the card's
+fan is done line by line and can likewise put the memory clock back to
+factory although the file still shows the old value. The answers say so;
+staging the values again before a fan commit is planned for SRS's fan
+release. On Linux 7.3.9 and newer this does not happen.</li>
 </ul>
 <h2 id="user-guide--17-privacy-before-you-share-a-report">17. Privacy: before you
 share a report</h2>
@@ -44034,21 +44058,27 @@ value either way. (4.2.1) SRS's GPU service writes a power limit before
 the OverDrive commit, never after it: on Linux before 7.3.9 a power
 limit written after the commit could silently drop the undervolt. On
 those kernels every upload puts unstaged values back to factory, so
-every change that commits stages the card's other OverDrive values
-again, at the values they show. Its <strong>Find a safe
-overclock</strong> page (3.0; tab <em>Overclock</em>;
-<code>burner search overclock</code>) does the same upward on the core
-clock offset: only the clock is changed (never the power limit, never
-the voltage), a step that is slower than the one before ends it, and
-before the first value above +500 MHz it pauses until you type a number
-- it can crash the PC too, and overclocking can void a card's warranty.
-Its <strong>Find best efficiency</strong> page (3.0; tab
-<em>Efficiency</em>; <code>burner search efficiency</code>) tests a few
-lower power limits - never one above the limit the card has or its
-factory limit (a start limit above factory is only put back at the end)
-- and suggests the one with the most work per watt; a row whose power
-readings do not fit its limit has no verdict. Its <strong>Find best VRAM
-speed</strong> page (3.0; tab <em>VRAM speed</em>;
+every voltage, clock, memory clock or power-limit change stages the
+card's other OverDrive values again, at the values they show (a
+power-limit change then also commits values another program staged and
+did not commit; they are among the writes the answer lists). The fan
+changes (fan curve, zero RPM, fans back to automatic) and the
+line-by-line factory reset do not yet: on those kernels they can put the
+undervolt, clock offset and memory clock back to factory while the file
+still shows them, so set them again after (the answer says so). Its
+<strong>Find a safe overclock</strong> page (3.0; tab
+<em>Overclock</em>; <code>burner search overclock</code>) does the same
+upward on the core clock offset: only the clock is changed (never the
+power limit, never the voltage), a step that is slower than the one
+before ends it, and before the first value above +500 MHz it pauses
+until you type a number - it can crash the PC too, and overclocking can
+void a card's warranty. Its <strong>Find best efficiency</strong> page
+(3.0; tab <em>Efficiency</em>; <code>burner search efficiency</code>)
+tests a few lower power limits - never one above the limit the card has
+or its factory limit (a start limit above factory is only put back at
+the end) - and suggests the one with the most work per watt; a row whose
+power readings do not fit its limit has no verdict. Its <strong>Find
+best VRAM speed</strong> page (3.0; tab <em>VRAM speed</em>;
 <code>burner search vram</code>) raises the highest memory clock step by
 step (25 MHz; above 2500 MHz 1 % of it, rounded up to 5 MHz; a Step
 field under Options) with GPU Burnin's VRAM pattern load (every value
@@ -50360,10 +50390,12 @@ not after it as the plan lists</td>
 offsets 0, the default power limit); takes no values. While LACT or
 CoolerControl controls the card's fan: <code>vo 0</code>,
 <code>s 0</code>, <code>c</code>, the factory power limit - no
-<code>r</code>, the fan and the memory clock stay as they are; the plan
-says so (JSON: <code>fan_left_as_is</code>, else <code>null</code>), and
-so does the confirmation of <code>burner restore stock</code> and of the
-window's <em>Go back to factory settings</em></td>
+<code>r</code>, the fan and the memory clock are not written (on Linux
+before 7.3.9 that commit can still put the memory clock back to factory
+while the file shows the old value); the plan says so (JSON:
+<code>fan_left_as_is</code>, else <code>null</code>), and so does the
+confirmation of <code>burner restore stock</code> and of the window's
+<em>Go back to factory settings</em></td>
 </tr>
 <tr>
 <td><code>--override-lact</code></td>
@@ -50411,27 +50443,36 @@ fixed by kernel commits 44d0d3031e and 9b0890e72d). On those kernels
 every upload to the card - a commit as well as a power-limit write -
 puts back to factory each OverDrive feature that was not staged since
 the last upload. So the service writes the power limit between the
-staged lines and the commit, and every change that commits stages the
-card's other OverDrive values (core clock offset, memory clock, voltage
-offset) again with it, as they are - that is the <code>s 300</code> and
-<code>m 1 1375</code> above, the card's own values. A clock change alone
-is written <code>s 200</code>, <code>vo -100</code>,
-<code>m 1 1375</code>, <code>c</code> (the plan's note says the other
-lines are staged again so the card keeps its other values). A
-<strong>power limit alone</strong> on a card with a voltage or core
-clock offset or a memory clock line is written the same way: the card's
-values staged again, the power limit, a commit (the <em>re-commit</em>).
-A card with none of those gets the power limit alone, one write, as
-before. If another program changes one of the lines being staged again
-while the service writes, it stops before the commit and says so. When a
-commit puts a raised power limit back to the firmware's own (older
-kernels do), the service first stages the values again, writes the
-earlier limit and commits once more; only if that does not hold does it
-write the earlier limit alone and say that on older kernels this can
-drop the undervolt. Reading the values back shows the driver's file, not
-what the card runs: the note says so after a change that leaves an
-undervolt. On newer kernels either order works; the new one costs one
-extra commit and a few writes at most.</p>
+staged lines and the commit, and every voltage, clock, memory clock or
+power-limit change stages the card's other OverDrive values (core clock
+offset, memory clock, voltage offset) again with it, as they are - that
+is the <code>s 300</code> and <code>m 1 1375</code> above, the card's
+own values. A clock change alone is written <code>s 200</code>,
+<code>vo -100</code>, <code>m 1 1375</code>, <code>c</code> (the plan's
+note says the other lines are staged again so the card keeps its other
+values). A <strong>power limit alone</strong> on a card with a voltage
+or core clock offset or a memory clock line is written the same way: the
+card's values staged again, the power limit, a commit (the
+<em>re-commit</em>); that commit also sends values another program
+staged and did not commit (they are among the plan's writes, and the
+plan's <code>note</code> says so). A card with none of those gets the
+power limit alone, one write, as before. The fan methods
+(<code>gpu_apply_fan_curve</code>, <code>gpu_apply_zero_rpm</code>,
+<code>gpu_reset_fan</code>) and the line-by-line factory reset (while
+LACT or CoolerControl controls the fan) do not stage the other lines
+again yet: on kernels before 7.3.9 their commit can put the voltage
+offset, core clock offset and memory clock back to factory while the
+file still shows them; their <code>note</code> says so. If another
+program changes one of the lines being staged again while the service
+writes, it stops before the commit and says so. When a commit puts a
+raised power limit back to the firmware's own (older kernels do), the
+service first stages the values again, writes the earlier limit and
+commits once more; only if that does not hold does it write the earlier
+limit alone and say that on older kernels this can drop the undervolt.
+Reading the values back shows the driver's file, not what the card runs:
+the note says so after a change that leaves an undervolt. On newer
+kernels either order works; the new one costs one extra commit and a few
+writes at most.</p>
 <h4
 id="cli-reference--burner-agree---the-one-time-gpu-tuning-agreement-30"><code>burner agree</code>
 - the one-time GPU tuning agreement (3.0)</h4>
@@ -52294,7 +52335,9 @@ it could not commit anything otherwise.
 (while LACT or CoolerControl controls the fan it leaves the fan, and the
 memory clock, as they are: the voltage and core clock offsets go to 0
 and the factory power limit is written; the answer names what was NOT
-reset and why. To reset those too: quit LACT or CoolerControl, then
+reset and why - on Linux before 7.3.9 that commit can still put the
+memory clock back to factory while the file shows the old value, and the
+answer says so too. To reset those too: quit LACT or CoolerControl, then
 <code>burner restore stock</code> again). Profiles carry no fan
 settings.</p>
 <p><strong>If LACT or CoolerControl own the fan:</strong> leave the fan
@@ -57106,7 +57149,9 @@ While LACT or CoolerControl controls the card's fan
 (<code>gpu_od/fan_ctrl</code> there, running or set to start)
 <code>r</code> is not used: <code>vo 0</code>, <code>s 0</code>,
 <code>c</code>, the factory power limit - the fan and the memory clock
-(RDNA 3: the core clock limits) stay as they are, and the
+(RDNA 3: the core clock limits) are not written (on kernels before 7.3.9
+the <code>c</code> can still put the memory clock back to factory while
+the file shows the old value; the <code>note</code> says so), and the
 <code>note</code> says "NOT reset: ..." with how to reset them (quit
 that program, then back to factory again); refused
 (<code>fan-staged</code>) on a card marked fan-staged. When the driver
@@ -57136,7 +57181,10 @@ that cannot be written. Writes <code>P T S</code> for each point, then
 back. The answer's <code>note</code>: "the driver took this fan curve
 and committed it (above its last point the curve asks for full speed;
 how a real card's firmware follows a curve between and above its points
-is not checked yet)"</td>
+is not checked yet)", and (4.2.1), on a card with a voltage offset, core
+clock offset or memory clock line, that on kernels before 7.3.9 this
+commit can put those back to factory while the file still shows them
+(the fan methods do not stage them again yet)</td>
 </tr>
 <tr>
 <td><code>gpu_apply_zero_rpm</code> (<code>zero_rpm</code> true/false,
@@ -60818,9 +60866,12 @@ OverDrive values to it again with a commit when only its power limit
 changes: the card's own values are staged again, the power limit is
 written, then the commit. On Linux before 7.3.9 a power limit written on
 its own after an undervolt could silently drop the undervolt; the
-re-commit keeps it. A card with no voltage or clock offset and no memory
-clock line gets the power limit alone. See also <em>Restage</em>.
-<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+re-commit keeps it. The commit sends what the driver's table shows, so
+it also commits values another program staged and did not commit (they
+are among the writes the answer lists). A card with no voltage or clock
+offset and no memory clock line gets the power limit alone. See also
+<em>Restage</em>. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Refresh (tREFI, tRFC)</strong> - a memory cell is a tiny
@@ -60875,8 +60926,12 @@ that the commit carries them. On Linux before 7.3.9 each upload to the
 card (a commit, or a power-limit write) put every feature that was not
 staged since the last upload back to factory, while the file still
 showed it; so a clock change alone is written as "s 200", "vo -50", "m 1
-1375", "c". If another program changes one of those lines while SRS
-writes, SRS stops before the commit. <em>See: <a
+1375", "c". Done for every voltage, clock, memory clock and power-limit
+change; not yet for the fan changes (fan curve, zero RPM, fans back to
+automatic) or the line-by-line factory reset, which on those kernels can
+put these values back to factory while the file still shows them (their
+answers say so; set them again after). If another program changes one of
+those lines while SRS writes, SRS stops before the commit. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -61971,8 +62026,10 @@ offset, then the power limit, then the commit (<code>c</code>). Since
 4.2.1 the power limit comes before the commit, not after it: on Linux
 before 7.3.9 a power limit written after the commit could silently drop
 the undervolt while the driver's file still showed it (drm/amd issue
-5935). Every change that commits also stages the card's other lines
-again (<em>Restage</em>). See also <em>Re-commit</em>. <em>See: <a
+5935). Every voltage, clock, memory clock and power-limit change also
+stages the card's other lines again (<em>Restage</em>); the fan changes
+and the line-by-line factory reset do not yet. See also
+<em>Re-commit</em>. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>

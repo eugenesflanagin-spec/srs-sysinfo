@@ -132,18 +132,25 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   the undervolt while the driver's file still showed it (amdgpu issue 5935). The order is now: the OverDrive values
   (with the card's other values staged again, as they are), then the power limit, then the commit. On those kernels
   every upload, a commit as well as a power-limit write, puts back to factory each feature not staged since the last
-  one, so every change that commits stages the card's other lines again at the values they show: a clock change alone
+  one, so every voltage, clock, memory clock or power-limit change stages the card's other lines again at the values
+  they show: a clock change alone
   is now "s 200", "vo -50", "m 1 1375", "c" (it was "s 200", "c"). When only the power limit changes on a card with a
   voltage or clock offset or a memory clock line, the service stages the card's values again and commits after the
-  power limit (a *re-commit*), and says so; a card with none of those still gets the power limit alone. If another
+  power limit (a *re-commit*), and says so; a card with none of those still gets the power limit alone. Such a commit
+  sends what the driver's table shows, so it also commits values another program staged on the card but did not commit
+  (they are among the writes the answer lists). If another
   program changes one of those lines while SRS writes, SRS stops before the commit and says so (a session's automatic
-  return stages its start values over it, as before). This holds for every change through the service, also each step
+  return stages its start values over it, as before). This holds for every voltage, clock, memory clock and power-limit
+  change through the service, also each step
   of the searches: Find a safe overclock and Find best VRAM speed stage the card's voltage offset and other clock again
   at their values, and each step of Find best efficiency is a re-commit; what each search changes is as before. This covers Try
   a setting, profiles, every search step, the tuning session's return and "how it was". If a commit puts a raised power
   limit back to factory, the service puts it back the same way; only if that does not hold does it write the limit
   alone, and the answer warns that this can drop the undervolt on an older kernel. On a newer kernel either order is
-  fine; the new one costs one extra commit at most. Going back to factory settings is unchanged.
+  fine; the new one costs one extra commit at most. Going back to factory settings is unchanged. Not covered yet: the
+  fan changes (a fan curve, zero RPM, fans back to automatic) and the line-by-line factory reset used while LACT or
+  CoolerControl controls the card's fan commit without staging the other lines again (see Known limits); their answers
+  now say so.
 - After a change that leaves an undervolt, Try a setting and `burner apply` say that the driver's file cannot prove the
   card runs it, and point to *Find a safe undervolt*'s check.
 - **The Big Top > Performance: "CPU Power" is now "Power Usage", the measured total.** The page and its tile (still
@@ -155,7 +162,8 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   most; then the cards alone, and which source gave no reading). An integrated GPU (APU) is not added on top of the CPU
   package, which already holds its power: its row says "inside the CPU package, not added to the total". A card whose
   read fails once keeps its last watts for that sample, in its row and in the total alike; after a second failed read
-  it is out of both and its row says so. A CPU counter that stopped moving (0 W) is named so in the Included row. The graph gains a
+  it is out of both and its row says so. A card whose very first read fails has nothing to keep: it is out of the total
+  and its row says "not read (this read failed)", never "0.0 W". A CPU counter that stopped moving (0 W) is named so in the Included row. The graph gains a
   **Total (measured)** line beside the CPU package and each card, and the page an **Included** row. The note now
   reads: the rest of the PC (board, drives, RAM, fans, PSU losses) is not measured.
 - **The Big Top's GPU Metrics panel and `gpu-top --gpu-metrics`** say "not reported" for an energy counter
@@ -308,6 +316,11 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   PCs and virtual machines it says "none logged". Tried on the author's PC and on made-up journal text, not on other
   distributions' systemd versions.
 - The Fedora Copr repository is not enabled yet, and the new GitHub workflow's first real run is its first true test.
+- On Linux before 7.3.9 a fan change through SRS (a fan curve, zero RPM, fans back to automatic) commits without
+  staging the card's voltage offset, core clock offset and memory clock again, so it can put them back to factory while
+  the driver's file (and SRS) still show them: set them again after such a change. The factory reset done line by line
+  while LACT or CoolerControl controls the card's fan can likewise put the memory clock back to factory although the
+  file still shows the old value. Staging them again before a fan commit is planned for SRS's fan release.
 
 The detailed notes of part B are in `changes/4.2.1/B-cleanup.md`.
 

@@ -86,7 +86,7 @@
     <release version="4.2.1" date="2026-12-17">
       <description>
         <p>SRS Burner now writes the graphics card's power limit before the commit and stages the card's other values
-        again with every commit, so an undervolt is no longer lost without notice on Linux before 7.3.9, and Find a safe undervolt gains a pulsed load (2 s full load, 2 s idle)
+        again with every voltage, clock or power limit change, so an undervolt is no longer lost without notice on Linux before 7.3.9, and Find a safe undervolt gains a pulsed load (2 s full load, 2 s idle)
         and a check of whether the undervolt took effect. New: a sensor log that writes every sensor to a CSV file with
         a summary, a Reset history that shows how each recent start-up ended (and the chipset's reset reason on AMD
         Ryzen with Linux 6.16 or newer), the graphics card's own energy counter in Power and Cost, and The Big Top's

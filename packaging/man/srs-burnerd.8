@@ -230,10 +230,15 @@ then the power limit, then the commit
 .RB ( c )
 (4.2.1: the power limit before the commit, never after it: on Linux before 7.3.9 every upload to the card, a
 commit or a power-limit write, puts each OverDrive feature not staged since the last upload back to factory, so a
-power limit written after the commit could silently drop the undervolt (drm/amd issue 5935). So every request that
-commits also stages the card's other OverDrive lines again, at the values the file shows, so the card keeps them;
-a power limit alone on a card with a voltage or core clock offset or a memory clock line is written the same way
-and committed (the re-commit); a card with none of those gets the power limit alone. If another program changes one
+power limit written after the commit could silently drop the undervolt (drm/amd issue 5935). So every voltage,
+clock, memory clock or power-limit request also stages the card's other OverDrive lines again, at the values the
+file shows, so the card keeps them; a power limit alone on a card with a voltage or core clock offset or a memory
+clock line is written the same way and committed (the re-commit), which also commits values another program staged
+and did not commit (they are among the writes the answer lists); a card with none of those gets the power limit alone. The fan
+requests (fan curve, zero RPM, fans back to automatic) and the line-by-line factory reset (while LACT or
+CoolerControl controls the fan) do not stage the other lines again yet: on Linux before 7.3.9 they can put the
+voltage offset, core clock offset and memory clock back to factory while the file still shows them, and their
+answers say so. If another program changes one
 of those lines while the service writes, the request stops before the commit
 .RB ( foreign-value ),
 except in a tuning session's automatic return, which stages its start values over it). The amdgpu driver

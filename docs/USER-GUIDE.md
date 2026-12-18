@@ -4412,7 +4412,7 @@ changes; *Go back to how it was* before you close it, if you do not want them.
 | Button | What it does |
 |---|---|
 | **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS's GPU service notes them then, per card, and keeps them until the PC restarts). Greyed until SRS has made a change: before that there is nothing to go back to. It sends every noted value, also one the card's file already shows (only an unchanged power limit is left out), with the same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
-| **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. While LACT or CoolerControl controls the fan: the voltage and core clock offsets to 0 and the factory power limit only - the fan and the memory clock stay as they are (said). Asks first; never undone by SRS |
+| **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. While LACT or CoolerControl controls the fan: the voltage and core clock offsets to 0 and the factory power limit only - the fan and the memory clock are not written (said; on Linux before 7.3.9 that commit can still put the memory clock back to factory while the file shows the old value). Asks first; never undone by SRS |
 | **Go back to LACT's settings...** | Only while LACT runs. SRS runs LACT's own command as you (`lact cli profile set -- NAME`, NAME = the profile LACT's file names as in force), so LACT applies its profile again. When LACT's file names no profile (its base settings apply), the button is greyed and the reason is shown beside it: SRS never guesses a profile name. SRS never edits LACT's file and never restarts its service |
 
 While LACT runs, the GPU service refuses **Go back to how it was** and **Go back to factory settings** like any other
@@ -4613,12 +4613,18 @@ the card ran at full voltage again while the driver's file still showed the offs
 issue 5935, fixed in Linux 7.3.9 and 7.4). So since 4.2.1 SRS's GPU service writes the power limit **before** the
 commit, and stages the card's other values (voltage offset, core clock offset, memory clock - as they are) again
 with it, so the firmware gets all of them together. On those older kernels every upload to the card (a commit, and a
-power-limit write too) puts back to factory each value that was not staged since the last upload, so **every change
-that commits** stages the card's other values again: a clock change alone is written as "s 200", "vo -50",
-"m 1 1375", "c", and the answer says it stages them again "so the card keeps its other values". When **only the
-power limit** changes on a card that has a voltage or clock offset or a memory clock line, the service does the
-same: the card's values staged again, the power limit, then a commit (a *re-commit*); the answer says so. A card
-with none of those gets the power limit alone, as before. If another program changes one of the values being staged
+power-limit write too) puts back to factory each value that was not staged since the last upload, so **every
+voltage, clock, memory clock or power-limit change** stages the card's other values again: a clock change alone is
+written as "s 200", "vo -50", "m 1 1375", "c", and the answer says it stages them again "so the card keeps its other
+values". When **only the power limit** changes on a card that has a voltage or clock offset or a memory clock line,
+the service does the same: the card's values staged again, the power limit, then a commit (a *re-commit*); the
+answer says so. The values staged again are the ones the driver's file shows, so a value another program staged and
+did not commit goes to the card with that commit too. A card with none of those gets the power limit alone, as
+before. **Not yet for fan changes:** a fan curve, zero RPM, *Fans back to automatic* and the factory reset done line
+by line (while LACT or CoolerControl controls the fan) commit without staging the other values again. On a kernel
+before 7.3.9 they can put the undervolt, core clock offset and memory clock back to factory while the file still
+shows them; their answers say so. After such a change on an older kernel, set those values again (see [Known
+limits](#16-known-limits-and-differences-from-siv)). If another program changes one of the values being staged
 again while the service writes, it stops before the commit and says so. On some cards a
 commit puts a raised power limit back to the factory one: the service checks it after the commit and puts the
 earlier one back by staging the values again, writing the limit and committing once more; only if that does not
@@ -8136,6 +8142,13 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
     the end on 2026-12-12 did not hang. If a run hangs your card, go back to the card's stock settings first; a shorter time
     per test hung less often here, but it did not rule a hang out. After the card has been reset once, restart the PC before
     running more GPU tests; until then it hangs more easily.
+- **SRS Burner's fan changes on kernels before 7.3.9 (4.2.1).** A fan curve, zero RPM or *Fans back to automatic*
+  commits without staging the card's other values again, so on Linux before 7.3.9 it can put the undervolt, core
+  clock offset and memory clock back to factory while the driver's file (and SRS) still show them. After such a
+  change, apply your undervolt, clock offset and memory clock again (*Try a setting* or your profile). *Go back to
+  factory settings* while LACT or CoolerControl controls the card's fan is done line by line and can likewise put
+  the memory clock back to factory although the file still shows the old value. The answers say so; staging the
+  values again before a fan commit is planned for SRS's fan release. On Linux 7.3.9 and newer this does not happen.
 
 ## 17. Privacy: before you share a report
 

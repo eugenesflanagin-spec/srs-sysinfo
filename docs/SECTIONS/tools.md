@@ -1271,8 +1271,12 @@ from idle to full load rather than under a steady load; and when the search begi
 measured core voltage at each step with that first step, at the same core clock, and says whether the undervolt
 really took effect - the driver's file shows the value either way. (4.2.1) SRS's GPU service writes a power limit
 before the OverDrive commit, never after it: on Linux before 7.3.9 a power limit written after the commit could
-silently drop the undervolt. On those kernels every upload puts unstaged values back to factory, so every change that
-commits stages the card's other OverDrive values again, at the values they show. Its **Find a safe overclock** page (3.0; tab
+silently drop the undervolt. On those kernels every upload puts unstaged values back to factory, so every voltage,
+clock, memory clock or power-limit change stages the card's other OverDrive values again, at the values they show (a
+power-limit change then also commits values another program staged and did not commit; they are among the writes the answer lists). The fan
+changes (fan curve, zero RPM, fans back to automatic) and the line-by-line factory reset do not yet: on those kernels
+they can put the undervolt, clock offset and memory clock back to factory while the file still shows them, so set
+them again after (the answer says so). Its **Find a safe overclock** page (3.0; tab
 *Overclock*; `burner search overclock`) does the same upward on the core clock offset: only the clock is
 changed (never the power limit, never the voltage), a step that is slower than the one before ends it, and before
 the first value above +500 MHz it pauses until you type a number - it can crash the PC too, and overclocking can
