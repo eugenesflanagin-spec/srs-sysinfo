@@ -83,7 +83,7 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="4.2.1" date="2026-12-17">
+    <release version="4.2.1" date="2026-12-18">
       <description>
         <p>SRS Burner now writes the graphics card's power limit before the commit and stages the card's other values
         again with every voltage, clock or power limit change, so an undervolt is no longer lost without notice on Linux before 7.3.9, and Find a safe undervolt gains a pulsed load (2 s full load, 2 s idle)

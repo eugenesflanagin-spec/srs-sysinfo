@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.2.1 - 2026-12-17
+## 4.2.1 - 2026-12-18
 
 An update to SRS 4.2 with fixes and a few new tools. SRS Burner now writes the graphics card's power limit before the
 OverDrive commit, so an undervolt is no longer lost without notice on Linux before 7.3.9, and **Find a safe undervolt**
