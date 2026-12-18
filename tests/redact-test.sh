@@ -36,7 +36,19 @@ HOST=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)
 BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 : >"$TMP/macs"; : >"$TMP/serials"
 for a in /sys/class/net/*/address; do v=$(cat "$a" 2>/dev/null); case $v in ""|00:00:00:00:00:00) ;; *) echo "$v" >>"$TMP/macs" ;; esac; done
-for s in /sys/class/nvme/*/serial /sys/block/*/device/serial; do v=$(tr -d ' ' <"$s" 2>/dev/null); [ ${#v} -ge 4 ] && echo "$v" >>"$TMP/serials"; done
+# 4.2.3 (CI): a drive serial as SRS shows it - the ends trimmed, spaces INSIDE kept (SRS and udev keep them; a cloud
+# runner's NVMe disk can have a serial with a space inside, which the earlier "tr -d ' '" turned into a string no report
+# holds, so the --no-redact row failed and the redacted row checked nothing). For a disk with a readable kernel serial,
+# udev's ID_SERIAL_SHORT is listed too: the [drives] item prints that one first.
+trimv() { sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$@"; }
+for s in /sys/class/nvme/*/serial /sys/block/*/device/serial; do
+    [ -r "$s" ] || continue
+    v=$(trimv "$s" 2>/dev/null); [ ${#v} -ge 4 ] || continue   # unreadable (USB card readers: ENXIO) or too short
+    echo "$v" >>"$TMP/serials"
+    case $s in /sys/block/*) mm=$(cat "${s%/device/serial}/dev" 2>/dev/null)
+        v=$(sed -n 's/^E:ID_SERIAL_SHORT=//p' "/run/udev/data/b$mm" 2>/dev/null | trimv); [ ${#v} -ge 4 ] && echo "$v" >>"$TMP/serials" ;;
+    esac
+done
 sort -u -o "$TMP/macs" "$TMP/macs"; sort -u -o "$TMP/serials" "$TMP/serials"
 # hits FILE LIST: how many entries of LIST appear in FILE (case-insensitive: SRS may print MACs in capitals)
 hits() { local n=0 v; while read -r v; do [ -n "$v" ] && grep -qiF -- "$v" "$1" && n=$((n + 1)); done <"$2"; echo $n; }
