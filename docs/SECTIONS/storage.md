@@ -988,8 +988,11 @@ it publishes.
 
 Then either "SMART log available in the srs-root cache, see [smart]" or, if no cache exists,
 "Identify/SMART: Needs root". When a Power state row is shown, a note under the list says the watts are the drive's
-rating, not a measurement. SRS asks the GPU service once for the whole report and waits at most 1 second; without an
-answer (no service, an older one, you are not on its list of users, busy) the row is left out.
+rating, not a measurement. SRS asks the GPU service once for the whole report and waits at most 1 second. The service
+answers within 0.7 seconds whatever one drive does, so a drive slower than that shows `n/a (still waiting for the drive's
+answer)` and the other drives keep their rows; the next report shows the slow drive's late answer once, then `n/a
+(skipped for 10 minutes after a slow answer)`. Without any answer from the service (none, an older one, you are not on
+its list of users, busy, or no answer within 1 second) the rows are left out.
 
 **Healthy / typical values.** On the author's PC all three SSDs show "16.0 GT/s PCIe x4 (max 16.0 GT/s
 PCIe x4)" (PCIe 4.0 x4, full speed), state `live`, 17 I/O queues on a 16-thread CPU, and NUMA node -1.

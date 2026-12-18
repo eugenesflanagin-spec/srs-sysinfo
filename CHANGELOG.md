@@ -41,17 +41,23 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
 - **NVMe power state in the system report.** The report's NVMe drive list (Storage, items `[stornvme]` and `[secnvme]`,
   in the window and with `sysreport-search`) has a **Power state** row per drive with the same text, and a note under the
   list says the watts are a rating, not a measurement. SRS asks the GPU service once for the whole report (every drive and
-  both items share one answer for 5 seconds) and waits at most 1 second for it, as the EC item does. Without an answer (no
-  service, an older one, not allowed, busy, or slower than 1 second) the row is left out, as in 4.2.1; no error is shown.
+  both items share one answer for 5 seconds) and waits at most 1 second for it, as the EC item does. A drive slower than
+  that gets `n/a (still waiting for the drive's answer)` in that report and the other drives keep their rows (the service
+  answers within 0.7 seconds whatever one drive does); a later report gives the slow drive's late answer once, then
+  `n/a (skipped for 10 minutes after a slow answer)`. Without an answer from the service at all (no service, an older
+  one, not allowed, busy, or a service that does not answer within 1 second) the rows are left out, as in 4.2.1; no
+  error is shown.
   The report has no JSON output, so there are no JSON fields for it.
 - **Safe with a slow or unhealthy drive.** The service asks only a drive whose controller is working normally (`live`) and
   connected over PCIe; others say why (`not live (resetting)`, `not a PCIe drive (tcp)`). It sets no time limit of its
   own: the kernel's own limit for admin commands applies (60 seconds by default), so SRS's question never makes the kernel
   reset a drive that is only slow. A drive that took more than 1 second, or failed a command, is left alone for 10 minutes
-  (until a different drive appears under that name). The service waits at most 2 seconds for the drives, then answers
-  with what it has (a drive still being read says `still waiting for the drive's answer`); while a read is still running,
-  a second ask, from any user, gets the last answer (with its age) or `busy` at once. Nothing waits on a drive: the
-  service's watchdog and its own stuck check are never held up by one.
+  (until a different drive appears under that name). The service waits at most 0.7 seconds for the drives, then answers
+  with what it has (a drive still being read says `still waiting for the drive's answer`); a later ask does not wait for
+  that drive again, and gets its late answer once it has come. While a read is still running, a second ask, from any
+  user, gets the last answer (with its age) or `busy` at once. Nothing waits on a drive: the service's watchdog and its
+  own stuck check are never held up by one. While a drive hangs, stopping or restarting the service can take up to the
+  kernel's limit (60 seconds by default), because the drive's command cannot be interrupted; systemd allows 90 seconds.
 - **A new request in the GPU service**, `nvme_ps_read` (protocol 1.10, ability `nvme-ps-read-v1`; no fields). The service
   keeps each drive's power-state table for as long as it runs and reads the current state on each fresh ask. A drive it
   could not read has `"ok":false` and a short `why`; the answer lists at most 32 drives, the lowest numbers first. See the

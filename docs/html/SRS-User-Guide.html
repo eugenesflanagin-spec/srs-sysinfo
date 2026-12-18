@@ -2983,19 +2983,20 @@ not working normally; SRS asks only drives that are),
 <code>n/a (not a PCIe drive (tcp))</code> (a network drive),
 <code>n/a (skipped for 10 minutes after a slow answer)</code> (the drive
 took more than a second; SRS leaves it alone for 10 minutes) or
-<code>n/a (still waiting for the drive's answer)</code>. The other
-drives keep their power state. When the service is busy reading the
-drives for another program, the rows keep what they showed and SRS asks
-again 5 seconds later. SRS never sets a shorter time limit than the
-kernel's own, so its question never makes the kernel reset a drive that
-is only slow. After the power state comes what a normal user can read -
-the drive's <strong>PCI</strong> power state (D0 = on, D3hot = asleep)
-and <strong>APST</strong> (the drive's own idle power saving): "APST
-allowed (wake-up up to 100000 µs)" when the kernel lets the drive use
-it, "APST off" when the kernel turned it off
-(<code>nvme_core.default_ps_max_latency_us=0</code>), "no APST" when the
-drive does not offer it. For example, on a PC with zenergy and one card
-the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W"; a drive row
+<code>n/a (still waiting for the drive's answer)</code> (the service
+waits at most 0.7 seconds for the drives; the next ask shows the slow
+drive's late answer once). The other drives keep their power state. When
+the service is busy reading the drives for another program, the rows
+keep what they showed and SRS asks again 5 seconds later. SRS never sets
+a shorter time limit than the kernel's own, so its question never makes
+the kernel reset a drive that is only slow. After the power state comes
+what a normal user can read - the drive's <strong>PCI</strong> power
+state (D0 = on, D3hot = asleep) and <strong>APST</strong> (the drive's
+own idle power saving): "APST allowed (wake-up up to 100000 µs)" when
+the kernel lets the drive use it, "APST off" when the kernel turned it
+off (<code>nvme_core.default_ps_max_latency_us=0</code>), "no APST" when
+the drive does not offer it. For example, on a PC with zenergy and one
+card the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W"; a drive row
 reads
 <code>nvme0 Power State: PS0, up to 8.0 W · PCI D0 · APST off</code>
 (without the service:
@@ -8672,7 +8673,11 @@ someone broke into the service. Beyond it the service has a read-only
 device files and its own folder <code>/var/lib/srs-burnerd</code>, and
 no network (it only hears the kernel's own device messages, for the
 reset watch). On a PC with an NVIDIA card set-up adds the NVIDIA device
-files. Full details: <code>man 8 srs-burnerd</code>.</p>
+files. If an NVMe drive hangs while the service asks it for its power
+state, stopping or restarting the service can take up to the kernel's
+limit for the drive's command (60 seconds by default): that command
+cannot be interrupted, and systemd waits up to 90 seconds. Full details:
+<code>man 8 srs-burnerd</code>.</p>
 <p><em>If something is wrong,</em> the <strong>Changing
 Settings</strong> part says what, in plain words (not set up, not
 allowed, changes locked, the service is from another SRS version and
@@ -15059,10 +15064,16 @@ href="#user-guide--6142-performance">6.14.2</a>): for example
 could not read; a note under the list says the watts are the drive's
 rating, not a measurement. SRS asks the service once for the whole
 report (every drive and both items share one answer for 5 seconds) and
-waits at most 1 second. Without an answer - no service, one older than
-4.2.2, you are not on its list of users, or it is busy - the row is left
-out, as before 4.2.2; no error is shown. The window and
-<code>sysreport-search -save</code> work the same way.</p>
+waits at most 1 second. A drive slower than that shows
+<code>n/a (still waiting for the drive's answer)</code> in that report,
+and the other drives keep their rows (the service answers within 0.7
+seconds whatever one drive does); the next report shows the slow drive's
+late answer once, and after that
+<code>n/a (skipped for 10 minutes after a slow answer)</code>. Without
+any answer from the service - none installed, one older than 4.2.2, you
+are not on its list of users, it is busy, or it does not answer within 1
+second - the rows are left out, as before 4.2.2; no error is shown. The
+window and <code>sysreport-search -save</code> work the same way.</p>
 <h3 id="user-guide--132-copy">13.2 Copy</h3>
 <p><strong>Copy</strong> on any window puts its whole text on the
 clipboard, ready to paste into a forum post or chat. With <strong>Redact
@@ -29417,9 +29428,14 @@ speed.</td>
 or, if no cache exists, "Identify/SMART: Needs root". When a Power state
 row is shown, a note under the list says the watts are the drive's
 rating, not a measurement. SRS asks the GPU service once for the whole
-report and waits at most 1 second; without an answer (no service, an
-older one, you are not on its list of users, busy) the row is left
-out.</p>
+report and waits at most 1 second. The service answers within 0.7
+seconds whatever one drive does, so a drive slower than that shows
+<code>n/a (still waiting for the drive's answer)</code> and the other
+drives keep their rows; the next report shows the slow drive's late
+answer once, then
+<code>n/a (skipped for 10 minutes after a slow answer)</code>. Without
+any answer from the service (none, an older one, you are not on its list
+of users, busy, or no answer within 1 second) the rows are left out.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC all
 three SSDs show "16.0 GT/s PCIe x4 (max 16.0 GT/s PCIe x4)" (PCIe 4.0
 x4, full speed), state <code>live</code>, 17 I/O queues on a 16-thread
@@ -49562,8 +49578,11 @@ below), with the Power Usage page's text:
 <code>n/a (not live (resetting))</code> for a drive the service could
 not read. The watts are the drive's rating, not a measurement. The
 service is asked once per run (every drive and both items share one
-answer for 5 s) and waited for at most 1 s; with no answer (no service,
-an older one, not on its list of users, busy) the row is left out, as
+answer for 5 s) and waited for at most 1 s. It answers within 0.7 s
+whatever one drive does, so a slow or hung drive shows
+<code>n/a (still waiting for the drive's answer)</code> and the other
+drives keep their rows. With no answer (no service, an older one, not on
+its list of users, busy, none within 1 s) the rows are left out, as
 before 4.2.2, and nothing else changes (no error, exit code as before).
 There is no JSON output for report items.</li>
 </ul>
@@ -57114,7 +57133,11 @@ controllers whose state is <code>live</code> and transport
 applies, so SRS never makes the kernel reset a drive that is only slow;
 a controller that took more than 1 s or failed a command is skipped for
 10 minutes (until its serial number and model change). The request waits
-at most 2 s for the drives and answers with what it has. At most one
+at most 0.7 s for the drives and answers with what it has; a later
+request does not wait for a drive still being read from an earlier one
+(<code>still waiting</code> at once) and gives its late answer once when
+it has come. Stopping the service while a drive hangs can take up to the
+kernel's limit (60 s), as the command cannot be interrupted. At most one
 fresh read every 5 s for each user (the peer's user id); a second ask
 within 5 s gets the same answer with its age. While a read is still
 running, any ask from any user gets the last answer with its age, or
@@ -57124,9 +57147,11 @@ asks at most every 5 s, waits 30 s after a failed ask, keeps its rows on
 <code>not-set-up</code> or <code>bad-settings</code> until the page is
 opened again; a system report asks once, waits at most 1 s, and shows
 each drive's <strong>Power state</strong> row in <code>[stornvme]</code>
-/ <code>[secnvme]</code>, or no row without an answer.) The unit holds
-<code>CAP_SYS_ADMIN</code> because the kernel allows Get Features only
-to a program that has it. An older service answers "unknown method"</td>
+/ <code>[secnvme]</code> (a drive slower than 0.7 s:
+<code>n/a (still waiting for the drive's answer)</code>), or no rows
+without an answer.) The unit holds <code>CAP_SYS_ADMIN</code> because
+the kernel allows Get Features only to a program that has it. An older
+service answers "unknown method"</td>
 </tr>
 <tr>
 <td><code>{"method":"cpu_boost_set","session":"...",...}</code> (at

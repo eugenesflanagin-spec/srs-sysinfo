@@ -1534,7 +1534,8 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   until you open the page again. A drive the service could not read says why, in short:
   `n/a (not live (resetting))` (the drive is being reset or is not working normally; SRS asks only drives that are),
   `n/a (not a PCIe drive (tcp))` (a network drive), `n/a (skipped for 10 minutes after a slow answer)` (the drive
-  took more than a second; SRS leaves it alone for 10 minutes) or `n/a (still waiting for the drive's answer)`. The
+  took more than a second; SRS leaves it alone for 10 minutes) or `n/a (still waiting for the drive's answer)` (the
+  service waits at most 0.7 seconds for the drives; the next ask shows the slow drive's late answer once). The
   other drives keep their power state. When the service is busy reading the drives for another program, the rows
   keep what they showed and SRS asks again 5 seconds later. SRS never sets a shorter time limit than the
   kernel's own, so its question never makes the kernel reset a drive that is only slow. After the power state comes what a normal user can read - the drive's
@@ -4755,7 +4756,9 @@ sleeping card is refused). It runs as root with **one capability**, `CAP_SYS_ADM
 ask an NVMe drive which power state it is in). That is a wide power - see *NVIDIA cards* and *What this costs* below for
 what it would allow if someone broke into the service. Beyond it the service has a read-only `/dev` and a read-only view of the disk except the card's device files
 and its own folder `/var/lib/srs-burnerd`, and no network (it only hears the kernel's own device messages, for the reset
-watch). On a PC with an NVIDIA card set-up adds the NVIDIA device files. Full details: `man 8 srs-burnerd`.
+watch). On a PC with an NVIDIA card set-up adds the NVIDIA device files. If an NVMe drive hangs while the service asks it
+for its power state, stopping or restarting the service can take up to the kernel's limit for the drive's command (60
+seconds by default): that command cannot be interrupted, and systemd waits up to 90 seconds. Full details: `man 8 srs-burnerd`.
 
 *If something is wrong,* the **Changing Settings** part says what, in plain words (not set up, not allowed,
 changes locked, the service is from another SRS version and needs a restart, ...); the
@@ -7886,8 +7889,11 @@ a **Power state** row per drive with the same text as the Power Usage page ([6.1
 `Power state  PS3, up to 0.05 W`, `PS4, up to 0.0050 W (sleeping)`, or `n/a (not live (resetting))` for a drive SRS's
 GPU service could not read; a note under the list says the watts are the drive's rating, not a measurement. SRS asks the
 service once for the whole report (every drive and both items share one answer for 5 seconds) and waits at most 1
-second. Without an answer - no service, one older than 4.2.2, you are not on its list of users, or it is busy - the row is
-left out, as before 4.2.2; no error is shown. The window and `sysreport-search -save` work the same way.
+second. A drive slower than that shows `n/a (still waiting for the drive's answer)` in that report, and the other
+drives keep their rows (the service answers within 0.7 seconds whatever one drive does); the next report shows the slow
+drive's late answer once, and after that `n/a (skipped for 10 minutes after a slow answer)`. Without any answer from the
+service - none installed, one older than 4.2.2, you are not on its list of users, it is busy, or it does not answer
+within 1 second - the rows are left out, as before 4.2.2; no error is shown. The window and `sysreport-search -save` work the same way.
 
 ### 13.2 Copy
 

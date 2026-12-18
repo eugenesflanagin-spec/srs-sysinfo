@@ -1184,9 +1184,15 @@ nvme_core module's admin_timeout, 60 seconds by default), because the kernel res
 times out, and a shorter limit would make that happen to a drive that is only slow. A controller that took more than
 1 second for a command, or failed one, is skipped for 10 minutes (why "skipped for 10 minutes after a slow answer", or
 the failure), until its serial number and model change (another drive under that name). Each controller is read by a
-thread of its own; the request waits at most 2 seconds for them and then answers with what it has (a controller still
-being read: ok false, why "still waiting for the drive's answer"), so no request, the watchdog or the stuck check ever
-waits on a drive. At most one fresh read every 5 seconds for each user (the peer's user id): a second ask within 5
+thread of its own; the request waits at most 0.7 seconds for them (inside the system report's 1 second) and then answers
+with what it has (a controller still being read: ok false, why "still waiting for the drive's answer"), so no request,
+the watchdog or the stuck check ever waits on a drive. A later request does not wait for a reader left from an earlier
+one: that controller is answered "still waiting" at once, so one hung drive never slows the others' answers; once the
+reader has finished, the next request gives its late answer once, without a new command, and the back-off applies after
+that. Stopping or restarting the service while a drive hangs can take up to the kernel's admin_timeout (60 seconds by
+default) plus the drive's reset: the reader's command cannot be interrupted, so the process can only exit once the kernel
+gives up on it. That fits inside systemd's default stop time of 90 seconds (the unit sets no TimeoutStopSec=); with a
+larger nvme_core.admin_timeout, systemd may kill the service at the end of its stop time instead. At most one fresh read every 5 seconds for each user (the peer's user id): a second ask within 5
 seconds gets the same answer with its age (age_ms). While a read is still running, any ask, from any user, gets the last
 answer with its age, or, before the first answer, busy ("SRS's GPU service is reading the NVMe drives right now; try
 again in a few seconds") at once. The answer has ok, age_ms and nvme, a list with one entry per controller, at most 32,
@@ -1199,7 +1205,8 @@ others are still answered; no NVMe drive gives an empty "nvme" array. The kernel
 (see THE UNIT under NVIDIA). An older service (protocol 1.9) answers "unknown method", and SRS then shows today's text.
 SRS asks it from the Power Usage page (while the page is open; after not-allowed, not-set-up or bad-settings it stops
 asking until the page is opened again) and once for a whole system report (the Power state rows of [stornvme] and
-[secnvme], waiting at most 1 second; no answer leaves the row out).
+[secnvme], waiting at most 1 second; a slow or hung drive gets "n/a (still waiting for the drive's answer)" and the
+others keep their rows; only a service that gives no answer within 1 second leaves the rows out).
 .TP
 .B cpu_boost_set
 (4.0; protocol 1.9, ability cpu-boost-tune-v1) session, then at least one of boost (true or false), epp (a word: performance,
