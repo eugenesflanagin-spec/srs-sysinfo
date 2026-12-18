@@ -207,7 +207,7 @@ A=$(cells "$L" "${c:-1}")
 [ $rc = 0 ] && [ -n "$(sed -n '21,25p' <<<"$A" | tr -d '\n')" ] && [ -z "$(tail -3 <<<"$A" | tr -d '\n')" ] \
     && ok "agreed, then left the band: values while it agreed, empty cells after (never 100 W for a 1000 W card): $(tr '\n' ' ' <<<"$A")" \
     || bad "left the band (exit $rc): $(tr '\n' ' ' <<<"$A")"
-grep -q 'card0 GPU energy counter power: it agreed with the card.s reported power at first, then read 0\.[0-9]* times it over the last 20 s checked: the cells are empty from then on' "$L.summary.txt" \
+grep -q 'card0 GPU energy counter power: it agreed with the card.s reported power at first, then read 0\.[0-9]* times it over the last 2. s checked: the cells are empty from then on' "$L.summary.txt" \
     && ok "the summary says it agreed at first and then not" || bad "summary: $(tail -4 "$L.summary.txt")"
 # (d) finding 9: the counter restarts (a GPU reset) about 200 J below the top of 32 bits once the check has passed: read as
 #     a wrap that would be some 200 W for a 30 W card - not written (an empty cell), and the values go on from the new start

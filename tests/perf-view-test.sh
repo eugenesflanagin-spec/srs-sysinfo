@@ -74,6 +74,14 @@ grep -q '^temp GPU Hotspot: [0-9]' <<<"$G" && ok "GPU hotspot in Thermals" || ba
 N=$(SRS_TEST_GPU_ROOT=$PWD/tests/gpu_top_fixtures/rx9070xt XDG_DATA_DIRS=$F "$TMP/pdh" --gpu --no-procs "$F/t0" "$F/t1")
 grep -qx 'procs: 0' <<<"$N" && grep -q '^gpu 0: open=1 .*vram=[0-9]*/17095983104' <<<"$N" && ok "pd_set_procs(0): no process walk, GPU still sampled (gt no_fdinfo)" \
     || bad "pd_set_procs(0)"
+# (release review finding 2) the APU mark comes from the card's own AMDGPU_INFO answer (ids_flags bit 0), here the
+# made-up five-card PC: the two integrated GPUs are marked, the discrete cards are not; without a CPU reading the
+# APU's watts count (28 W: 27 + 231 + 28 = 286)
+M=$(SRS_TEST_GPU_ROOT=$PWD/tests/gpu_top_fixtures/multi XDG_DATA_DIRS=$F "$TMP/pdh" --gpu --no-procs "$F/t0" "$F/t1")
+grep -q '^gpu 1: open=1 .* apu=0 name=AMD Radeon RX 9070 XT$' <<<"$M" && grep -q '^gpu 2: open=1 .* apu=0 name=AMD Radeon RX 6800$' <<<"$M" \
+    && grep -q '^gpu 3: open=1 .* apu=1 name=AMD Radeon Graphics$' <<<"$M" && grep -q '^gpu 4: open=1 .* apu=1 name=AMD Radeon 890M Graphics$' <<<"$M" \
+    && ok "integrated GPUs marked from the card's AMDGPU_INFO (ids_flags), discrete cards not" || { bad "APU marks"; grep '^gpu' <<<"$M"; }
+has "$M" "power_total: 286.0 (3 GPUs only (CPU n/a) (2 GPUs not read))" "five cards, CPU not read: the APU's 28 W counts (no CPU package to hold it)"
 
 echo "== 4.2.1 Power Usage: the measured total (CPU package + graphics cards) and the NVMe power state as text"
 has "$G" "power_total: 27.0 (1 GPU only (CPU n/a))" "total = the card's 27 W; CPU not read in test mode, said so"

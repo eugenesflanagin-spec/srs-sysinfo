@@ -240,7 +240,7 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   order.
 - Pulsed load and the undervolt check: `tests/burner_search_unit.c` (the pulse schedule, `--pulse` parsing and limits,
   the plan text, the run record, the voltage judge) and `tests/burner-search-gui-test.sh` ("4.2.1: Pulsed load").
-- `make test-sensor-log`: `tests/sensor_log_unit.c` (46 checks: header, CSV quoting, de_DE locale, ISO-8601 times, empty
+- `make test-sensor-log`: `tests/sensor_log_unit.c` (56 checks: header, CSV quoting, de_DE locale, ISO-8601 times, empty
   cells, run segments, summary, durations, patterns), `tests/sensor-log-test.sh` (the command on a made-up hwmon / drm
   tree: rows, an absent sensor, a zenergy counter that drops, one that holds its value 1.5 s, a gpu_metrics energy
   counter that agrees with the card's reported power (empty cells during the 20 s check, then about 100 W across its
@@ -276,7 +276,8 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
 - `tests/perf-view-test.sh`: Power Usage's measured total on hand-made readings (CPU + 1 or 2 cards, a card asleep, one
   card of two, CPU root-only or not measured, nothing measured, the CPU's first reading not in yet; an integrated GPU
   beside a discrete card, alone, and without a CPU reading; a card's read failing once and twice; a CPU counter at 0 W;
-  10 samples without a CPU reading; the NVMe text as root), the NVMe rows on new
+  10 samples without a CPU reading; the NVMe text as root; the integrated-GPU mark read from the card itself on the
+  made-up five-card PC), the NVMe rows on new
   fixtures (`sys/class/nvme`: APST allowed / off / none, D0 / D3hot, a controller resetting; re-read every sample; no
   watts), and the window on Power Usage under xvfb: the name on the tile and the title, no "CPU Power" left, the list
   order Memory > Power Usage > Thermals, the Included, NVMe and Note rows.

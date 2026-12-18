@@ -1471,8 +1471,9 @@ int pd_dump(const pd_snap *s, char *buf, int len)
     for (int i = 0; i < s->nnet; i++)
         P("net %s: rx=%.0f tx=%.0f kind=%s speed=%d\n", s->net[i].name, s->net[i].rx, s->net[i].tx, s->net[i].kind, s->net[i].speed_mbps);
     for (int i = 0; i < s->ngpu; i++)
-        P("gpu %d: open=%d busy=%d vram=%lld/%lld power=%.1f edge=%d junction=%d name=%s\n", i, s->gpu[i].open, s->gpu[i].busy,
-          s->gpu[i].vram_used, s->gpu[i].vram_total, s->gpu[i].power, s->gpu[i].edge, s->gpu[i].junction, s->gpu[i].dev.name);
+        P("gpu %d: open=%d busy=%d vram=%lld/%lld power=%.1f edge=%d junction=%d apu=%d name=%s\n", i, s->gpu[i].open, s->gpu[i].busy,
+          s->gpu[i].vram_used, s->gpu[i].vram_total, s->gpu[i].power, s->gpu[i].edge, s->gpu[i].junction, s->gpu[i].apu,
+          s->gpu[i].dev.name);
     for (int i = 0; i < s->ntemp; i++) P("temp %s: %.1f\n", s->temp[i].label, s->temp[i].c);
     if (isnan(s->total_w)) P("power_total: n/a (%s)\n", s->power_what);
     else P("power_total: %.1f (%s)\n", s->total_w, s->power_what);
