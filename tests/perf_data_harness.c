@@ -2,6 +2,7 @@
  *   perf_data_harness [--gpu] [--no-procs] [--live N] [ROOT_T0 ROOT_T1]
  *   perf_data_harness --total     (4.2.1) pd_power_total and pd_nvme_text on hand-made snapshots, one line each
  *   perf_data_harness --nvme-ps ROOT_T0 ROOT_T1   (4.2.2) pd_set_nvme_ps(on): the service's answer is $PDH_STUB_REPLY
+ *   perf_data_harness --nvme-ps-two|--nvme-ps-reopen ROOT_T0 ROOT_T1   then a second ask ($PDH_STUB_REPLY2), the page reopened or not
  * With two roots (SRS_TEST_PROC_ROOT trees) it samples ROOT_T0, then ROOT_T1 with dt = 1 s and
  * prints the second snapshot (rates and percentages come from the difference). --live N samples
  * the real system N times one second apart and prints the last one.
@@ -179,6 +180,10 @@ int main(int argc, char **argv)
         if (!strcmp(argv[a], "--gpu")) gpu = 1;
         else if (!strcmp(argv[a], "--no-procs")) noprocs = 1;
         else if (!strcmp(argv[a], "--nvme-ps")) nvmeps = 1;   /* 4.2.2: pd_set_nvme_ps(on): ask the service (a test socket) */
+        /* final review M2 / I2e: a second ask after the first (as if its wait had passed: pd_nvme_ps_due_now), answered with
+           $PDH_STUB_REPLY2 (unset = no socket); --nvme-ps-reopen also closes and opens the page between the two */
+        else if (!strcmp(argv[a], "--nvme-ps-two")) nvmeps = 2;
+        else if (!strcmp(argv[a], "--nvme-ps-reopen")) nvmeps = 3;
         else if (!strcmp(argv[a], "--live") && a + 1 < argc) live = atoi(argv[++a]);
     }
     if (!live && argc - a == 2) pd_set_root(argv[a]);
@@ -192,6 +197,14 @@ int main(int argc, char **argv)
         pd_sample(ps, 1.0);
         pd_set_root(argv[a + 1]);
         s = pd_sample(ps, 1.0);
+        if (nvmeps >= 2) {   /* the second ask: another answer, as if 5 s (or the back-off) had passed */
+            const char *r2 = getenv("PDH_STUB_REPLY2");
+            if (r2) setenv("PDH_STUB_REPLY", r2, 1);
+            else unsetenv("PDH_STUB_REPLY");
+            if (nvmeps == 3) { pd_set_nvme_ps(ps, 0); pd_set_nvme_ps(ps, 1); }
+            pd_nvme_ps_due_now(ps);
+            s = pd_sample(ps, 1.0);
+        }
     } else {
         fprintf(stderr, "usage: %s [--gpu] [--live N] [ROOT_T0 ROOT_T1]\n", argv[0]);
         return 2;

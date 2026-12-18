@@ -158,9 +158,33 @@ has "$NV" "$TODAY0" "nvme-ps-client-fallback: an answer SRS does not understand:
 NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":120,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false},{"ctrl":"nvme1","ok":true,"ps":4,"npss":4,"max_w":0.005,"nonop":true},{"ctrl":"nvme10","ok":false,"why":"no usable /dev/nvme10"}]}')
 has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state PS3, up to 0.05 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "service answer: nvme0 shows PS3, up to 0.05 W"
 has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state PS4, up to 0.0050 W (sleeping) · PCI D3hot · APST off" "service answer: nvme1 PS4 (sleeping), matched by controller name"
-has "$NV" "nvme nvme10: model=Fixture NVMe Ten power state n/a (needs root) · controller resetting · no APST" "service could not read nvme10 (ok false): that drive keeps today's text"
+has "$NV" "nvme nvme10: model=Fixture NVMe Ten power state n/a (no usable /dev/nvme10) · controller resetting · no APST" "service could not read nvme10 (ok false): \"n/a (<why>)\", the service's reason (final review M4)"
 NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":2,"npss":2,"max_w":null,"nonop":null}]}')
 has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state PS2 · PCI D0 · APST allowed (wake-up up to 100000 µs)" "null max_w and null nonop: PS2 alone"
+# final review M4: a long reason is cut short in the row
+NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":false,"why":"skipped for 10 minutes (Get Features failed: Input/output error) and then some more words"}]}')
+has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state n/a (skipped for 10 minutes (Get Features failed: Input/output er…) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "a long reason: cut at 60 characters with an ellipsis"
+# final review M2: a refusal (not allowed, not set up, bad settings) stops the asking until the page is opened again (no journal spam)
+OKR='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false},{"ctrl":"nvme1","ok":true,"ps":1,"npss":4,"max_w":5,"nonop":false}]}'
+for code in not-allowed not-set-up bad-settings; do
+    NV=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY="{\"ok\":false,\"error\":\"refused\",\"code\":\"$code\"}" PDH_STUB_REPLY2="$OKR" "$TMP/pdh" --nvme-ps-two "$F/t0" "$F/t1")
+    has "$NV" "stub asks: 1" "refusal ($code): not asked again while the page stays open"
+    has "$NV" "$TODAY0" "refusal ($code): today's text, no error"
+    NV=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY="{\"ok\":false,\"error\":\"refused\",\"code\":\"$code\"}" PDH_STUB_REPLY2="$OKR" "$TMP/pdh" --nvme-ps-reopen "$F/t0" "$F/t1")
+    has "$NV" "stub asks: 2" "refusal ($code): the page opened again: asked again"
+    has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state PS3, up to 0.05 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "refusal ($code): ... and the answer is shown"
+done
+NV=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":false,"error":"busy","code":"busy"}' PDH_STUB_REPLY2="$OKR" "$TMP/pdh" --nvme-ps-two "$F/t0" "$F/t1")
+has "$NV" "stub asks: 2" "busy is not a refusal: asked again"
+# I2e: a busy answer after a good one keeps the good rows (one busy ask never blanks the drives)
+NV=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY="$OKR" PDH_STUB_REPLY2='{"ok":false,"error":"busy","code":"busy"}' "$TMP/pdh" --nvme-ps-two "$F/t0" "$F/t1")
+has "$NV" "stub asks: 2" "busy after an answer: asked twice"
+has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state PS3, up to 0.05 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "busy after an answer: nvme0 keeps PS3"
+has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state PS1, up to 5.0 W · PCI D3hot · APST off" "busy after an answer: nvme1 keeps PS1"
+# I2e: a partial answer (one drive slow) keeps the healthy rows and says why for the slow one
+NV=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY="$OKR" PDH_STUB_REPLY2='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":false,"why":"still waiting for the drive'"'"'s answer"},{"ctrl":"nvme1","ok":true,"ps":2,"npss":4,"max_w":3,"nonop":false}]}' "$TMP/pdh" --nvme-ps-two "$F/t0" "$F/t1")
+has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state n/a (still waiting for the drive's answer) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "partial answer: the slow nvme0 says why"
+has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state PS2, up to 3.0 W · PCI D3hot · APST off" "partial answer: the healthy nvme1 is fresh"
 N0=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 "$TMP/pdh" "$F/t0" "$F/t1")
 [ "$(grep '^power_total:' <<<"$NV")" = "$(grep '^power_total:' <<<"$N0")" ] && ok "pd_power_total identical with and without the NVMe answer" || bad "power_total changed with the NVMe answer"
 N1=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false}]}' "$TMP/pdh" "$F/t0" "$F/t1")

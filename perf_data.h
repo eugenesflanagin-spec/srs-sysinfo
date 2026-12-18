@@ -119,6 +119,7 @@ typedef struct {
     int ps;                        /* the current NVMe power state number (PS0 ...) */
     double ps_max_w;               /* the drive's rated maximum for that state, W; < 0 = the drive states none */
     int ps_nonop;                  /* 1 = a non-operational state (" (sleeping)"), 0 = operational, -1 = not known */
+    char ps_why[72];               /* ps_have 0: the service's reason it could not read this drive ("" = no answer at all) */
 } pd_nvme;
 
 typedef struct {
@@ -205,6 +206,8 @@ void pd_set_procs(pd_sampler *s, int on);
    ps_have 0 for that drive, with no error shown. This only sets a flag; pd_sample does the (bounded) blocking ask, in the calling thread (the hub's sampler
    thread), and after a failed ask waits 30 s before the next */
 void pd_set_nvme_ps(pd_sampler *s, int on);
+/* tests only (tests/perf_data_harness.c): the next pd_sample asks the service at once, as if the wait had passed */
+void pd_nvme_ps_due_now(pd_sampler *s);
 /* switch the test root (SRS_TEST_PROC_ROOT) for the following samples; NULL = the environment's */
 void pd_set_root(const char *root);
 /* the root prefix in use ("" = the real system) */

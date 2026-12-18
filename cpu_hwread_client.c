@@ -171,6 +171,7 @@ int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_statu
         r->nonop = -1;
         if (!tj_text(tj_key(e, "ctrl"), r->ctrl, sizeof r->ctrl) || strncmp(r->ctrl, "nvme", 4)) continue;
         r->ok = tj_true(tj_key(e, "ok"));
+        if (!r->ok) tj_text(tj_key(e, "why"), r->why, sizeof r->why);   /* (final review M4: shown as "n/a (<why>)") */
         if (r->ok && (tj_num(tj_key(e, "ps"), &r->ps) == 0 || r->ps < 0 || r->ps > 31)) r->ok = 0;
         if (r->ok) {
             mw = tj_key(e, "max_w");

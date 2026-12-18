@@ -161,6 +161,8 @@ struct pd_sampler {
     int with_gpu, no_procs;
     int nvme_ps_on;                /* 4.2.2: ask the service for the NVMe power states (the Power Usage page is open) */
     gint64 nvme_ps_next;           /* monotonic us: the next ask */
+    int nvme_ps_stop;              /* final review M2: the service refused this user (not allowed / not set up / bad settings):
+                                      no more asks until the page is opened again (each refusal is a line in the service's log) */
     chr_nvme_ps nvps[PD_MAX_NVME]; /* the last answer, applied to the rows every sample (nvme_scan may rebuild them) */
     int nnvps;
     double t_prev;
@@ -432,7 +434,11 @@ static void nvme_scan(pd_sampler *s)
 
 /* 4.2.2: the NVMe power states from srs-burnerd, at most every PD_NVME_PS_MS while asked for. Any status but CHR_OK (no service,
    an older 1.9 one that does not know the request, test mode, a refusal) is "no answer": no rows, today's text, nothing shown
-   or logged. A drive the service could not read (ok 0) stays without a state too. */
+   or logged. A drive the service could not read (ok 0) stays without a state, its row says why (final review M4).
+   Final review: a refusal (not allowed, not set up, bad settings) stops the asking until the page is opened again (M2: each one
+   is a line in the service's log); "busy" keeps the last answer's rows (I2e: the service says busy while another ask is reading
+   and it has no answer yet - one such ask must not blank the drives). The ask waits at most CHR_WAIT_MS (3.2 s, as in 4.2.1);
+   the service itself answers within about 2 s whatever the drives do (burnerd_nvme.c's BN_WAIT_MS), so it is not reached. */
 #define PD_NVME_PS_MS 5000
 static void nvme_ps_ask(pd_sampler *s)
 {
@@ -441,13 +447,18 @@ static void nvme_ps_ask(pd_sampler *s)
     chr_status st;
     long age = -1;
     int n = 0;
-    int rc;
-    if (now < s->nvme_ps_next) return;
+    int rc, ok, busy;
+    if (s->nvme_ps_stop || now < s->nvme_ps_next) return;
     rc = chr_nvme_ps_read(rows, PD_MAX_NVME, &n, &age, &st);
-    /* the schedule runs from AFTER the ask returns; after a timeout, busy, refusal or no service (anything but an answer or an older
-       service, which answers at once) wait 30 s, so a hung service cannot stall the sampler ~3.2 s of every 5 s */
-    s->nvme_ps_next = g_get_monotonic_time() + (gint64)((rc == 0 && st.state == CHR_OK) || st.state == CHR_OLD_SERVICE ? PD_NVME_PS_MS : 30000) * 1000;
-    if (rc != 0 || st.state != CHR_OK) n = 0;
+    ok = rc == 0 && st.state == CHR_OK;
+    busy = !ok && st.state == CHR_FAILED && !strcmp(st.code, "busy");
+    if (!ok && st.state == CHR_NO_SERVICE && (!strcmp(st.code, "not-allowed") || !strcmp(st.code, "not-set-up") || !strcmp(st.code, "bad-settings")))
+        s->nvme_ps_stop = 1;
+    /* the schedule runs from AFTER the ask returns; after a timeout, refusal or no service (anything but an answer, busy or an
+       older service, which answer at once) wait 30 s, so a hung service cannot stall the sampler ~3.2 s of every 5 s */
+    s->nvme_ps_next = g_get_monotonic_time() + (gint64)(ok || busy || st.state == CHR_OLD_SERVICE ? PD_NVME_PS_MS : 30000) * 1000;
+    if (busy) return;   /* the last answer's rows stay */
+    if (!ok) n = 0;
     s->nnvps = n;
     for (int i = 0; i < n; i++) s->nvps[i] = rows[i];
 }
@@ -469,10 +480,12 @@ static void nvme_sample(pd_sampler *s)
         else if (isdigit((unsigned char)b[0])) k->apst_us = strtol(b, NULL, 10);
         else k->apst_us = -1;   /* "any" / "auto": no limit set */
         k->ps_have = 0;
+        k->ps_why[0] = 0;
         if (!s->nvme_ps_on) continue;
         for (int j = 0; j < s->nnvps; j++) {
             const chr_nvme_ps *r = &s->nvps[j];
-            if (strcmp(r->ctrl, k->name) || !r->ok) continue;
+            if (strcmp(r->ctrl, k->name)) continue;
+            if (!r->ok) { snprintf(k->ps_why, sizeof k->ps_why, "%s", r->why); break; }
             k->ps_have = 1;
             k->ps = r->ps;
             k->ps_max_w = r->max_w;
@@ -1359,10 +1372,14 @@ void pd_set_nvme_ps(pd_sampler *s, int on)
 {
     if (!s || s->nvme_ps_on == !!on) return;
     s->nvme_ps_on = !!on;
-    /* off: forget the answer (the text is today's again); nvme_ps_next is kept, so turning the page on again sends no extra ask */
+    /* off: forget the answer (the text is today's again); nvme_ps_next is kept, so turning the page on again sends no extra ask.
+       On: a refusal is asked about again (M2: once per opening of the page) */
     s->nnvps = 0;
-    if (!on) for (int i = 0; i < s->s.nnvme; i++) s->s.nvme[i].ps_have = 0;
+    if (on) s->nvme_ps_stop = 0;
+    if (!on) for (int i = 0; i < s->s.nnvme; i++) { s->s.nvme[i].ps_have = 0; s->s.nvme[i].ps_why[0] = 0; }
 }
+
+void pd_nvme_ps_due_now(pd_sampler *s) { if (s) s->nvme_ps_next = 0; }
 
 void pd_snap_copy(pd_snap *dst, const pd_snap *src)
 {
@@ -1513,8 +1530,14 @@ void pd_nvme_text_as(const pd_nvme *d, int root, char *out, int n)
         o = snprintf(out, (size_t)n, "PS%d", d->ps);
         if (w[0] && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), ", up to %s W", w);
         if (d->ps_nonop == 1 && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), " (sleeping)");
+    } else if (d->ps_why[0]) {   /* the service could not read this drive: its short reason, cut at 60 characters */
+        if (strlen(d->ps_why) > 60) {
+            int k = 60;
+            while (k > 0 && d->ps_why[k - 1] == ' ') k--;
+            o = snprintf(out, (size_t)n, "n/a (%.*s\u2026)", k, d->ps_why);
+        } else o = snprintf(out, (size_t)n, "n/a (%s)", d->ps_why);
     } else
-        /* (Fable review finding 10) as root the power state is not "needs root": SRS never sends the drive a command itself */
+        /* as root the power state is not "needs root": SRS never sends the drive a command itself */
         o = snprintf(out, (size_t)n, "%s", root ? "not read (SRS never sends the drive a command)" : "n/a (needs root)");
 #define A(...) do { if (o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), __VA_ARGS__); } while (0)
     if (d->state[0] && strcmp(d->state, "live")) A(" \u00b7 controller %s", d->state);
