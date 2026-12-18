@@ -79,7 +79,8 @@ stop() { kill "$WPID" 2>/dev/null; wait "$WPID" 2>/dev/null; WPID=; }
 crashed() { grep -qE 'Sanitizer|runtime error' "$TMP/err" || [ "$1" -ge 128 ]; }
 # col FILE NAME: the 1-based column of the header cell NAME
 col() { head -1 "$1" | tr -d '\r' | tr ',' '\n' | grep -nxF "$2" | cut -d: -f1; }
-# cells FILE N: column N of every data row (one per line; no quoted commas in these test rows)
+# cells FILE N: column N of every data row (one per line; no quoted commas in these test rows; in "$(...)" trailing empty
+# cells are lost, so a check of the LAST rows reads the file itself)
 cells() { tail -n +2 "$1" | tr -d '\r' | cut -d, -f"$2"; }
 
 echo "== --columns"
@@ -204,7 +205,7 @@ stop
 L=$TMP/gmleave.csv
 c=$(col "$L" 'card0 GPU energy counter power [W]')
 A=$(cells "$L" "${c:-1}")
-[ $rc = 0 ] && [ -n "$(sed -n '21,25p' <<<"$A" | tr -d '\n')" ] && [ -z "$(tail -3 <<<"$A" | tr -d '\n')" ] \
+[ $rc = 0 ] && [ -n "$(sed -n '21,25p' <<<"$A" | tr -d '\n')" ] && [ -z "$(tail -n 3 "$L" | tr -d '\r' | cut -d, -f"${c:-1}" | tr -d '\n')" ] \
     && ok "agreed, then left the band: values while it agreed, empty cells after (never 100 W for a 1000 W card): $(tr '\n' ' ' <<<"$A")" \
     || bad "left the band (exit $rc): $(tr '\n' ' ' <<<"$A")"
 grep -q 'card0 GPU energy counter power: it agreed with the card.s reported power at first, then read 0\.[0-9]* times it over the last 2. s checked: the cells are empty from then on' "$L.summary.txt" \
@@ -224,7 +225,7 @@ L=$TMP/gmreset.csv
 c=$(col "$L" 'card0 GPU energy counter power [W]')
 A=$(cells "$L" "${c:-1}")
 W=$(tail -n +21 <<<"$A" | grep -v '^$')
-[ $rc = 0 ] && [ "$(wc -l <<<"$W")" -ge 4 ] && awk '{ if ($1 < 25 || $1 > 36) bad = 1 } END { exit bad }' <<<"$W" && [ -n "$(tail -2 <<<"$A" | tr -d '\n')" ] \
+[ $rc = 0 ] && [ "$(wc -l <<<"$W")" -ge 4 ] && awk '{ if ($1 < 25 || $1 > 36) bad = 1 } END { exit bad }' <<<"$W" && [ -n "$(tail -n 2 "$L" | tr -d '\r' | cut -d, -f"${c:-1}" | tr -d '\n')" ] \
     && ok "a restart just below 2^32: no phantom watts written ($(tr '\n' ' ' <<<"$W")), values again after it" || bad "restart near the wrap (exit $rc): $(tr '\n' ' ' <<<"$A")"
 rm -rf "$G/hwmon"
 printf '\x78\x00\x01\x03' >"$G/gpu_metrics"; head -c 116 /dev/zero | tr '\0' '\377' >>"$G/gpu_metrics"   # all ones again
