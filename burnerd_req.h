@@ -28,7 +28,8 @@
    two lock / unlock its core clock (3.0); one reads every CPU core's Curve Optimizer value (3.2, cpu_smu.c: no fields - the
    service picks the SMU message from its own table, the client cannot name one; read only, no agreement needed). Every other
    method of the design (a curve write, ...) is an unknown method here and is refused like any other unknown name. From 4.0
-   (chain A Task 7) four more hold a CPU CO session (burnerd_cpu.c); they take "Core N" and a value, never a message or a mask */
+   (chain A Task 7) four more hold a CPU CO session (burnerd_cpu.c); they take "Core N" and a value, never a message or a mask. Chain C's
+   four hardware reads (1.8) and, from 4.2.2 (1.10), nvme_ps_read read only and take no field that names a device or a command */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
@@ -71,8 +72,10 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_CPU_PM_READ,             /* cpu_pm_read                (no fields): the PM table, at most one fresh read per user a second */
        BDM_MSR_READ,                /* msr_read                   [msr]: one MSR of the allow-list, or the named list (task 10) */
        BDM_UMC_READ,                /* umc_read                   channel: one memory channel's named UMC registers */
-       BDM_EC_READ };               /* ec_read                    (no fields): the EC's 256 registers, READ only (task 11) */
-#define BDM_IS_HWREAD(m) ((m) >= BDM_CPU_PM_READ && (m) <= BDM_EC_READ)
+       BDM_EC_READ,                 /* ec_read                    (no fields): the EC's 256 registers, READ only (task 11) */
+       /* 4.2.2 (protocol 1.10; burnerd_nvme.c, answered by burnerd_hwread.c): each NVMe drive's power state, READ only */
+       BDM_NVME_PS_READ };          /* nvme_ps_read               (no fields): current power state and its rated maximum power, at most one fresh read per user in 5 s */
+#define BDM_IS_HWREAD(m) ((m) >= BDM_CPU_PM_READ && (m) <= BDM_NVME_PS_READ)
 #define BD_UMC_MAX_CHANNEL 15       /* umc_read's "channel": 0 .. 15 here; the service then checks the CPU's own count */
 #define BDM_IS_WRITE(m) (((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS) || (m) == BDM_APPLY_LOCK || (m) == BDM_RESET_LOCK)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)

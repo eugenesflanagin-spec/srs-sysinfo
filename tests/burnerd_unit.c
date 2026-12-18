@@ -10,6 +10,7 @@
 #include "burner_nvplan.h"
 #include "burnerd_nvidia.h"
 #include "burnerd_cpu.h"
+#include "burnerd_nvme.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1498,6 +1499,72 @@ static void t_touched_kinds(void)
     }
 }
 
+/* ------------------------------------------------------------------ (4.2.2) nvme_ps_read: the request, the opcode gate, the power-state table */
+static void t_nvme(void)
+{
+    static unsigned char id[4096];
+    bd_request rq;
+    char err[400];
+    double w;
+    int i, nonop, npss, rc, bad = 0;
+    for (i = 0; i < 256; i++) if (bn_opcode_allowed((unsigned char)i) != (i == 0x06 || i == 0x0A)) bad++;
+    checks++;
+    if (bad) { printf("  FAIL  bn_opcode_allowed: %d opcodes wrong (only 0x06 and 0x0A may pass)\n", bad); fails++; }
+    /* psd_parse_edges: entry n at byte 2048 + 32 n; MP = bytes 0-1; byte 3 bit 0 = MXPS, bit 1 = NOPS; NPSS = byte 263 */
+    id[263] = 4;
+    id[2048] = 0x20; id[2049] = 0x03; id[2051] = 0;               /* PS0: MP 800, 0.01 W units */
+    id[2048 + 32] = 0xF4; id[2049 + 32] = 0x01; id[2051 + 32] = 1;   /* PS1: MP 500, 0.0001 W units */
+    id[2048 + 64] = 0x64; id[2049 + 64] = 0x00; id[2051 + 64] = 2;   /* PS2: MP 100, non-operational */
+    id[2048 + 96] = 0; id[2049 + 96] = 0; id[2051 + 96] = 0;      /* PS3: MP 0 */
+    id[2048 + 128] = 0x05; id[2049 + 128] = 0x00; id[2051 + 128] = 3;   /* PS4: MP 5, 0.0001 W, non-operational */
+    checks++;
+    rc = bn_psd_parse(id, 0, &w, &nonop, &npss);
+    if (rc || w < 7.999 || w > 8.001 || nonop || npss != 4) { printf("  FAIL  psd_parse_edges: PS0 -> %d, %g W, nonop %d, npss %d\n", rc, w, nonop, npss); fails++; }
+    checks++;
+    rc = bn_psd_parse(id, 1, &w, &nonop, &npss);
+    if (rc || w < 0.04999 || w > 0.05001 || nonop) { printf("  FAIL  psd_parse_edges: MXPS PS1 -> %d, %g W, nonop %d\n", rc, w, nonop); fails++; }
+    checks++;
+    rc = bn_psd_parse(id, 2, &w, &nonop, &npss);
+    if (rc || w < 0.99 || w > 1.01 || !nonop) { printf("  FAIL  psd_parse_edges: NOPS PS2 -> %d, %g W, nonop %d\n", rc, w, nonop); fails++; }
+    checks++;
+    rc = bn_psd_parse(id, 3, &w, &nonop, &npss);
+    if (rc || w >= 0 || nonop) { printf("  FAIL  psd_parse_edges: MP 0 -> %d, %g W (wanted max_w -1, never an invented number)\n", rc, w); fails++; }
+    checks++;
+    rc = bn_psd_parse(id, 4, &w, &nonop, &npss);
+    if (rc || w < 0.00049 || w > 0.00051 || !nonop) { printf("  FAIL  psd_parse_edges: PS4 -> %d, %g W, nonop %d\n", rc, w, nonop); fails++; }
+    id[263] = 4;
+    checks++;
+    rc = bn_psd_parse(id, 5, &w, &nonop, &npss);
+    if (rc != -1 || npss != 4) { printf("  FAIL  psd_parse_edges: PS5 with NPSS 4 -> %d (wanted -1)\n", rc); fails++; }
+    checks++;
+    if (bn_psd_parse(id, 31, &w, &nonop, &npss) != -1 || bn_psd_parse(id, -1, &w, &nonop, &npss) != -1 || bn_psd_parse(id, 32, &w, &nonop, &npss) != -1)
+        { printf("  FAIL  psd_parse_edges: PS 31 / -1 / 32 beyond NPSS must be -1\n"); fails++; }
+    id[263] = 31;   /* NPSS 31 = all 32 entries, the last one's bytes still inside the 4096 */
+    checks++;
+    if (bn_psd_parse(id, 31, &w, &nonop, &npss) != 0 || npss != 31) { printf("  FAIL  psd_parse_edges: PS31 with NPSS 31\n"); fails++; }
+    id[263] = 255;   /* a broken table cannot make the parser read past the 32 entries */
+    checks++;
+    if (bn_psd_parse(id, 32, &w, &nonop, &npss) != -1) { printf("  FAIL  psd_parse_edges: NPSS 255 must not allow PS 32\n"); fails++; }
+    /* the request */
+    checks++;
+    rc = bd_parse("{\"method\":\"nvme_ps_read\"}", 25, &rq, err, sizeof err);
+    if (rc || rq.method != BDM_NVME_PS_READ) { printf("  FAIL  nvme_ps_read: %s\n", rc ? err : "wrong method"); fails++; }
+    req("{\"method\":\"nvme_ps_read\",\"pci\":\"x\"}", "unknown request field: pci", 0, NULL, 0);
+    req("{\"method\":\"nvme_ps_read\",\"ctrl\":\"nvme0\"}", "unknown request field: ctrl", 0, NULL, 0);
+    req("{\"method\":\"nvme_ps_read\",\"wake\":true}", "unknown request field: wake", 0, NULL, 0);
+    checks++;
+    if (!(BDM_IS_HWREAD(BDM_NVME_PS_READ) && BDM_NVME_PS_READ == BDM_EC_READ + 1) || BDM_IS_WRITE(BDM_NVME_PS_READ) || BDM_IS_SESSION(BDM_NVME_PS_READ) ||
+        BDM_IS_BOOT(BDM_NVME_PS_READ) || BDM_IS_FAN(BDM_NVME_PS_READ) || BDM_IS_CPU(BDM_NVME_PS_READ) || BDM_IS_CPU_TUNE(BDM_NVME_PS_READ) ||
+        strcmp(bd_method_name(BDM_NVME_PS_READ), "nvme_ps_read"))
+        { printf("  FAIL  nvme_ps_read: enum order / class / wire name\n"); fails++; }
+    checks++;
+    {
+        char e2[BD_ERR_MAX];
+        if (!bd_parse("{\"method\":\"nope\"}", 17, &rq, e2, sizeof e2) || !strstr(e2, "umc_read, ec_read, nvme_ps_read, cpu_co_session_begin"))
+            { printf("  FAIL  the unknown-method sentence does not list nvme_ps_read: %s\n", e2); fails++; }
+    }
+}
+
 int main(void)
 {
     static char big[BD_MAX_LINE + 10];
@@ -1890,6 +1957,7 @@ int main(void)
     t_parse_accept_lim();   /* chain D Task 12 fix round 1 (I-3) */
     t_parse_accept_boost();   /* chain D final review (M-3) */
     t_khz_differs(); t_unknown_method_names_d();   /* chain D Task 7 */
+    t_nvme();   /* 4.2.2 Task 1 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

@@ -1,0 +1,1 @@
+{"method":"nvme_ps_read","pci":"0000:03:00.0","wake":true}

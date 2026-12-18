@@ -175,6 +175,7 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_MSR_READ, "msr_read", { "msr", NULL }, NULL },
     { BDM_UMC_READ, "umc_read", { "channel", NULL }, "channel" },
     { BDM_EC_READ, "ec_read", { NULL }, NULL },
+    { BDM_NVME_PS_READ, "nvme_ps_read", { NULL }, NULL },   /* 4.2.2: no fields - never a controller, a path or an opcode */
     /* 4.0 (chain D Task 6): the same CPU session's limits (Task 11) and boost / EPP / highest clock; words and numbers only */
     { BDM_CPU_LIMITS_SET, "cpu_limits_set", { "session", "ppt_w", "tdc_a", "edc_a", "tctl_c", "ignore_smu_tool", NULL }, "session" },
     { BDM_CPU_BOOST_SET, "cpu_boost_set", { "session", "boost", "epp", "max_mhz", "core", "ignore_pstate_tool", NULL }, "session" },
@@ -286,7 +287,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
              "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_limits_set, cpu_boost_set, cpu_co_read, cpu_pm_read, msr_read, "
-             "umc_read, ec_read, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat and cpu_co_session_end)", w);
+             "umc_read, ec_read, nvme_ps_read, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat and cpu_co_session_end)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;

@@ -7,7 +7,9 @@
  * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait. Since
  * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c); since 1.4 (3.0) three FAN requests (bd_write_fan);
  * since 1.6 (3.2) one more READ request, cpu_co_read (cpu_smu.c: the CPU's SMU through the ryzen_smu driver, read only);
- * from 4.0 (chain A Task 7) four CPU CO SESSION requests (burnerd_cpu.c: one core's CO per write, every core read back).
+ * from 4.0 (chain A Task 7) four CPU CO SESSION requests (burnerd_cpu.c: one core's CO per write, every core read back);
+ * since 1.8 (4.0 chain C) four CPU hardware READ requests (burnerd_hwread.c) and since 1.10 (4.2.2) a fifth, nvme_ps_read (each NVMe
+ * drive's power state, burnerd_nvme.c: only Identify and Get Features are ever sent).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H
@@ -19,7 +21,9 @@
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 9         /* 1.9 (chain D, RQ-D1): cpu_boost_set (boost, EPP, the highest clock in the CPU session; cpu-boost-tune-v1;
+#define BD_PROTOCOL_MINOR 10        /* 1.10 (4.2.2): nvme_ps_read (each NVMe drive's current power state and its rated maximum power, READ only: Identify +
+                                       Get Features, nothing else; burnerd_nvme.c, answered by burnerd_hwread.c; at most one fresh read per user in 5 s);
+                                       1.9 (chain D, RQ-D1): cpu_boost_set (boost, EPP, the highest clock in the CPU session; cpu-boost-tune-v1;
                                        Task 11, inside 1.9: cpu_limits_set, the PBO limits, cpu-limits-tune-v1, status "cpu" gains "limits";
                                        status "cpu" gains "boost" and "agreement_needed"; earlier_boot gains "boost"; last_return.kinds gains "boost");
                                        1.8 (4.0 chain C): cpu_pm_read, msr_read, umc_read, ec_read (the CPU hardware reads, READ only;

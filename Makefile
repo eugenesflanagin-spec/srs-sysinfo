@@ -190,10 +190,10 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER)
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
 # (3.0: NVIDIA - burnerd_nvidia.c, burner_nvml.c, burner_nvplan.c; NVML and NVAPI are loaded at run time with dlopen, never
 # linked: -ldl for glibc older than 2.34. Untested on real NVIDIA cards)
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c cpu_pstate.c cpu_pstate_w.c cpw_limits.c
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c burnerd_nvme.c cpu_pstate.c cpu_pstate_w.c cpw_limits.c
 # (3.2: cpu_smu.c, the CPU's SMU read only - cpu_co_read - over cpu_topo.c; tjson.c is in BURNERD and in each test's own list)
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c cpu_pstate.c cpu_pstate_w.c cpw_limits.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h burnerd_cpu.h cpu_pm.h cpu_hwread.h burnerd_hwread.h cpu_pstate.h cpw_limits.h
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c burnerd_nvme.c cpu_pstate.c cpu_pstate_w.c cpw_limits.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h burnerd_cpu.h cpu_pm.h cpu_hwread.h burnerd_hwread.h burnerd_nvme.h cpu_pstate.h cpw_limits.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -229,7 +229,7 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 # reset watch fed with made-up kernel device events (never the kernel's netlink socket), "how it was"; about 2 minutes,
 # 3.0 (tests/burnerd-nvidia-test.sh): the NVIDIA path against a scripted stand-in NVML / NVAPI (tests/nvml_stub.c; untested on real cards);
 # tests/burnerd-nvidia-scenarios-test.sh: what happens between two NVML calls of one change (3.0 phase 11 triple check);
-# part of it with the real 20 s / 15 s waits. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
+# part of it with the real 20 s / 15 s waits. 4.2.2 (tests/burnerd-nvme-test.sh): nvme_ps_read against the test build's stand-in NVMe admin command (never a real /dev/nvme*). The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
 # recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
 # (4.0, chain A Task 5) it compiles the SMU message tables (cpu_smu_msgs.c) too: the made-up SMU allows exactly what
 # cpu_smu.c may send and logs FORBIDDEN for everything else; (4.0 chain C) tests/fake_hw_c.c is the made-up SMN, MSR and EC
@@ -240,6 +240,7 @@ test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/te
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-test.sh $(DIST)/test/srs-burnerd-test $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvme-test.sh $(DIST)/test/srs-burnerd-test
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-write-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 python3 -I tests/burnerd-conformance.py --srs $(DIST)/test/srs-burnerd-test --shim $(DIST)/test/fake-sysfs.so --golden tests/burnerd_conformance/tux-burnerd.json
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-session-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so

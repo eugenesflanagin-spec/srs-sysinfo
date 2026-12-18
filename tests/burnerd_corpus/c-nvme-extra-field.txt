@@ -1,0 +1,1 @@
+{"method":"nvme_ps_read","ctrl":"nvme0"}

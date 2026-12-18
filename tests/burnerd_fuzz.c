@@ -171,7 +171,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || (rq.method > BDM_EC_READ && !BDM_IS_CPU_TUNE(rq.method))) abort();   /* (4.0: chain A's four CPU CO session methods, then chain C's four reads, ec_read the last of the enum; RQ-D7: chain D's two methods) */
+        if (rq.method < BDM_STATUS || (rq.method > BDM_NVME_PS_READ && !BDM_IS_CPU_TUNE(rq.method))) abort();   /* (4.0: chain A's four CPU CO session methods, then chain C's four reads, ec_read the last of the enum; RQ-D7: chain D's two methods) */
         /* (4.0 Task 7) the CPU CO session: "Core N" and a value in range, never a card, a name or a message; a session named */
         if (BDM_IS_CPU(rq.method) && (rq.has_pci || rq.wake || rq.has_name || rq.co_core < 0 || rq.co_core > 255 || rq.co_value < -50 || rq.co_value > 50 ||
                                       (rq.has_co_floor && (rq.co_floor < -50 || rq.co_floor > 0)) || (rq.ignore_smu_tool != 0 && rq.ignore_smu_tool != 1))) abort();
@@ -190,6 +190,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         /* task 10: only msr_read carries an MSR, and only one of the allow-list - never a denied one (RAPL, an address) */
         if (rq.has_msr && (rq.method != BDM_MSR_READ || !chr_msr_allowed(rq.msr) || chr_msr_denied(rq.msr) || !chr_msr_name(rq.msr))) abort();
         if (!rq.has_msr && rq.msr) abort();
+        /* 4.2.2: nvme_ps_read carries no field at all (never a controller, a path or an opcode) */
+        if (rq.method == BDM_NVME_PS_READ && (rq.has_channel || rq.has_msr || rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();
         /* task 11: ec_read carries no field at all (never a register, a bank or a value) */
         if (rq.method == BDM_EC_READ && (rq.has_channel || rq.has_msr || rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();
         {   /* RQ-D7, chain D's own checks (Task 7): cpu_boost_set / cpu_limits_set name a session, never a card, a name or a CO; each field in its range */
