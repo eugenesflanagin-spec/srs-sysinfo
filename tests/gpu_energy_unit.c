@@ -68,7 +68,7 @@ static void fresh(psrc *s)
     snprintf(s->gpu[0].gm, sizeof s->gpu[0].gm, "%s", g_gm);
     snprintf(s->gpu[0].label, sizeof s->gpu[0].label, "amdgpu PPT power1_average (card0)");
     s->gpu[0].max_w = 1500;
-    s->gpu[0].w = s->gpu[0].g_w = s->gpu[0].g_ratio = NAN;
+    s->gpu[0].w = s->gpu[0].g_w = s->gpu[0].chk.ratio = NAN;
     s->gpu[0].g_state = -1;
     psrc_read(s, 0, &m, &fl);   /* the baseline */
 }
@@ -145,7 +145,7 @@ static void psrc_tests(void)
     e += 100;
     card(90, J2RAW(e), 1, 3);
     w = rd(&s, 1, &fl);
-    CHECK(c->g_chk == 1 && c->g_use && NEAR(w, 100, 0.01), "after 20 s: the check passed (ratio %.3f), the counter's 100 W (got %g)", c->g_ratio, w);
+    CHECK(c->chk.st == 1 && c->g_use && NEAR(w, 100, 0.01), "after 20 s: the check passed (ratio %.3f), the counter's 100 W (got %g)", c->chk.ratio, w);
     CHECK(!strcmp(s.gpu_how, "GPU energy counter (amdgpu)"), "badge: GPU energy counter (%s)", s.gpu_how);
     CHECK(!strcmp(c->how, "GPU energy counter"), "the live Sources line: GPU energy counter (%s)", c->how);
 
@@ -191,8 +191,8 @@ static void psrc_tests(void)
     card(50, J2RAW(e), 1, 3);
     fresh(&s);
     for (i = 0; i < 21; i++) { e += 500; card(50, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
-    CHECK(c->g_chk == -1 && !c->g_use && NEAR(w, 50, 1e-9), "10x: the check failed (ratio %.2f), the sampled 50 W (got %g)", c->g_ratio, w);
-    CHECK(strstr(s.gpu_how, "not used") && strstr(s.gpu_how, "10.00 times"), "badge: not used, 10.00 times (%s)", s.gpu_how);
+    CHECK(c->chk.st == -1 && !c->g_use && NEAR(w, 50, 1e-9), "10x: the check failed (ratio %.2f), the sampled 50 W (got %g)", c->chk.ratio, w);
+    CHECK(strstr(s.gpu_how, "not used") && strstr(s.gpu_how, "it read 10 times"), "badge: not used, it read 10 times (3 significant digits, so a wrong unit shows as 0.001) (%s)", s.gpu_how);
     e += 50; card(50, J2RAW(e), 1, 3); w = rd(&s, 1, &fl);
     CHECK(!c->g_use && NEAR(w, 50, 1e-9), "and stays unused (got %g)", w);
 
@@ -201,9 +201,9 @@ static void psrc_tests(void)
     card(2, J2RAW(e), 1, 3);
     fresh(&s);
     for (i = 0; i < 25; i++) { e += 2; card(2, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
-    CHECK(c->g_chk == 0 && NEAR(w, 2, 1e-9), "2 W for 25 s: the check goes on (chk %d, got %g)", c->g_chk, w);
+    CHECK(c->chk.st == 0 && NEAR(w, 2, 1e-9), "2 W for 25 s: the check goes on (chk %d, got %g)", c->chk.st, w);
     for (i = 0; i < 80; i++) { e += 30; card(30, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
-    CHECK(c->g_chk == 1 && NEAR(w, 30, 0.01), "then busy: it passes once the average is 5 W or more (chk %d ratio %.3f, got %g)", c->g_chk, c->g_ratio, w);
+    CHECK(c->chk.st == 1 && NEAR(w, 30, 0.01), "then busy: it passes once the average is 5 W or more (chk %d ratio %.3f, got %g)", c->chk.st, c->chk.ratio, w);
 
     /* a true 64-bit counter above 2^32 counts: no 32-bit wrap rule */
     {
@@ -264,6 +264,35 @@ static void detect_test(void)
     if (system(p) != 0) printf("  (could not remove %s)\n", root);
 }
 
+/* 4.2.1 (controller ruling): the shared plausibility check of gpu_energy.h, as Power & Cost and the sensor log run it */
+static void check_tests(void)
+{
+    ge_check_t k;
+    int i, st = 0;
+    ge_check_init(&k);
+    CHECK(k.st == 0 && isnan(k.ratio), "a new check: running, no ratio");
+    /* the counter at 2^-16 J on the author's RX 9070 XT at idle: ~0.03 W against 28.5 W reported */
+    for (i = 0; i < 19; i++) st = ge_check_add(&k, 0.0303, 28.5, 1.0);
+    CHECK(st == 0, "19 s of a counter 1000x low: still running (not used, never failed early) (st %d)", st);
+    st = ge_check_add(&k, 0.0303, 28.5, 1.0);
+    CHECK(st == -1 && k.ratio > 0.0009 && k.ratio < 0.0013, "20 s: failed, ratio %.5f", k.ratio);
+    st = ge_check_add(&k, 28.5, 28.5, 100.0);
+    CHECK(st == -1, "failed stays failed (st %d)", st);
+    ge_check_init(&k);
+    for (i = 0; i < 20; i++) st = ge_check_add(&k, 31.0, 28.5, 1.0);
+    CHECK(st == 1 && k.ratio > 1.08 && k.ratio < 1.09, "a counter that agrees (31 vs 28.5 W): passed, ratio %.3f", k.ratio);
+    ge_check_init(&k);
+    for (i = 0; i < 40; i++) st = ge_check_add(&k, NAN, 28.5, 1.0);
+    st = ge_check_add(&k, 28.0, NAN, 1.0);
+    CHECK(st == 0 && k.t == 0, "intervals without both readings are not counted (st %d, %.0f s)", st, k.t);
+    ge_check_init(&k);
+    for (i = 0; i < 30; i++) st = ge_check_add(&k, 1.0, 2.0, 1.0);
+    CHECK(st == 0, "2 W for 30 s: below 5 W on average, the check goes on (st %d)", st);
+    ge_check_init(&k);
+    for (i = 0; i < 20; i++) st = ge_check_add(&k, 300.0, 100.0, 1.0);
+    CHECK(st == -1, "3x the sampled power: failed (ratio %.2f)", k.ratio);
+}
+
 int main(void)
 {
     snprintf(g_dir, sizeof g_dir, "/tmp/srs-gpuen-XXXXXX");
@@ -271,6 +300,7 @@ int main(void)
     snprintf(g_pw, sizeof g_pw, "%s/power1_average", g_dir);
     snprintf(g_gm, sizeof g_gm, "%s/gpu_metrics", g_dir);
     decode_tests();
+    check_tests();
     psrc_tests();
     detect_test();
     unlink(g_pw);

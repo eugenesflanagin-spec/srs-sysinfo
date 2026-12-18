@@ -157,18 +157,38 @@ after=$(tail -n +"${first:-1}" <<<"$W")
 ! grep -qx '' <<<"$after" && ok "no empty cell after the first value ($(wc -l <<<"$after") rows)" || bad "empty cells after the first value: $(tr '\n' ' ' <<<"$W")"
 awk '{ if ($1 < 40 || $1 > 60) bad = 1 } END { exit bad }' <<<"$after" && ok "every value 40 - 60 W, no 0 W and no double spike ($(sort -u <<<"$after" | tr '\n' ' '))" || bad "held values: $(tr '\n' ' ' <<<"$after")"
 
-echo "== an amdgpu card whose firmware reports its energy counter (100 W, crossing the 32-bit wrap)"
-gm_writer "$G/gpu_metrics" 100 $((4294967296 - 100 * 65536 * 2)) & WPID=$!   # the wrap after 2 s
+echo "== an amdgpu card whose firmware reports its energy counter: written only after the 20 s check (4.2.1 ruling)"
+mkdir -p "$G/hwmon/hwmon7"; echo 100000000 >"$G/hwmon/hwmon7/power1_average"   # the card's reported power: 100 W
+# (a) the counter agrees (100 W, crossing the 32-bit wrap after 2 s): empty cells during the check, then about 100 W
+gm_writer "$G/gpu_metrics" 100 $((4294967296 - 100 * 65536 * 2)) & WPID=$!
 sleep 0.1
-( cd "$TMP" && timeout 30 "$BIN" sensors --log gm.csv --interval 0.5 --duration 5 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
+( cd "$TMP" && timeout 60 "$BIN" sensors --log gm.csv --interval 1 --duration 26 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
 stop
 L=$TMP/gm.csv
 c=$(col "$L" 'card0 GPU energy counter power [W]')
 [ -n "$c" ] && ok "a 'card0 GPU energy counter power [W]' column while the firmware reports it" || bad "no energy counter column: $(head -1 "$L")"
-W=$(cells "$L" "${c:-1}" | grep -v '^$')
-# (the writer is a shell loop that takes some 20 - 50 ms per value, so one 0.5 s row can be off by ~10 %; the mean is exact)
-[ "$(wc -l <<<"$W")" -ge 7 ] && awk '{ if ($1 < 85 || $1 > 115) bad = 1; s += $1; n++ } END { exit bad || s / n < 97 || s / n > 103 }' <<<"$W" \
-    && ok "about 100 W on every row with a value, across the wrap, mean $(awk '{ s += $1 } END { printf "%.1f", s / NR }' <<<"$W") ($(tr '\n' ' ' <<<"$W"))" || bad "energy counter watts: $(cells "$L" "${c:-1}" | tr '\n' ' ')"
+A=$(cells "$L" "${c:-1}")
+[ -z "$(head -15 <<<"$A" | tr -d '\n')" ] && ok "the first 15 s (the check runs): every cell empty, never a number from an unverified counter" || bad "cells during the check: $(tr '\n' ' ' <<<"$A")"
+W=$(grep -v '^$' <<<"$A")
+# (the writer is a shell loop that takes some 20 - 50 ms per value, so one row can be off by a few %)
+[ "$(wc -l <<<"$W")" -ge 2 ] && [ -n "$W" ] && awk '{ if ($1 < 85 || $1 > 115) bad = 1 } END { exit bad }' <<<"$W" \
+    && ok "after the check passed: about 100 W on every row with a value, across the wrap ($(tr '\n' ' ' <<<"$W"))" || bad "energy counter watts: $(tr '\n' ' ' <<<"$A")"
+grep -q 'card0 GPU energy counter power: checked - it agreed with the card.s reported power' "$L.summary.txt" \
+    && ok "the summary says the counter was checked" || bad "summary: $(tail -4 "$L.summary.txt")"
+# (b) the counter reads 1000 times lower than the card's reported power (1 W against 1000 W, as a wrong unit would):
+#     every cell empty, and the summary says "unverified"
+echo 1000000000 >"$G/hwmon/hwmon7/power1_average"
+gm_writer "$G/gpu_metrics" 1 1000 & WPID=$!
+sleep 0.1
+( cd "$TMP" && timeout 60 "$BIN" sensors --log gmbad.csv --interval 1 --duration 23 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
+stop
+L=$TMP/gmbad.csv
+c=$(col "$L" 'card0 GPU energy counter power [W]')
+[ $rc = 0 ] && [ -n "$c" ] && [ "$(tail -n +2 "$L" | wc -l)" -ge 20 ] && [ -z "$(cells "$L" "$c" | tr -d '\n')" ] \
+    && ok "a counter 1000x lower than the reported power: the column stays, every cell empty ($(tail -n +2 "$L" | wc -l) rows)" || bad "disagreeing counter (exit $rc): $(cells "$L" "${c:-1}" | tr '\n' ' ')"
+grep -q 'card0 GPU energy counter power: unverified - it read 0\.00[01][0-9]* times the card.s reported power during the 2. s check, so no value was written' "$L.summary.txt" \
+    && ok "the summary says \"unverified\" and why" || bad "summary: $(tail -4 "$L.summary.txt")"
+rm -rf "$G/hwmon"
 printf '\x78\x00\x01\x03' >"$G/gpu_metrics"; head -c 116 /dev/zero | tr '\0' '\377' >>"$G/gpu_metrics"   # all ones again
 
 echo "== --sensors, Ctrl+C, stdout"

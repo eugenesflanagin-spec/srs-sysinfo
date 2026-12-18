@@ -13,10 +13,12 @@
  * 32-bit firmware counter wraps around at 2^32 units even in the 64-bit field, so a value that went down by less than that
  * is a wrap (see GE_WRAP_UNITS); a counter seen above 2^32 is a true 64-bit one and never wraps in practice.
  *
- * Unit (a Ruling of 4.2.1, see docs/USER-GUIDE.md "Power & Cost"): 2^-16 J = 15.259 microjoules per count, the unit the
- * kernel states for energy_accumulator in the later layouts (v1.4 on: "Energy (15.259uJ (2^-16) units)") and AMD's PMFW
- * header for the same counter on Aldebaran. power_src.c checks it against the driver's own power reading and stops using
- * the counter when the two disagree.
+ * Unit: 2^-16 J = 15.259 microjoules per count is the unit AMD documents for data-centre cards (the kernel's comment for
+ * energy_accumulator on MI-series SMU 13.0.6 / 13.0.12 / 15.0.8, and AMD's PMFW header on Aldebaran). For consumer cards
+ * (RDNA4, SMU 14.0.2 / 14.0.3) Linux 7.4 copies the firmware's 32-bit EnergyAccumulator with NO documented unit, and on the
+ * author's RX 9070 XT the counter did not follow the card's reported power at 2^-16 J (nor at any one constant unit at
+ * idle). So the counter is used only after the plausibility check below (ge_check_*): Power & Cost (power_src.c) and the
+ * sensor log (sensor_log_src.c) both run it and never show watts from a counter that has not passed it.
  *
  * Plain file reads only: no ioctl, no SMU message, no write. A card that is runtime-suspended is never read (the caller
  * checks power/runtime_status first, as for every other GPU sensor).
@@ -45,6 +47,24 @@ typedef struct {
     int bits;                  /* 32 or 64: the size of the field in this layout */
     unsigned long long raw;    /* the counter in counts (GE_OK only) */
 } ge_read_t;
+
+/* the plausibility check (4.2.1): over at least GE_CHECK_S seconds in which the card's sampled power (power1_average)
+   averaged GE_CHECK_W or more, the counter's joules must be GE_CHECK_LO - GE_CHECK_HI times the sampled power's. A wrong
+   unit is off by 1000 or more; the counter may include more of the card than the sampled power does, hence the width.
+   Passed: the counter may be used from then on; failed: not for the rest of that session */
+#define GE_CHECK_S  20.0
+#define GE_CHECK_W  5.0
+#define GE_CHECK_LO 0.5
+#define GE_CHECK_HI 2.0
+typedef struct {
+    int st;                    /* 0 = running (not used yet), 1 = passed, -1 = failed */
+    double cj, sj, t;          /* the sums: the counter's joules, the sampled power's joules, the seconds */
+    double ratio;              /* counter / sampled at the end of the check (NAN while running) */
+} ge_check_t;
+void ge_check_init(ge_check_t *k);
+/* one interval of span seconds in which the counter gave counter_w watts and the sampled power was sampled_w (NAN = no
+   reading: the interval is not counted). Returns k->st */
+int ge_check_add(ge_check_t *k, double counter_w, double sampled_w, double span);
 
 /* decode a gpu_metrics blob; returns r->st */
 int ge_decode(const unsigned char *buf, size_t len, ge_read_t *r);

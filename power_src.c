@@ -60,10 +60,7 @@ static int rd_dbl(const char *path, double *v)
 
 #define PSRC_ZERO_AFTER 2.5   /* 4.2.1, psrc_read: a counter unchanged this long is 0 W (a held driver updates within 2 s) */
 #define PSRC_HELD_MIN   1.5   /* 4.2.1, psrc_read: the shortest interval a held counter's watts are worked out over */
-#define PSRC_GE_CHECK_S 20.0  /* 4.2.1: a GPU energy counter is checked against the sampled power over this long before it is used */
-#define PSRC_GE_CHECK_W 5.0   /* ... with the sampled power at least this high on average (a check at 0 W says nothing) */
-#define PSRC_GE_LO      0.5   /* ... and passes when the counter's joules are 0.5 - 2 times the sampled power's (a wrong unit */
-#define PSRC_GE_HI      2.0   /*     would be off by 1000 or more; the counter may include more of the card than PPT does) */
+/* 4.2.1: a GPU energy counter is used only after the plausibility check of gpu_energy.h (GE_CHECK_*, ge_check_add) */
 #define PSRC_GE_MAX_W   1000  /* a GPU counter interval above this many watts is a reset, not a reading */
 
 static void line(psrc *s, const char *fmt, ...)
@@ -96,7 +93,7 @@ static psrc_chan *add(psrc_chan *arr, int *n, const char *path, const char *labe
     c->w = NAN;
     c->g_w = NAN;
     c->g_state = -1;
-    c->g_ratio = NAN;
+    ge_check_init(&c->chk);
     return c;
 }
 
@@ -260,7 +257,7 @@ static void gpu_detect(psrc *s)
                                 "the reported power for %.0f s. An energy counter adds up every bit of energy between two "
                                 "reads, so short spikes are not missed. Many cards and firmware versions do not report it "
                                 "(RDNA4 needs power firmware 104.80 or newer); then the reported power stays in use. The "
-                                "Graphics badge on the Now tab says which one is in use.", e->d_name, PSRC_GE_CHECK_S);
+                                "Graphics badge on the Now tab says which one is in use.", e->d_name, GE_CHECK_S);
                     }
                 } else
                     line(s, "GPU %s: nouveau power reading: used.", e->d_name);
@@ -337,8 +334,8 @@ static int gpu_counter_read(psrc_chan *c, double dt, double sw)
     double ww = NAN;
     const char *why = NULL;
     char tmp[160];
-    if (c->g_chk < 0) {   /* the check failed: the sampled power for the rest of this session */
-        snprintf(tmp, sizeof tmp, "not used: it read %.2f times the sampled power during the check", c->g_ratio);
+    if (c->chk.st < 0) {   /* the check failed: the sampled power for the rest of this session */
+        snprintf(tmp, sizeof tmp, "not used: it read %.3g times the sampled power during the check", c->chk.ratio);
         snprintf(c->how, sizeof c->how, "sampled power (energy counter: %s)", tmp);
         c->w = sw;
         c->g_use = 0;
@@ -359,21 +356,13 @@ static int gpu_counter_read(psrc_chan *c, double dt, double sw)
             hs = held_step(j, dt, &c->g_acc_j, &c->g_acc_dt, &c->g_held, &c->g_w, &span);
             if (hs != HS_HOLD) c->g_still = hs == HS_STILL;
             if (hs == HS_W) {
-                if (c->g_chk == 0 && !isnan(sw)) {   /* the check: the counter's joules against the sampled power's */
-                    c->chk_cj += c->g_w * span;
-                    c->chk_sj += sw * span;
-                    c->chk_t += span;
-                    if (c->chk_t >= PSRC_GE_CHECK_S && c->chk_sj >= PSRC_GE_CHECK_W * c->chk_t) {
-                        c->g_ratio = c->chk_cj / c->chk_sj;
-                        c->g_chk = c->g_ratio >= PSRC_GE_LO && c->g_ratio <= PSRC_GE_HI ? 1 : -1;
-                        if (c->g_chk < 0) return gpu_counter_read(c, dt, sw);   /* says so, uses sw */
-                    }
-                }
+                /* the check: the counter's joules against the sampled power's (gpu_energy.h) */
+                if (c->chk.st == 0 && ge_check_add(&c->chk, c->g_w, sw, span) < 0) return gpu_counter_read(c, dt, sw);   /* says so, uses sw */
                 ww = c->g_w;
-                use = c->g_chk > 0;
+                use = c->chk.st > 0;
                 if (!use) why = "being checked against the sampled power";
             } else if (hs == HS_HOLD) {
-                if (c->g_chk > 0 && !isnan(c->g_w)) { ww = c->g_w; use = 1; f |= PM_F_EST; }   /* the last reading, held */
+                if (c->chk.st > 0 && !isnan(c->g_w)) { ww = c->g_w; use = 1; f |= PM_F_EST; }   /* the last reading, held */
                 else why = c->g_still ? "not moving" : isnan(c->g_w) ? "waiting for its next value" : "being checked against the sampled power";
             } else {   /* stood still for 2.5 s: an awake card always uses some power, so the counter is not moving */
                 c->g_w = NAN;
@@ -381,7 +370,7 @@ static int gpu_counter_read(psrc_chan *c, double dt, double sw)
             }
         } else {
             c->g_acc_j = c->g_acc_dt = 0;
-            if (j < 0 && dt > 0 && c->g_chk > 0 && !isnan(c->g_w)) { ww = c->g_w; use = 1; f |= PM_F_EST; }   /* a reset: hold */
+            if (j < 0 && dt > 0 && c->chk.st > 0 && !isnan(c->g_w)) { ww = c->g_w; use = 1; f |= PM_F_EST; }   /* a reset: hold */
             else why = "waiting for its first reading";
         }
     } else

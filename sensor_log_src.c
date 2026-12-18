@@ -54,20 +54,33 @@ static int rd_num(const char *path, double *v)
 /* ---------------------------------------------------------------- the GPU energy counter as watts */
 /* per card: the start of the interval (a value and when SRS first saw it), the last watts. The 4.2.1 held-counter rule as
    in sec_sensors.c: a counter that has held its value is averaged over 1.5 s at least; no new value yet = the last watts of
-   the last 10 s; unchanged for 2.5 s = not moving (an awake card always uses power): no reading, never 0 W */
-typedef struct { char card[32]; unsigned long long e0; double t0, lw, lt; int have, held, wide; } gen_st;
+   the last 10 s; unchanged for 2.5 s = not moving (an awake card always uses power): no reading, never 0 W.
+   4.2.1 (controller ruling): the counter's unit is documented only for data-centre cards, so its watts are written only
+   once they have passed Power & Cost's plausibility check against the card's reported power (ge_check_add, gpu_energy.h;
+   the same check, run here per card for this program's run). Until then, and for good if it fails, the cell is empty and
+   the summary says "unverified" (slog_gpu_check_notes) */
+typedef struct { char card[32], dn[32]; unsigned long long e0; double t0, lw, lt; int have, held, wide; ge_check_t chk; } gen_st;
 static gen_st g_gen[8];
 static int g_ngen;
 static pthread_mutex_t g_gmx = PTHREAD_MUTEX_INITIALIZER;
 
-static double gpu_counter_watts(const char *card, const ge_read_t *r)
+/* sw: the card's reported power now (W, NAN = no reading), for the check. Returns the watts to write: NAN unless the
+   check has passed */
+static double gpu_counter_watts(const char *card, const char *dn, const ge_read_t *r, double sw)
 {
     gen_st *g = NULL;
     double t = boot_s(), w = NAN, span, d;
     int i;
     pthread_mutex_lock(&g_gmx);
     for (i = 0; i < g_ngen; i++) if (!strcmp(g_gen[i].card, card)) g = &g_gen[i];
-    if (!g && g_ngen < 8) { g = &g_gen[g_ngen++]; memset(g, 0, sizeof *g); snprintf(g->card, sizeof g->card, "%s", card); g->lw = NAN; }
+    if (!g && g_ngen < 8) {
+        g = &g_gen[g_ngen++];
+        memset(g, 0, sizeof *g);
+        snprintf(g->card, sizeof g->card, "%s", card);
+        snprintf(g->dn, sizeof g->dn, "%s", dn);
+        g->lw = NAN;
+        ge_check_init(&g->chk);
+    }
     if (!g) goto out;
     if (!r || r->st != GE_OK) { g->have = 0; g->lw = NAN; goto out; }   /* (r NULL: the card is asleep) */
     if (r->raw > 0xFFFFFFFFULL) g->wide = 1;
@@ -87,13 +100,64 @@ static double gpu_counter_watts(const char *card, const ge_read_t *r)
     if (g->held && span < 1.5) { if (!isnan(g->lw) && t - g->lt < 10) w = g->lw; goto out; }   /* too soon: keep the start */
     w = span > 0 ? d * GE_UNIT_UJ / 1e6 / span : NAN;
     if (!(w >= 0 && w <= 1000)) w = NAN;   /* a reset seen as a jump */
+    if (!isnan(w)) ge_check_add(&g->chk, w, sw, span);
     g->e0 = r->raw;
     g->t0 = t;
     g->lw = w;
     g->lt = t;
 out:
+    if (g && g->chk.st <= 0) w = NAN;   /* never a number from an unverified counter */
     pthread_mutex_unlock(&g_gmx);
     return w;
+}
+
+/* the card's reported power (amdgpu power1_average, else power1_input; microwatts) in watts, NAN when there is none */
+static double card_sampled_w(const char *dn)
+{
+    char base[200], p[400], **h;
+    int nh = 0, i;
+    double v = NAN;
+    snprintf(base, sizeof base, "/sys/class/drm/%s/device/hwmon", dn);
+    nh = dir_list(base, &h);
+    for (i = 0; i < nh && isnan(v); i++) {
+        if (strncmp(h[i], "hwmon", 5)) continue;
+        snprintf(p, sizeof p, "%s/%s/power1_average", base, h[i]);
+        if (!rd_num(p, &v)) { snprintf(p, sizeof p, "%s/%s/power1_input", base, h[i]); if (!rd_num(p, &v)) v = NAN; }
+    }
+    if (nh > 0) dir_free(h, nh);
+    return isnan(v) ? NAN : v / 1e6;
+}
+
+int slog_gpu_check_notes(char *out, size_t n, const char *only)
+{
+    size_t o = 0;
+    int i, k = 0;
+    char key[96];
+    if (n) out[0] = 0;
+    pthread_mutex_lock(&g_gmx);
+    for (i = 0; i < g_ngen && o + 1 < n; i++) {
+        const gen_st *g = &g_gen[i];
+        int l;
+        snprintf(key, sizeof key, "drm-%s/energy_accumulator\n", g->card);
+        if (only && !strstr(only, key)) continue;   /* not a column of this log */
+        if (g->chk.st > 0)
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agreed with the card's reported power "
+                         "(%.2f times it over %.0f s); values from then on.\n", g->dn, g->chk.ratio, g->chk.t);
+        else if (g->chk.st < 0)
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: unverified - it read %.3g times the card's reported "
+                         "power during the %.0f s check, so no value was written (the counter's unit is not documented for "
+                         "this card).\n", g->dn, g->chk.ratio, g->chk.t);
+        else if (g->have || g->chk.t > 0)
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: unverified - not yet checked against the card's "
+                         "reported power (that needs %.0f s with the card at %.0f W or more on average; %.0f s so far), so "
+                         "no value was written.\n", g->dn, GE_CHECK_S, GE_CHECK_W, g->chk.t);
+        else continue;
+        if (l < 0) break;
+        o += (size_t)l < n - o ? (size_t)l : n - o - 1;
+        k++;
+    }
+    pthread_mutex_unlock(&g_gmx);
+    return k;
 }
 
 static int put(slog_val *out, int n, int max, const char *key, const char *name, const char *unit, int dec, double v, int opt)
@@ -155,11 +219,12 @@ static int drm_values(slog_val *out, int n, int max)
             }
         }
         snprintf(p, sizeof p, "/sys/class/drm/%s/device/gpu_metrics", dn);
-        if (asleep) gpu_counter_watts(pci, NULL);   /* asleep: a new start when it wakes */
+        if (asleep) gpu_counter_watts(pci, dn, NULL, NAN);   /* asleep: a new start when it wakes */
         else if (path_exists(p)) {
             ge_read_t r;
             ge_read(p, &r);
-            double w = gpu_counter_watts(pci, &r);   /* (also forgets the start of a counter that is not reported) */
+            /* (also forgets the start of a counter that is not reported; NAN until the check has passed) */
+            double w = gpu_counter_watts(pci, dn, &r, r.st == GE_OK ? card_sampled_w(dn) : NAN);
             if (r.st == GE_OK) {   /* a column only while the card's firmware reports it */
                 snprintf(key, sizeof key, "drm-%s/energy_accumulator", pci);
                 snprintf(name, sizeof name, "%s GPU energy counter power", dn);
@@ -235,6 +300,7 @@ int slog_run(slog_job *j)
     unsigned char *keep = calloc(SLOG_MAXVAL, 1);
     int nv, rc = 0;
     double t0, mono, next, tw, tm;   /* tw, tm: when the row's readings were started (its time stamp) */
+    char gpu_cols[1024];
     long k = 0;
     j->ncol = 0; j->rows = 0; j->elapsed = 0; j->run[0] = 0; j->err[0] = 0; j->sumpath[0] = 0; j->why = "";
     if (!v || !keep) { snprintf(j->err, sizeof j->err, "out of memory"); free(v); free(keep); return 2; }
@@ -277,9 +343,28 @@ int slog_run(slog_job *j)
         nv = slog_values(v, SLOG_MAXVAL, j->with_pm);
     }
     j->elapsed = mono_s() - t0;
+    {   /* this log's GPU energy-counter columns (their check goes into the summary below) */
+        int c;
+        size_t o = 0;
+        gpu_cols[0] = 0;
+        for (c = 0; c < L.ncol; c++) {
+            const char *k = L.col[c].key, *e = strstr(k, "/energy_accumulator");
+            if (strncmp(k, "drm-", 4) || !e || e[19] || o + strlen(k) + 2 >= sizeof gpu_cols) continue;
+            o += (size_t)snprintf(gpu_cols + o, sizeof gpu_cols - o, "%s\n", k);
+        }
+    }
     if (slog_close(&L, j->why, stderr, j->sumpath, sizeof j->sumpath) != 0 && !rc) {
         snprintf(j->err, sizeof j->err, "the summary could not be written beside %s", j->path);
         rc = 1;
+    } else {   /* 4.2.1: the GPU energy counters' check, after the table ("unverified" = their cells were left empty) */
+        char notes[2048];
+        if (gpu_cols[0] && slog_gpu_check_notes(notes, sizeof notes, gpu_cols) > 0) {
+            FILE *f = strcmp(j->path, "-") && j->sumpath[0] ? fopen(j->sumpath, "a") : stderr;
+            if (f) {
+                fprintf(f, "\nGPU energy counters:\n%s", notes);
+                if (f != stderr && fclose(f) != 0 && !rc) { snprintf(j->err, sizeof j->err, "the summary could not be written beside %s", j->path); rc = 1; }
+            }
+        }
     }
     if (j->progress) j->progress(j, j->ud);
     free(v);

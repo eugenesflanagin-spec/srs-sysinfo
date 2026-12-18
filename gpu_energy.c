@@ -5,6 +5,7 @@
 #include "srs.h"   /* plat_test_path: tests on a made-up /sys/class/drm */
 
 #include <fcntl.h>
+#include <math.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -72,4 +73,23 @@ const char *ge_state_text(int st)
     case GE_NOT_REPORTED: return "not reported by the card's firmware (all ones)";
     default: return "unknown";
     }
+}
+
+void ge_check_init(ge_check_t *k)
+{
+    memset(k, 0, sizeof *k);
+    k->ratio = NAN;
+}
+
+int ge_check_add(ge_check_t *k, double counter_w, double sampled_w, double span)
+{
+    if (k->st != 0 || isnan(counter_w) || isnan(sampled_w) || !(span > 0)) return k->st;
+    k->cj += counter_w * span;
+    k->sj += sampled_w * span;
+    k->t += span;
+    if (k->t >= GE_CHECK_S && k->sj >= GE_CHECK_W * k->t) {
+        k->ratio = k->cj / k->sj;
+        k->st = k->ratio >= GE_CHECK_LO && k->ratio <= GE_CHECK_HI ? 1 : -1;
+    }
+    return k->st;
 }

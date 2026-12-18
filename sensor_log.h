@@ -97,6 +97,10 @@ int sens_log_hwmon(slog_val *out, int max);
 int slog_values(slog_val *out, int max, int with_pm);
 /* the name of the SRS test running now, from SRS's one-load-at-a-time lock ("" = none) */
 void slog_current_run(char *out, size_t n);
+/* 4.2.1: one line per GPU energy counter seen in this run of the program: "checked" or "unverified" and why (its cells stay
+   empty until it has passed the plausibility check of gpu_energy.h). only: "drm-PCI/energy_accumulator\n" keys to include
+   (NULL = every card). Returns the number of lines */
+int slog_gpu_check_notes(char *out, size_t n, const char *only);
 
 
 /* a whole log, start to end, with readings from slog_values: the command line runs it on its main thread, the Sensors page on
