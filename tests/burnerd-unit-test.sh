@@ -74,7 +74,7 @@ check("pm_table stay read-only; smn: see the umc_read block below." in t, "F14's
 check(all(l.split("=", 1)[1].split()[1:] == ["r"] for l in keys("DeviceAllow")), "DeviceAllow= with an access other than r (no w, no m)")
 PY
 
-# fix round 1 (integrator ruling; owner rule PLATYPUS 12-06, contract AM-5): no RAPL energy MSR 0xC0010299 - 0xC001029B is read by
+# fix round 1 (integrator ruling; the PLATYPUS rule 12-06, contract AM-5): no RAPL energy MSR 0xC0010299 - 0xC001029B is read by
 # srs-root.sh or by the service. srs-root.sh may name them only in comments; the service's sources not at all; cpu_hwread.c only
 # in its denied table (the lines say RAPL)
 SRC=$HERE/..

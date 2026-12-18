@@ -1285,7 +1285,7 @@ static void update_detail(pv *v)
         else BIG("Measured Total", "n/a");
         if (!isnan(s->cpu_w)) BIG("CPU Package", "%.1f W", s->cpu_w);
         else BIG("CPU Package", "%s", s->cpu_w_state == PD_W_ROOT ? "n/a (needs root)" : "n/a");
-        {   /* (Fable review finding 2: the cards that count in the total; an integrated GPU's power is inside the CPU package) */
+        {   /* (the cards that count in the total; an integrated GPU's power is inside the CPU package) */
             double gw = 0;
             int ng = 0, apu = 0;
             for (int g = 0; g < s->ngpu; g++) {

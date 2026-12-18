@@ -48,7 +48,7 @@ unsigned chr_umc_addr(int ch, unsigned off);
  * 0xC001102F (LS_CFG .. BP_CFG; never the unnamed 24-26, 2B, 2D, 2F). Then one range: the 32 SMCA machine-check banks
  * 0xC0002000 + 0x10 n, of which only CTL +0, STATUS +1, MISC0 +3, CONFIG +4, IPID +5, SYND +6, DESTAT +8, MISC1-4 +A..+D,
  * SYND1 +E, SYND2 +F (never ADDR +2 or DEADDR +9: physical addresses; never the unnamed +7).
- * Denied by name, even if a range ever grew over them (chr_msr_denied): the RAPL energy MSRs 0xC0010299-0xC001029B (owner rule
+ * Denied by name, even if a range ever grew over them (chr_msr_denied): the RAPL energy MSRs 0xC0010299-0xC001029B (the rule
  * PLATYPUS, contract AM-5); every MSR that holds a kernel address (SYSENTER, DEBUGCTL, STAR/LSTAR/CSTAR/SF_MASK, FS/GS/KERNEL_GS
  * base, TSC_AUX, LBR, CET, LBRv2) or a physical address (APIC_BASE, MCA_ADDR / MCA_DEADDR of every bank, the IBS block
  * 0xC0011030-0xC001103F, TOP_MEM, MMIO_CONF_BASE, TSEG, VM_HSAVE_PA, SEV_ES_GHCB, RMP); the performance counters. Names: Linux

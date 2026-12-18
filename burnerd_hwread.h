@@ -3,7 +3,7 @@
  *
  * Five requests, one answer function (burnerd_api.c's dispatch line: BDM_IS_HWREAD):
  *   cpu_pm_read  (no fields)      the ryzen_smu driver's PM table, raw, at most one fresh read per user (peer uid) a second
- *                                 (owner rule PLATYPUS, contract AM-5): a second ask within the second gets the cached answer
+ *                                 (the PLATYPUS rule, contract AM-5): a second ask within the second gets the cached answer
  *                                 with its age. Under the one SMU lock (cs_smu_lock), through cpu_pm.c's reader (whose own
  *                                 limiter keeps the whole process at one real read a second).
  *   umc_read     ("channel": N)   the named memory-controller (UMC) registers of one channel (cpu_hwread.c chr_umc_named:

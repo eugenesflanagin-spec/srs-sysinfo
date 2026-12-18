@@ -133,7 +133,7 @@ static int totals(void)
     total_case("gpu-cpuna", nan, PD_W_NONE, "120");
     total_case("nothing", nan, PD_W_NONE, "-");
     total_case("cpu-waiting", nan, PD_W_OK, "120");
-    /* Fable review finding 2: an APU's power is the socket's - inside the CPU package, never added on top of it */
+    /* an APU's power is the socket's - inside the CPU package, never added on top of it */
     total_case("apu+dgpu", 80.0, PD_W_OK, "a60 200");
     total_case("apu-only", 80.0, PD_W_OK, "a60");
     total_case("apu-cpuna", nan, PD_W_NONE, "a60 200");

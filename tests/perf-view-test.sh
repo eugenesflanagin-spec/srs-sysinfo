@@ -104,10 +104,10 @@ has "$T" "total gpu-cpuna: 120.0 (1 GPU only (CPU n/a)) [120.0 W]" "CPU not meas
 has "$T" "total nothing: n/a (Nothing measured) [Suspended (not woken)]" "nothing measured"
 has "$T" "total cpu-waiting: n/a (Waiting for the CPU reading) [120.0 W]" "CPU source but no value yet: no total (no cards-only dip in the graph)"
 has "$T" "total apu+dgpu: 280.0 (CPU + 1 GPU (the integrated GPU inside the CPU package)) [60.0 W (integrated: inside the CPU package, not added to the total)] [200.0 W]" \
-    "Fable finding 2: an integrated GPU (APU) beside a discrete card: CPU 80 + card 200 = 280 W, the APU's 60 W (the socket's) NOT added; its row says so"
+    "an integrated GPU (APU) beside a discrete card: CPU 80 + card 200 = 280 W, the APU's 60 W (the socket's) NOT added; its row says so"
 has "$T" "total apu-only: 80.0 (CPU only (the integrated GPU inside the CPU package)) [60.0 W (integrated: inside the CPU package, not added to the total)]" "... an APU alone: the CPU package only, never about double"
 has "$T" "total apu-cpuna: 260.0 (2 GPUs only (CPU n/a)) [60.0 W] [200.0 W]" "... without a CPU reading the APU's power counts (the best measure of the socket then)"
-has "$T" "total gpu-failed-once: 165.5 (CPU + 1 GPU) [120.0 W (kept from the last reading: this read failed)]" "Fable finding 10: one failed card read keeps its last watts in the row AND the total (no dip; the rows add up)"
+has "$T" "total gpu-failed-once: 165.5 (CPU + 1 GPU) [120.0 W (kept from the last reading: this read failed)]" "one failed card read keeps its last watts in the row AND the total (no dip; the rows add up)"
 has "$T" "total gpu-failed-twice: 45.5 (CPU only (1 GPU not read)) [not read (the last reads failed)]" "... two in a row: n/a in the row and out of the total, said"
 # R2 review N5: through perf_data.c's own pd_gpu_read_failed; a card that never had a good read has nothing to keep
 has "$T" "readfail first: 45.5 (CPU only (1 GPU not read)) [not read (this read failed)] gpu_w=-1.0 n=0" "R2 N5: a card's FIRST read fails: n/a in the row and out of the total (never \"0.0 W (kept ...)\")"
@@ -119,7 +119,7 @@ has "$T" "total cpu-stalled: 120.0 (CPU 0 W (its counter is not moving) + 1 GPU)
 has "$T" "total cpu-wait-9: n/a (Waiting for the CPU reading) [120.0 W]" "9 samples without a CPU reading: still waiting"
 has "$T" "total cpu-wait-10: 120.0 (1 GPU only (zenergy gave no CPU reading for 10 samples)) [120.0 W]" "10 in a row: the cards alone, and why (never 'Waiting' for ever)"
 has "$T" "total cpu-wait-nothing: n/a (Nothing measured (zenergy gave no CPU reading for 12 samples)) [Suspended (not woken)]" "... and with no card read either"
-has "$T" "nvme as-root: not read (SRS never sends the drive a command) · PCI D0 · APST off" "Fable finding 10: as root the NVMe power state is not 'needs root' - SRS never sends the drive a command"
+has "$T" "nvme as-root: not read (SRS never sends the drive a command) · PCI D0 · APST off" "as root the NVMe power state is not 'needs root' - SRS never sends the drive a command"
 has "$T" "nvme apst-any: n/a (needs root) · PCI D3hot · APST allowed" "APST with no latency limit"
 has "$T" "nvme no-apst: n/a (needs root) · PCI D0 · no APST" "no APST file"
 # 4.2.2: the service's answer as text (the formatting rule is in perf_data.c's pd_nvme_text_as); the PCI / APST suffix still follows
