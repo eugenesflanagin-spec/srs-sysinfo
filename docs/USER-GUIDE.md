@@ -1524,7 +1524,7 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   from the drive's own table - they are not measured.** They are never added to the measured total and
   never drawn in the graph (Linux has no live NVMe watts). The figure has as many decimals as the drive's
   table states (one, two or four); a drive that states no figure, or a state beyond its table, shows just
-  `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds, and the service answers
+  `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds (after a failed ask, such as a service that does not answer, it waits 30 seconds before asking again), and the service answers
   each user at most once in 5 seconds. The question only reads: the service never changes a drive. Without
   the service (not installed, not set up, not running, or one older than 4.2.2), or when a drive cannot be
   read, the row says what it said before: "n/a (needs root)" (when SRS runs as root: "not read (SRS never
@@ -7942,7 +7942,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `/run/srs-ec-sys.loaded` | (4.0) Written by `srs-root --ec-sys load`: which `ec_sys` module SRS loaded, so that only that one is ever offered for unloading. Removed by `--ec-sys unload`. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
 | `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, (4.2) `bench-storage-slc.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (speed, and the SLC cache size), OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
-| `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (test `storage`; the SLC cache size test is `storage-slc`), OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
+| `~/.cache/srs/bench-history.tsv` | One line per run of CPU Benchmark (4.2.2), CPU IPI Delay (4.2.2), SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (test `storage`; the SLC cache size test is `storage-slc`), OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
 | `~/sysreports/sysreport-*/` | Full system reports. |
 | `/usr/share/hwdata/pci.ids`, `usb.ids`, `pnp.ids` | Device name lists (from the hwdata package, not part of SRS). |
 | `/usr/lib/systemd/system/srs-root@.service` | The boot-time collector unit. |

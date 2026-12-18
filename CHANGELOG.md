@@ -28,7 +28,7 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
   `PS4, up to 0.0050 W (sleeping)`. **The watts are the drive's rated maximum for that state, from the drive's own
   table, not a measurement.** They are never added to the measured total and never drawn in the graph. The figure has as
   many decimals as the drive states (one, two or four); a drive that states no figure, or a state beyond its table, shows
-  just `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds, and the service answers each user
+  just `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds (after a failed ask, such as a service that does not answer, it waits 30 seconds before asking again), and the service answers each user
   at most once in 5 seconds. Without the service, with an older service (before 4.2.2), or when a drive cannot be read,
   the row says what it said before ("n/a (needs root)" and the PCI and APST parts); no error is shown. The question is
   read only: the service sends a drive only the NVMe commands Identify Controller and Get Features (feature 0x02, the power

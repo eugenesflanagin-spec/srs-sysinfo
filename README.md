@@ -788,7 +788,7 @@ the start values back, by itself when the window sends no heartbeat for 20 secon
 **CPU Tuning's live changes** (4.0) go through the same CPU session and need the CPU agreement version 2 (the current text; a version 1 acceptance
 unlocks nothing): the manual CO (the same 0x06, never above 0), the PBO limits (one RSMU message each, 0x56 to 0x59 for PPT, TDC, EDC and
 Tctl, read back from the PM table; no SMU "get" message) and boost, the energy preference and a core's highest clock (the kernel's own
-cpufreq files, with a block of `ReadWritePaths=` in the unit; no capability). Never sent, and no code path for it: an all-core CO, a PBO scalar,
+cpufreq files, with a block of `ReadWritePaths=` in the unit; no extra capability). Never sent, and no code path for it: an all-core CO, a PBO scalar,
 boost-override, overclock-mode, frequency or voltage message, anything on MP1 or HSMP, a positive CO (except a core's own start value, kept),
 a Tctl above its start value, an MSR write, a fan write, a boot-time apply. Every value is checked by the service against bounds (the
 administrator's maximums in `cpu.conf`, fixed floors), every change is read back, and the start values come back in the order CO, limits, clocks
