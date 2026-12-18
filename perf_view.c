@@ -1285,17 +1285,25 @@ static void update_detail(pv *v)
         else BIG("Measured Total", "n/a");
         if (!isnan(s->cpu_w)) BIG("CPU Package", "%.1f W", s->cpu_w);
         else BIG("CPU Package", "%s", s->cpu_w_state == PD_W_ROOT ? "n/a (needs root)" : "n/a");
-        if (s->gpu_w >= 0) BIG("Graphics Cards", "%.1f W", s->gpu_w);
-        else BIG("Graphics Cards", EM);
+        {   /* (Fable review finding 2: the cards that count in the total; an integrated GPU's power is inside the CPU package) */
+            double gw = 0;
+            int ng = 0, apu = 0;
+            for (int g = 0; g < s->ngpu; g++) {
+                if (pd_gpu_in_total(s, g)) { gw += s->gpu[g].power; ng++; }
+                else if (s->gpu[g].open && s->gpu[g].power >= 0) apu++;
+            }
+            if (ng) BIG("Graphics Cards", "%.1f W", gw);
+            else if (apu) BIG("Graphics Cards", "inside the CPU package");
+            else BIG("Graphics Cards", EM);
+        }
         SM("Included:", "%s", s->power_what);
         SM("CPU Source:", "%s", s->cpu_w_src[0] ? s->cpu_w_src : EM);
         for (int g = 0; g < s->ngpu; g++) {
             char k[48];
+            char tx[128];
             snprintf(k, sizeof k, "GPU %d:", g);
-            if (s->gpu[g].open && s->gpu[g].power >= 0) {
-                if (s->gpu[g].power_cap > 0) SM(k, "%.1f W of %d W cap", s->gpu[g].power, s->gpu[g].power_cap);
-                else SM(k, "%.1f W", s->gpu[g].power);
-            } else SM(k, "%s", s->gpu[g].open ? EM : s->gpu[g].why);
+            pd_gpu_power_text(s, g, tx, sizeof tx);
+            SM(k, "%s", tx);
         }
         SM("Note:", "The rest of the PC (board, drives, RAM, fans, PSU losses) is not measured");
         /* 4.2.1: NVMe drives as text only (no live NVMe watts on Linux; never in the total or the graph) */
@@ -2076,7 +2084,7 @@ static void hist_merge(pv *v, const pd_snap *s)
     v->last_seq = s->seq;
     v->paused_at = 0;
 #define R(f) ring_step(&H->f, &V->f, &s->f, missed, gap)
-    R(h_cpu); R(h_kernel); R(h_mhz); R(h_ctemp); R(h_cpu_w); R(h_mem); R(h_swap); R(h_psi); R(h_disk); R(h_net); R(h_gpu);
+    R(h_cpu); R(h_kernel); R(h_mhz); R(h_ctemp); R(h_cpu_w); R(h_total_w); R(h_mem); R(h_swap); R(h_psi); R(h_disk); R(h_net); R(h_gpu);
     for (int i = 0; i < s->ncpu && i < PD_MAX_CPU; i++) {
         if (H->cpu_id[i] != s->cpu_id[i]) { memset(&H->hu[i], 0, sizeof H->hu[i]); memset(&H->hk[i], 0, sizeof H->hk[i]); H->cpu_id[i] = s->cpu_id[i]; }
         R(hu[i]); R(hk[i]);

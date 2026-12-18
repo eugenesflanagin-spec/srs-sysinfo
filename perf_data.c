@@ -395,19 +395,21 @@ static int nvme_cmp(const void *a, const void *b)
 static void nvme_scan(pd_sampler *s)
 {
     pd_snap *o = &s->s;
-    char p[400], b[128], names[PD_MAX_NVME][16];
+    char p[400], b[128], names[256][16];   /* (Fable review finding 10: all of them first, then the lowest numbers kept -
+                                              never whichever PD_MAX_NVME the folder happened to list first) */
     int nn = 0;
     DIR *d;
     struct dirent *e;
     pth(p, sizeof p, "/sys/class/nvme");
     if ((d = opendir(p))) {
-        while ((e = readdir(d)) && nn < PD_MAX_NVME) {
-            if (strncmp(e->d_name, "nvme", 4) || !isdigit((unsigned char)e->d_name[4])) continue;
+        while ((e = readdir(d)) && nn < (int)(sizeof names / sizeof names[0])) {
+            if (strncmp(e->d_name, "nvme", 4) || !isdigit((unsigned char)e->d_name[4]) || strlen(e->d_name) >= sizeof names[0]) continue;
             snprintf(names[nn++], sizeof names[0], "%s", e->d_name);
         }
         closedir(d);
     }
     qsort(names, (size_t)nn, sizeof names[0], nvme_cmp);
+    if (nn > PD_MAX_NVME) nn = PD_MAX_NVME;
     o->nnvme = 0;
     for (int i = 0; i < nn; i++) {
         pd_nvme *k = &o->nvme[o->nnvme++];
@@ -571,6 +573,7 @@ static void gpu_scan(pd_sampler *s)
                 g->max_mclk = in->max_mem_clk;
                 snprintf(g->driver_version, sizeof g->driver_version, "%s", in->driver_version[0] ? in->driver_version : in->drm_version);
                 if (in->dev.name[0]) snprintf(g->dev.name, sizeof g->dev.name, "%s", in->dev.name);
+                g->apu = in->is_apu == 1;
             }
         }
     }
@@ -595,9 +598,19 @@ static void gpu_sample(pd_sampler *s, double dt)
             pd_ring_push(&g->h_power, NAN); pd_ring_push(&g->h_temp, NAN);
             continue;
         }
-        if (gt_finish(gs->d, (int)(dt * 1000 + 0.5), st) != 0) { gt_pc_begin(gs->d); continue; }
+        if (gt_finish(gs->d, (int)(dt * 1000 + 0.5), st) != 0) {
+            /* 4.2.1 (Fable review finding 10): one failed read keeps the last power for this sample, in the row AND the
+               total (no dip, and the rows add up, as for the CPU); a second one in a row makes it n/a in both */
+            gt_pc_begin(gs->d);
+            if (++g->miss > 1) g->power = -1;
+            pd_ring_push(&g->h_busy, NAN); pd_ring_push(&g->h_vram, NAN); pd_ring_push(&g->h_temp, NAN);
+            pd_ring_push(&g->h_power, g->power >= 0 ? g->power : NAN);
+            if (g->power >= 0) { o->gpu_w = (o->gpu_w < 0 ? 0 : o->gpu_w) + g->power; o->gpu_w_n++; }
+            continue;
+        }
         gt_pc_begin(gs->d);
         g->have = 1;
+        g->miss = 0;
         g->busy = st->gfx != GT_NA ? st->gfx : st->total.gfx != GT_NA ? st->total.gfx : -1;
         g->vram_used = st->vram_used; g->vram_total = st->vram_total;
         g->gtt_used = st->gtt_used; g->gtt_total = st->gtt_total;
@@ -1006,6 +1019,7 @@ static void power_sample(pd_sampler *s, double dt)
         psrc_read(s->ps, dt, &m, &fl);
         o->cpu_w = m.cpu_w;
     }
+    o->cpu_w_wait = isnan(o->cpu_w) && o->cpu_w_state == PD_W_OK ? o->cpu_w_wait + 1 : 0;
     pd_ring_push(&o->h_cpu_w, o->cpu_w);
 }
 
@@ -1367,27 +1381,68 @@ void pd_fmt_uptime(double s, char *out, int n)
     snprintf(out, (size_t)n, "%ld:%02ld:%02ld:%02ld", t / 86400, t / 3600 % 24, t / 60 % 60, t % 60);
 }
 
+int pd_gpu_in_total(const pd_snap *s, int i)
+{
+    const pd_gpu *g = &s->gpu[i];
+    if (!g->open || g->power < 0) return 0;
+    return !(g->apu && !isnan(s->cpu_w));
+}
+
+void pd_gpu_power_text(const pd_snap *s, int i, char *out, int n)
+{
+    const pd_gpu *g = &s->gpu[i];
+    if (!g->open) { snprintf(out, (size_t)n, "%s", g->why); return; }
+    if (g->power < 0) { snprintf(out, (size_t)n, "%s", g->miss > 1 ? "not read (the last reads failed)" : "\u2014"); return; }
+    if (g->apu && !isnan(s->cpu_w)) snprintf(out, (size_t)n, "%.1f W (integrated: inside the CPU package, not added to the total)", g->power);
+    else if (g->power_cap > 0) snprintf(out, (size_t)n, "%.1f W of %d W cap%s", g->power, g->power_cap, g->miss ? " (kept from the last reading: this read failed)" : "");
+    else snprintf(out, (size_t)n, "%.1f W%s", g->power, g->miss ? " (kept from the last reading: this read failed)" : "");
+}
+
+/* the CPU source's name for "no reading" texts: "zenergy" from "measured (zenergy)" */
+static void src_name(const char *how, char *b, size_t n)
+{
+    const char *o = strchr(how, '('), *c = o ? strchr(o, ')') : NULL;
+    if (o && c && c > o + 1) snprintf(b, n, "%.*s", (int)(c - o - 1), o + 1);
+    else snprintf(b, n, "%s", how[0] ? how : "its source");
+}
+
 void pd_power_total(const pd_snap *s, double *w, char *what, int n)
 {
-    int cpu = !isnan(s->cpu_w), ng = s->gpu_w >= 0 ? s->gpu_w_n : 0, miss = s->ngpu - ng;
-    char g[48] = "", m[64] = "";
+    int cpu = !isnan(s->cpu_w), ng = 0, inside = 0, miss = 0, i;
+    double gw = 0;
+    char g[48] = "", m[64] = "", in[64] = "", c[48] = "CPU", src[64];
     *w = NAN;
+    src_name(s->cpu_w_src, src, sizeof src);
+    for (i = 0; i < s->ngpu; i++) {
+        if (!s->gpu[i].open || s->gpu[i].power < 0) miss++;
+        else if (!pd_gpu_in_total(s, i)) inside++;
+        else { gw += s->gpu[i].power; ng++; }
+    }
     /* the CPU has a source but no value this time (the first sample, a counter not moved yet, a failed read): no total
-       rather than a cards-only dip in the graph's Total line */
-    if (!cpu && s->cpu_w_state == PD_W_OK) { snprintf(what, (size_t)n, "Waiting for the CPU reading"); return; }
+       rather than a cards-only dip in the graph's Total line - but not for ever */
+    if (!cpu && s->cpu_w_state == PD_W_OK && s->cpu_w_wait < PD_CPU_WAIT_MAX) { snprintf(what, (size_t)n, "Waiting for the CPU reading"); return; }
     if (cpu) *w = s->cpu_w;
-    if (ng) *w = (isnan(*w) ? 0 : *w) + s->gpu_w;
+    if (ng) *w = (isnan(*w) ? 0 : *w) + gw;
     if (ng) snprintf(g, sizeof g, "%d GPU%s", ng, ng == 1 ? "" : "s");
     if (miss > 0) snprintf(m, sizeof m, " (%d GPU%s not read)", miss, miss == 1 ? "" : "s");
-    if (cpu && ng) snprintf(what, (size_t)n, "CPU + %s%s", g, m);
-    else if (cpu) snprintf(what, (size_t)n, "CPU only%s", s->ngpu ? m : " (no graphics card found)");
-    else if (ng) snprintf(what, (size_t)n, "%s only (CPU %s)%s", g, s->cpu_w_state == PD_W_ROOT ? "needs root" : "n/a", m);
+    if (inside) snprintf(in, sizeof in, " (%s inside the CPU package)", inside == 1 ? "the integrated GPU" : "integrated GPUs");
+    if (cpu && s->cpu_w == 0) snprintf(c, sizeof c, "CPU 0 W (its counter is not moving)");
+    if (cpu && ng) snprintf(what, (size_t)n, "%s + %s%s%s", c, g, in, m);
+    else if (cpu) snprintf(what, (size_t)n, "%s only%s%s", c, in, s->ngpu ? m : " (no graphics card found)");
+    else if (ng) {
+        if (s->cpu_w_state == PD_W_OK) snprintf(what, (size_t)n, "%s only (%s gave no CPU reading for %d samples)%s", g, src, s->cpu_w_wait, m);
+        else snprintf(what, (size_t)n, "%s only (CPU %s)%s", g, s->cpu_w_state == PD_W_ROOT ? "needs root" : "n/a", m);
+    } else if (s->cpu_w_state == PD_W_OK) snprintf(what, (size_t)n, "Nothing measured (%s gave no CPU reading for %d samples)", src, s->cpu_w_wait);
     else snprintf(what, (size_t)n, "Nothing measured");
 }
 
-void pd_nvme_text(const pd_nvme *d, char *out, int n)
+void pd_nvme_text(const pd_nvme *d, char *out, int n) { pd_nvme_text_as(d, geteuid() == 0, out, n); }
+
+void pd_nvme_text_as(const pd_nvme *d, int root, char *out, int n)
 {
-    int o = snprintf(out, (size_t)n, "n/a (needs root)");
+    /* (Fable review finding 10) as root the power state is not "needs root": SRS reads it only with an admin command to
+       the drive, and it never sends one */
+    int o = snprintf(out, (size_t)n, "%s", root ? "not read (SRS never sends the drive a command)" : "n/a (needs root)");
 #define A(...) do { if (o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), __VA_ARGS__); } while (0)
     if (d->state[0] && strcmp(d->state, "live")) A(" \u00b7 controller %s", d->state);
     if (d->pci[0]) A(" \u00b7 PCI %s", d->pci);

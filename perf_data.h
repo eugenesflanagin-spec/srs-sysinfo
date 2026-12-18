@@ -95,6 +95,9 @@ typedef struct {
     char vram_type[16];
     int max_sclk, max_mclk;
     char driver_version[64];
+    int apu;                       /* 4.2.1: an integrated GPU (APU): its power is the socket's, inside the CPU package */
+    int miss;                      /* 4.2.1: reads that failed in a row; after the first the last power is kept one sample
+                                      (row and total alike), after the second it is n/a in both */
     pd_ring h_busy, h_vram, h_power, h_temp;   /* %, % of total VRAM, W, C */
 } pd_gpu;
 
@@ -165,7 +168,8 @@ typedef struct {
        power_what says what is in it and what is missing ("CPU + 1 GPU", "1 GPU only (CPU n/a)"). The rest of the PC
        (board, drives, RAM, fans, PSU losses) is not measured. NVMe drives: text only, never in the total. */
     double total_w;
-    char power_what[96];
+    char power_what[160];
+    int cpu_w_wait;                /* samples in a row with a CPU source (PD_W_OK) but no reading (pd_power_total) */
     pd_ring h_total_w;
     int nnvme;
     pd_nvme nvme[PD_MAX_NVME];
@@ -205,13 +209,25 @@ void pd_fmt_bits(double bps, char *out, int n);   /* bytes per second shown as b
 void pd_fmt_mhz(double mhz, char *out, int n);
 void pd_fmt_uptime(double s, char *out, int n);
 
-/* 4.2.1: the measured total of s (CPU package + the graphics cards in gpu_w) into *w (NAN: nothing measured) and what it
-   holds into what (pd_snap.power_what); reads cpu_w, cpu_w_state, gpu_w, gpu_w_n, ngpu only. A CPU with a source
-   (PD_W_OK) but no value this time gives NAN, "Waiting for the CPU reading" (no cards-only dip in the Total line) */
+/* 4.2.1: the measured total of s (CPU package + the graphics cards that count: pd_gpu_in_total) into *w (NAN: nothing
+   measured) and what it holds into what (pd_snap.power_what); reads cpu_w, cpu_w_state, cpu_w_wait, ngpu and each card's
+   open, power and apu. A CPU with a source (PD_W_OK) but no value this time gives NAN, "Waiting for the CPU reading" (no
+   cards-only dip in the Total line) - for PD_CPU_WAIT_MAX samples in a row at most, then the cards alone and why. A CPU
+   counter that stopped moving reads 0 W (power_src.c) and is named so */
+#define PD_CPU_WAIT_MAX 10
 void pd_power_total(const pd_snap *s, double *w, char *what, int n);
+/* 4.2.1 (Fable review finding 2): does card i count in the measured total? Not without a power reading, and not an
+   integrated GPU (APU) while the CPU package has a reading: amdgpu's power for an APU is the socket's, already inside the
+   CPU package. Without a CPU reading an APU's power counts (it is then the best measure of the socket) */
+int pd_gpu_in_total(const pd_snap *s, int i);
+/* card i's row on the Power Usage page: "120.0 W of 304 W cap", "35.0 W (inside the CPU package, not added)", or why
+   there is none */
+void pd_gpu_power_text(const pd_snap *s, int i, char *out, int n);
 /* 4.2.1: one NVMe controller's power state as text: "n/a (needs root) · PCI D0 · APST off" (the NVMe power state
    itself is root-only; the PCI power state and APST are what a normal user can read) */
 void pd_nvme_text(const pd_nvme *d, char *out, int n);
+/* the same as root (root = 1: "not read (SRS never sends the drive a command)") or not; pd_nvme_text asks geteuid() */
+void pd_nvme_text_as(const pd_nvme *d, int root, char *out, int n);
 
 /* plain-text dump of a snapshot for tests (one "key: value" per line) */
 int pd_dump(const pd_snap *s, char *buf, int len);
