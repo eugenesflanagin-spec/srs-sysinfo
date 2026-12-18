@@ -115,8 +115,9 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # TRIPWIRE: this unit holds CAP_SYS_ADMIN (4.2.2, always, with or without the NVIDIA drop-in), so mount calls could undo
 # ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev (ReadOnlyPaths=/dev). What blocks them is
 # the system call filter below: @system-service has no @mount, ~@privileged removes bpf and chroot, and the third line removes
-# open_tree and open_tree_attr (open_tree is in @file-system: with the capability it could copy /proc without its read-only
-# parts, such as /proc/sys) and the kernel keyrings (@keyring) - plus RestrictNamespaces=yes. So NEVER add @mount (or any
+# open_tree (it is in @file-system: with the capability it could copy /proc without its read-only parts, such as /proc/sys) and
+# the kernel keyrings (@keyring) - plus RestrictNamespaces=yes. open_tree_attr (Linux 6.15) is blocked too, because
+# @system-service does not have it; it is not named, because libseccomp 2.5 does not know the name and systemd would warn. So NEVER add @mount (or any
 # mount-related system call) to SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged or ~@keyring open_tree lines
 # and NEVER remove RestrictNamespaces=yes
 # (tests/burnerd-nvidia-test.sh checks these lines).
@@ -449,5 +450,5 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 # (4.2.2: see the TRIPWIRE above; tests/burnerd-unit-test.sh checks the expanded list of allowed calls)
-SystemCallFilter=~@keyring open_tree open_tree_attr
+SystemCallFilter=~@keyring open_tree
 SystemCallErrorNumber=EPERM

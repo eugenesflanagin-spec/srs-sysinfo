@@ -67,7 +67,13 @@ check("msr" not in ro, "an msr path in ReadOnlyPaths=")
 check(not any(k.startswith(("AmbientCapabilities=CAP",)) or (k.startswith("CapabilityBoundingSet=CAP") and k != "CapabilityBoundingSet=CAP_SYS_ADMIN") for k in lines), "a capability beyond CAP_SYS_ADMIN")
 check(not re.search(r"(?m)^(ProtectKernelModules=no|DevicePolicy=auto|DevicePolicy=strict)", t), "a loosened line")
 # the lines CAP_SYS_ADMIN's sandbox depends on (see the unit's TRIPWIRE comment): the system call filter, namespaces, no-new-privileges
-check(keys("SystemCallFilter") == ["SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "SystemCallFilter=~@keyring open_tree open_tree_attr"], "the system call filter changed: %r" % keys("SystemCallFilter"))
+check(keys("SystemCallFilter") == ["SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "SystemCallFilter=~@keyring open_tree"], "the system call filter changed: %r" % keys("SystemCallFilter"))
+# follow-up N1: name no system call that libseccomp 2.5 (Ubuntu 24.04, Debian 12) does not know - systemd would warn "not known,
+# ignoring" at every daemon-reload. open_tree_attr (Linux 6.15) and the other new ones stay blocked: they are not in @system-service
+too_new = {"open_tree_attr", "listmount", "statmount", "mseal", "setxattrat", "getxattrat", "listxattrat", "removexattrat",
+           "lsm_get_self_attr", "lsm_set_self_attr", "lsm_list_modules", "uretprobe", "file_getattr", "file_setattr"}
+named = {w.lstrip("~") for k in keys("SystemCallFilter") for w in k.split("=", 1)[1].split() if not w.lstrip("~").startswith("@")}
+check(not (named & too_new), "a system call too new for libseccomp 2.5 named in the filter: %s" % sorted(named & too_new))
 check(not any("@mount" in k or "@module" in k for k in keys("SystemCallFilter")), "@mount / @module in the system call filter")
 check(keys("RestrictNamespaces") == ["RestrictNamespaces=yes"] and keys("ProtectKernelModules") == ["ProtectKernelModules=yes"] and not keys("User"), "RestrictNamespaces / ProtectKernelModules / User=")
 check("pm_table stay read-only; smn: see the umc_read block below." in t, "F14's sentence")

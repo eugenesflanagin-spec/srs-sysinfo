@@ -847,15 +847,16 @@ NoExecPaths=/dev; PrivateDevices=yes gave that before, and it is kept): opening 
 read, the NVIDIA nodes of the drop-in and the MSR descriptors do, is not a write to that file system. /dev/shm and
 /dev/mqueue become read-only too, which the service never uses. systemd-analyze security (offline) measures an exposure
 of 1.6 for the unit alone, and the same 1.6 with drop-in form 1 or form 2.
-The filter blocks the mount calls (@mount, and @privileged's), open_tree and open_tree_attr (in systemd's @file\-system
-group, which the unit allows; with CAP_SYS_ADMIN, open_tree could copy a part of the file tree without its read\-only
-parts), the key ring calls (@keyring: add_key, keyctl, request_key), loading modules, kexec, reboot, swap, BPF and the
+The filter blocks the mount calls (@mount, and @privileged's), open_tree (in systemd's @file\-system group, which the unit
+allows; with CAP_SYS_ADMIN, open_tree could copy a part of the file tree without its read\-only parts) and open_tree_attr
+(not in @system\-service, so blocked without being named; naming it would make systemd warn where libseccomp is older than
+2.6), the key ring calls (@keyring: add_key, keyctl, request_key), loading modules, kexec, reboot, swap, BPF and the
 other privileged calls; tests/burnerd\-unit\-test.sh expands the whole filter with systemd's own lists and checks that
 none of these is allowed. New namespaces are blocked by RestrictNamespaces=yes.
 .B TRIPWIRE:
 this holds with or without the NVIDIA drop-in (the @mount tripwire is unconditional since 4.2.2). Never add @mount (or any
 mount-related system call) to the unit's SystemCallFilter=, never remove its SystemCallFilter=~@privileged line or its
-SystemCallFilter=~@keyring open_tree open_tree_attr line, and never remove RestrictNamespaces=yes. With CAP_SYS_ADMIN,
+SystemCallFilter=~@keyring open_tree line, and never remove RestrictNamespaces=yes. With CAP_SYS_ADMIN,
 these are what keep mount calls from undoing ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the
 read-only /dev.
 .PP

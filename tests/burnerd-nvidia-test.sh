@@ -424,9 +424,9 @@ n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^Devic
 grep -q "^# TRIPWIRE: the unit holds CAP_SYS_ADMIN (4.2.2, with or without this file), so NEVER add @mount (or any mount-related" "$DROP" && grep -q "or SystemCallFilter=~@keyring open_tree lines" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount or open_tree, never drop RestrictNamespaces=, ~@privileged or ~@keyring open_tree)" || bad "no TRIPWIRE in the drop-in"
 U=$HERE/../srs-burnerd.service.in
 grep -qx 'RestrictNamespaces=yes' "$U" && grep -qx 'SystemCallFilter=~@privileged @resources' "$U" && grep -qx 'SystemCallFilter=@system-service' "$U" \
-    && grep -qx 'SystemCallFilter=~@keyring open_tree open_tree_attr' "$U" && grep -q "NEVER remove the SystemCallFilter=~@privileged or ~@keyring open_tree lines" "$U" \
+    && grep -qx 'SystemCallFilter=~@keyring open_tree' "$U" && grep -q "NEVER remove the SystemCallFilter=~@privileged or ~@keyring open_tree lines" "$U" \
     && ! grep -E '^SystemCallFilter=' "$U" | grep -q '@mount' && grep -q "^# TRIPWIRE: this unit holds CAP_SYS_ADMIN" "$U" && grep -q "NEVER add @mount" "$U" \
-    && ok "the unit keeps the lines CAP_SYS_ADMIN's sandbox depends on (RestrictNamespaces=yes, ~@privileged, ~@keyring open_tree open_tree_attr, no @mount) and its TRIPWIRE says so" || bad "the unit's TRIPWIRE lines"
+    && ok "the unit keeps the lines CAP_SYS_ADMIN's sandbox depends on (RestrictNamespaces=yes, ~@privileged, ~@keyring open_tree, no @mount) and its TRIPWIRE says so" || bad "the unit's TRIPWIRE lines"
 if command -v systemd-analyze >/dev/null; then   # the unit with the drop-in, parsed (nothing is installed or started)
     mkdir -p "$TMP/unit/srs"; printf '#!/bin/sh\nexit 0\n' >"$TMP/unit/srs/srs-burnerd"; chmod 755 "$TMP/unit/srs/srs-burnerd"
     sed "s|@LIBDIR@|$TMP/unit|g" "$HERE/../srs-burnerd.service.in" >"$TMP/unit/srs-burnerd.service"; cp "$HERE/../srs-burnerd.socket" "$TMP/unit/"

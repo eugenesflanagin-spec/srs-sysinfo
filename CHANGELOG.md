@@ -78,8 +78,10 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
   parts), the key ring calls, loading modules and new namespaces; no network; a read-only disk. The `@mount` tripwire
   (never add `@mount` to the unit's filter) now holds always, not only with the NVIDIA drop-in. NVIDIA drop-in form 2 no
   longer lists `capset`.
-- **The unit's system call filter also blocks `open_tree`, `open_tree_attr` and the key ring calls** (`add_key`,
-  `keyctl`, `request_key`). The service uses none of them. A test now expands the whole filter with systemd's own lists
+- **The unit's system call filter also blocks `open_tree` and the key ring calls** (`add_key`, `keyctl`,
+  `request_key`; the new line is `SystemCallFilter=~@keyring open_tree`). `open_tree_attr` is blocked as well, because the
+  allowed group does not contain it; it is not named, so systemd does not warn on systems whose libseccomp is older than
+  2.6. The service uses none of them. A test now expands the whole filter with systemd's own lists
   and checks that none of 33 dangerous calls (mount, key ring, module, kexec, reboot, BPF, `ptrace` and others) is
   allowed.
 - **The GPU service's `/dev` is read-only.** The unit now says `ReadOnlyPaths=/dev` and `NoExecPaths=/dev`, and uses
