@@ -85,8 +85,8 @@
   <releases>
     <release version="4.2.1" date="2026-12-17">
       <description>
-        <p>SRS Burner now writes the graphics card's power limit before the commit, so an undervolt is no longer lost
-        without notice on Linux before 7.3.9, and Find a safe undervolt gains a pulsed load (2 s full load, 2 s idle)
+        <p>SRS Burner now writes the graphics card's power limit before the commit and stages the card's other values
+        again with every commit, so an undervolt is no longer lost without notice on Linux before 7.3.9, and Find a safe undervolt gains a pulsed load (2 s full load, 2 s idle)
         and a check of whether the undervolt took effect. New: a sensor log that writes every sensor to a CSV file with
         a summary, a Reset history that shows how each recent start-up ended (and the chipset's reset reason on AMD
         Ryzen with Linux 6.16 or newer), the graphics card's own energy counter in Power and Cost, and The Big Top's
@@ -99,8 +99,8 @@
         monitor's filler serial number. Every push is now built and tested on GitHub.</p>
         <p>Tested on one PC with automated tests on made-up hardware, the real graphics card hidden; the zenergy watts
         and the sensor log ran on that PC, a Ryzen 7 7800X3D. The new write order and the pulsed load have not yet run
-        on a real card. The energy counter's unit is not documented for consumer cards, so SRS uses it only after
-        checking it against the card's power reading. Other hardware may show bugs - please report them.</p>
+        on a real card. The energy counter's unit is not documented for consumer cards, so SRS uses it only while
+        it agrees with the card's power reading. Other hardware may show bugs - please report them.</p>
       </description>
     </release>
     <release version="4.2.0" date="2026-12-15">

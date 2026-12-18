@@ -89,6 +89,14 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     **Menu -> Explain an Error...**, the tray menu, the classic Menu and the desktop entry's action) explains up to
     200 pasted lines from any PC. Read only: nothing is changed and nothing is sent anywhere; Copy for a bug report
     and the command line remove identifiers by default.
+  - **Reset history** (4.2.1, Operating system page; `sysreport-search resets [--boots N]`): why did my PC restart?
+    The last 20 start-ups from the systemd journal, newest first: how each ended (a clean restart, power off or
+    shutdown that the system logged, or a log that just stops), on AMD Ryzen with Linux 6.16+ the chipset's reset
+    reason in the kernel's words, machine checks and pstore records (names, dates and sizes only). Read only.
+  - **Sensor log** (4.2.1, Sensors > Sensor status > **Log to file...**; `sysreport-search sensors --log FILE`):
+    every sensor to a CSV file every 0.5 to 60 s, with a column naming the SRS test that was running, each row saved
+    to the disk at once (a log taken while chasing a random reset keeps everything up to it), and a summary with the
+    minimum, average and maximum. Read only.
   - **The Big Top** (2.5; the button between the search box and the menu, Ctrl+G, the Tools page,
     or Classic Menu -> The Big Top (Live GPU and System Activity)...): a live window for the whole PC and
     each graphics card.
@@ -275,6 +283,8 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
     finished (a lock-up, also in the wait after a failure) is remembered per search, and the next search of that kind stops one step before it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
+    (4.2.1) **Pulsed load** (`--pulse 2:2`) switches each of its loads on and off every 2 s, for cards that fail on a
+    sudden change from idle to full load, and a search that starts at 0 mV checks whether the undervolt took effect.
     **New in 3.0: Find a safe overclock** (tab *Overclock*; `burner search overclock`) - the same search
     upward on the core clock offset, 25 MHz a step. It changes **only the clock offset: never the power limit,
     never the voltage**, and SRS never suggests more power. It also ends when a step passes but is slower than
@@ -717,6 +727,8 @@ you see.
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
     srs-gui explain --line "<a log line>"   explain one line from any PC (read only; identifiers removed unless --no-redact)
+    srs-gui resets [--boots N]             (4.2.1) Reset history: how the last start-ups ended, the AMD reset reason (read only)
+    srs-gui sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN,...] [--pm-table]   (4.2.1) the sensor log (read only)
     srs-gui --gui-open=cputune             (4.0) the CPU Tuning window: what holds the CPU back, chart, machine checks, per core; live limits, boost, CO and profiles
     srs-gui cpu status [--json] | monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST] | mce [--follow]   (4.0) what the CPU does, read only
     srs-gui cpu-tune status [--json] | agree | set-co C=V,.. | set-limits [--ppt W] [--tdc A] [--edc A] [--tctl C] | set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]] | profile list|show|compare|save|apply|rename|delete | check-write co|boost|limits   (4.0) CHANGES the CPU, live, held in the foreground; asks first; the start values come back (exit 3 for a safety stop and also for start values not confirmed back; the printed words say "NOT confirmed back")
@@ -936,7 +948,10 @@ window page has two entries with the same Alt+letter.
 | `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
 | `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `burnerd_session.c`, `burnerd_watch.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back), the tuning session with its automatic return and "how it was", the reset watch (the kernel's device events); its systemd units |
-| `burner_plan.c` | the checks and the write order of a change (driver range, floor, ceiling, suggested cap, factory power limit, LACT gate), shared by srs-burnerd and `burner plan` (3.0) |
+| `burner_plan.c` | the checks and the write order of a change (driver range, floor, ceiling, suggested cap, factory power limit, LACT gate), shared by srs-burnerd and `burner plan` (3.0); (4.2.1) the power limit before the commit, and the card's other OverDrive lines staged again before every commit (older kernels put unstaged values back to factory) |
+| `burner_pulse.h` | (4.2.1) the pulsed load of Find a safe undervolt (`--pulse ON:OFF`): GPU Burnin's own load switched on and off on a fixed schedule, for cards that fail on a sudden change from idle to full load |
+| `sensor_log.c`, `sensor_log.h`, `sensor_log_src.c`, `sensor_log_gui.c`, `sensor_log_gui.h`, `tests/sensor_log_unit.c`, `tests/sensor-log-test.sh`, `tests/sensor-log-gui-test.sh` | (4.2.1) the sensor log (`sensors --log`, Sensors > Log to file...): the CSV file and its summary, the readings (every hwmon sensor, zenergy, the AMD cards' busy %, VRAM and checked energy-counter watts), the Sensors tab's button; read only. Tests in `make test-sensor-log` |
+| `gpu_energy.c`, `gpu_energy.h`, `tests/gpu_energy_unit.c` | (4.2.1) an AMD card's energy counter from `gpu_metrics` (`energy_accumulator`), plain file reads, and the plausibility check against the card's reported power that Power & Cost and the sensor log share (`make test-power`) |
 | `burner_nvml.c`, `burner_nvplan.c`, `burnerd_nvidia.c` (and their `.h`) | NVIDIA cards (3.0, **untested on real cards**): NVML and NVAPI loaded at run time inside srs-burnerd only for an NVIDIA card it found itself, and used only when they are the loaded NVIDIA driver's own (a root-owned file, the same driver version as the kernel module); SRS's NVIDIA limits and write order (shared with `burner plan`); the NVIDIA change with its checks before every step, the clock lock record and the two ways back |
 | `tests/nvml_stub.c`, `tests/burnerd-nvidia-test.sh`, `tests/burnerd-nvidia-scenarios-test.sh`, `tests/burner-nvidia-gui-test.sh`, `tests/nvidia-test-lib.sh`, `tests/nvidia-maps.sh`, `tests/nvml_release_harness.c` | `make test-nvidia` (the two service tests are also in `make test-burnerd`): the NVIDIA path against a stand-in NVML / NVAPI that can also play a second card (`NVML_STUB_STATE2`) and follows scenarios written in C; what happens between two NVML calls of one change; the drop-in's two forms and its failure paths; the release build's way of finding NVML by name through a test link with a name of its own; the window's NVIDIA panel under Xvfb; checks that no real NVIDIA, CUDA or ZLUDA library was ever loaded. No NVIDIA card was used |
 | `tests/burnerd-test.sh`, `tests/burnerd_unit.c`, `tests/burnerd_fuzz.c`, `tests/burnerd_corpus/`, `tests/burnerd-client.py` | `make test-burnerd`: srs-burnerd's test build on a made-up `/sys` and a scratch socket as the normal user (refusals, setup / remove with a stand-in systemctl, socket activation, notify), the release build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan; `make fuzz-burnerd` runs libFuzzer |

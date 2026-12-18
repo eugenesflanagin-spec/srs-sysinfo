@@ -115,8 +115,8 @@ currency, or an offline area average), records one row per minute when asked (of
 or always), draws daily/weekly/monthly history, exports CSV and raises alarms as desktop
 notifications. \fBThese are estimates, not a meter reading or a bill.\fR
 4.2.1: on an AMD card whose firmware reports it (on RDNA4 Linux fills it on SMU 14.0.3 cards with power firmware 104.80 or newer), the card's watts come from its energy
-counter in \fIgpu_metrics\fR (the energy used over the whole interval) once it is moving and has agreed with the sampled
-power for 20 s; otherwise from the sampled power, as before. The Sources list says which is in use.
+counter in \fIgpu_metrics\fR (the energy used over the whole interval) while it is moving and agrees with the sampled
+power over the last 20 s at 5 W or more (checked all the time); otherwise from the sampled power, as before. The Sources list says which is in use.
 .PP
 \fBSensors\fR: 4.2.1: \fBLog to file...\fR on the Sensors tab writes the sensors to a CSV file every 0.5 to 60 s, until
 \fBStop logging\fR or for a set time, with a \fBrun\fR column naming the SRS test running at each row and a summary

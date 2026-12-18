@@ -713,10 +713,12 @@ then one column per sensor with its unit in brackets, such as `k10temp Tctl [C]`
 `nct6799 fan2 [RPM]`. The sensors are the ones on the Sensor status tab, the zenergy CPU watts
 (worked out with the careful rule in [Power & Cost](#611-power--cost)), and each AMD graphics card's
 busy %, memory busy % and VRAM used; when the card's firmware reports its energy counter, a column
-for its watts too. That column gets a number only after the counter has passed the same check Power &
-Cost uses (20 s against the card's reported power, see [Power & Cost](#611-power--cost)): the
-counter's unit is not documented for consumer cards. Until then, and for the whole log if the check
-fails, its cells are empty, and the summary says "unverified" and why.
+for its watts too. That column gets a number only while the counter agrees by the same check Power &
+Cost uses (the last 20 s at 5 W or more, against the card's reported power, see
+[Power & Cost](#611-power--cost)): the counter's unit is not documented for consumer cards. The check
+runs all through the log, so before the first agreement, and whenever a later 20 s do not agree, the
+cells are empty; the summary says whether it agreed, agreed at first and then left the band, or why it
+is unverified.
 
 - **`run`** names the SRS test running at that moment (for example *CPU Benchmark*, *Stress &
   Burnin*, *Memory Test*, *Core Cycler*), and is empty when none runs, so you can find a test's rows.
@@ -733,7 +735,10 @@ fails, its cells are empty, and the summary says "unverified" and why.
 
 **The summary:** when the log ends, SRS writes `FILE.summary.txt` beside it: when it started and
 ended and how it ended, the tests it saw, and for every column the number of readings, the minimum,
-the average and the maximum, for the whole log and then for each test run on its own.
+the average and the maximum, for the whole log and then for each test run on its own. It also
+says when the file could not be forced to the disk (a pipe or a special file: then a hard reset can
+lose the last rows), and when sensors, readings or test runs did not fit SRS's lists (512 columns,
+1024 readings at a row, 32 runs). Its numbers use a dot whatever language the desktop uses.
 
 The command line has the same log: `sysreport-search sensors --log FILE` ([CLI reference](CLI-REFERENCE.md#sensors---sensor-log-the-sensors-to-a-csv-file-over-time-421)).
 
@@ -1169,11 +1174,12 @@ read, nothing is written) and uses the counter for the graphics card's watts whe
 - it is **moving**: it follows the same rules as the CPU counters above (the last reading is kept
   while it holds its value, at least 1.5 s per reading, "waiting" rather than 0 W). A counter that
   has not moved for 2.5 s is set aside and the sampled power is used until it moves again;
-- it **agrees with the sampled power**: for the first 20 s of a busy card (5 W or more on average)
-  SRS compares the two, and uses the counter only when its energy is within half and double of the
-  sampled power's. If it is not, SRS keeps the sampled power and says why ("not used: it read 10
-  times the sampled power during the check"; a counter read in the wrong unit shows as something like
-  0.001 times).
+- it **agrees with the sampled power**: SRS compares the two all the time, over the last 20 s in
+  which the card drew 5 W or more (time below 5 W, such as an idle desktop, does not count), and uses
+  the counter only while its energy is within half and double of the sampled power's. A counter that
+  agreed and then stops agreeing is dropped until a later 20 s agree again. While it does not agree,
+  SRS keeps the sampled power and says why ("not used: it read 10 times the sampled power over the
+  last 20 s checked"; a counter read in the wrong unit shows as something like 0.001 times).
 
 SRS reads the counter in units of 2^-16 joule (15.259 microjoules). That is the unit AMD documents
 for its data-centre cards. On consumer Radeon cards (such as the RX 9000 series) the unit is not
@@ -1498,7 +1504,13 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   and what is missing when a part cannot be read ("CPU only (1 GPU not read)" for a card that is
   asleep or unreadable, "1 GPU only (CPU n/a)" when the CPU's power is not readable): SRS never shows
   CPU-only watts as the total without saying so, and with nothing measured it says n/a, not 0 W
-  (for the first second or two, until the CPU's first reading, it says "Waiting for the CPU reading"). The
+  (for the first second or two, until the CPU's first reading, it says "Waiting for the CPU reading"; if no
+  reading comes in 10 samples, the total is the cards alone and says which source gave no CPU reading).
+  An **integrated GPU** (the graphics inside an AMD APU) draws its power inside the CPU package, so it is
+  not added again: its row says "inside the CPU package, not added to the total". A card whose read
+  fails once keeps its last watts for that sample, in its row and in the total alike ("kept from the last
+  reading"); after a second failed read it is left out of both and its row says "not read". A CPU
+  counter that stopped moving shows as "CPU 0 W (its counter is not moving)" in the Included row. The
   meter bar is scaled the way the CPU bar was: against the highest total of the last 60 samples (at
   least 50 W), never as a % of a power limit. The graph shows the CPU package (filled, yellow), a
   **Total (measured)** line (light grey) and one line per graphics card (cyan). The figures:
@@ -1506,7 +1518,8 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   driver it comes from), each card's watts and power limit, and a note: the rest of the PC (board,
   drives, RAM, fans, PSU losses) is not measured. Each NVMe drive has a **Power State** row as text
   only, never in watts, never in the total or the graph (Linux has no live NVMe watts): its NVMe
-  power state is "n/a (needs root)", followed by what a normal user can read - its **PCI** power
+  power state is "n/a (needs root)" (when SRS runs as root: "not read (SRS never sends the drive a
+  command)"), followed by what a normal user can read - its **PCI** power
   state (D0 = on, D3hot = asleep) and **APST** (the drive's own idle power saving): "APST allowed
   (wake-up up to 100000 µs)" when the kernel lets the drive use it, "APST off" when the kernel turned
   it off (`nvme_core.default_ps_max_latency_us=0`), "no APST" when the drive does not offer it.
@@ -1985,6 +1998,11 @@ only)..." shows for a moment, then the table. Refresh reads it again.
   kernel logged them; SRS reads nothing more into them.
 - After a sudden end the last minutes of the log can be missing (the journal writes to disk every few minutes), so
   *Ended* can be a little early.
+- A soft reboot (systemd's "System userspace is rebooting.") keeps the same start-up, so it is not shown as an end.
+- SRS reads the kernel lines newest start-up first, 30 s in all. On a slow journal the oldest are left out and a note
+  under the table names them (their machine checks, and the reset reasons they logged for the start-ups before them,
+  are then not known). When `journalctl` ends with an error, or is stopped after some lines, a note says the list may
+  be incomplete.
 
 **Needs.** A systemd journal kept on disk (with a journal kept only in memory there is only this start-up). Reading the
 system's lines needs the `systemd-journal`, `adm` or `wheel` group (most desktop users are in one of them) or root;
@@ -4594,13 +4612,18 @@ the power limit **after** an undervolt was committed could make the card's firmw
 the card ran at full voltage again while the driver's file still showed the offset, so nothing looked wrong (amdgpu
 issue 5935, fixed in Linux 7.3.9 and 7.4). So since 4.2.1 SRS's GPU service writes the power limit **before** the
 commit, and stages the card's other values (voltage offset, core clock offset, memory clock - as they are) again
-with it, so the firmware gets all of them together. When **only the power limit** changes on a card that has a
-voltage or clock offset, the service does the same: the card's values staged again, the power limit, then a commit
-(a *re-commit*); the answer says so. A card with no offsets gets the power limit alone, as before. On some cards a
+with it, so the firmware gets all of them together. On those older kernels every upload to the card (a commit, and a
+power-limit write too) puts back to factory each value that was not staged since the last upload, so **every change
+that commits** stages the card's other values again: a clock change alone is written as "s 200", "vo -50",
+"m 1 1375", "c", and the answer says it stages them again "so the card keeps its other values". When **only the
+power limit** changes on a card that has a voltage or clock offset or a memory clock line, the service does the
+same: the card's values staged again, the power limit, then a commit (a *re-commit*); the answer says so. A card
+with none of those gets the power limit alone, as before. If another program changes one of the values being staged
+again while the service writes, it stops before the commit and says so. On some cards a
 commit puts a raised power limit back to the factory one: the service checks it after the commit and puts the
 earlier one back by staging the values again, writing the limit and committing once more; only if that does not
 hold does it write the limit alone and say that on an older kernel this can drop the undervolt. On a newer kernel
-either order is fine; the new one costs one extra commit at most. **What it cannot prove:** reading the values back
+either order is fine; the new one costs one extra commit and a few writes at most. **What it cannot prove:** reading the values back
 shows the driver's file, not what the card runs, so after a change that leaves an undervolt the answer says that
 the file's value cannot prove the card runs it - *Find a safe undervolt* measures it (see *Did the undervolt take
 effect?* below). The driver first *stages* the three OverDrive values and only the

@@ -35,16 +35,18 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   The columns are the time (ISO-8601 with milliseconds and the UTC offset), the seconds since the start, `run`, then
   one per sensor with its unit (`k10temp Tctl [C]`, `nct6799 fan2 [RPM]`, `amdgpu PPT [W]`): every hwmon chip, the
   zenergy CPU watts (by the 4.2.1 rule for counters that hold their value), each AMD card's busy %, memory busy % and
-  VRAM used, and, when the firmware reports it and it has passed Power & Cost's check, the card's energy-counter watts
-  (until then its cells are empty and the summary says "unverified"). The `run` column names the SRS test
+  VRAM used, and, when the firmware reports it and while it agrees by Power & Cost's check, the card's energy-counter
+  watts (otherwise its cells are empty and the summary says why). The `run` column names the SRS test
   running at that row (a benchmark, Stress & Burnin, a GPU test, Memory Test, Core Cycler, CO Search), so a log lines up
   with a run. Each row is saved to the disk as soon as it is read, so a log cut short by a crash or a hard reset keeps
   every row up to that moment. A missing reading is an empty cell, never 0; numbers always use a dot. When it ends,
   `FILE.summary.txt` beside it has the minimum, average and maximum of every column, for the whole log and for each
   test run. `--sensors 'k10temp*,*fan*'` keeps only some columns, `--columns` lists them, `--pm-table` adds the CPU's
   PM table values (off by default). The window shows how it is going ("Logging 23 sensors every 1 s to ..., 4:12 so
-  far") and ends the log with its summary when SRS closes. Only reads; the files have no host name, user name, serial
-  number or folder path in them.
+  far") and ends the log with its summary when SRS closes. The summary also says when the file could not be forced to
+  the disk (a hard reset could then lose the last rows) and when sensors, readings or test runs did not fit SRS's lists
+  (512 columns, 1024 readings, 32 runs); its numbers use a dot in every language. Only reads; the files have no host
+  name, user name, serial number or folder path in them.
 - **Reset history - why did my PC restart?** A new Operating system item (`resets`, 570 items in all) and the command
   `sysreport-search resets [--boots N]`. For each of the last 20 start-ups (1 to 100 with `--boots`), newest first, it
   shows:
@@ -64,18 +66,26 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   means the power was cut (a tripped breaker, a power supply problem) or a hard hang ended by the reset button or a
   watchdog. SRS cannot tell these apart and does not claim more than the logs show. Read only: `journalctl` runs as the
   user with a fixed argument list, about 0.3 s for 20 start-ups. In the window the journal is read in the background.
+  The kernel lines are read newest start-up first, so when the journal is slow (30 s in all) the oldest are left out and
+  a note names them; a `journalctl` that ends with an error or is stopped after some lines gives a note that the list may
+  be incomplete; a soft reboot ("System userspace is rebooting.") is not an end; a journal with more than 4096
+  start-ups keeps the newest.
   Boot IDs are never shown. User Guide 6.18.
 - **Power & Cost: the graphics card's energy counter.** An AMD card keeps a running total of the energy it has used
   (`energy_accumulator` in the driver's `gpu_metrics` file). When the card's firmware reports it, Power & Cost now
   works out the card's watts from that total, so short bursts between two readings are counted, instead of sampling
-  `power1_average` once per reading. SRS uses it only once it is moving and, for the first 20 s of a busy card, agrees
-  with the sampled power (within half and double); otherwise, and while it is not reported, waiting or not moving, the
-  sampled power is used as before. Sources and the line under the big number say which is in use ("GPU energy counter
+  `power1_average` once per reading. SRS uses it only while it is moving and agrees with the sampled power (within half
+  and double) over the last 20 s in which the card drew 5 W or more; the check runs all the time, so a counter that
+  stops agreeing is dropped until a later 20 s agree again (time under 5 W does not count). An interval in which a
+  32-bit counter seems to have wrapped is used only when its watts agree with the sampled power (a counter that
+  restarted just below the wrap looks the same) and is never part of the check. Otherwise, and while it is not
+  reported, waiting or not moving, the sampled power is used as before. Sources and the line under the big number say which is in use ("GPU energy counter
   (amdgpu)" or "sampled power, amdgpu PPT (energy counter: not reported by the card's firmware (all ones))"). On RDNA4
   (Radeon RX 9000) Linux fills the counter on SMU 14.0.3 cards with power firmware 104.80 or newer. SRS reads it in
   units of 2^-16 J (15.259 microjoules), the unit AMD documents for its data-centre cards; for consumer Radeon cards
   the unit is not documented, which is why the check comes first. The sensor log uses the same check (one function,
-  `ge_check_add`), and a failed check gives its ratio to 3 significant digits ("it read 0.00105 times ...").
+  `ge_check_add`), and a check that does not agree gives its ratio to 3 significant digits ("it read 0.00105 times
+  ...").
 - **Find a safe undervolt: Pulsed load.** A new option on the SRS Burner tab's *Find a safe undervolt* page, and
   `sysreport-search burner search undervolt --pulse ON:OFF` (the window's tick is `--pulse 2:2`). Some cards do not fail
   under a long steady load but on a sudden change from idle to full load (amdgpu issue 6122). With Pulsed load every load
@@ -94,7 +104,8 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   run record keeps it (`undervolt_check`). GPU Burnin's `--json-live` samples carry the core voltage (`vddgfx_mv`).
 - **The Big Top > Performance > Power Usage: each NVMe drive's power state, as text.** One row per NVMe drive. Linux
   has no live NVMe watts, so drives are never in the total or the graph. The drive's own power state (PS0, PS3 ...)
-  can only be asked by root, so SRS says "n/a (needs root)" and shows what a normal user can read: the PCI power state
+  can only be asked by root, so SRS says "n/a (needs root)" (as root: "not read (SRS never sends the drive a command)")
+  and shows what a normal user can read: the PCI power state
   (D0 on, D3hot asleep) and APST, the drive's own idle power saving ("APST allowed (wake-up up to 100000 µs)", "APST
   off", "no APST"). Read from `/sys/class/nvme`; no command is sent to the drive, so it is never woken.
 - **MSR Setup shows the CPU's power again, from the zenergy driver.** SRS 2.4 to 3.2 showed package and per-core watts on
@@ -119,9 +130,14 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
 - **SRS's GPU service writes the power limit before the OverDrive commit, not after it.** On Linux before 7.3.9 (and
   before 7.4-rc1) writing the power limit after an undervolt was committed could make the card's firmware silently drop
   the undervolt while the driver's file still showed it (amdgpu issue 5935). The order is now: the OverDrive values
-  (with the card's other values staged again, as they are), then the power limit, then the commit. When only the power
-  limit changes on a card with a voltage or clock offset, the service stages the card's values again and commits after
-  the power limit (a *re-commit*), and says so; a card with no offsets still gets the power limit alone. This covers Try
+  (with the card's other values staged again, as they are), then the power limit, then the commit. On those kernels
+  every upload, a commit as well as a power-limit write, puts back to factory each feature not staged since the last
+  one, so every change that commits stages the card's other lines again at the values they show: a clock change alone
+  is now "s 200", "vo -50", "m 1 1375", "c" (it was "s 200", "c"). When only the power limit changes on a card with a
+  voltage or clock offset or a memory clock line, the service stages the card's values again and commits after the
+  power limit (a *re-commit*), and says so; a card with none of those still gets the power limit alone. If another
+  program changes one of those lines while SRS writes, SRS stops before the commit and says so (a session's automatic
+  return stages its start values over it, as before). This covers Try
   a setting, profiles, every search step, the tuning session's return and "how it was". If a commit puts a raised power
   limit back to factory, the service puts it back the same way; only if that does not hold does it write the limit
   alone, and the answer warns that this can drop the undervolt on an older kernel. On a newer kernel either order is
@@ -133,7 +149,11 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   big meter bar show that total in watts now, scaled as the CPU bar was (against the highest total of the last 60
   samples, at least 50 W), never as a % of a power limit. The tile's second line says what is in it ("CPU + 1 GPU")
   and what is missing when a part cannot be read ("CPU only (1 GPU not read)", "1 GPU only (CPU n/a)"); with nothing
-  measured it says n/a, never 0 W, and until the CPU's first reading "Waiting for the CPU reading". The graph gains a
+  measured it says n/a, never 0 W, and until the CPU's first reading "Waiting for the CPU reading" (for 10 samples at
+  most; then the cards alone, and which source gave no reading). An integrated GPU (APU) is not added on top of the CPU
+  package, which already holds its power: its row says "inside the CPU package, not added to the total". A card whose
+  read fails once keeps its last watts for that sample, in its row and in the total alike; after a second failed read
+  it is out of both and its row says so. A CPU counter that stopped moving (0 W) is named so in the Included row. The graph gains a
   **Total (measured)** line beside the CPU package and each card, and the page an **Included** row. The note now
   reads: the rest of the PC (board, drives, RAM, fans, PSU losses) is not measured.
 - **The Big Top's GPU Metrics panel and `gpu-top --gpu-metrics`** say "not reported" for an energy counter
@@ -211,37 +231,52 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
 - SRS Burner's write order: `tests/fake_sysfs.c` has a new fault, `old-od-mask`, that copies what Linux before 7.3.9
   does with a power write after the commit. `tests/burnerd-write-test.sh` ("drm/amd 5935"): the old order loses the
   undervolt there (the check that the test can see it), the new order keeps it, and every SRS path (a voltage change on a
-  card above factory, the power limit alone, a voltage change with 330 W, a clock change) writes in the new order.
-  `tests/burnerd_unit.c`, the conformance check against Tux Burner (two declared differences: the re-commit and the
-  repair), the session and profile tests follow the new order.
+  card above factory, the power limit alone, a voltage change with 330 W, a clock change) writes in the new order. The
+  release review's case ("Fable finding 1"): at the factory power limit (304 W) a clock-only, voltage-only, memory-only
+  and power-only change on the old-kernel model now keeps every other value on the card (the unfixed build lost them),
+  the same requests on the 7.4 model, a put-back after a failed commit, and another program staging a restaged line
+  mid-change (refused before the commit). `tests/burnerd_unit.c`, the conformance check against Tux Burner (declared
+  differences: the re-commit, the repair and the lines staged again), the session and profile tests follow the new
+  order.
 - Pulsed load and the undervolt check: `tests/burner_search_unit.c` (the pulse schedule, `--pulse` parsing and limits,
   the plan text, the run record, the voltage judge) and `tests/burner-search-gui-test.sh` ("4.2.1: Pulsed load").
 - `make test-sensor-log`: `tests/sensor_log_unit.c` (46 checks: header, CSV quoting, de_DE locale, ISO-8601 times, empty
   cells, run segments, summary, durations, patterns), `tests/sensor-log-test.sh` (the command on a made-up hwmon / drm
   tree: rows, an absent sensor, a zenergy counter that drops, one that holds its value 1.5 s, a gpu_metrics energy
   counter that agrees with the card's reported power (empty cells during the 20 s check, then about 100 W across its
-  32-bit wrap, "checked" in the summary) and one 1000 times too low (every cell empty, "unverified" in the summary),
-  the run column, Ctrl+C, refusals; also in `make test-reports` and
+  32-bit wrap, "checked" in the summary), one 1000 times too low (every cell empty, "unverified" in the summary), one
+  that agrees and then reads 0.1 times a 1000 W card (the cells go empty, the summary says it agreed at first), and one
+  that restarts just below the 32-bit wrap (no phantom watts), the run column, Ctrl+C, refusals (also `--duration
+  1e999`); `tests/sensor_log_unit.c` also covers a header that cannot be written (`/dev/full`), a file that cannot be
+  synced (`/dev/null`), more than 512 columns and 32 runs, and the summary's decimal point under de_DE; also in
+  `make test-reports` and
   `make test-asan`), `tests/sensor-log-gui-test.sh` (the Sensors tab under Xvfb: a timed log, and SIGTERM while logging
   still writes the summary).
-- `make test-power`: `tests/gpu_energy_unit.c` (70 checks: the shared plausibility check alone (a counter 1000 times
-  low fails after 20 s and stays failed, one that agrees passes, intervals without both readings and a card under 5 W
-  do not count), gpu_metrics v1.0 / v1.3 valid and all ones, APU layout,
+- `make test-power`: `tests/gpu_energy_unit.c` (94 checks: the shared plausibility check alone (a counter 1000 times
+  low fails after 20 s, one that agrees passes, intervals without both readings and time under 5 W do not count; the
+  release review's cases: 1 h at 4.9 W then a counter at 30 W for a 300 W card fails, a pass is not kept when the
+  counter leaves the band, a counter rejected at idle passes once 20 s of load agree, very short and very long
+  intervals), the wrap check (a restart just below 2^32 is not a phantom 203 W and never in the check; a true wrap that
+  agrees is used but not checked), gpu_metrics v1.0 / v1.3 valid and all ones, APU layout,
   unknown and cut-short files, GPU Top's RX 9070 XT fixture; Power & Cost's use of the counter: the 20 s check, 32-bit
   wrap, held values, not moving, a counter 10 times too high refused, a true 64-bit counter, a 70 s gap not read from the
   counter).
-- `tests/reset_hist_unit.c` (44 checks; ASan + UBSan, in `make test-reports`): made-up journal text. It checks the boot
+- `tests/reset_hist_unit.c` (53 checks; ASan + UBSan, in `make test-reports`): made-up journal text. It checks the boot
   list (JSON, the plain table, and the older em-dash form), the shutdown lines, the initrd's "Journal stopped" that is
   followed by a start (not an end), clean, abrupt, began / ran-on and running start-ups, the reset reason put on the row
   of the start-up before the one that logged it, fault bits, machine-check counts, pstore records per start-up, and the
-  page.
+  page; and the release review's cases: a 20,000-character machine-check line, "System userspace is rebooting.", 5000
+  start-ups (the newest kept), and absurd times (1e300, a 30-digit time, a pstore time past 9999).
 - `tests/reset-history-test.sh` (43 checks with the window, in `make test-reports`; the command-line part also in
   `make test-asan`): `sysreport-search resets` against a stand-in `journalctl` and made-up pstore folders. It checks the
   rows and words, the exact `journalctl` arguments (no pattern search), the plain-table fallback for older systemd (and a
   journalctl that ignores `-o json`), `--boots`, usage errors, no `journalctl`, test mode, a pstore folder only root may
-  list, `-save=[resets]`, and the window's item in both views under Xvfb. The real journal is never read.
+  list, `-save=[resets]`, a slow journal (the newest start-ups read first, the skipped oldest named), a `journalctl` that
+  ends with status 1 after the list, and the window's item in both views under Xvfb. The real journal is never read.
 - `tests/perf-view-test.sh`: Power Usage's measured total on hand-made readings (CPU + 1 or 2 cards, a card asleep, one
-  card of two, CPU root-only or not measured, nothing measured, the CPU's first reading not in yet), the NVMe rows on new
+  card of two, CPU root-only or not measured, nothing measured, the CPU's first reading not in yet; an integrated GPU
+  beside a discrete card, alone, and without a CPU reading; a card's read failing once and twice; a CPU counter at 0 W;
+  10 samples without a CPU reading; the NVMe text as root), the NVMe rows on new
   fixtures (`sys/class/nvme`: APST allowed / off / none, D0 / D3hot, a controller resetting; re-read every sample; no
   watts), and the window on Power Usage under xvfb: the name on the tile and the title, no "CPU Power" left, the list
   order Memory > Power Usage > Thermals, the Included, NVMe and Note rows.
@@ -262,9 +297,9 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
 - The graphics card's energy counter: AMD documents its unit, 2^-16 J (15.259 microjoules), only for its data-centre
   cards. On consumer Radeon cards (such as the RX 9000 series) the unit is not documented, and read at idle on the
   author's RX 9070 XT the counter did not match the board power (at 2^-16 J it read some 600 to 1000 times too low, and the
-  ratio was not the same from one reading to the next). So SRS uses the counter only after its plausibility check
-  (20 s with the card busy, within half and double of the reported power): Power & Cost keeps the sampled power and
-  the sensor log leaves the column empty ("unverified" in the summary) until it passes. On that card it is expected
+  ratio was not the same from one reading to the next). So SRS uses the counter only while its plausibility check agrees
+  (the last 20 s at 5 W or more, within half and double of the reported power): Power & Cost keeps the sampled power and
+  the sensor log leaves the cells empty (said in the summary) while it does not. On that card it is expected
   not to pass; it has not been run under GPU load yet.
 - Reset history's reset reason needs a kernel that logs it (Linux 6.16 or newer on AMD Ryzen). On older kernels, Intel
   PCs and virtual machines it says "none logged". Tried on the author's PC and on made-up journal text, not on other

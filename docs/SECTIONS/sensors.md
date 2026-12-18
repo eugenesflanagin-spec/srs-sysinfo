@@ -620,10 +620,12 @@ For a counter that holds its value:
 `gpu_metrics` file (`/sys/class/drm/cardN/device/gpu_metrics`, binary, field `energy_accumulator`). AMD
 documents its unit, 2^-16 J (15.259 uJ), only for its data-centre cards; on consumer Radeon cards (such as the
 RX 9000 series) the unit is not documented, and in tests on the author's card the counter did not match the
-board power. So SRS uses it only after a plausibility check: the card busy (5 W or more on average) for 20 s,
-and the counter's energy within half and double of `power1_average`'s. This page does not show it; **Power &
-Cost** uses it for the card's watts in place of `power1_average` once it is reported, moving and has passed
-that check, and the sensor log adds a column for it that stays empty until the same check passes. A firmware that does not fill it leaves it all ones (`0xFFFF...`): on RDNA4, Linux fills
+board power. So SRS uses it only while a plausibility check agrees: over the last 20 s in which the card drew
+5 W or more, the counter's energy within half and double of `power1_average`'s; the check runs all the time, so a
+counter that stops agreeing is dropped again. A 32-bit counter's wrap is used only when its watts agree with
+`power1_average` and is never part of the check. This page does not show it; **Power & Cost** uses it for the
+card's watts in place of `power1_average` while it is reported, moving and agrees, and the sensor log adds a
+column for it that is empty while it does not. A firmware that does not fill it leaves it all ones (`0xFFFF...`): on RDNA4, Linux fills
 it on SMU 14.0.3 cards with power firmware 104.80 (0x00685000) or newer. `sysreport-search gpu-top --gpu-metrics`
 shows the decoded table.
 
@@ -806,13 +808,14 @@ that row, from SRS's one-load-at-a-time lock; empty when none), then one column 
 brackets (`k10temp Tctl [C]`, `nct6799 fan2 [RPM]`). Besides this tab's readings it has each AMD card's busy %,
 memory busy % and VRAM used (`/sys/class/drm/cardN/device`), and the card's energy-counter watts when the
 firmware reports them ([Power status](#power-status)): only after the counter has passed the same plausibility
-check Power & Cost uses (20 s against `power1_average`). Until then, and for the whole log if it fails, its cells
-are empty and the summary says "unverified" with the reason; with `--pm-table` (off by default) the CPU's PM
+check Power & Cost uses (the last 20 s at 5 W or more against `power1_average`, all through the log). While it
+does not agree its cells are empty and the summary says why; with `--pm-table` (off by default) the CPU's PM
 table values. Energy counters give watts by the rule in *Counters that hold their value*; a reading that is missing
 (a sensor gone, a card asleep, a counter waiting) is an empty cell, never 0. Numbers always have a dot. Each row
 is flushed and synced to the disk as it is written, so a log cut short by a hard reset keeps its rows. When it
 ends, `FILE.summary.txt` beside it has the minimum, average and maximum of every column, for the whole log and
-for each test run. Neither file has the host name, user name, serials or folder paths. Logging reads the same
+for each test run (and, when they happen, that the file could not be synced, or that sensors, readings or runs
+did not fit SRS's lists). Neither file has the host name, user name, serials or folder paths. Logging reads the same
 files this tab does: a log running in the background also moves this tab's Minimum / Maximum columns.
 
 **Background.**

@@ -126,7 +126,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors} ...
+usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -275,7 +275,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         the GPU resets SRS's GPU service has seen since it started (the kernel's device events), and how
         long changes still wait after one (15 s); only reads
   burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
-                          [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash
+                          [--final-check S] [--pulse ON:OFF] [--backend B] [--plan] [--yes] [--events]
+                          | search stop | forget-crash
         Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every
         step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV, or past a
         floor the administrator moved deeper), final
@@ -337,6 +338,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Problems and errors: the PC's warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
+  resets [--boots N]
+        Reset history (why did my PC restart?): the last N start-ups (default 20, at most 100) from the systemd
+        journal - when each started and ended, how it ended (a clean restart, power off or shutdown, or a log
+        that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore
+        records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage
   cpu status [--json]
   cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
   cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
@@ -630,16 +636,19 @@ Sensors page), and each AMD graphics card's busy %, memory busy % and VRAM used 
 reports its energy counter (see Power & Cost), a `cardN GPU energy counter power [W]` column is added too. The
 counter's unit (2^-16 J per count) is documented by AMD only for its data-centre cards; on consumer Radeon cards
 (such as the RX 9000 series) it is not, and in tests it did not match the board power. So the column has a number
-only after the counter has passed the same plausibility check Power & Cost uses: 20 s with the card at 5 W or more
-on average, and the counter's energy within half and double of the driver's power reading. Until then, and for
-the whole log if it fails, its cells are empty (never a number from an unchecked counter), and the summary ends
-with a "GPU energy counters" part that says "checked" or "unverified" and why.
+only while the counter agrees by the same plausibility check Power & Cost uses: over the last 20 s in which the card
+drew 5 W or more (time below 5 W does not count), the counter's energy within half and double of the driver's power
+reading. The check runs all through the log: before the first agreement, and whenever a later 20 s do not agree, the
+cells are empty (never a number from an unchecked counter). An interval in which the counter seems to have wrapped
+around 32 bits gives a number only when it agrees with the driver's power reading (a counter that restarted just below
+the wrap looks the same), and is never part of the check. The summary ends with a "GPU energy counters" part that
+says whether it agreed, whether it agreed at first and then left the band, or why it is unverified.
 
 - Numbers always use a dot as the decimal mark, whatever language the desktop uses; text with a comma or a quote
   is quoted the usual CSV way.
 - A reading that is missing at a row is an **empty cell**, never 0: a sensor that went away, a card that is asleep,
   an energy counter that is still waiting for its second value, or a GPU energy counter that is not yet checked
-  or failed its check (the summary says which) (a zenergy driver that makes a new value only every
+  or does not agree (the summary says which) (a zenergy driver that makes a new value only every
   1 - 2 s leaves the first 2 - 3 seconds of its column empty; after that each row has its latest watts).
 - The columns are fixed when the log starts. A sensor that appears later is not added.
 - **Every row is written to the disk as soon as it is read**, so a log cut short by a crash or a hard reset keeps
@@ -650,6 +659,10 @@ with a "GPU energy counters" part that says "checked" or "unverified" and why.
 **The summary.** When the log ends (Ctrl+C, the duration, or a termination signal), SRS writes
 `FILE.summary.txt` beside it: when it started and ended, how it ended, the test runs it saw, and for every column
 the number of readings, the minimum, the average and the maximum, first for the whole log and then for each test run.
+It also says when the file could not be forced to the disk (a pipe or a special file: the rows were handed to the
+system only, so a hard reset can lose the last ones), and when something did not fit SRS's lists: sensors past 512
+columns, readings past 1024 at a row, test runs past 32 (their rows still name them). Its numbers use a dot in every
+language. `--duration` must be a finite time (`1e999` is refused).
 
 ```
 $ sysreport-search sensors --log tdp-test.csv --duration 10m --sensors 'k10temp*,zenergy*socket*,amdgpu*'
@@ -949,18 +962,23 @@ The service would write, in this order (the kernel's own commands):
   echo 'c' > /sys/class/drm/card0/device/pp_od_clk_voltage
 ```
 
-**Why the power limit comes before the commit (4.2.1).** On Linux before 7.3.9 (and the 7.4 release candidates before
-rc1), writing `power1_cap` *after* an OverDrive commit could make the card's firmware silently drop the voltage offset
-while `pp_od_clk_voltage` still showed it (drm/amd issue 5935; fixed by kernel commits 44d0d3031e and 9b0890e72d). So
-the service writes the power limit between the staged lines and the commit, and stages the card's other OverDrive
-values (core clock offset, memory clock, voltage offset) again with it, as they are - that is the `s 300` and
-`m 1 1375` above, the card's own values. A **power limit alone** on a card with a voltage or core clock offset is
-written the same way: the card's values staged again, the power limit, a commit (the *re-commit*). A card with no
-offsets gets the power limit alone, one write, as before. When a commit puts a raised power limit back to the
-firmware's own (older kernels do), the service first stages the values again, writes the earlier limit and commits
-once more; only if that does not hold does it write the earlier limit alone and say that on older kernels this can
-drop the undervolt. Reading the values back shows the driver's file, not what the card runs: the note says so after a
-change that leaves an undervolt. On newer kernels either order works; the new one costs one extra commit at most.
+**Why the power limit comes before the commit (4.2.1).** On Linux before 7.3.9 (and before 7.4-rc1), writing
+`power1_cap` *after* an OverDrive commit could make the card's firmware silently drop the voltage offset while
+`pp_od_clk_voltage` still showed it (drm/amd issue 5935; fixed by kernel commits 44d0d3031e and 9b0890e72d). On those
+kernels every upload to the card - a commit as well as a power-limit write - puts back to factory each OverDrive feature
+that was not staged since the last upload. So the service writes the power limit between the staged lines and the
+commit, and every change that commits stages the card's other OverDrive values (core clock offset, memory clock, voltage
+offset) again with it, as they are - that is the `s 300` and `m 1 1375` above, the card's own values. A clock change
+alone is written `s 200`, `vo -100`, `m 1 1375`, `c` (the plan's note says the other lines are staged again so the card
+keeps its other values). A **power limit alone** on a card with a voltage or core clock offset or a memory clock line
+is written the same way: the card's values staged again, the power limit, a commit (the *re-commit*). A card with none
+of those gets the power limit alone, one write, as before. If another program changes one of the lines being staged
+again while the service writes, it stops before the commit and says so. When a commit puts a raised power limit back to
+the firmware's own (older kernels do), the service first stages the values again, writes the earlier limit and commits
+once more; only if that does not hold does it write the earlier limit alone and say that on older kernels this can drop
+the undervolt. Reading the values back shows the driver's file, not what the card runs: the note says so after a change
+that leaves an undervolt. On newer kernels either order works; the new one costs one extra commit and a few writes at
+most.
 
 #### `burner agree` - the one-time GPU tuning agreement (3.0)
 
@@ -3377,9 +3395,13 @@ sysreport-search resets [--boots N]
 
 What it runs, as you, with a fixed argument list and no shell: `journalctl --list-boots -o json` (the plain table on systemd
 older than 251), one `journalctl -o json` query for the shutdown lines of all those start-ups (by message ID, no pattern
-search), and `journalctl -k -b ID -o cat` once per start-up (about 0.3 s for 20 on the author's PC; 10 s at most each, 30 s
-in all). It lists `/sys/fs/pstore` and `/var/lib/systemd/pstore` (names, dates and sizes; never opened, never removed).
-Boot IDs are used for matching and never printed.
+search), and `journalctl -k -b ID -o cat` once per start-up, newest first (about 0.3 s for 20 on the author's PC; 10 s
+at most each, 30 s in all). When the time runs out, the oldest start-ups are the ones whose kernel lines are not read,
+and a note says which. When `journalctl` ends with an error status or is stopped after giving some lines, a note says
+the list (or those lines) may be incomplete. A soft reboot (systemd's "System userspace is rebooting.") keeps the boot
+and is not counted as an end; a journal with more than 4096 start-ups keeps the newest. It lists `/sys/fs/pstore` and
+`/var/lib/systemd/pstore` (names, dates and sizes; never opened, never removed). Boot IDs are used for matching and
+never printed.
 
 On the made-up journal of `tests/reset-history-test.sh`: a start-up that ended abruptly (the next one logged a sync flood),
 then a clean restart:

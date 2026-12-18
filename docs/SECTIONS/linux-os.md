@@ -1128,8 +1128,10 @@ shutdown lines of every start-up by their message IDs (systemd-logind's shutdown
 "Journal started" f77379a8...: a stop followed by a start - the initrd handing over, an update restarting journald - is not an
 end); `journalctl -k -b ID -o cat` per start-up (the kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
 printed by `arch/x86/kernel/cpu/amd.c` from the FCH's S5 reset status register, and the machine-check lines, counted like the
-Machine Checks item); `/sys/fs/pstore` and `/var/lib/systemd/pstore` (listed only). All as the user, a fixed argument list,
-no shell; nothing is written. Boot IDs are used for matching and never shown.
+Machine Checks item; read newest start-up first, 30 s in all, so on a slow journal the oldest are the ones left out and a
+note names them); `/sys/fs/pstore` and `/var/lib/systemd/pstore` (listed only). A soft reboot ("System userspace is
+rebooting.") is not an end; a `journalctl` that ends with an error or is stopped gives a note that the list may be
+incomplete. All as the user, a fixed argument list, no shell; nothing is written. Boot IDs are used for matching and never shown.
 
 **Background.** `sysreport-search resets [--boots N]` prints the same (see the
 [CLI reference](../CLI-REFERENCE.md#resets---reset-history-421)). The journal keeps what fits its size limit, so the oldest
