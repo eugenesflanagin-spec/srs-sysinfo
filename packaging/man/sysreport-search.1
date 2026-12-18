@@ -26,7 +26,7 @@ resolve every local PCI/USB device.
 \fBsensors\fR \fB\-\-columns\fR [\fB\-\-sensors\fR \fIPATTERN\fR[,...]] [\fB\-\-pm\-table\fR]
 .br
 (4.2.1, read only) Sensor log: writes the readings of the Sensors page (every hwmon chip, the zenergy CPU watts, each
-AMD card's busy %, memory busy %, VRAM used and, when its firmware reports it, its energy counter's watts) to \fIFILE\fR
+AMD card's busy %, memory busy %, VRAM used and, when its firmware reports it, its energy counter's watts, left empty until the counter has passed Power & Cost's check against the card's power reading) to \fIFILE\fR
 as CSV, one row every \fIS\fR seconds (default 1, 0.5..60), until Ctrl+C (SIGTERM, SIGHUP) or for \fID\fR
 (90, 90s, 10m, 2h, 1h30m). Columns: \fBtime\fR (ISO\-8601 with milliseconds and the UTC offset), \fBelapsed [s]\fR,
 \fBrun\fR (the SRS test running at that row, from its one\-load\-at\-a\-time lock; empty when none), then one per sensor

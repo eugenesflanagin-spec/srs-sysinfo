@@ -712,14 +712,16 @@ milliseconds and the time zone, for example `2026-12-17T21:04:05.250-05:00`), `e
 then one column per sensor with its unit in brackets, such as `k10temp Tctl [C]` or
 `nct6799 fan2 [RPM]`. The sensors are the ones on the Sensor status tab, the zenergy CPU watts
 (worked out with the careful rule in [Power & Cost](#611-power--cost)), and each AMD graphics card's
-busy %, memory busy % and VRAM used; when the card's firmware reports its energy counter, its watts
-from that counter too (as read: unlike Power & Cost, the log does not first check it against the
-driver's power, so compare it with the card's `amdgpu PPT [W]` column).
+busy %, memory busy % and VRAM used; when the card's firmware reports its energy counter, a column
+for its watts too. That column gets a number only after the counter has passed the same check Power &
+Cost uses (20 s against the card's reported power, see [Power & Cost](#611-power--cost)): the
+counter's unit is not documented for consumer cards. Until then, and for the whole log if the check
+fails, its cells are empty, and the summary says "unverified" and why.
 
 - **`run`** names the SRS test running at that moment (for example *CPU Benchmark*, *Stress &
   Burnin*, *Memory Test*, *Core Cycler*), and is empty when none runs, so you can find a test's rows.
 - **A missing reading is an empty cell, never 0** (a sensor that went away, a card that is asleep, an
-  energy counter waiting for its second value: with a zenergy driver that makes a new value only every
+  energy counter waiting for its second value, a graphics card's energy counter not yet checked: with a zenergy driver that makes a new value only every
   1 - 2 s, the first 2 - 3 seconds of its column are empty, then each row has the latest watts). The
   columns are fixed when the log starts.
 - **Numbers always use a dot** as the decimal mark, whatever language your desktop uses.
@@ -1169,11 +1171,15 @@ read, nothing is written) and uses the counter for the graphics card's watts whe
   has not moved for 2.5 s is set aside and the sampled power is used until it moves again;
 - it **agrees with the sampled power**: for the first 20 s of a busy card (5 W or more on average)
   SRS compares the two, and uses the counter only when its energy is within half and double of the
-  sampled power's. If it is not, SRS keeps the sampled power and says why ("not used: it read 10.00
-  times the sampled power during the check").
+  sampled power's. If it is not, SRS keeps the sampled power and says why ("not used: it read 10
+  times the sampled power during the check"; a counter read in the wrong unit shows as something like
+  0.001 times).
 
-The counter counts in units of 2^-16 joule (15.26 microjoules), the unit Linux states for this
-field. A counter the firmware keeps in 32 bits starts again from 0 after 65,536 J (about 3 minutes
+SRS reads the counter in units of 2^-16 joule (15.259 microjoules). That is the unit AMD documents
+for its data-centre cards. On consumer Radeon cards (such as the RX 9000 series) the unit is not
+documented, and in tests on the author's RX 9070 XT the counter did not match the card's reported
+power. This is why SRS uses the counter only after the check above, here and in the sensor log; if
+your card's counter fails it, the sampled power is used, as before 4.2.1. A counter the firmware keeps in 32 bits starts again from 0 after 65,536 J (about 3 minutes
 at 350 W); SRS counts that as a wrap, not as a drop.
 
 **Sources** says which is in use for each card: **GPU energy counter** (with the file it reads), or

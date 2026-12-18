@@ -24,7 +24,8 @@ card hidden from them; SRS Burner's new write order also on a made-up amdgpu tha
 `zenergy` watts were also read on one PC, the author's (a Ryzen 7 7800X3D), with the driver as packaged and with a copy
 patched to keep each value 1 - 2 seconds as its code means to; on that PC the sensor log also ran for real, and Reset
 history read its own journal. No GPU load, GPU benchmark, SRS Burner search or CPU change was run for this version: the
-pulsed load, the undervolt check and the graphics card's energy counter have not yet been used on a real card.
+pulsed load and the undervolt check have not yet been used on a real card. The graphics card's energy counter was only
+read at idle on the author's RX 9070 XT, where it did not match the card's reported power (see Known limits).
 
 ### Added
 
@@ -34,7 +35,8 @@ pulsed load, the undervolt check and the graphics card's energy counter have not
   The columns are the time (ISO-8601 with milliseconds and the UTC offset), the seconds since the start, `run`, then
   one per sensor with its unit (`k10temp Tctl [C]`, `nct6799 fan2 [RPM]`, `amdgpu PPT [W]`): every hwmon chip, the
   zenergy CPU watts (by the 4.2.1 rule for counters that hold their value), each AMD card's busy %, memory busy % and
-  VRAM used, and, when the firmware reports it, the card's energy-counter watts. The `run` column names the SRS test
+  VRAM used, and, when the firmware reports it and it has passed Power & Cost's check, the card's energy-counter watts
+  (until then its cells are empty and the summary says "unverified"). The `run` column names the SRS test
   running at that row (a benchmark, Stress & Burnin, a GPU test, Memory Test, Core Cycler, CO Search), so a log lines up
   with a run. Each row is saved to the disk as soon as it is read, so a log cut short by a crash or a hard reset keeps
   every row up to that moment. A missing reading is an empty cell, never 0; numbers always use a dot. When it ends,
@@ -70,7 +72,10 @@ pulsed load, the undervolt check and the graphics card's energy counter have not
   with the sampled power (within half and double); otherwise, and while it is not reported, waiting or not moving, the
   sampled power is used as before. Sources and the line under the big number say which is in use ("GPU energy counter
   (amdgpu)" or "sampled power, amdgpu PPT (energy counter: not reported by the card's firmware (all ones))"). On RDNA4
-  (Radeon RX 9000) Linux fills the counter on SMU 14.0.3 cards with power firmware 104.80 or newer.
+  (Radeon RX 9000) Linux fills the counter on SMU 14.0.3 cards with power firmware 104.80 or newer. SRS reads it in
+  units of 2^-16 J (15.259 microjoules), the unit AMD documents for its data-centre cards; for consumer Radeon cards
+  the unit is not documented, which is why the check comes first. The sensor log uses the same check (one function,
+  `ge_check_add`), and a failed check gives its ratio to 3 significant digits ("it read 0.00105 times ...").
 - **Find a safe undervolt: Pulsed load.** A new option on the SRS Burner tab's *Find a safe undervolt* page, and
   `sysreport-search burner search undervolt --pulse ON:OFF` (the window's tick is `--pulse 2:2`). Some cards do not fail
   under a long steady load but on a sudden change from idle to full load (amdgpu issue 6122). With Pulsed load every load
@@ -214,10 +219,14 @@ pulsed load, the undervolt check and the graphics card's energy counter have not
 - `make test-sensor-log`: `tests/sensor_log_unit.c` (46 checks: header, CSV quoting, de_DE locale, ISO-8601 times, empty
   cells, run segments, summary, durations, patterns), `tests/sensor-log-test.sh` (the command on a made-up hwmon / drm
   tree: rows, an absent sensor, a zenergy counter that drops, one that holds its value 1.5 s, a gpu_metrics energy
-  counter moving across its 32-bit wrap, the run column, Ctrl+C, refusals; also in `make test-reports` and
+  counter that agrees with the card's reported power (empty cells during the 20 s check, then about 100 W across its
+  32-bit wrap, "checked" in the summary) and one 1000 times too low (every cell empty, "unverified" in the summary),
+  the run column, Ctrl+C, refusals; also in `make test-reports` and
   `make test-asan`), `tests/sensor-log-gui-test.sh` (the Sensors tab under Xvfb: a timed log, and SIGTERM while logging
   still writes the summary).
-- `make test-power`: `tests/gpu_energy_unit.c` (62 checks: gpu_metrics v1.0 / v1.3 valid and all ones, APU layout,
+- `make test-power`: `tests/gpu_energy_unit.c` (70 checks: the shared plausibility check alone (a counter 1000 times
+  low fails after 20 s and stays failed, one that agrees passes, intervals without both readings and a card under 5 W
+  do not count), gpu_metrics v1.0 / v1.3 valid and all ones, APU layout,
   unknown and cut-short files, GPU Top's RX 9070 XT fixture; Power & Cost's use of the counter: the 20 s check, 32-bit
   wrap, held values, not moving, a counter 10 times too high refused, a true 64-bit counter, a 70 s gap not read from the
   counter).
@@ -250,9 +259,13 @@ pulsed load, the undervolt check and the graphics card's energy counter have not
 
 - The pulsed load and the undervolt check have run only on made-up cards (SRS's GPU service's test build and a fake
   amdgpu); SRS Burner's new write order only on a fake amdgpu that copies the old kernels' behaviour.
-- The graphics card's energy counter has been tested only with made-up `gpu_metrics` files. Power & Cost uses it only
-  after 20 s of agreeing with the sampled power, so a counter with an unexpected unit is not used there; the sensor log
-  shows the counter's watts as read, next to the card's own power reading.
+- The graphics card's energy counter: AMD documents its unit, 2^-16 J (15.259 microjoules), only for its data-centre
+  cards. On consumer Radeon cards (such as the RX 9000 series) the unit is not documented, and read at idle on the
+  author's RX 9070 XT the counter did not match the board power (at 2^-16 J it read some 600 to 1000 times too low, and the
+  ratio was not the same from one reading to the next). So SRS uses the counter only after its plausibility check
+  (20 s with the card busy, within half and double of the reported power): Power & Cost keeps the sampled power and
+  the sensor log leaves the column empty ("unverified" in the summary) until it passes. On that card it is expected
+  not to pass; it has not been run under GPU load yet.
 - Reset history's reset reason needs a kernel that logs it (Linux 6.16 or newer on AMD Ryzen). On older kernels, Intel
   PCs and virtual machines it says "none logged". Tried on the author's PC and on made-up journal text, not on other
   distributions' systemd versions.

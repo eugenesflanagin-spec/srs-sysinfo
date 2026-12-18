@@ -1413,10 +1413,13 @@ with its unit in brackets, such as <code>k10temp Tctl [C]</code> or
 status tab, the zenergy CPU watts (worked out with the careful rule in
 <a href="#user-guide--611-power--cost">Power &amp; Cost</a>), and each AMD graphics
 card's busy %, memory busy % and VRAM used; when the card's firmware
-reports its energy counter, its watts from that counter too (as read:
-unlike Power &amp; Cost, the log does not first check it against the
-driver's power, so compare it with the card's
-<code>amdgpu PPT [W]</code> column).</p>
+reports its energy counter, a column for its watts too. That column gets
+a number only after the counter has passed the same check Power &amp;
+Cost uses (20 s against the card's reported power, see <a
+href="#user-guide--611-power--cost">Power &amp; Cost</a>): the counter's unit is not
+documented for consumer cards. Until then, and for the whole log if the
+check fails, its cells are empty, and the summary says "unverified" and
+why.</p>
 <ul>
 <li><strong><code>run</code></strong> names the SRS test running at that
 moment (for example <em>CPU Benchmark</em>, <em>Stress &amp;
@@ -1424,10 +1427,10 @@ Burnin</em>, <em>Memory Test</em>, <em>Core Cycler</em>), and is empty
 when none runs, so you can find a test's rows.</li>
 <li><strong>A missing reading is an empty cell, never 0</strong> (a
 sensor that went away, a card that is asleep, an energy counter waiting
-for its second value: with a zenergy driver that makes a new value only
-every 1 - 2 s, the first 2 - 3 seconds of its column are empty, then
-each row has the latest watts). The columns are fixed when the log
-starts.</li>
+for its second value, a graphics card's energy counter not yet checked:
+with a zenergy driver that makes a new value only every 1 - 2 s, the
+first 2 - 3 seconds of its column are empty, then each row has the
+latest watts). The columns are fixed when the log starts.</li>
 <li><strong>Numbers always use a dot</strong> as the decimal mark,
 whatever language your desktop uses.</li>
 <li><strong>Each line is saved to the disk as soon as it is
@@ -2278,13 +2281,19 @@ moves again;</li>
 s of a busy card (5 W or more on average) SRS compares the two, and uses
 the counter only when its energy is within half and double of the
 sampled power's. If it is not, SRS keeps the sampled power and says why
-("not used: it read 10.00 times the sampled power during the
-check").</li>
+("not used: it read 10 times the sampled power during the check"; a
+counter read in the wrong unit shows as something like 0.001
+times).</li>
 </ul>
-<p>The counter counts in units of 2^-16 joule (15.26 microjoules), the
-unit Linux states for this field. A counter the firmware keeps in 32
-bits starts again from 0 after 65,536 J (about 3 minutes at 350 W); SRS
-counts that as a wrap, not as a drop.</p>
+<p>SRS reads the counter in units of 2^-16 joule (15.259 microjoules).
+That is the unit AMD documents for its data-centre cards. On consumer
+Radeon cards (such as the RX 9000 series) the unit is not documented,
+and in tests on the author's RX 9070 XT the counter did not match the
+card's reported power. This is why SRS uses the counter only after the
+check above, here and in the sensor log; if your card's counter fails
+it, the sampled power is used, as before 4.2.1. A counter the firmware
+keeps in 32 bits starts again from 0 after 65,536 J (about 3 minutes at
+350 W); SRS counts that as a wrap, not as a drop.</p>
 <p><strong>Sources</strong> says which is in use for each card:
 <strong>GPU energy counter</strong> (with the file it reads), or
 <strong>sampled power</strong> with the reason the counter is not used
@@ -26801,15 +26810,21 @@ command line waits up to 6 s for two new values.</li>
 <p><strong>The graphics card's energy counter (4.2.1).</strong> An AMD
 card also counts the energy it uses in its <code>gpu_metrics</code> file
 (<code>/sys/class/drm/cardN/device/gpu_metrics</code>, binary, field
-<code>energy_accumulator</code>, units of 2^-16 J = 15.26 uJ). This page
-does not show it; <strong>Power &amp; Cost</strong> uses it for the
-card's watts in place of <code>power1_average</code> once it is
-reported, moving and has agreed with <code>power1_average</code> for 20
-s, and the sensor log adds a column for it. A firmware that does not
-fill it leaves it all ones (<code>0xFFFF...</code>): on RDNA4, Linux
-fills it on SMU 14.0.3 cards with power firmware 104.80 (0x00685000) or
-newer. <code>sysreport-search gpu-top --gpu-metrics</code> shows the
-decoded table.</p>
+<code>energy_accumulator</code>). AMD documents its unit, 2^-16 J
+(15.259 uJ), only for its data-centre cards; on consumer Radeon cards
+(such as the RX 9000 series) the unit is not documented, and in tests on
+the author's card the counter did not match the board power. So SRS uses
+it only after a plausibility check: the card busy (5 W or more on
+average) for 20 s, and the counter's energy within half and double of
+<code>power1_average</code>'s. This page does not show it; <strong>Power
+&amp; Cost</strong> uses it for the card's watts in place of
+<code>power1_average</code> once it is reported, moving and has passed
+that check, and the sensor log adds a column for it that stays empty
+until the same check passes. A firmware that does not fill it leaves it
+all ones (<code>0xFFFF...</code>): on RDNA4, Linux fills it on SMU
+14.0.3 cards with power firmware 104.80 (0x00685000) or newer.
+<code>sysreport-search gpu-top --gpu-metrics</code> shows the decoded
+table.</p>
 <hr />
 <h2 id="sections-sensors--pwm-export">PWM export</h2>
 <p><code>pwm-export</code> - Linux data</p>
@@ -27121,19 +27136,21 @@ with its unit in brackets (<code>k10temp Tctl [C]</code>,
 each AMD card's busy %, memory busy % and VRAM used
 (<code>/sys/class/drm/cardN/device</code>), and the card's
 energy-counter watts when the firmware reports them (<a
-href="#sections-sensors--power-status">Power status</a>; as read, not checked against
-<code>power1_average</code> as Power &amp; Cost does, so compare it with
-the <code>amdgpu PPT [W]</code> column); with <code>--pm-table</code>
-(off by default) the CPU's PM table values. Energy counters give watts
-by the rule in <em>Counters that hold their value</em>; a reading that
-is missing (a sensor gone, a card asleep, a counter waiting) is an empty
-cell, never 0. Numbers always have a dot. Each row is flushed and synced
-to the disk as it is written, so a log cut short by a hard reset keeps
-its rows. When it ends, <code>FILE.summary.txt</code> beside it has the
-minimum, average and maximum of every column, for the whole log and for
-each test run. Neither file has the host name, user name, serials or
-folder paths. Logging reads the same files this tab does: a log running
-in the background also moves this tab's Minimum / Maximum columns.</p>
+href="#sections-sensors--power-status">Power status</a>): only after the counter has
+passed the same plausibility check Power &amp; Cost uses (20 s against
+<code>power1_average</code>). Until then, and for the whole log if it
+fails, its cells are empty and the summary says "unverified" with the
+reason; with <code>--pm-table</code> (off by default) the CPU's PM table
+values. Energy counters give watts by the rule in <em>Counters that hold
+their value</em>; a reading that is missing (a sensor gone, a card
+asleep, a counter waiting) is an empty cell, never 0. Numbers always
+have a dot. Each row is flushed and synced to the disk as it is written,
+so a log cut short by a hard reset keeps its rows. When it ends,
+<code>FILE.summary.txt</code> beside it has the minimum, average and
+maximum of every column, for the whole log and for each test run.
+Neither file has the host name, user name, serials or folder paths.
+Logging reads the same files this tab does: a log running in the
+background also moves this tab's Minimum / Maximum columns.</p>
 <p><strong>Background.</strong></p>
 <ul>
 <li>Tctl is the AMD "control" temperature that the CPU uses for fan and
@@ -49595,19 +49612,27 @@ out from its energy counters the same careful way as the Sensors page),
 and each AMD graphics card's busy %, memory busy % and VRAM used (MiB).
 When the card's firmware reports its energy counter (see Power &amp;
 Cost), a <code>cardN GPU energy counter power [W]</code> column is added
-too: the counter as read (2^-16 J per count); unlike Power &amp; Cost
-the log does not first check it against the driver's power, so compare
-it with the card's <code>amdgpu PPT [W]</code> column.</p>
+too. The counter's unit (2^-16 J per count) is documented by AMD only
+for its data-centre cards; on consumer Radeon cards (such as the RX 9000
+series) it is not, and in tests it did not match the board power. So the
+column has a number only after the counter has passed the same
+plausibility check Power &amp; Cost uses: 20 s with the card at 5 W or
+more on average, and the counter's energy within half and double of the
+driver's power reading. Until then, and for the whole log if it fails,
+its cells are empty (never a number from an unchecked counter), and the
+summary ends with a "GPU energy counters" part that says "checked" or
+"unverified" and why.</p>
 <ul>
 <li>Numbers always use a dot as the decimal mark, whatever language the
 desktop uses; text with a comma or a quote is quoted the usual CSV
 way.</li>
 <li>A reading that is missing at a row is an <strong>empty
 cell</strong>, never 0: a sensor that went away, a card that is asleep,
-or an energy counter that is still waiting for its second value (a
-zenergy driver that makes a new value only every 1 - 2 s leaves the
-first 2 - 3 seconds of its column empty; after that each row has its
-latest watts).</li>
+an energy counter that is still waiting for its second value, or a GPU
+energy counter that is not yet checked or failed its check (the summary
+says which) (a zenergy driver that makes a new value only every 1 - 2 s
+leaves the first 2 - 3 seconds of its column empty; after that each row
+has its latest watts).</li>
 <li>The columns are fixed when the log starts. A sensor that appears
 later is not added.</li>
 <li><strong>Every row is written to the disk as soon as it is
@@ -58817,15 +58842,22 @@ href="#sections-buses-2">buses-2</a>.</em></li>
 <li><strong>Energy accumulator (GPU energy counter)</strong> - (4.2.1) a
 running total of the energy an AMD graphics card has used, kept by its
 firmware and shown by the amdgpu driver in the binary
-<code>gpu_metrics</code> file (field <code>energy_accumulator</code>,
-units of 2^-16 joule = 15.26 microjoules). Watts are the change in the
-total divided by the time between two readings, so, unlike a sampled
-power reading, no short burst is missed. A firmware that does not fill
-it leaves it all ones (not reported); on RDNA4 cards Linux fills it on
-SMU 14.0.3 cards with power firmware 104.80 or newer. Power &amp; Cost
-uses it for the card's watts once it is reported, moving and has agreed
-with the sampled power for 20 s; the Sources list says which is in use.
-<em>See: <a href="#user-guide--611-power--cost">User Guide 6.11</a>, <a
+<code>gpu_metrics</code> file (field <code>energy_accumulator</code>).
+AMD documents its unit, 2^-16 joule (15.259 microjoules), only for its
+data-centre cards; on consumer Radeon cards (such as the RX 9000 series)
+the unit is not documented, and in tests on the author's card the
+counter did not match the card's reported power. SRS therefore uses it
+only after a plausibility check against the reported power. Watts are
+the change in the total divided by the time between two readings, so,
+unlike a sampled power reading, no short burst is missed. A firmware
+that does not fill it leaves it all ones (not reported); on RDNA4 cards
+Linux fills it on SMU 14.0.3 cards with power firmware 104.80 or newer.
+Power &amp; Cost uses it for the card's watts once it is reported,
+moving and has agreed with the sampled power for 20 s (within half and
+double of it); the Sources list says which is in use. The sensor log
+uses the same check: until it passes, or if it fails, the column's cells
+stay empty and the summary says "unverified". <em>See: <a
+href="#user-guide--611-power--cost">User Guide 6.11</a>, <a
 href="#sections-sensors--power-status">sensors</a>.</em></li>
 <li><strong>EPP (Energy Performance Preference)</strong> - Energy
 Performance Preference; a hint to the CPU about how much to favour speed

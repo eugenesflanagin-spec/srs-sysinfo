@@ -98,8 +98,9 @@
         Memory page's VDD MISC row on Ryzen 7000, and saved reports no longer blank a lone 00000001 because of a
         monitor's filler serial number. Every push is now built and tested on GitHub.</p>
         <p>Tested on one PC with automated tests on made-up hardware, the real graphics card hidden; the zenergy watts
-        and the sensor log ran on that PC, a Ryzen 7 7800X3D. The new write order, the pulsed load and the energy counter
-        have not yet run on a real card. Other hardware may show bugs - please report them.</p>
+        and the sensor log ran on that PC, a Ryzen 7 7800X3D. The new write order and the pulsed load have not yet run
+        on a real card. The energy counter's unit is not documented for consumer cards, so SRS uses it only after
+        checking it against the card's power reading. Other hardware may show bugs - please report them.</p>
       </description>
     </release>
     <release version="4.2.0" date="2026-12-15">

@@ -627,14 +627,19 @@ none), then one column per sensor with its unit in brackets (`k10temp Tctl [C]`,
 `amdgpu PPT [W]`). The sensors are every hwmon chip the Sensors page shows (temperatures, fans, voltages, power,
 current, clocks, PWM %), the zenergy CPU watts (worked out from its energy counters the same careful way as the
 Sensors page), and each AMD graphics card's busy %, memory busy % and VRAM used (MiB). When the card's firmware
-reports its energy counter (see Power & Cost), a `cardN GPU energy counter power [W]` column is added too: the
-counter as read (2^-16 J per count); unlike Power & Cost the log does not first check it against the driver's
-power, so compare it with the card's `amdgpu PPT [W]` column.
+reports its energy counter (see Power & Cost), a `cardN GPU energy counter power [W]` column is added too. The
+counter's unit (2^-16 J per count) is documented by AMD only for its data-centre cards; on consumer Radeon cards
+(such as the RX 9000 series) it is not, and in tests it did not match the board power. So the column has a number
+only after the counter has passed the same plausibility check Power & Cost uses: 20 s with the card at 5 W or more
+on average, and the counter's energy within half and double of the driver's power reading. Until then, and for
+the whole log if it fails, its cells are empty (never a number from an unchecked counter), and the summary ends
+with a "GPU energy counters" part that says "checked" or "unverified" and why.
 
 - Numbers always use a dot as the decimal mark, whatever language the desktop uses; text with a comma or a quote
   is quoted the usual CSV way.
 - A reading that is missing at a row is an **empty cell**, never 0: a sensor that went away, a card that is asleep,
-  or an energy counter that is still waiting for its second value (a zenergy driver that makes a new value only every
+  an energy counter that is still waiting for its second value, or a GPU energy counter that is not yet checked
+  or failed its check (the summary says which) (a zenergy driver that makes a new value only every
   1 - 2 s leaves the first 2 - 3 seconds of its column empty; after that each row has its latest watts).
 - The columns are fixed when the log starts. A sensor that appears later is not added.
 - **Every row is written to the disk as soon as it is read**, so a log cut short by a crash or a hard reset keeps
