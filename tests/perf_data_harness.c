@@ -161,6 +161,8 @@ static int totals(void)
     nvme_ps_case("as-root", 0, 8.0, 0, 1);
     nvme_ps_case("tenths", 1, 3.5, 0, 0);
     nvme_ps_case("hundredths-over-1", 1, 1.25, 0, 0);
+    nvme_ps_case("fine-over-1", 1, 1.2345, 0, 0);
+    nvme_ps_case("fine-1.0049", 1, 1.0049, 0, 0);
     nvme_ps_case("fine-units", 3, 0.015, 1, 0);
     nvme_total_case();
     return 0;

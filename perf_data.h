@@ -202,7 +202,8 @@ void pd_set_procs(pd_sampler *s, int on);
 /* 4.2.2: ask srs-burnerd for the NVMe drives' power states (on) or not (off, the default). Only while the Power Usage page is
    open: when on, pd_sample asks at most every 5 s (the service itself serves one fresh read per user per 5 s) and matches the
    rows by controller name; off forgets the answer. Any failure (no service, an older one, a drive it could not read) leaves
-   ps_have 0 for that drive, with no error shown. Blocks the calling thread while it asks (the hub's sampler thread) */
+   ps_have 0 for that drive, with no error shown. This only sets a flag; pd_sample does the (bounded) blocking ask, in the calling thread (the hub's sampler
+   thread), and after a failed ask waits 30 s before the next */
 void pd_set_nvme_ps(pd_sampler *s, int on);
 /* switch the test root (SRS_TEST_PROC_ROOT) for the following samples; NULL = the environment's */
 void pd_set_root(const char *root);

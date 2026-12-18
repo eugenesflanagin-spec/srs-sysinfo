@@ -132,6 +132,8 @@ has "$T" "nvme-ps nonop-unknown: PS5, up to 0.35 W · PCI D0 · APST allowed (wa
 has "$T" "nvme-ps as-root: PS0, up to 8.0 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "as root the service's answer reads the same"
 has "$T" "nvme-ps tenths: PS1, up to 3.5 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "3.5 W: one decimal"
 has "$T" "nvme-ps hundredths-over-1: PS1, up to 1.25 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "1.25 W: not rounded to 1.2 / 1.3"
+has "$T" "nvme-ps fine-over-1: PS1, up to 1.2345 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "1.2345 W: four decimals, nothing lost"
+has "$T" "nvme-ps fine-1.0049: PS1, up to 1.0049 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "1.0049 W is not shown as 1.00 W"
 has "$T" "nvme-ps fine-units: PS3, up to 0.0150 W (sleeping) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "0.0150 W: four decimals, nothing lost"
 has "$T" "nvme-total unchanged: yes (165.5 vs 165.5; CPU + 1 GPU)" "owner rule 'measured parts only': NVMe rated watts never enter pd_power_total"
 # nvme-ps-client-fallback: pd_set_nvme_ps(on) through the real client (cpu_hwread_client.c) against a stand-in for the service

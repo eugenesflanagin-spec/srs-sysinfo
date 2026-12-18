@@ -441,9 +441,13 @@ static void nvme_ps_ask(pd_sampler *s)
     chr_status st;
     long age = -1;
     int n = 0;
+    int rc;
     if (now < s->nvme_ps_next) return;
-    s->nvme_ps_next = now + (gint64)PD_NVME_PS_MS * 1000;
-    if (chr_nvme_ps_read(rows, PD_MAX_NVME, &n, &age, &st) != 0 || st.state != CHR_OK) n = 0;
+    rc = chr_nvme_ps_read(rows, PD_MAX_NVME, &n, &age, &st);
+    /* the schedule runs from AFTER the ask returns; after a timeout, busy, refusal or no service (anything but an answer or an older
+       service, which answers at once) wait 30 s, so a hung service cannot stall the sampler ~3.2 s of every 5 s */
+    s->nvme_ps_next = g_get_monotonic_time() + (gint64)((rc == 0 && st.state == CHR_OK) || st.state == CHR_OLD_SERVICE ? PD_NVME_PS_MS : 30000) * 1000;
+    if (rc != 0 || st.state != CHR_OK) n = 0;
     s->nnvps = n;
     for (int i = 0; i < n; i++) s->nvps[i] = rows[i];
 }
@@ -1355,7 +1359,7 @@ void pd_set_nvme_ps(pd_sampler *s, int on)
 {
     if (!s || s->nvme_ps_on == !!on) return;
     s->nvme_ps_on = !!on;
-    s->nvme_ps_next = 0;   /* turned on: ask at the next sample; off: forget the answer (the text is today's again) */
+    /* off: forget the answer (the text is today's again); nvme_ps_next is kept, so turning the page on again sends no extra ask */
     s->nnvps = 0;
     if (!on) for (int i = 0; i < s->s.nnvme; i++) s->s.nvme[i].ps_have = 0;
 }
@@ -1495,14 +1499,16 @@ void pd_nvme_text_as(const pd_nvme *d, int root, char *out, int n)
     if (d->ps_have) {
         /* 4.2.2: "PS3, up to 0.05 W" - the drive's rated maximum for its current state (never measured), " (sleeping)" for a
            non-operational state. A state with no stated maximum (max_w <= 0: MP 0 or a state beyond NPSS) is "PSn" alone - no
-           number is made up. Watts are printed without losing what the drive stated (its numbers are whole 0.01 W, or whole
-           0.0001 W with the MXPS bit): 1 W and up have one decimal when that is exact (8.0), else two; under 1 W have two
-           decimals when that is exact (0.05, 0.35), else four (0.0050, 0.0150). */
+           number is made up. Watts are printed without losing what the drive stated (whole 0.01 W, or whole 0.0001 W with the MXPS
+           bit; the service sends %.6g, so exactness is judged with a 1e-6 tolerance): 1 W and up have one decimal when that is
+           exact (8.0), else two when exact (1.25), else four (1.2345); under 1 W two decimals when exact (0.05, 0.35), else four
+           (0.0050, 0.0150). */
         char w[24] = "";
         if (d->ps_max_w > 0) {
             double m = d->ps_max_w, t1 = floor(m * 10 + 0.5) / 10, t2 = floor(m * 100 + 0.5) / 100;
-            if (m >= 1.0) snprintf(w, sizeof w, fabs(m - t1) < 1e-6 ? "%.1f" : "%.2f", m);
-            else snprintf(w, sizeof w, fabs(m - t2) < 1e-6 ? "%.2f" : "%.4f", m);
+            if (m >= 1.0 && fabs(m - t1) < 1e-6) snprintf(w, sizeof w, "%.1f", m);
+            else if (fabs(m - t2) < 1e-6) snprintf(w, sizeof w, "%.2f", m);
+            else snprintf(w, sizeof w, "%.4f", m);
         }
         o = snprintf(out, (size_t)n, "PS%d", d->ps);
         if (w[0] && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), ", up to %s W", w);
