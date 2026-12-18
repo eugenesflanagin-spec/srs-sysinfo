@@ -11,7 +11,8 @@
  * writes register 0xFF (the bank register: that belongs to the board's own EC driver) or any other one.
  *
  * nvme_ps_read (4.2.2, burnerd_nvme.c) opens each /dev/nvmeN O_RDONLY and sends only Identify Controller and Get Features (power
- * management): see burnerd_nvme.h. It takes no lock of the SMU; its per-user cache is a_cached's, with a 5 s window.
+ * management): see burnerd_nvme.h. It takes no lock of the SMU. It has a cache of its own (a_nvme): one fresh read per user per 5 s,
+ * and while one read runs, every other ask gets the last answer (with its age) or "busy" at once - never a wait.
  *
  * Root: ctx->root is put in front of /sys, /proc and /run ("" = the real system). With SRS_TESTING=1 an empty root, or a
  * made-up root that resolves to "/", reads nothing at all (as cpu_smu.c's cs_precheck): a test never reaches the real driver.
@@ -77,9 +78,6 @@ typedef struct {
     struct { int used, err, inflight; unsigned uid; long long at; int age0; char *text; } e[BHR_UC_USERS];
 } bhr_ucache;
 static bhr_ucache pmc = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
-/* 4.2.2: nvme_ps_read's answers, kept the same way per user, for BHR_NVME_CACHE_MS (a drive in a non-operational state may be
-   woken by a request, so it is asked at most once in 5 s per user); its text is the answer's tail, after "age_ms" */
-static bhr_ucache nvc = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 /* one fresh read into o: 0 = the answer's text (cpu_pm_read: the result object without its end; nvme_ps_read: the tail after
    "age_ms"), or -1 = an error answer; *age_ms = how old the data already is */
 typedef int (*bhr_fresh_fn)(const char *root, bd_buf *o, int *age_ms);
@@ -150,7 +148,7 @@ static void pm_emit(bhr_ucache *c, int k, long long now, int fresh, int age_firs
     }
 }
 
-/* the per-user cache and its one fresh read per window (cpu_pm_read: 1 s, nvme_ps_read: 5 s) */
+/* the per-user cache and its one fresh read per window (cpu_pm_read: 1 s) */
 static void a_cached(bd_ctx *ctx, bd_buf *o, bhr_ucache *C, long long window, bhr_fresh_fn fresh_fn, int age_first, const char *busy_msg)
 {
     char why[300];
@@ -166,7 +164,7 @@ static void a_cached(bd_ctx *ctx, bd_buf *o, bhr_ucache *C, long long window, bh
         pthread_cond_wait(&C->cv, &C->mu);
     }
     now = mono_ms();
-    if (k >= 0 && now - C->e[k].at < window) {   /* PLATYPUS: a fresh read at most once per window (cpu_pm_read 1 s, nvme_ps_read 5 s) for this user */
+    if (k >= 0 && now - C->e[k].at < window) {   /* PLATYPUS: a fresh read at most once per window (cpu_pm_read 1 s) for this user */
         pm_emit(C, k, now, 0, age_first, o);
         pthread_mutex_unlock(&C->mu);
         return;
@@ -951,8 +949,10 @@ static int nvme_fresh(const char *root, bd_buf *o, int *age_ms)
     n = bn_nvme_read(root, ps, BN_MAX_CTRL);
     bd_puts(o, "\"nvme\":[");
     for (i = 0; i < n; i++) {
-        bd_putf(o, "%s{\"ctrl\":\"%s\",", i ? "," : "", ps[i].ctrl);
-        if (!ps[i].ok) { bd_putf(o, "\"ok\":false,\"why\":\"%s\"}", ps[i].why); continue; }
+        bd_puts(o, i ? ",{\"ctrl\":" : "{\"ctrl\":");
+        bd_jstr(o, ps[i].ctrl);   /* (final review M5: both strings escaped; a reason may hold a word read from sysfs) */
+        bd_puts(o, ",");
+        if (!ps[i].ok) { bd_puts(o, "\"ok\":false,\"why\":"); bd_jstr(o, ps[i].why); bd_puts(o, "}"); continue; }
         bd_putf(o, "\"ok\":true,\"ps\":%d,\"npss\":%d,", ps[i].ps, ps[i].npss);
         if (ps[i].max_w < 0) bd_puts(o, "\"max_w\":null");
         else bd_putf(o, "\"max_w\":%.6g", ps[i].max_w);
@@ -975,9 +975,76 @@ static long long nvme_cache_ms(const bd_ctx *ctx)
     return BHR_NVME_CACHE_MS;
 }
 
+/* nvme_ps_read's cache (final review I2d): ONE last answer for everyone (the drives' states are the same for every user) and, per
+   user, when that user last started a fresh read. A fresh read waits at most BN_WAIT_MS (burnerd_nvme.c); while it runs, any other
+   ask - of any user - gets the last answer with its age, or "busy" when there is none yet, at once: no ask ever waits behind
+   another, so no connection is held long enough to count as stuck (BD_STUCK_MS) and systemd's watchdog keeps being fed */
+static struct {
+    pthread_mutex_t mu;
+    int inflight;                   /* a fresh read runs */
+    char *text;                     /* the last answer's tail (after "age_ms"), or an error line (err) */
+    int err;
+    long long at;                   /* when it was read (monotonic ms) */
+    struct { int used; unsigned uid; long long at; } u[BHR_UC_USERS];   /* when each user last started a fresh read */
+} nvs = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+/* under nvs.mu: the last answer into o, its age at now (a cached answer says at least 1 ms) */
+static void nvme_emit(long long now, int fresh, bd_buf *o)
+{
+    long long age = now - nvs.at;
+    if (!nvs.text) { bd_error(o, "out-of-memory", "out of memory"); return; }
+    if (nvs.err) { bd_puts(o, nvs.text); return; }
+    if (!fresh && age < 1) age = 1;
+    if (fresh) age = 0;
+    bd_putf(o, "{\"ok\":true,\"age_ms\":%lld,", age);
+    bd_puts(o, nvs.text);
+}
+
 static void a_nvme(bd_ctx *ctx, bd_buf *o)
 {
-    a_cached(ctx, o, &nvc, nvme_cache_ms(ctx), nvme_fresh, 1, "SRS's GPU service is reading the NVMe power states for many users at once; try again in a few seconds");
+    char why[300];
+    const char *root = safe_root(ctx, why, sizeof why);
+    long long now, window = nvme_cache_ms(ctx);
+    bd_buf f = { 0 };
+    int i, k = -1, err, age0 = 0;
+    if (!root) { bd_error(o, "not-asked", why); return; }
+    pthread_mutex_lock(&nvs.mu);
+    now = mono_ms();
+    for (i = 0; i < BHR_UC_USERS; i++) if (nvs.u[i].used && nvs.u[i].uid == ctx->uid) { k = i; break; }
+    /* PLATYPUS: one fresh read per user per window; and while a read runs (anyone's), the last answer at once */
+    if (nvs.inflight || (k >= 0 && now - nvs.u[k].at < window)) {
+        if (nvs.text) nvme_emit(now, 0, o);
+        else bd_error(o, "busy", "SRS's GPU service is reading the NVMe drives right now; try again in a few seconds");
+        pthread_mutex_unlock(&nvs.mu);
+        return;
+    }
+    if (k < 0) {   /* a new user: a free place, else the oldest one, and only if it is older than the window */
+        for (i = 0; i < BHR_UC_USERS; i++) {
+            if (k < 0 || !nvs.u[i].used || (nvs.u[k].used && nvs.u[i].at < nvs.u[k].at)) k = i;
+            if (!nvs.u[k].used) break;
+        }
+        if (nvs.u[k].used && now - nvs.u[k].at < window) {   /* evicting a young place would reset that user's throttle */
+            if (nvs.text) nvme_emit(now, 0, o);
+            else bd_error(o, "busy", "SRS's GPU service is reading the NVMe power states for many users at once; try again in a few seconds");
+            pthread_mutex_unlock(&nvs.mu);
+            return;
+        }
+    }
+    nvs.u[k].used = 1;
+    nvs.u[k].uid = ctx->uid;
+    nvs.u[k].at = now;
+    nvs.inflight = 1;
+    pthread_mutex_unlock(&nvs.mu);
+    err = nvme_fresh(root, &f, &age0);   /* at most BN_WAIT_MS; no lock held */
+    pthread_mutex_lock(&nvs.mu);
+    free(nvs.text);
+    nvs.text = f.full || !f.b ? NULL : f.b;
+    if (!nvs.text) free(f.b);
+    nvs.err = err;
+    nvs.at = now = mono_ms();
+    nvs.inflight = 0;
+    nvme_emit(now, 1, o);
+    pthread_mutex_unlock(&nvs.mu);
 }
 
 void bhr_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o)

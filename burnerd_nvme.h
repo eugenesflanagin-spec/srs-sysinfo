@@ -5,15 +5,17 @@
  * cached per controller for the life of the daemon). The watts are the drive's own rating for the state, never a measurement.
  *
  * Only two admin commands can ever be sent: opcode 0x06 (Identify, CNS 1) and 0x0A (Get Features, FID 0x02). They all pass one
- * function (burnerd_nvme.c's bn_admin), which refuses every other opcode before any ioctl; the device is opened O_RDONLY. No
- * Set Features, format, sanitize, firmware or APST change exists anywhere in the service. (The kernel refuses Get Features to a
- * process without CAP_SYS_ADMIN, so srs-burnerd.service holds that one capability, 4.2.2 owner decision; this allow-list is the boundary.)
+ * function (burnerd_nvme.c's bn_admin), which refuses every other command, and every other field, before any ioctl. No Set
+ * Features, format, sanitize, firmware or APST change exists anywhere in the service. The kernel refuses Get Features to a process
+ * without CAP_SYS_ADMIN, so srs-burnerd.service holds that one capability (4.2.2, the author's decision); with it the kernel would
+ * let the service send ANY admin command (opening the device read-only does not limit that), so this allow-list is the boundary.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_NVME_H
 #define BURNERD_NVME_H
 
 #define BN_MAX_CTRL 32              /* controllers answered at most */
+#define BN_WAIT_MS 2000             /* bn_nvme_read waits at most this long for the drives (well inside the client's 3.2 s) */
 #define BN_PSD_BASE 2048            /* Identify Controller: power state descriptor 0 starts at this byte ... */
 #define BN_PSD_SIZE 32              /* ... each one is 32 bytes ... */
 #define BN_PSD_MAX 32               /* ... and there are at most 32 of them (states 0 .. 31) */
@@ -38,8 +40,12 @@ int bn_opcode_allowed(unsigned char opcode);
 int bn_psd_parse(const unsigned char *idctrl4096, int ps, double *max_w, int *nonop, int *npss);
 
 /* the controllers under root + "/sys/class/nvme" (root "" = the real system), in number order, at most max: the number written to
-   out. Each opens root + "/dev/nvmeN" O_RDONLY; a controller that cannot be asked (no device node, no permission, an error from
-   the drive) is returned with ok 0 and a reason, the others are still answered */
+   out. Only a controller whose transport is "pcie" and whose state is "live" is asked. Each one is asked by a reader thread of its
+   own (Identify once per drive, then Get Features), opening root + "/dev/nvmeN" O_RDONLY; the call waits at most BN_WAIT_MS for
+   them. A controller that cannot be asked (not live, not PCIe, no device node, an error from the drive), that is backed off (a
+   command took longer than 1 s or failed: no command for 10 minutes, or until another drive takes its name) or whose reader is
+   still waiting for the drive is returned with ok 0 and a short reason; the others are still answered. A reader that is still
+   waiting is left to finish on its own, and no second command is sent to that controller meanwhile */
 int bn_nvme_read(const char *root, bn_ps *out, int max);
 
 #endif

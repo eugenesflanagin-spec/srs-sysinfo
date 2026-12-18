@@ -73,7 +73,9 @@ open(sys.argv[1], "wb").write(b)
 PY
     printf '%s\n' "$2" >"$F/$1/ps"
     printf 'SN%s\n' "$1" >"$R/sys/class/nvme/$1/serial"; printf 'Made-up SSD\n' >"$R/sys/class/nvme/$1/model"
+    printf 'live\n' >"$R/sys/class/nvme/$1/state"; printf 'pcie\n' >"$R/sys/class/nvme/$1/transport"
 }
+cn() { [ -f "$F/$1/opcodes.log" ] && wc -l <"$F/$1/opcodes.log" || echo 0; }   # commands that reached one controller
 fresh_root() { rm -rf "$R"; mkdir -p "$R/proc" "$R/run" "$R/sys/class" "$F"; }
 
 echo "== two_ok: the current state and its rated maximum, one object per controller (nvme10 sorts after nvme2: numbers, not text)"
@@ -92,7 +94,8 @@ jsok "$TMP/a.json" 'd["nvme"][2]["ps"] == 4 and abs(d["nvme"][2]["max_w"] - 0.05
 echo "== bad_ctrl: a drive that cannot be asked is skipped with a reason, the others are answered"
 fresh_root
 ctrl nvme0 1 2 "800,0 500,0 100,2"
-mkdir -p "$R/sys/class/nvme/nvme2"                  # a USB bridge: listed, but no /dev/nvme2 for the service
+mkdir -p "$R/sys/class/nvme/nvme2"                  # listed, live and PCIe, but no /dev/nvme2 for the service
+printf 'live\n' >"$R/sys/class/nvme/nvme2/state"; printf 'pcie\n' >"$R/sys/class/nvme/nvme2/transport"
 ctrl nvme3 0 2 "800,0 500,0 100,2"; rm -f "$F/nvme3/idctrl.bin"      # Identify fails (EIO / not there)
 ctrl nvme4 0 2 "800,0 500,0 100,2"; rm -f "$F/nvme4/ps"              # Get Features fails
 start || exit 1
@@ -176,10 +179,122 @@ echo "== not_chardev: a /dev/nvmeN that is not a character device is skipped wit
 fresh_root
 ctrl nvme0 0 2 "800,0 500,0 100,2"
 mkdir -p "$R/sys/class/nvme/nvme5" "$R/dev/nvme5"        # a folder where the device node should be
+printf 'live\n' >"$R/sys/class/nvme/nvme5/state"; printf 'pcie\n' >"$R/sys/class/nvme/nvme5/transport"
 start || exit 1
 ask '{"method":"nvme_ps_read"}' >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["nvme"][0]["ok"] is True and d["nvme"][1]["ctrl"] == "nvme5" and d["nvme"][1]["ok"] is False and "not a character device" in d["nvme"][1]["why"]' "not_chardev: nvme5 is ok:false, \"not a character device\"; nvme0 still answered"
 [ "$(cnt 06)" = 1 ] && ok "not_chardev: no command was sent to the folder" || bad "not_chardev: $(cnt 06) Identify commands"
+
+echo "== live_pcie (final review I2a): only a live PCIe controller is ever asked; the others are skipped with a reason, no command"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"
+ctrl nvme1 0 2 "800,0 500,0 100,2"; printf 'resetting\n' >"$R/sys/class/nvme/nvme1/state"
+ctrl nvme2 0 2 "800,0 500,0 100,2"; printf 'tcp\n' >"$R/sys/class/nvme/nvme2/transport"
+ctrl nvme3 0 2 "800,0 500,0 100,2"; rm -f "$R/sys/class/nvme/nvme3/transport"     # no transport file: fail closed
+ctrl nvme4 0 2 "800,0 500,0 100,2"; rm -f "$R/sys/class/nvme/nvme4/state"         # no state file: fail closed
+start || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a.json"
+jsok "$TMP/a.json" '[c["ok"] for c in d["nvme"]] == [True, False, False, False, False]' "live_pcie: only nvme0 (live, pcie) answered"
+jsok "$TMP/a.json" '"not live" in d["nvme"][1]["why"] and "resetting" in d["nvme"][1]["why"]' "live_pcie: nvme1 (resetting): \"not live (resetting)\""
+jsok "$TMP/a.json" '"not a PCIe drive" in d["nvme"][2]["why"] and "tcp" in d["nvme"][2]["why"] and "not a PCIe drive" in d["nvme"][3]["why"] and "not live" in d["nvme"][4]["why"]' "live_pcie: nvme2 (tcp) and nvme3 (no transport) \"not a PCIe drive\", nvme4 (no state) \"not live\""
+[ "$(cn nvme1)$(cn nvme2)$(cn nvme3)$(cn nvme4)" = 0000 ] && ok "live_pcie: no command reached nvme1 .. nvme4" || bad "live_pcie: commands reached a skipped controller"
+
+echo "== timeout (final review I2b): every command carries timeout 0 (the kernel's own admin timeout), never a shorter one"
+grep -qE '^06 t=0$' "$F/nvme0/opcodes.log" && grep -qE '^0a t=0$' "$F/nvme0/opcodes.log" && ! grep -qvE ' t=0$' "$F/nvme0/opcodes.log" \
+    && ok "timeout: Identify and Get Features reached the drive with timeout_ms 0" || { bad "timeout: a command with a timeout of its own"; cat "$F/nvme0/opcodes.log"; }
+
+echo "== slow_backoff (I2c): a command slower than the limit is answered, then the drive is not asked again for the back-off time"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"; ctrl nvme1 1 2 "800,0 500,0 100,2"
+echo 500 >"$F/nvme0/delay_0a"                        # Get Features takes 0.5 s (the test's limit: 0.3 s)
+start SRS_TEST_NVME_CACHE_MS=0 SRS_TEST_NVME_SLOW_MS=300 SRS_TEST_NVME_BACKOFF_MS=3000 || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a1.json"
+jsok "$TMP/a1.json" 'd["nvme"][0]["ok"] is True and d["nvme"][0]["ps"] == 0 and d["nvme"][1]["ok"] is True' "slow_backoff: the slow answer itself is used (nvme0 PS0), nvme1 answered"
+c0=$(cn nvme0); c1=$(cn nvme1)
+ask '{"method":"nvme_ps_read"}' >"$TMP/a2.json"
+jsok "$TMP/a2.json" 'd["nvme"][0]["ok"] is False and "skipped for 3 seconds after a slow answer" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True' "slow_backoff: the next ask: nvme0 \"skipped for 3 seconds after a slow answer\" (the test's back-off), nvme1 still answered"
+[ "$(cn nvme0)" = "$c0" ] && [ "$(cn nvme1)" -gt "$c1" ] && ok "slow_backoff: ... no command reached nvme0, nvme1 was asked" || bad "slow_backoff: nvme0 $(cn nvme0) (was $c0), nvme1 $(cn nvme1) (was $c1)"
+printf 'SNswapped\n' >"$R/sys/class/nvme/nvme0/serial"; rm -f "$F/nvme0/delay_0a"
+ask '{"method":"nvme_ps_read"}' >"$TMP/a3.json"
+jsok "$TMP/a3.json" 'd["nvme"][0]["ok"] is True' "slow_backoff: another drive under nvme0 (serial changed): asked again at once"
+echo 500 >"$F/nvme0/delay_0a"; ask '{"method":"nvme_ps_read"}' >/dev/null; rm -f "$F/nvme0/delay_0a"   # slow again: backed off
+sleep 3.2
+ask '{"method":"nvme_ps_read"}' >"$TMP/a4.json"
+jsok "$TMP/a4.json" 'd["nvme"][0]["ok"] is True' "slow_backoff: after the back-off time nvme0 is asked again"
+
+echo "== failed_backoff (I2c): a failed command also backs the drive off; the reason stays in the answer"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"; rm -f "$F/nvme0/ps"     # Get Features fails
+start SRS_TEST_NVME_CACHE_MS=0 SRS_TEST_NVME_BACKOFF_MS=60000 || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a1.json"; c0=$(cn nvme0)
+ask '{"method":"nvme_ps_read"}' >"$TMP/a2.json"
+jsok "$TMP/a1.json" 'd["nvme"][0]["ok"] is False and "Get Features" in d["nvme"][0]["why"]' "failed_backoff: the first ask says Get Features failed"
+jsok "$TMP/a2.json" 'd["nvme"][0]["ok"] is False and "skipped for 1 minute" in d["nvme"][0]["why"] and "Get Features" in d["nvme"][0]["why"]' "failed_backoff: the next one: skipped for the back-off time, the reason kept"
+[ "$(cn nvme0)" = "$c0" ] && ok "failed_backoff: ... and no command reached the drive" || bad "failed_backoff: $(cn nvme0) commands (was $c0)"
+
+echo "== slow_identify (I2c): a slow Identify means no Get Features in the same pass"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"; echo 500 >"$F/nvme0/delay_06"
+start SRS_TEST_NVME_CACHE_MS=0 SRS_TEST_NVME_SLOW_MS=300 || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a1.json"
+jsok "$TMP/a1.json" 'd["nvme"][0]["ok"] is False and "slow answer" in d["nvme"][0]["why"] and "10 minutes" in d["nvme"][0]["why"]' "slow_identify: nvme0 skipped (the real back-off: 10 minutes)"
+[ "$(cat "$F/nvme0/opcodes.log")" = "06 t=0" ] && ok "slow_identify: only the Identify reached the drive" || { bad "slow_identify: commands"; cat "$F/nvme0/opcodes.log"; }
+
+echo "== hung (I2d/e): a drive that does not answer never holds the asker past the service's wait; the others are fresh (a partial answer)"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"; ctrl nvme1 2 2 "800,0 500,0 100,2"
+echo 2500 >"$F/nvme0/delay_0a"
+start SRS_TEST_NVME_CACHE_MS=0 SRS_TEST_NVME_WAIT_MS=400 || exit 1
+t0=$(date +%s%N); ask '{"method":"nvme_ps_read"}' >"$TMP/h1.json"; t1=$(date +%s%N)
+ms=$(( (t1 - t0) / 1000000 ))
+[ "$ms" -lt 1500 ] && ok "hung: the ask came back in $ms ms (the service waits 0.4 s here, never the drive's 2.5 s)" || bad "hung: the ask took $ms ms"
+jsok "$TMP/h1.json" 'd["ok"] is True and d["nvme"][0]["ok"] is False and "still waiting" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True and d["nvme"][1]["ps"] == 2' "hung: nvme0 \"still waiting for the drive's answer\", nvme1 answered (PS2)"
+c1=$(cn nvme1); c0=$(cn nvme0)
+ask '{"method":"nvme_ps_read"}' >"$TMP/h2.json"
+jsok "$TMP/h2.json" 'd["nvme"][0]["ok"] is False and "still waiting" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True' "hung: a new ask while nvme0 still hangs: nvme0 still waiting, nvme1 fresh"
+[ "$(cn nvme0)" = "$c0" ] && [ "$(cn nvme1)" -gt "$c1" ] && ok "hung: ... no second command was sent to the hanging nvme0; nvme1 was asked again" || bad "hung: nvme0 $(cn nvme0) (was $c0), nvme1 $(cn nvme1) (was $c1)"
+sleep 2.5
+ask '{"method":"nvme_ps_read"}' >"$TMP/h3.json"
+jsok "$TMP/h3.json" 'd["nvme"][0]["ok"] is False and "slow answer" in d["nvme"][0]["why"] and d["nvme"][1]["ok"] is True' "hung: once its answer came (2.5 s), nvme0 is backed off as slow"
+
+echo "== second_ask (I2d): while a read is in flight, another ask gets the last answer with its age, or busy, at once"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"
+echo 1500 >"$F/nvme0/delay_06"
+start SRS_TEST_NVME_CACHE_MS=0 SRS_TEST_NVME_WAIT_MS=1200 || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/s1.json" &
+AP=$!
+sleep 0.3
+t0=$(date +%s%N); ask '{"method":"nvme_ps_read"}' >"$TMP/s2.json"; t1=$(date +%s%N); wait $AP
+ms=$(( (t1 - t0) / 1000000 ))
+[ "$ms" -lt 500 ] && ok "second_ask: answered in $ms ms while the first read waited" || bad "second_ask: took $ms ms"
+jsok "$TMP/s2.json" 'd["ok"] is False and d["code"] == "busy"' "second_ask: no answer yet: busy"
+sleep 0.6; rm -f "$F/nvme0/delay_06" "$F/nvme0/opcodes.log"
+start SRS_TEST_NVME_CACHE_MS=0 SRS_TEST_NVME_WAIT_MS=1200 || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/s0.json"                     # a first answer, cached
+echo 1500 >"$F/nvme0/delay_0a"
+ask '{"method":"nvme_ps_read"}' >"$TMP/s1.json" &
+AP=$!
+sleep 0.3
+t0=$(date +%s%N); ask '{"method":"nvme_ps_read"}' >"$TMP/s2.json"; t1=$(date +%s%N); wait $AP
+ms=$(( (t1 - t0) / 1000000 ))
+[ "$ms" -lt 500 ] && jsok "$TMP/s2.json" 'd["ok"] is True and d["age_ms"] >= 1 and d["nvme"][0]["ok"] is True and d["nvme"][0]["ps"] == 0' "second_ask: with an earlier answer: that answer with its age, in $ms ms" || bad "second_ask (cached): took $ms ms"
+sleep 1.3
+
+echo "== many_ctrl (final review M3): more controllers than the answer holds (32): the LOWEST 32 numbers, in number order"
+fresh_root
+for i in $(seq 0 39); do mkdir -p "$R/sys/class/nvme/nvme$i"; done   # (no transport file: each is skipped at once, no command)
+for i in $(seq 39 -1 0); do touch "$R/sys/class/nvme/nvme$i/x"; done
+start || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a.json"
+jsok "$TMP/a.json" '[c["ctrl"] for c in d["nvme"]] == ["nvme%d" % i for i in range(32)]' "many_ctrl: nvme0 .. nvme31 (whatever order the folder lists them in)"
+
+echo "== escape (final review M5): a reason with a quote, a backslash or a control character is escaped: the answer stays JSON"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"; printf 'odd"st\\a\tte\n' >"$R/sys/class/nvme/nvme0/state"
+start || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["nvme"][0]["ok"] is False and "odd\"st\\a\tte" in d["nvme"][0]["why"]' "escape: the state 'odd\"st\\a<TAB>te' comes back intact inside valid JSON"
 
 echo "== no_nvme: no drive at all is ok with an empty list; a root without sys/class/nvme too"
 fresh_root

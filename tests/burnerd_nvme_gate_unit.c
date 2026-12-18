@@ -2,7 +2,9 @@
  * This file INCLUDES burnerd_nvme.c, built with -DSRS_BURNERD_TEST, so the static bn_admin() and the test build's stand-in below it
  * (answers from <root>/fake-nvme/..., logs each opcode that passed the gate to <root>/fake-nvme/opcodes.log) can be called directly:
  * every command but Identify Controller (CNS 1, namespace 0) and Get Features FID 0x02 with SEL 0 must be refused with EPERM, and
- * nothing of a refused command may reach the log (= the ioctl). No device, no socket, no real /dev/nvme*.
+ * nothing of a refused command may reach the log (= the ioctl). Final review M1: of those two, every other field must be exactly
+ * as burnerd_nvme.c builds it (no flags, namespace 0, cdw2/3 and cdw11-15 0, no metadata, timeout 0; Identify: a 4096-byte buffer;
+ * Get Features: no data at all - the power state comes back in the result). No device, no socket, no real /dev/nvme*.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_nvme.c"
@@ -24,23 +26,64 @@ static long log_lines(const char *dir)
     return n;
 }
 
-/* one command through the gate: its return value and errno (the command is a fresh nvme_admin_cmd with these fields) */
+static unsigned char gbuf[BN_ID_BYTES];
+
+/* a command exactly as burnerd_nvme.c builds it: Identify Controller (op 0x06: CNS 1, a 4096-byte buffer) or Get Features
+   FID 0x02 SEL 0 (op 0x0A: no data, the answer comes back in result); any other opcode gets the Identify fields */
+static void base(struct nvme_admin_cmd *c, unsigned op)
+{
+    memset(c, 0, sizeof *c);
+    c->opcode = (unsigned char)op;
+    if (op == 0x0A) { c->cdw10 = 0x02; return; }
+    c->cdw10 = 1;
+    c->addr = (uint64_t)(uintptr_t)gbuf;
+    c->data_len = BN_ID_BYTES;
+}
+
+/* one command through the gate: its return value and errno */
+static int run(struct nvme_admin_cmd *c, int *err)
+{
+    int r;
+    errno = 0;
+    r = bn_admin(-1, c);
+    *err = errno;
+    return r;
+}
+
+/* the base command of op with cdw10 / cdw11 / nsid set */
 static int try(unsigned op, unsigned nsid, unsigned c10, unsigned c11, int *err)
 {
-    static unsigned char buf[BN_ID_BYTES];
     struct nvme_admin_cmd c;
-    int r;
-    memset(&c, 0, sizeof c);
-    c.opcode = (unsigned char)op;
+    base(&c, op);
     c.nsid = nsid;
     c.cdw10 = c10;
     c.cdw11 = c11;
-    c.addr = (uint64_t)(uintptr_t)buf;
-    c.data_len = BN_ID_BYTES;
-    errno = 0;
-    r = bn_admin(-1, &c);
-    *err = errno;
-    return r;
+    return run(&c, err);
+}
+
+/* final review M1: the base command of op with ONE more field changed must be refused (EPERM) */
+static int refused_with(unsigned op, const char *field, int *err)
+{
+    struct nvme_admin_cmd c;
+    base(&c, op);
+    if (!strcmp(field, "flags")) c.flags = 1;
+    else if (!strcmp(field, "nsid")) c.nsid = 1;
+    else if (!strcmp(field, "nsid-all")) c.nsid = 0xFFFFFFFFu;
+    else if (!strcmp(field, "cdw2")) c.cdw2 = 1;
+    else if (!strcmp(field, "cdw3")) c.cdw3 = 1;
+    else if (!strcmp(field, "metadata")) c.metadata = (uint64_t)(uintptr_t)gbuf;
+    else if (!strcmp(field, "metadata_len")) c.metadata_len = 64;
+    else if (!strcmp(field, "addr")) c.addr = (uint64_t)(uintptr_t)gbuf;
+    else if (!strcmp(field, "no-addr")) c.addr = 0;
+    else if (!strcmp(field, "data_len")) c.data_len = op == 0x0A ? 4096 : 512;
+    else if (!strcmp(field, "data_len-big")) c.data_len = 8192;
+    else if (!strcmp(field, "cdw11")) c.cdw11 = 1;
+    else if (!strcmp(field, "cdw12")) c.cdw12 = 1;
+    else if (!strcmp(field, "cdw13")) c.cdw13 = 1;
+    else if (!strcmp(field, "cdw14")) c.cdw14 = 1;
+    else if (!strcmp(field, "cdw15")) c.cdw15 = 1;
+    else if (!strcmp(field, "timeout")) c.timeout_ms = 5000;
+    return run(&c, err) == -1 && *err == EPERM;
 }
 
 int main(void)
@@ -93,6 +136,15 @@ int main(void)
     CHECK(try(0x80, 0, 0x02, 0, &e) == -1 && e == EPERM, "Format NVM (0x80) refused");
     CHECK(try(0x84, 0, 0x02, 0, &e) == -1 && e == EPERM, "Sanitize (0x84) refused");
     CHECK(try(0x10, 0, 0x02, 0, &e) == -1 && e == EPERM, "Firmware Commit (0x10) refused");
+    {   /* final review M1: every other field of the two allowed commands must be zero (or exactly the buffer of Identify) */
+        static const char *const idf[] = { "flags", "nsid", "nsid-all", "cdw2", "cdw3", "metadata", "metadata_len", "no-addr", "data_len",
+                                           "data_len-big", "cdw11", "cdw12", "cdw13", "cdw14", "cdw15", "timeout", NULL };
+        static const char *const gff[] = { "flags", "nsid", "nsid-all", "cdw2", "cdw3", "metadata", "metadata_len", "addr", "data_len",
+                                           "cdw11", "cdw12", "cdw13", "cdw14", "cdw15", "timeout", NULL };
+        int k;
+        for (k = 0; idf[k]; k++) CHECK(refused_with(0x06, idf[k], &e), "Identify Controller with %s set: refused (EPERM)", idf[k]);
+        for (k = 0; gff[k]; k++) CHECK(refused_with(0x0A, gff[k], &e), "Get Features FID 0x02 with %s set: refused (EPERM)", gff[k]);
+    }
     CHECK(log_lines(dir) == (long)n, "nothing of a refused command reached the stand-in / ioctl: log %ld lines, was %u", log_lines(dir), n);
     /* the table of allowed opcodes is the same two */
     for (op = 0, bad = 0; op < 256; op++) if (bn_opcode_allowed((unsigned char)op) != (op == 0x06 || op == 0x0A)) bad++;
