@@ -190,7 +190,7 @@ static void s_prime(srs_out *o)
     not_run(o, "Benchmarks & Stress > Prime Sieve, then Run", "srs-gui prime [--limit 1e10] [--threads N]");
 }
 
-/* [bench-history] - the run history of SRS Pi, Crypto and Prime sieve, newest first */
+/* [bench-history] - the run history of the CPU Benchmark, IPI Delay, SRS Pi, Crypto, Prime sieve and the other benchmarks, newest first */
 static void s_bench_history(srs_out *o)
 {
     static const int tabs[] = { 150, 220, 520, 980 };
@@ -201,7 +201,7 @@ static void s_bench_history(srs_out *o)
     snprintf(path, sizeof path, "%s/.cache/srs/bench-history.tsv", h ? h : "");
     if (rd_all(path, &txt) < 0) {
         so_kv(o, "Status", C_ORANGE, "No runs yet");
-        so_note(o, "Every run of Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto and Prime Sieve adds a line to ~/.cache/srs/bench-history.tsv.");
+        so_note(o, "Every run of CPU Benchmark, CPU IPI Delay, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto and Prime Sieve adds a line to ~/.cache/srs/bench-history.tsv.");
         return;
     }
     {
