@@ -67,7 +67,7 @@ check("msr" not in ro, "an msr path in ReadOnlyPaths=")
 check(not any(k.startswith(("AmbientCapabilities=CAP",)) or (k.startswith("CapabilityBoundingSet=CAP") and k != "CapabilityBoundingSet=CAP_SYS_ADMIN") for k in lines), "a capability beyond CAP_SYS_ADMIN")
 check(not re.search(r"(?m)^(ProtectKernelModules=no|DevicePolicy=auto|DevicePolicy=strict)", t), "a loosened line")
 # the lines CAP_SYS_ADMIN's sandbox depends on (see the unit's TRIPWIRE comment): the system call filter, namespaces, no-new-privileges
-check("SystemCallFilter=@system-service" in keys("SystemCallFilter") and "SystemCallFilter=~@privileged @resources" in keys("SystemCallFilter"), "the system call filter changed")
+check(keys("SystemCallFilter") == ["SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "SystemCallFilter=~@keyring open_tree open_tree_attr"], "the system call filter changed: %r" % keys("SystemCallFilter"))
 check(not any("@mount" in k or "@module" in k for k in keys("SystemCallFilter")), "@mount / @module in the system call filter")
 check(keys("RestrictNamespaces") == ["RestrictNamespaces=yes"] and keys("ProtectKernelModules") == ["ProtectKernelModules=yes"] and not keys("User"), "RestrictNamespaces / ProtectKernelModules / User=")
 check("pm_table stay read-only; smn: see the umc_read block below." in t, "F14's sentence")
@@ -98,6 +98,50 @@ sys.exit(0 if 0 <= li < ls else 1)
 PY
 
 V=$(command -v systemd-analyze 2>/dev/null)
+# final review I1: the system calls the unit's filter really allows, expanded from systemd's own group lists (the groups change
+# between systemd versions: @file-system holds open_tree, which with CAP_SYS_ADMIN could clone /proc without its read-only
+# children). None of the mount, keyring, module, namespace-root or kernel-replacing calls may be in the expanded set
+if [ -n "$V" ]; then
+    python3 -I - "$UNIT" "$V" >"$TMP/sc.out" 2>&1 <<'PY'
+import subprocess, sys
+unit, sa = sys.argv[1], sys.argv[2]
+cache = {}
+def members(g):
+    if g not in cache:
+        out = subprocess.run([sa, "syscall-filter", "--no-pager", g], capture_output=True, text=True, timeout=60).stdout.splitlines()
+        s = set()
+        cache[g] = s
+        for l in out[1:]:
+            l = l.strip()
+            if not l or l.startswith("#"): continue
+            s |= members(l) if l.startswith("@") else {l}
+    return cache[g]
+allowed = None
+for l in open(unit).read().splitlines():
+    if not l.startswith("SystemCallFilter="): continue
+    v = l.split("=", 1)[1]
+    neg = v.startswith("~")
+    items = set()
+    for i in v.lstrip("~").split():
+        items |= members(i) if i.startswith("@") else {i}
+    if allowed is None:
+        if neg: print("the first SystemCallFilter= line is a deny list"); sys.exit(1)
+        allowed = items
+    elif neg: allowed -= items
+    else: allowed |= items
+if not allowed or len(allowed) < 100:
+    print("the expanded set looks wrong (%d calls)" % len(allowed or ())); sys.exit(1)
+never = ["open_tree", "open_tree_attr", "move_mount", "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr", "mount", "umount",
+         "umount2", "pivot_root", "chroot", "add_key", "keyctl", "request_key", "bpf", "init_module", "finit_module", "delete_module",
+         "kexec_load", "kexec_file_load", "reboot", "swapon", "swapoff", "capset", "iopl", "ioperm", "ptrace", "perf_event_open",
+         "open_by_handle_at", "quotactl", "setrlimit"]
+bad = [c for c in never if c in allowed]
+if bad: print("allowed: " + " ".join(bad)); sys.exit(1)
+print("%d calls allowed; none of the %d never-list calls" % (len(allowed), len(never)))
+print("still allowed (watched, not mount-related): " + " ".join(c for c in ["setns", "unshare", "clone3", "io_uring_setup", "name_to_handle_at", "userfaultfd", "process_vm_readv", "process_vm_writev"] if c in allowed))
+PY
+    [ $? = 0 ] && ok "the system call filter, expanded: $(head -1 "$TMP/sc.out") (open_tree, the keyring calls and every mount call blocked)" || { bad "the expanded system call filter"; cat "$TMP/sc.out"; }
+fi
 if [ -n "$V" ]; then
     EXE=$TMP/srs-burnerd
     if [ -n "$BIN" ] && [ -x "$BIN" ]; then cp "$BIN" "$EXE"; else printf '#!/bin/sh\nexit 0\n' >"$EXE"; fi

@@ -1345,8 +1345,9 @@ static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL
     "# the MSR and NVMe files of the unit and the NVIDIA device files listed here.\n"
 #define NV_DROPIN_TRIP \
     "# TRIPWIRE: the unit holds CAP_SYS_ADMIN (4.2.2, with or without this file), so NEVER add @mount (or any mount-related\n" \
-    "# system call) to the unit's system call filter and never remove its RestrictNamespaces= or SystemCallFilter=~@privileged lines (they are what keeps mount calls\n" \
-    "# from undoing ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev). See man 8 srs-burnerd, NVIDIA.\n"
+    "# system call, open_tree among them) to the unit's system call filter and never remove its RestrictNamespaces=, SystemCallFilter=~@privileged\n" \
+    "# or SystemCallFilter=~@keyring open_tree lines (they block the mount calls that could undo ProtectSystem=, ProtectHome=,\n" \
+    "# PrivateTmp=, the read-only /sys and the read-only /dev). See man 8 srs-burnerd, NVIDIA.\n"
 #define NV_DROPIN_DEV \
     "[Service]\n" \
     "PrivateDevices=no\n" \

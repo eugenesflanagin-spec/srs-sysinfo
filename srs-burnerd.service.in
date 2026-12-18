@@ -25,7 +25,7 @@ WatchdogSec=30
 Restart=on-failure
 RestartSec=2
 UMask=0077
-# Hardening. Capabilities: ONE, CAP_SYS_ADMIN (4.2.2, owner decision 2026-12-18; the comment above CapabilityBoundingSet= says why). The
+# Hardening. Capabilities: ONE, CAP_SYS_ADMIN (4.2.2, the author's decision of 2026-12-18; the comment above CapabilityBoundingSet= says why). The
 # service writes only the files listed in the ReadWritePaths= blocks below; each block's comment says what it adds. The
 # AMD card's block: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three OverDrive fan files
 # (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature). All the files are owned by root
@@ -37,12 +37,17 @@ UMask=0077
 NoNewPrivileges=yes
 # CAP_SYS_ADMIN is here for one read: the NVMe admin command Get Features (feature 0x02, the drive's CURRENT power state) is
 # refused by the kernel (EACCES, nvme_cmd_allowed) to a process without it, while Identify is not. The service runs as root (no
-# User= line), so root holds it once the bounding set allows it; AmbientCapabilities stays empty. The boundary is the code:
-# burnerd_nvme.c sends only Identify Controller (0x06, CNS 1) and Get Features FID 0x02 (0x0A) - every other opcode is refused
-# before any ioctl, no Set Features, format, sanitize or firmware command exists in the service - and the system call filter
-# at the end of this unit still blocks what the capability would otherwise open up: no @mount (mount, umount, pivot_root),
-# no @module (init_module, finit_module), no @privileged (chroot, bpf, ...), no @resources, no namespaces
-# (RestrictNamespaces=yes), no raw I/O, no reboot. NoNewPrivileges=yes stays.
+# User= line), so root holds it once the bounding set allows it; AmbientCapabilities stays empty.
+# What it costs: with CAP_SYS_ADMIN the kernel checks nothing else on an NVMe controller's device - not how it was opened
+# (DeviceAllow=char-nvme r and opening it read-only do NOT limit admin commands), not which command. A broken-into srs-burnerd
+# could send any admin command (format, sanitize, firmware) to every NVMe controller, reset one, and send raw I/O on a controller
+# with one namespace. What stands in the way: burnerd_nvme.c sends only Identify Controller (0x06, CNS 1) and Get Features
+# FID 0x02 (0x0A), checked field by field before any ioctl (no Set Features, format, sanitize or firmware command exists in the
+# service); only the users of the socket's list are answered; and the sandbox of this unit. The system call filter at the end
+# blocks what the capability would otherwise open up for a broken-into service: every mount call (@mount: mount, umount,
+# pivot_root, move_mount, fsopen ...; and open_tree, which systemd lists in @file-system), the kernel keyrings (@keyring), no
+# @module (init_module, finit_module), no @privileged (chroot, bpf, capset ...), no @resources, no namespaces
+# (RestrictNamespaces=yes), no raw I/O ports, no reboot. NoNewPrivileges=yes stays.
 CapabilityBoundingSet=CAP_SYS_ADMIN
 AmbientCapabilities=
 ProtectSystem=strict
@@ -53,7 +58,7 @@ PrivateTmp=yes
 # be opened; no disk, GPU or other device. (Block nodes /dev/nvme0n1 are not allowed: the service only talks to the controller.)
 PrivateDevices=no
 DevicePolicy=closed
-# PrivateDevices=yes also gave the service a read-only /dev; keep that (owner decision 2026-12-18): the host's /dev is mounted read-only
+# PrivateDevices=yes also gave the service a read-only /dev; keep that (the author's decision of 2026-12-18): the host's /dev is mounted read-only
 # for the service (and nothing in it can be executed). Opening an existing device node is not a write to the file system, so the
 # NVMe read, the NVIDIA nodes of the drop-in (rw) and the MSR descriptors systemd hands over are not affected; /dev/shm and
 # /dev/mqueue are read-only too, which the service never uses (no shm_open, mq_open, sem_open or memfd anywhere in it).
@@ -66,7 +71,7 @@ IPAddressDeny=any
 # puts a silent tuning session's start values back. It reads only messages the kernel itself sent. The kernel log is
 # NOT read: /dev/kmsg is kept out by DevicePolicy=closed and ProtectKernelLogs=yes (it would need both lifted and, where kernel.dmesg_restrict = 1, the
 # CAP_SYSLOG capability). The kernel delivers these events to the private network namespace of PrivateNetwork=yes too
-# (namespaces owned by the first user namespace get them; lib/kobject_uevent.c) [OWNER check: "events_seen" in
+# (namespaces owned by the first user namespace get them; lib/kobject_uevent.c) [check by hand: "events_seen" in
 # "sysreport-search burner status --json" grows when a USB stick is plugged in while the service runs].
 # TRIPWIRE: never add PrivateUsers= to this unit. It would put the service in a user namespace of its own, and the
 # kernel sends uevents only to network namespaces owned by the first user namespace: the reset watch would hear
@@ -99,7 +104,7 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 #     lets a program change clocks or power limits, as NVIDIA's open kernel module's source reads; not yet checked on a real
 #     card). NOTE for an NVIDIA PC: with the agreement NOT accepted the service still holds CAP_SYS_ADMIN (it no longer gives it
 #     up at its start, and the drop would need the capset system call, which ~@privileged blocks), so there the code's
-#     agreement check in srs-burnerd is the only barrier to NVML writes (owner decision 2026-12-18).
+#     agreement check in srs-burnerd is the only barrier to NVML writes (the author's decision of 2026-12-18).
 # Everything else in this unit stays as it is. The drop-in is written only when its content changes. "srs-burnerd
 # --remove" removes it, and so does --setup on a PC without an NVIDIA card; removing the package removes it too.
 # An AMD-only PC never gets it. (systemd-analyze security --offline, measured 4.2.2: exposure 1.6 without the drop-in, and 1.6
@@ -108,10 +113,12 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # Not checked without an NVIDIA card: whether NVML needs anything else here (MemoryDenyWriteExecute=, the system call
 # filter, ReadOnlyPaths=/dev, NoExecPaths=/dev); a tester's report decides. See man 8 srs-burnerd, NVIDIA.
 # TRIPWIRE: this unit holds CAP_SYS_ADMIN (4.2.2, always, with or without the NVIDIA drop-in), so mount calls could undo
-# ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev (ReadOnlyPaths=/dev). What stops them is
-# the system call filter below (no @mount in @system-service; bpf and chroot removed by ~@privileged) and RestrictNamespaces=yes.
-# So NEVER add @mount (or any mount-related system call) to SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged
-# line and NEVER remove RestrictNamespaces=yes
+# ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev (ReadOnlyPaths=/dev). What blocks them is
+# the system call filter below: @system-service has no @mount, ~@privileged removes bpf and chroot, and the third line removes
+# open_tree and open_tree_attr (open_tree is in @file-system: with the capability it could copy /proc without its read-only
+# parts, such as /proc/sys) and the kernel keyrings (@keyring) - plus RestrictNamespaces=yes. So NEVER add @mount (or any
+# mount-related system call) to SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged or ~@keyring open_tree lines
+# and NEVER remove RestrictNamespaces=yes
 # (tests/burnerd-nvidia-test.sh checks these lines).
 # The CPU's Curve Optimizer (3.2 reads it for the Core Cycler's CO column; 4.0 adds the CO Search's one write): the ryzen_smu
 # driver's two command files, smu_args and rsmu_cmd (root, mode 0644, like the cards' files: no capability needed). Through
@@ -441,4 +448,6 @@ RemoveIPC=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# (4.2.2: see the TRIPWIRE above; tests/burnerd-unit-test.sh checks the expanded list of allowed calls)
+SystemCallFilter=~@keyring open_tree open_tree_attr
 SystemCallErrorNumber=EPERM
