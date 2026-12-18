@@ -186,7 +186,7 @@ static void psrc_tests(void)
     card(65, J2RAW(e), 1, 9); w = rd(&s, 1, &fl);
     CHECK(!c->g_use && NEAR(w, 65, 1e-9) && strstr(s.gpu_how, "does not know"), "unknown layout: the sampled 65 W (got %g, %s)", w, s.gpu_how);
 
-    /* a counter 10 times the sampled power: the check fails, the sampled power for the rest of the session */
+    /* a counter 10 times the sampled power: the check fails, the sampled power while it does not agree */
     e = 1000;
     card(50, J2RAW(e), 1, 3);
     fresh(&s);
@@ -194,7 +194,65 @@ static void psrc_tests(void)
     CHECK(c->chk.st == -1 && !c->g_use && NEAR(w, 50, 1e-9), "10x: the check failed (ratio %.2f), the sampled 50 W (got %g)", c->chk.ratio, w);
     CHECK(strstr(s.gpu_how, "not used") && strstr(s.gpu_how, "it read 10 times"), "badge: not used, it read 10 times (3 significant digits, so a wrong unit shows as 0.001) (%s)", s.gpu_how);
     e += 50; card(50, J2RAW(e), 1, 3); w = rd(&s, 1, &fl);
-    CHECK(!c->g_use && NEAR(w, 50, 1e-9), "and stays unused (got %g)", w);
+    CHECK(!c->g_use && NEAR(w, 50, 1e-9), "one agreeing second does not undo it: still unused (got %g)", w);
+    /* (Fable review finding 3) the check goes on: 20 s that agree, and the counter is used again */
+    for (i = 0; i < 20; i++) { e += 50; card(50, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+    CHECK(c->chk.st == 1 && c->g_use && NEAR(w, 50, 0.01) && c->chk.passes == 1 && c->chk.fails == 1,
+          "a later window that agrees: the counter again (chk %d, passes %d, fails %d, got %g)", c->chk.st, c->chk.passes, c->chk.fails, w);
+
+    /* (finding 3, the reproduced case) a counter that agreed at a light load, then reads 30 W while the card draws 300 W:
+       it was used for good before; now it leaves the band within 20 s and the sampled power is shown, and said */
+    e = 1000;
+    card(20, J2RAW(e), 1, 3);
+    fresh(&s);
+    for (i = 0; i < 600; i++) { e += 20; card(20, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+    CHECK(c->chk.st == 1 && c->g_use, "10 min at 20 W, the counter agreeing: used (chk %d)", c->chk.st);
+    e += 30; card(300, J2RAW(e), 1, 3); w = rd(&s, 1, &fl);
+    CHECK(c->g_use && NEAR(w, 30, 0.01) && c->chk.st == 1, "1 s at 300 W sampled with the counter at 30 W: the last 20 s still agree (ratio %.2f) (got %g)", c->chk.ratio, w);
+    for (i = 0; i < 3; i++) { e += 30; card(300, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+    CHECK(c->chk.st == -1 && !c->g_use && NEAR(w, 300, 1e-9), "4 s of it: the counter left the band (ratio %.2f): the sampled 300 W, never 30 W (got %g)", c->chk.ratio, w);
+    for (i = 0; i < 30; i++) { e += 30; card(300, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+    CHECK(c->chk.st == -1 && !c->g_use && NEAR(w, 300, 1e-9), "... and for as long as it lasts (30 s more: got %g)", w);
+    CHECK(strstr(s.gpu_how, "not used") && strstr(s.gpu_how, "0.1 times") && strstr(s.gpu_how, "last 20 s"), "badge: not used, 0.1 times over the last 20 s (%s)", s.gpu_how);
+
+    /* (finding 9) a counter that restarts (a GPU reset) 200 J below the top of 32 bits: read as a wrap it would be 203 W;
+       the card draws 30 W, so the interval is a reset - the last reading held - and never in the check */
+    {
+        double top = 65536.0 - 290;   /* after the 3 reads below: 200 J below the top */
+        int n0;
+        e = 1000;
+        card(30, J2RAW(e), 1, 3);
+        fresh(&s);
+        for (i = 0; i < 21; i++) { e += 30; card(30, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+        card(30, J2RAW(top), 1, 3); w = rd(&s, 1, &fl);   /* (one big step up: a reset-like jump, held) */
+        for (i = 0; i < 3; i++) { top += 30; card(30, J2RAW(top), 1, 3); w = rd(&s, 1, &fl); }
+        CHECK(c->g_use && NEAR(w, 30, 0.01), "near the top of 32 bits: 30 W (got %g)", w);
+        n0 = c->chk.n;
+        {
+            double cj = c->chk.cj, t = c->chk.t;
+            card(30, J2RAW(3), 1, 3); w = rd(&s, 1, &fl);   /* restarted at 3 J: as a wrap 200 + 3 = 203 J in 1 s */
+            CHECK(!NEAR(w, 203, 5) && NEAR(w, 30, 0.01) && (fl & PM_F_EST), "a restart just below 2^32: not a phantom 203 W - the last 30 W held, estimated (got %g, flags %d)", w, fl);
+            CHECK(c->chk.n == n0 && c->chk.cj == cj && c->chk.t == t, "... and that interval is not in the check");
+        }
+        e = 3;
+        for (i = 0; i < 2; i++) { e += 30; card(30, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+        CHECK(c->g_use && NEAR(w, 30, 0.01), "then the counter from its new start: 30 W (got %g)", w);
+    }
+
+    /* (finding 9) a true wrap that agrees with the sampled power is a value, but not in the check either */
+    {
+        double top = 65536.0 - 160, cj, t;   /* (+100 below: 60 J below the top, never above 2^32 counts) */
+        e = 1000;
+        card(100, J2RAW(e), 1, 3);
+        fresh(&s);
+        for (i = 0; i < 21; i++) { e += 100; card(100, J2RAW(e), 1, 3); w = rd(&s, 1, &fl); }
+        card(100, J2RAW(top), 1, 3); w = rd(&s, 1, &fl);
+        top += 100; card(100, J2RAW(top), 1, 3); w = rd(&s, 1, &fl);
+        cj = c->chk.cj; t = c->chk.t;
+        card(100, J2RAW(top + 150 - 65536.0), 1, 3); w = rd(&s, 1, &fl);   /* 150 J across the wrap: 1.5 times, inside the band */
+        CHECK(c->g_use && NEAR(w, 150, 0.01), "a wrap that agrees with the sampled power (150 vs 100 W): used (got %g)", w);
+        CHECK(fabs(c->chk.cj - cj) < 1e-6 && fabs(c->chk.t - t) < 1e-6, "... and not in the check (window %.0f J over %.0f s, was %.0f over %.0f)", c->chk.cj, c->chk.t, cj, t);
+    }
 
     /* an idle check (under 5 W on average) does not decide: still checking */
     e = 1000;
@@ -264,7 +322,7 @@ static void detect_test(void)
     if (system(p) != 0) printf("  (could not remove %s)\n", root);
 }
 
-/* 4.2.1 (controller ruling): the shared plausibility check of gpu_energy.h, as Power & Cost and the sensor log run it */
+/* 4.2.1: the shared plausibility check of gpu_energy.h, as Power & Cost and the sensor log run it */
 static void check_tests(void)
 {
     ge_check_t k;
@@ -276,8 +334,10 @@ static void check_tests(void)
     CHECK(st == 0, "19 s of a counter 1000x low: still running (not used, never failed early) (st %d)", st);
     st = ge_check_add(&k, 0.0303, 28.5, 1.0);
     CHECK(st == -1 && k.ratio > 0.0009 && k.ratio < 0.0013, "20 s: failed, ratio %.5f", k.ratio);
+    st = ge_check_add(&k, 28.5, 28.5, 5.0);
+    CHECK(st == -1, "5 s that agree: the last 20 s still do not (st %d)", st);
     st = ge_check_add(&k, 28.5, 28.5, 100.0);
-    CHECK(st == -1, "failed stays failed (st %d)", st);
+    CHECK(st == 1 && k.passes == 1 && k.fails == 1, "(Fable review finding 3) a later window that agrees: passed again - the check goes on (st %d)", st);
     ge_check_init(&k);
     for (i = 0; i < 20; i++) st = ge_check_add(&k, 31.0, 28.5, 1.0);
     CHECK(st == 1 && k.ratio > 1.08 && k.ratio < 1.09, "a counter that agrees (31 vs 28.5 W): passed, ratio %.3f", k.ratio);
@@ -287,10 +347,43 @@ static void check_tests(void)
     CHECK(st == 0 && k.t == 0, "intervals without both readings are not counted (st %d, %.0f s)", st, k.t);
     ge_check_init(&k);
     for (i = 0; i < 30; i++) st = ge_check_add(&k, 1.0, 2.0, 1.0);
-    CHECK(st == 0, "2 W for 30 s: below 5 W on average, the check goes on (st %d)", st);
+    CHECK(st == 0 && k.t == 0, "2 W for 30 s: below 5 W, not counted at all (st %d, %.0f s)", st, k.t);
     ge_check_init(&k);
     for (i = 0; i < 20; i++) st = ge_check_add(&k, 300.0, 100.0, 1.0);
     CHECK(st == -1, "3x the sampled power: failed (ratio %.2f)", k.ratio);
+    /* Fable review finding 3, the two reproduced cases */
+    ge_check_init(&k);
+    for (i = 0; i < 3600; i++) st = ge_check_add(&k, 4.9, 4.9, 1.0);
+    CHECK(st == 0 && k.t == 0, "1 h idle at 4.9 W, the counter agreeing: below 5 W, not counted (st %d, %.0f s)", st, k.t);
+    for (i = 0; i < 20; i++) st = ge_check_add(&k, 30.0, 300.0, 1.0);
+    CHECK(st == -1 && k.ratio > 0.099 && k.ratio < 0.101, "then 300 W sampled, the counter at 30 W: FAILED (ratio %.3f; the old whole-time sums passed it at 0.97)", k.ratio);
+    ge_check_init(&k);
+    for (i = 0; i < 3600; i++) st = ge_check_add(&k, 6.0, 6.0, 1.0);
+    CHECK(st == 1, "1 h at 6 W, the counter agreeing: passed");
+    for (i = 0; i < 20; i++) st = ge_check_add(&k, 30.0, 300.0, 1.0);
+    CHECK(st == -1 && k.passes == 1 && k.fails == 1, "... then 20 s at 300 W read as 30 W: the pass is not kept - it left the band (ratio %.3f)", k.ratio);
+    ge_check_init(&k);
+    for (i = 0; i < 600; i++) st = ge_check_add(&k, 0.01, 8.0, 1.0);
+    CHECK(st == -1, "mirror case: 10 min at 8 W with the counter disagreeing: failed");
+    for (i = 0; i < 20; i++) st = ge_check_add(&k, 250.0, 250.0, 1.0);
+    CHECK(st == 1 && k.ratio > 0.99 && k.ratio < 1.01, "... then 20 s of load read exactly: passed (not rejected for the session; ratio %.3f)", k.ratio);
+    /* intervals much shorter than 1 s: the window still covers 20 s (the oldest are merged, never dropped) */
+    ge_check_init(&k);
+    for (i = 0; i < 400; i++) st = ge_check_add(&k, 10.0, 10.0, 0.05);
+    CHECK(st == 1 && k.n <= GE_CHECK_N && k.t >= GE_CHECK_S - 1e-9, "400 intervals of 0.05 s: judged over %.1f s in %d entries (st %d)", k.t, k.n, st);
+    /* a long interval alone (a sensor log every 60 s) covers the window by itself */
+    ge_check_init(&k);
+    st = ge_check_add(&k, 1000.0, 100.0, 60.0);
+    CHECK(st == -1 && k.n == 1, "one 60 s interval at 10 times: judged on its own (st %d, n %d)", st, k.n);
+    st = ge_check_add(&k, 100.0, 100.0, 60.0);
+    CHECK(st == 1 && k.n == 1, "the next 60 s agree: passed, the old one out of the window (st %d, n %d)", st, k.n);
+    /* not counted: infinite or negative readings */
+    ge_check_init(&k);
+    st = ge_check_add(&k, 1.0 / 0.0, 100.0, 30.0);
+    st = ge_check_add(&k, -5.0, 100.0, 30.0);
+    CHECK(st == 0 && k.n == 0, "an infinite or negative counter reading is not counted (st %d, n %d)", st, k.n);
+    CHECK(ge_wrap_plausible(150, 100) && !ge_wrap_plausible(203, 30) && !ge_wrap_plausible(30, NAN) && !ge_wrap_plausible(30, 0),
+          "ge_wrap_plausible: 150 vs 100 W yes; 203 vs 30 W no; no sampled power: no");
 }
 
 int main(void)

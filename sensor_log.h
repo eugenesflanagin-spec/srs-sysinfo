@@ -29,6 +29,7 @@
 
 #define SLOG_MAXCOL 512
 #define SLOG_MAXRUN 32
+#define SLOG_MAXVAL 1024                /* readings gathered at a row (slog_values in slog_run) */
 #define SLOG_MIN_INTERVAL 0.5
 #define SLOG_MAX_INTERVAL 60.0
 
@@ -67,6 +68,11 @@ typedef struct {
     int cur_run;                   /* index of the run going on at the last row, -1 none */
     int werr;                      /* a write failed (disk full, ...) */
     int sync_fail;                 /* fdatasync is not possible on this file (a pipe, ...): fflush only */
+    int sync_errno;                /* why (the summary says so for a file: finding 11 of the 4.2.1 review) */
+    int drop_cols;                 /* sensors picked but not logged: past SLOG_MAXCOL columns */
+    int drop_vals;                 /* the most readings at one row that did not fit SRS's list (slog_run sets it) */
+    int drop_runs;                 /* test runs past SLOG_MAXRUN: not in the summary's list (their rows still name them) */
+    char drop_last[100];           /* the last such run's name (counted once while it goes on) */
 } slog;
 
 /* the columns of a log: the readings in v[0..nv-1] whose name or key matches one of the patterns (shell-style, case does
@@ -86,15 +92,17 @@ int slog_close(slog *L, const char *why, FILE *sum_to, char *sumpath, size_t sn)
 void slog_time(double wall, char *b, size_t n);                 /* ISO-8601 local time with ms and offset */
 size_t slog_csv(char *out, size_t on, const char *s);           /* s as one CSV field (quoted when it needs to be) */
 void slog_num(double v, int dec, char *b, size_t n);            /* v with dec decimals, C locale ("" for NAN) */
+/* (Fable review of 4.2.1, finding 11) printf in the C locale: a decimal point whatever LC_NUMERIC says (summary texts) */
+void slog_fmt(char *b, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 /* "1:02:03" / "4:12" for seconds */
 void slog_hms(double s, char *b, size_t n);
 /* a duration "90", "90s", "10m", "2h", "1h30m" in seconds; -1 = not understood */
 double slog_parse_duration(const char *s);
 
 /* every hwmon sensor of the Sensors page as readings (sec_sensors.c, the same collect() as that page); returns the count */
-int sens_log_hwmon(slog_val *out, int max);
+int sens_log_hwmon(slog_val *out, int max, int *more);   /* *more += readings that did not fit in max */
 /* SRS's own readings (sensor_log_src.c; Linux images only). with_pm: add the CPU's PM table fields. Returns the count */
-int slog_values(slog_val *out, int max, int with_pm);
+int slog_values(slog_val *out, int max, int with_pm, int *more);   /* *more (may be NULL) = readings that did not fit */
 /* the name of the SRS test running now, from SRS's one-load-at-a-time lock ("" = none) */
 void slog_current_run(char *out, size_t n);
 /* 4.2.1: one line per GPU energy counter seen in this run of the program: "checked" or "unverified" and why (its cells stay

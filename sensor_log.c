@@ -12,6 +12,7 @@
 #include <fnmatch.h>
 #include <locale.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -38,6 +39,18 @@ void slog_num(double v, int dec, char *b, size_t n)
     snprintf(b, n, "%.*f", dec, v);
     if (l) uselocale(old);
     if (!strcmp(b, "-0") || (b[0] == '-' && strspn(b + 1, "0.") == strlen(b + 1))) memmove(b, b + 1, strlen(b));   /* no "-0.0" */
+}
+
+void slog_fmt(char *b, size_t n, const char *fmt, ...)
+{
+    locale_t l = c_locale(), old = (locale_t)0;
+    va_list ap;
+    if (!n || !b) return;
+    if (l) old = uselocale(l);
+    va_start(ap, fmt);
+    vsnprintf(b, n, fmt, ap);
+    va_end(ap);
+    if (l) uselocale(old);
 }
 
 void slog_time(double wall, char *b, size_t n)
@@ -89,7 +102,7 @@ double slog_parse_duration(const char *s)
     while (*s) {
         if (!isdigit((unsigned char)*s) && *s != '.') return -1;
         v = strtod(s, &e);
-        if (e == s || v < 0) return -1;
+        if (e == s || !(v >= 0) || isinf(v)) return -1;   /* (finding 11: "1e999" is not "for ever") */
         s = e;
         if (*s == 'h' || *s == 'H') { v *= 3600; s++; }
         else if (*s == 'm' || *s == 'M') { v *= 60; s++; }
@@ -98,7 +111,7 @@ double slog_parse_duration(const char *s)
         tot += v;
         any = 1;
     }
-    return any ? tot : -1;
+    return any && isfinite(tot) ? tot : -1;
 }
 
 /* ---------------------------------------------------------------- columns */
@@ -143,7 +156,7 @@ static int flush_row(slog *L)
 {
     if (fflush(L->f) != 0 || ferror(L->f)) { L->werr = 1; return -1; }
     if (!L->sync_fail && fdatasync(fileno(L->f)) != 0) {
-        if (errno == EINVAL || errno == EROFS || errno == ENOTSUP || errno == EBADF) L->sync_fail = 1;   /* a pipe, a terminal */
+        if (errno == EINVAL || errno == EROFS || errno == ENOTSUP || errno == EBADF) { L->sync_fail = 1; L->sync_errno = errno; }   /* a pipe, a terminal */
         else { L->werr = 1; return -1; }
     }
     return 0;
@@ -163,7 +176,7 @@ int slog_open(slog *L, const char *path, double interval, const slog_val *v, int
     }
     for (i = 0; i < nv; i++) if (!keep || keep[i]) n++;
     if (!n) { snprintf(err, en, "no sensor to log"); return -1; }
-    if (n > SLOG_MAXCOL) n = SLOG_MAXCOL;
+    if (n > SLOG_MAXCOL) { L->drop_cols = n - SLOG_MAXCOL; n = SLOG_MAXCOL; }   /* said in the summary */
     if (!(L->col = calloc((size_t)n, sizeof *L->col))) { snprintf(err, en, "out of memory"); return -1; }
     for (i = 0; i < nv && L->ncol < n; i++) {
         slog_col *c;
@@ -194,7 +207,14 @@ int slog_open(slog *L, const char *path, double interval, const slog_val *v, int
         put_field(L, hd, 0);
     }
     fputs("\r\n", L->f);   /* RFC 4180 line ends: spreadsheets on every system read them */
-    if (flush_row(L) != 0) { snprintf(err, en, "cannot write %s: %s", path, strerror(errno)); return -1; }
+    if (flush_row(L) != 0) {   /* (finding 11: the file and the columns are not left behind) */
+        snprintf(err, en, "cannot write %s: %s", path, strerror(errno));
+        if (!L->to_stdout) fclose(L->f);
+        L->f = NULL;
+        free(L->col);
+        L->col = NULL;
+        return -1;
+    }
     return 0;
 }
 
@@ -222,10 +242,14 @@ int slog_row(slog *L, double wall, double mono, const char *run, const slog_val 
             r = L->nrun++;
             snprintf(L->run_name[r], sizeof L->run_name[r], "%s", run);
             L->run_t0[r] = wall;
+        } else if (strncmp(L->drop_last, run, sizeof L->drop_last - 1)) {   /* past the list: counted once, said in the summary */
+            L->drop_runs++;
+            snprintf(L->drop_last, sizeof L->drop_last, "%s", run);
         }
         if (r >= 0) { L->run_rows[r]++; L->run_t1[r] = wall; }
     }
     L->cur_run = r;
+    if (!*run) L->drop_last[0] = 0;
     slog_time(wall, b, sizeof b);
     put_field(L, b, 1);
     slog_num(el, 3, b, sizeof b);
@@ -303,6 +327,15 @@ int slog_close(slog *L, const char *why, FILE *sum_to, char *sumpath, size_t sn)
         } else fprintf(f, "No rows were written.\n");
         fprintf(f, "Ended by:    %s%s\n", why && *why ? why : "-", L->werr ? " (a row could not be written: disk full or the drive went away?)" : "");
         fprintf(f, "Columns:     %d sensors. Readings that were missing at a row (empty cells) are not in these numbers.\n", L->ncol);
+        if (L->drop_cols)   /* (Fable review of 4.2.1, finding 11: nothing is dropped without a word) */
+            fprintf(f, "             %d more sensor%s matched but %s not logged: at most %d columns (narrow the list with --sensors).\n",
+                    L->drop_cols, L->drop_cols == 1 ? "" : "s", L->drop_cols == 1 ? "was" : "were", SLOG_MAXCOL);
+        if (L->drop_vals)
+            fprintf(f, "             SRS reads at most %d readings at a row; %d more were not read (they could not be columns).\n",
+                    SLOG_MAXVAL, L->drop_vals);
+        if (L->sync_fail && !L->to_stdout)
+            fprintf(f, "Disk sync:   not possible on this file (%s): the rows were handed to the system but not forced to the "
+                    "disk, so a hard reset can lose the last rows.\n", strerror(L->sync_errno));
         if (L->nrun) {
             fprintf(f, "Test runs:   %d (the \"run\" column)\n", L->nrun);
             for (r = 0; r < L->nrun; r++) {
@@ -311,6 +344,9 @@ int slog_close(slog *L, const char *why, FILE *sum_to, char *sumpath, size_t sn)
                 fprintf(f, "             %d. %s: from %s, %s, %ld row%s\n", r + 1, L->run_name[r], t0, d, L->run_rows[r], L->run_rows[r] == 1 ? "" : "s");
             }
         } else fprintf(f, "Test runs:   none (no SRS test ran while it logged)\n");
+        if (L->drop_runs)
+            fprintf(f, "             %d more test run%s not listed here (at most %d); the \"run\" column still names %s.\n",
+                    L->drop_runs, L->drop_runs == 1 ? " is" : "s are", SLOG_MAXRUN, L->drop_runs == 1 ? "it" : "them");
         fprintf(f, "\nThe whole log:\n");
         sum_table(f, L, -1);
         for (r = 0; r < L->nrun; r++) {

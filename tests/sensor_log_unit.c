@@ -8,6 +8,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../sensor_log.h"
 
+#include <errno.h>
 #include <locale.h>
 #include <math.h>
 #include <stdio.h>
@@ -197,6 +198,53 @@ int main(void)
     sum = slurp(sp);
     CHECK(sum && strstr(sum, "No rows were written."), "no rows: said");
     free(sum);
+
+    /* (Fable review of 4.2.1, finding 11) */
+    slog_fmt(b, sizeof b, "%.3g times over %.1f s", 0.00106, 20.5);
+    CHECK(!strcmp(b, "0.00106 times over 20.5 s"), "slog_fmt: a dot%s: %s", locale_ok ? " under de_DE" : " (de_DE not installed)", b);
+    CHECK(slog_parse_duration("1e999") < 0 && slog_parse_duration("1e400m") < 0, "--duration 1e999 (infinite) refused");
+    /* a header that cannot be written (/dev/full): refused, and the file and the columns are not left open (ASan: no leak) */
+    if (access("/dev/full", W_OK) == 0) {
+        CHECK(slog_open(&L, "/dev/full", 1, v, 4, NULL, err, sizeof err) != 0 && !L.f && !L.col && strstr(err, "cannot write"),
+              "/dev/full: refused, nothing left open (%s)", err);
+    }
+    /* a file that cannot be synced to the disk (/dev/null: EINVAL): fflush only, and the summary says so */
+    if (access("/dev/null", W_OK) == 0) {
+        CHECK(slog_open(&L, "/dev/null", 1, v, 4, NULL, err, sizeof err) == 0 && L.sync_fail && L.sync_errno == EINVAL,
+              "/dev/null: no fdatasync (%d, errno %d)", L.sync_fail, L.sync_errno);
+        snprintf(L.path, sizeof L.path, "%s/nosync.csv", dir);   /* (its summary beside a file of the test folder) */
+        slog_close(&L, "stopped", stderr, sp, sizeof sp);
+        sum = slurp(sp);
+        CHECK(sum && strstr(sum, "Disk sync:   not possible on this file (") && strstr(sum, "a hard reset can lose the last rows"),
+              "the summary says the rows were not forced to the disk: %s", sum ? sum : "(none)");
+        free(sum);
+    }
+    /* more columns than SLOG_MAXCOL, and more test runs than SLOG_MAXRUN: counted, and said */
+    {
+        int nv = SLOG_MAXCOL + 3, i;
+        slog_val *mv = calloc((size_t)nv, sizeof *mv);
+        char rn[40];
+        for (i = 0; mv && i < nv; i++) {
+            snprintf(rn, sizeof rn, "chip/in%d", i);
+            val(&mv[i], rn, rn, "V", 1, 1.0);
+        }
+        CHECK(mv && slog_open(&L, path, 1, mv, nv, NULL, err, sizeof err) == 0 && L.ncol == SLOG_MAXCOL && L.drop_cols == 3,
+              "%d columns picked: %d logged, %d counted as not logged", nv, L.ncol, L.drop_cols);
+        for (i = 0; mv && i < SLOG_MAXRUN + 5; i++) {
+            snprintf(rn, sizeof rn, "Run %d", i);
+            slog_row(&L, 1797500000.0 + i, 100.0 + i, rn, mv, nv);
+            slog_row(&L, 1797500000.5 + i, 100.5 + i, rn, mv, nv);   /* (the same run twice: counted once) */
+        }
+        L.drop_vals = 7;
+        CHECK(L.nrun == SLOG_MAXRUN && L.drop_runs == 5, "%d runs: %d listed, %d counted past the list", SLOG_MAXRUN + 5, L.nrun, L.drop_runs);
+        slog_close(&L, "stopped", stderr, sp, sizeof sp);
+        sum = slurp(sp);
+        CHECK(sum && strstr(sum, "3 more sensors matched but were not logged: at most 512 columns"), "summary: the columns not logged");
+        CHECK(sum && strstr(sum, "5 more test runs are not listed here (at most 32); the \"run\" column still names them."), "summary: the runs not listed");
+        CHECK(sum && strstr(sum, "SRS reads at most 1024 readings at a row; 7 more were not read"), "summary: the readings not read");
+        free(sum);
+        free(mv);
+    }
 
     snprintf(b, sizeof b, "rm -rf %s", dir);
     if (system(b) != 0) printf("  (could not remove %s)\n", dir);

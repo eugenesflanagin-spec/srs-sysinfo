@@ -157,12 +157,13 @@ after=$(tail -n +"${first:-1}" <<<"$W")
 ! grep -qx '' <<<"$after" && ok "no empty cell after the first value ($(wc -l <<<"$after") rows)" || bad "empty cells after the first value: $(tr '\n' ' ' <<<"$W")"
 awk '{ if ($1 < 40 || $1 > 60) bad = 1 } END { exit bad }' <<<"$after" && ok "every value 40 - 60 W, no 0 W and no double spike ($(sort -u <<<"$after" | tr '\n' ' '))" || bad "held values: $(tr '\n' ' ' <<<"$after")"
 
-echo "== an amdgpu card whose firmware reports its energy counter: written only after the 20 s check (4.2.1 ruling)"
+echo "== an amdgpu card whose firmware reports its energy counter: written only while the 20 s check agrees (4.2.1 ruling, Fable review finding 3)"
 mkdir -p "$G/hwmon/hwmon7"; echo 100000000 >"$G/hwmon/hwmon7/power1_average"   # the card's reported power: 100 W
 # (a) the counter agrees (100 W, crossing the 32-bit wrap after 2 s): empty cells during the check, then about 100 W
+#     (the interval with the wrap is never in the check: finding 9)
 gm_writer "$G/gpu_metrics" 100 $((4294967296 - 100 * 65536 * 2)) & WPID=$!
 sleep 0.1
-( cd "$TMP" && timeout 60 "$BIN" sensors --log gm.csv --interval 1 --duration 26 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
+( cd "$TMP" && timeout 60 "$BIN" sensors --log gm.csv --interval 1 --duration 27 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ); rc=$?
 stop
 L=$TMP/gm.csv
 c=$(col "$L" 'card0 GPU energy counter power [W]')
@@ -186,8 +187,45 @@ L=$TMP/gmbad.csv
 c=$(col "$L" 'card0 GPU energy counter power [W]')
 [ $rc = 0 ] && [ -n "$c" ] && [ "$(tail -n +2 "$L" | wc -l)" -ge 20 ] && [ -z "$(cells "$L" "$c" | tr -d '\n')" ] \
     && ok "a counter 1000x lower than the reported power: the column stays, every cell empty ($(tail -n +2 "$L" | wc -l) rows)" || bad "disagreeing counter (exit $rc): $(cells "$L" "${c:-1}" | tr '\n' ' ')"
-grep -q 'card0 GPU energy counter power: unverified - it read 0\.00[01][0-9]* times the card.s reported power during the 2. s check, so no value was written' "$L.summary.txt" \
+grep -q 'card0 GPU energy counter power: unverified - it read 0\.00[01][0-9]* times the card.s reported power over the last 2. s checked, so no value was written' "$L.summary.txt" \
     && ok "the summary says \"unverified\" and why" || bad "summary: $(tail -4 "$L.summary.txt")"
+# (c) Fable review finding 3: the counter agrees at 100 W, then the card reports 1000 W while the counter stays at 100 W:
+#     the check goes on, so the cells go empty within a few seconds (never 100 W for a 1000 W card), and the summary says so
+echo 100000000 >"$G/hwmon/hwmon7/power1_average"
+gm_writer "$G/gpu_metrics" 100 1000 & WPID=$!
+sleep 0.1
+( cd "$TMP" && LC_ALL=de_DE.UTF-8 timeout 60 "$BIN" sensors --log gmleave.csv --interval 1 --duration 33 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ) & LP=$!
+# (switch after the 24th row is written, not after a fixed time, so a slow start under load cannot move it)
+for i in $(seq 400); do [ "$(tail -n +2 "$TMP/gmleave.csv" 2>/dev/null | wc -l)" -ge 24 ] && break; sleep 0.1; done
+sleep 0.3
+echo 1000000000 >"$G/hwmon/hwmon7/power1_average"
+wait $LP; rc=$?
+stop
+L=$TMP/gmleave.csv
+c=$(col "$L" 'card0 GPU energy counter power [W]')
+A=$(cells "$L" "${c:-1}")
+[ $rc = 0 ] && [ -n "$(sed -n '21,25p' <<<"$A" | tr -d '\n')" ] && [ -z "$(tail -3 <<<"$A" | tr -d '\n')" ] \
+    && ok "agreed, then left the band: values while it agreed, empty cells after (never 100 W for a 1000 W card): $(tr '\n' ' ' <<<"$A")" \
+    || bad "left the band (exit $rc): $(tr '\n' ' ' <<<"$A")"
+grep -q 'card0 GPU energy counter power: it agreed with the card.s reported power at first, then read 0\.[0-9]* times it over the last 20 s checked: the cells are empty from then on' "$L.summary.txt" \
+    && ok "the summary says it agreed at first and then not" || bad "summary: $(tail -4 "$L.summary.txt")"
+# (d) finding 9: the counter restarts (a GPU reset) about 200 J below the top of 32 bits once the check has passed: read as
+#     a wrap that would be some 200 W for a 30 W card - not written (an empty cell), and the values go on from the new start
+echo 30000000 >"$G/hwmon/hwmon7/power1_average"
+gm_writer "$G/gpu_metrics" 30 $((4294967296 - 30 * 65536 * 24 - 200 * 65536)) & WPID=$!
+sleep 0.1
+( cd "$TMP" && timeout 60 "$BIN" sensors --log gmreset.csv --interval 1 --duration 30 --sensors 'card0*' >"$TMP/out" 2>"$TMP/err" ) & LP=$!
+for i in $(seq 400); do [ "$(tail -n +2 "$TMP/gmreset.csv" 2>/dev/null | wc -l)" -ge 24 ] && break; sleep 0.1; done
+sleep 0.3
+stop; gm_writer "$G/gpu_metrics" 30 $((3 * 65536)) & WPID=$!
+wait $LP; rc=$?
+stop
+L=$TMP/gmreset.csv
+c=$(col "$L" 'card0 GPU energy counter power [W]')
+A=$(cells "$L" "${c:-1}")
+W=$(tail -n +21 <<<"$A" | grep -v '^$')
+[ $rc = 0 ] && [ "$(wc -l <<<"$W")" -ge 4 ] && awk '{ if ($1 < 25 || $1 > 36) bad = 1 } END { exit bad }' <<<"$W" && [ -n "$(tail -2 <<<"$A" | tr -d '\n')" ] \
+    && ok "a restart just below 2^32: no phantom watts written ($(tr '\n' ' ' <<<"$W")), values again after it" || bad "restart near the wrap (exit $rc): $(tr '\n' ' ' <<<"$A")"
 rm -rf "$G/hwmon"
 printf '\x78\x00\x01\x03' >"$G/gpu_metrics"; head -c 116 /dev/zero | tr '\0' '\377' >>"$G/gpu_metrics"   # all ones again
 
@@ -206,7 +244,7 @@ timeout 30 "$BIN" sensors --log - --interval 0.5 --duration 1 --sensors 'k10temp
 grep -q 'Minimum' "$TMP/err" && ok "FILE -: the summary goes to stderr" || bad "stdout log summary: $(cat "$TMP/err")"
 
 echo "== refusals"
-for a in "--interval 0.2" "--interval 61" "--duration ten" "--sensors nothing*" ""; do
+for a in "--interval 0.2" "--interval 61" "--duration ten" "--duration 1e999" "--sensors nothing*" ""; do
     # shellcheck disable=SC2086
     ( cd "$TMP" && timeout 30 "$BIN" sensors $( [ -n "$a" ] && echo --log x.csv ) $a >"$TMP/out" 2>"$TMP/err" ); rc=$?
     [ $rc = 2 ] && [ -s "$TMP/err" ] && ! grep -q '^Logging' "$TMP/err" && ok "'${a:-no --log}': exit 2, said why ($(head -1 "$TMP/err"))" || bad "'${a:-no --log}': exit $rc, $(head -1 "$TMP/err")"

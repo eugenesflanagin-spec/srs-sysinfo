@@ -55,10 +55,10 @@ static int rd_num(const char *path, double *v)
 /* per card: the start of the interval (a value and when SRS first saw it), the last watts. The 4.2.1 held-counter rule as
    in sec_sensors.c: a counter that has held its value is averaged over 1.5 s at least; no new value yet = the last watts of
    the last 10 s; unchanged for 2.5 s = not moving (an awake card always uses power): no reading, never 0 W.
-   4.2.1 (controller ruling): the counter's unit is documented only for data-centre cards, so its watts are written only
-   once they have passed Power & Cost's plausibility check against the card's reported power (ge_check_add, gpu_energy.h;
-   the same check, run here per card for this program's run). Until then, and for good if it fails, the cell is empty and
-   the summary says "unverified" (slog_gpu_check_notes) */
+   4.2.1: the counter's unit is documented only for data-centre cards, so its watts are written only while they agree with
+   the card's reported power by Power & Cost's plausibility check (ge_check_add, gpu_energy.h: the last 20 s at 5 W or
+   more, compared all the time; the same check, run here per card for this program's run). Before the first agreement, and
+   while a later window does not agree, the cell is empty and the summary says so (slog_gpu_check_notes) */
 typedef struct { char card[32], dn[32]; unsigned long long e0; double t0, lw, lt; int have, held, wide; ge_check_t chk; } gen_st;
 static gen_st g_gen[8];
 static int g_ngen;
@@ -70,7 +70,7 @@ static double gpu_counter_watts(const char *card, const char *dn, const ge_read_
 {
     gen_st *g = NULL;
     double t = boot_s(), w = NAN, span, d;
-    int i;
+    int i, wrap = 0;
     pthread_mutex_lock(&g_gmx);
     for (i = 0; i < g_ngen; i++) if (!strcmp(g_gen[i].card, card)) g = &g_gen[i];
     if (!g && g_ngen < 8) {
@@ -95,12 +95,15 @@ static double gpu_counter_watts(const char *card, const char *dn, const ge_read_
         goto out;
     }
     if (r->raw > g->e0) d = (double)(r->raw - g->e0);
-    else if (!g->wide) d = (double)r->raw + GE_WRAP_UNITS - (double)g->e0;   /* a 32-bit wrap */
+    else if (!g->wide) { d = (double)r->raw + GE_WRAP_UNITS - (double)g->e0; wrap = 1; }   /* a 32-bit wrap */
     else { g->e0 = r->raw; g->t0 = t; goto out; }   /* went down: a reset; this value is the new start */
     if (g->held && span < 1.5) { if (!isnan(g->lw) && t - g->lt < 10) w = g->lw; goto out; }   /* too soon: keep the start */
     w = span > 0 ? d * GE_UNIT_UJ / 1e6 / span : NAN;
     if (!(w >= 0 && w <= 1000)) w = NAN;   /* a reset seen as a jump */
-    if (!isnan(w)) ge_check_add(&g->chk, w, sw, span);
+    /* (finding 9) a counter that restarted (a GPU reset, a resume) just below 2^32 looks like a wrap: a wrap is a value only
+       when it agrees with the card's reported power, else this value is the new start (an empty cell); never in the check */
+    if (wrap && !isnan(w) && !ge_wrap_plausible(w, sw)) { g->e0 = r->raw; g->t0 = t; g->held = 0; g->lw = NAN; w = NAN; goto out; }
+    if (!isnan(w) && !wrap) ge_check_add(&g->chk, w, sw, span);
     g->e0 = r->raw;
     g->t0 = t;
     g->lw = w;
@@ -132,7 +135,7 @@ int slog_gpu_check_notes(char *out, size_t n, const char *only)
 {
     size_t o = 0;
     int i, k = 0;
-    char key[96];
+    char key[96], ratio[32], secs[32];   /* (finding 11: numbers with a decimal point in every locale) */
     if (n) out[0] = 0;
     pthread_mutex_lock(&g_gmx);
     for (i = 0; i < g_ngen && o + 1 < n; i++) {
@@ -140,17 +143,27 @@ int slog_gpu_check_notes(char *out, size_t n, const char *only)
         int l;
         snprintf(key, sizeof key, "drm-%s/energy_accumulator\n", g->card);
         if (only && !strstr(only, key)) continue;   /* not a column of this log */
-        if (g->chk.st > 0)
+        slog_fmt(ratio, sizeof ratio, "%.3g", g->chk.ratio);
+        slog_fmt(secs, sizeof secs, "%.0f", g->chk.t);
+        if (g->chk.st > 0 && !g->chk.fails)
             l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agreed with the card's reported power "
-                         "(%.2f times it over %.0f s); values from then on.\n", g->dn, g->chk.ratio, g->chk.t);
+                         "(%s times it over the last %s s checked); values from its first agreement on.\n", g->dn, ratio, secs);
+        else if (g->chk.st > 0)
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agrees with the card's reported power now "
+                         "(%s times it over the last %s s checked), but it left the band %d time%s during the log: the cells "
+                         "are empty while it did not agree.\n", g->dn, ratio, secs, g->chk.fails, g->chk.fails == 1 ? "" : "s");
+        else if (g->chk.st < 0 && g->chk.passes)
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: it agreed with the card's reported power at first, then "
+                         "read %s times it over the last %s s checked: the cells are empty from then on (while it does not "
+                         "agree).\n", g->dn, ratio, secs);
         else if (g->chk.st < 0)
-            l = snprintf(out + o, n - o, "  %s GPU energy counter power: unverified - it read %.3g times the card's reported "
-                         "power during the %.0f s check, so no value was written (the counter's unit is not documented for "
-                         "this card).\n", g->dn, g->chk.ratio, g->chk.t);
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: unverified - it read %s times the card's reported "
+                         "power over the last %s s checked, so no value was written (the counter's unit is not documented for "
+                         "this card).\n", g->dn, ratio, secs);
         else if (g->have || g->chk.t > 0)
             l = snprintf(out + o, n - o, "  %s GPU energy counter power: unverified - not yet checked against the card's "
-                         "reported power (that needs %.0f s with the card at %.0f W or more on average; %.0f s so far), so "
-                         "no value was written.\n", g->dn, GE_CHECK_S, GE_CHECK_W, g->chk.t);
+                         "reported power (that needs %.0f s with the card at %.0f W or more; %s s so far), so no value was "
+                         "written.\n", g->dn, GE_CHECK_S, GE_CHECK_W, secs);
         else continue;
         if (l < 0) break;
         o += (size_t)l < n - o ? (size_t)l : n - o - 1;
@@ -160,10 +173,11 @@ int slog_gpu_check_notes(char *out, size_t n, const char *only)
     return k;
 }
 
+static __thread int t_more;   /* readings that did not fit (slog_values) */
 static int put(slog_val *out, int n, int max, const char *key, const char *name, const char *unit, int dec, double v, int opt)
 {
     slog_val *x;
-    if (n >= max) return n;
+    if (n >= max) { t_more++; return n; }
     x = &out[n];
     memset(x, 0, sizeof *x);
     snprintf(x->key, sizeof x->key, "%s", key);
@@ -267,12 +281,15 @@ static int pm_values(slog_val *out, int n, int max)
     return n;
 }
 
-int slog_values(slog_val *out, int max, int with_pm)
+int slog_values(slog_val *out, int max, int with_pm, int *more)
 {
-    int n = sens_log_hwmon(out, max);
+    int n;
+    t_more = 0;
+    n = sens_log_hwmon(out, max, &t_more);
     if (n < 0) n = 0;
     n = drm_values(out, n, max);
     if (with_pm) n = pm_values(out, n, max);
+    if (more) *more = t_more;
     return n;
 }
 
@@ -284,7 +301,6 @@ void slog_current_run(char *out, size_t n)
 }
 
 /* ---------------------------------------------------------------- a whole log */
-#define SLOG_MAXVAL 1024
 
 static double wall_s(void)
 {
@@ -298,7 +314,7 @@ int slog_run(slog_job *j)
     slog L;
     slog_val *v = calloc(SLOG_MAXVAL, sizeof *v);
     unsigned char *keep = calloc(SLOG_MAXVAL, 1);
-    int nv, rc = 0;
+    int nv, rc = 0, more = 0;
     double t0, mono, next, tw, tm;   /* tw, tm: when the row's readings were started (its time stamp) */
     char gpu_cols[1024];
     long k = 0;
@@ -306,13 +322,14 @@ int slog_run(slog_job *j)
     if (!v || !keep) { snprintf(j->err, sizeof j->err, "out of memory"); free(v); free(keep); return 2; }
     tw = wall_s();
     tm = mono_s();
-    nv = slog_values(v, SLOG_MAXVAL, j->with_pm);
+    nv = slog_values(v, SLOG_MAXVAL, j->with_pm, &more);
     if (!nv) { snprintf(j->err, sizeof j->err, "no sensor found (no hwmon driver loaded?)"); free(v); free(keep); return 2; }
     if (!slog_pick(v, nv, j->pat, j->npat, keep)) {
         snprintf(j->err, sizeof j->err, "no sensor matches --sensors (sysreport-search sensors --columns lists them)");
         free(v); free(keep); return 2;
     }
     if (slog_open(&L, j->path, j->interval, v, nv, keep, j->err, sizeof j->err) != 0) { free(v); free(keep); return 2; }
+    L.drop_vals = more;
     j->ncol = L.ncol;
     t0 = tm;
     for (;;) {
@@ -340,7 +357,8 @@ int slog_run(slog_job *j)
         if (*j->stop) { j->why = "stopped"; break; }
         tw = wall_s();
         tm = mono_s();
-        nv = slog_values(v, SLOG_MAXVAL, j->with_pm);
+        nv = slog_values(v, SLOG_MAXVAL, j->with_pm, &more);
+        if (more > L.drop_vals) L.drop_vals = more;
     }
     j->elapsed = mono_s() - t0;
     {   /* this log's GPU energy-counter columns (their check goes into the summary below) */
@@ -379,7 +397,7 @@ int slog_list_columns(FILE *f, const char *const *pat, int npat, int with_pm)
     int nv, i, n = 0;
     char b[64];
     if (!v || !keep) { free(v); free(keep); return -1; }
-    nv = slog_values(v, SLOG_MAXVAL, with_pm);
+    nv = slog_values(v, SLOG_MAXVAL, with_pm, NULL);
     slog_pick(v, nv, pat, npat, keep);
     for (i = 0; i < nv; i++) {
         if (!keep[i]) continue;

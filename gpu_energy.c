@@ -83,13 +83,52 @@ void ge_check_init(ge_check_t *k)
 
 int ge_check_add(ge_check_t *k, double counter_w, double sampled_w, double span)
 {
-    if (k->st != 0 || isnan(counter_w) || isnan(sampled_w) || !(span > 0)) return k->st;
-    k->cj += counter_w * span;
-    k->sj += sampled_w * span;
-    k->t += span;
-    if (k->t >= GE_CHECK_S && k->sj >= GE_CHECK_W * k->t) {
+    int i;
+    if (isnan(counter_w) || isnan(sampled_w) || !(span > 0) || !(sampled_w >= GE_CHECK_W) || !(counter_w >= 0) || isinf(counter_w) ||
+        isinf(sampled_w) || isinf(span))
+        return k->st;
+    if (k->n == GE_CHECK_N) {   /* full (intervals far shorter than 1 s): the two oldest become one, so the window still
+                                   covers GE_CHECK_S seconds */
+        int j;
+        double t2;
+        i = (k->head - k->n + GE_CHECK_N) % GE_CHECK_N;
+        j = (i + 1) % GE_CHECK_N;
+        t2 = k->wt[i] + k->wt[j];
+        k->wc[j] = (k->wc[i] * k->wt[i] + k->wc[j] * k->wt[j]) / t2;
+        k->ws[j] = (k->ws[i] * k->wt[i] + k->ws[j] * k->wt[j]) / t2;
+        k->wt[j] = t2;
+        k->n--;
+    }
+    k->wc[k->head] = counter_w; k->ws[k->head] = sampled_w; k->wt[k->head] = span;
+    k->head = (k->head + 1) % GE_CHECK_N;
+    k->n++;
+    k->cj += counter_w * span; k->sj += sampled_w * span; k->t += span;
+    /* the oldest go while the window still covers GE_CHECK_S without them */
+    while (k->n > 1) {
+        i = (k->head - k->n + GE_CHECK_N) % GE_CHECK_N;
+        if (k->t - k->wt[i] < GE_CHECK_S) break;
+        k->cj -= k->wc[i] * k->wt[i]; k->sj -= k->ws[i] * k->wt[i]; k->t -= k->wt[i];
+        k->n--;
+    }
+    {   /* the sums again from the intervals: no rounding drift over a long session */
+        k->cj = k->sj = k->t = 0;
+        for (i = 0; i < k->n; i++) {
+            int j = (k->head - k->n + i + GE_CHECK_N) % GE_CHECK_N;
+            k->cj += k->wc[j] * k->wt[j]; k->sj += k->ws[j] * k->wt[j]; k->t += k->wt[j];
+        }
+    }
+    if (k->t >= GE_CHECK_S - 1e-9 && k->sj > 0) {
+        int st;
         k->ratio = k->cj / k->sj;
-        k->st = k->ratio >= GE_CHECK_LO && k->ratio <= GE_CHECK_HI ? 1 : -1;
+        st = k->ratio >= GE_CHECK_LO && k->ratio <= GE_CHECK_HI ? 1 : -1;
+        if (st != k->st) { if (st > 0) k->passes++; else k->fails++; }
+        k->st = st;
     }
     return k->st;
+}
+
+int ge_wrap_plausible(double counter_w, double sampled_w)
+{
+    if (isnan(counter_w) || isnan(sampled_w) || !(sampled_w > 0)) return 0;
+    return counter_w >= GE_CHECK_LO * sampled_w && counter_w <= GE_CHECK_HI * sampled_w;
 }

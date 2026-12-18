@@ -25,6 +25,7 @@ typedef struct {
     pm_counter gc;        /* the counter in microjoules (32-bit firmware counters wrap at 2^32 counts) */
     double g_acc_j, g_acc_dt, g_w;   /* the held-counter rule as for the CPU counters; g_w = the counter's last watts (NAN none) */
     int g_held, g_still, g_wide;   /* g_still: it stood still 2.5 s (not moving) until its next new value; g_wide: a counter seen above 2^32 counts (a true 64-bit one: no wrap) */
+    int g_wrapped;        /* (finding 9) a 32-bit wrap is in the joules held for the next reading: they do not feed the check */
     int g_state;          /* the last read's GE_* (gpu_energy.h); -1 = not read yet */
     ge_check_t chk;       /* the check against the sampled power (gpu_energy.h; shared with the sensor log): .st 0 = running,
                              1 = passed (the counter is used), -1 = failed; .ratio = counter / sampled at its end */

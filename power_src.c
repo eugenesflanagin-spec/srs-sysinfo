@@ -321,7 +321,7 @@ static void ge_reset(psrc_chan *c)
 {
     c->gc.have = 0;
     c->g_acc_j = c->g_acc_dt = 0;
-    c->g_held = c->g_still = 0;
+    c->g_held = c->g_still = c->g_wrapped = 0;
     c->g_w = NAN;
 }
 
@@ -334,13 +334,8 @@ static int gpu_counter_read(psrc_chan *c, double dt, double sw)
     double ww = NAN;
     const char *why = NULL;
     char tmp[160];
-    if (c->chk.st < 0) {   /* the check failed: the sampled power for the rest of this session */
-        snprintf(tmp, sizeof tmp, "not used: it read %.3g times the sampled power during the check", c->chk.ratio);
-        snprintf(c->how, sizeof c->how, "sampled power (energy counter: %s)", tmp);
-        c->w = sw;
-        c->g_use = 0;
-        return 0;
-    }
+    /* (Fable review finding 3) the counter is read and checked all the time: a counter that left the band is not used
+       (the sampled power instead) until a later window agrees again */
     ge_read(c->gm, &r);
     if (r.st != c->g_state) ge_reset(c);   /* the first read, or the state changed */
     c->g_state = r.st;
@@ -351,13 +346,21 @@ static int gpu_counter_read(psrc_chan *c, double dt, double sw)
         c->gc.max_range = c->g_wide ? 0 : GE_WRAP_UNITS * GE_UNIT_UJ;
         uj = (double)r.raw * GE_UNIT_UJ;
         j = pm_counter_step(&c->gc, uj, dt, PSRC_GE_MAX_W, &f);
-        f &= ~PM_F_WRAP;   /* a wrap of this counter is normal (every few minutes under load) */
+        /* a wrap of this counter is normal (every few minutes under load), but a counter that restarted (a GPU reset, a
+           resume) just below 2^32 looks the same (finding 9): a wrap is used only when its watts agree with the sampled
+           power, else the interval is a reset (the last reading held); and it never feeds the check */
+        if ((f & PM_F_WRAP) && j >= 0 && dt > 0) {
+            if (ge_wrap_plausible(j / dt, sw)) c->g_wrapped = 1;
+            else j = -1;
+        }
+        f &= ~PM_F_WRAP;
         if (j >= 0 && dt > 0) {
             hs = held_step(j, dt, &c->g_acc_j, &c->g_acc_dt, &c->g_held, &c->g_w, &span);
             if (hs != HS_HOLD) c->g_still = hs == HS_STILL;
             if (hs == HS_W) {
-                /* the check: the counter's joules against the sampled power's (gpu_energy.h) */
-                if (c->chk.st == 0 && ge_check_add(&c->chk, c->g_w, sw, span) < 0) return gpu_counter_read(c, dt, sw);   /* says so, uses sw */
+                /* the check: the counter's joules against the sampled power's (gpu_energy.h), never with a wrap in them */
+                if (!c->g_wrapped) ge_check_add(&c->chk, c->g_w, sw, span);
+                c->g_wrapped = 0;
                 ww = c->g_w;
                 use = c->chk.st > 0;
                 if (!use) why = "being checked against the sampled power";
@@ -370,8 +373,13 @@ static int gpu_counter_read(psrc_chan *c, double dt, double sw)
             }
         } else {
             c->g_acc_j = c->g_acc_dt = 0;
+            c->g_wrapped = 0;
             if (j < 0 && dt > 0 && c->chk.st > 0 && !isnan(c->g_w)) { ww = c->g_w; use = 1; f |= PM_F_EST; }   /* a reset: hold */
             else why = "waiting for its first reading";
+        }
+        if (!use && c->chk.st < 0) {   /* the last full window did not agree */
+            snprintf(tmp, sizeof tmp, "not used: it read %.3g times the sampled power over the last %.0f s checked", c->chk.ratio, GE_CHECK_S);
+            why = tmp;
         }
     } else
         why = ge_state_text(r.st);

@@ -979,7 +979,7 @@ static int sens_unused(const sens *s)
    compute formulas, energy counters as watts by the held-counter rule, never waiting longer than 200 ms). Inputs marked not
    connected (floating Super-I/O pins) or ignored in sensors.conf are left out. key = "<libsensors chip name>/<input>"
    (stable when hwmon numbers change), name = "<chip> <label>" (the libsensors name when two chips share a driver name) */
-int sens_log_hwmon(slog_val *out, int max)
+int sens_log_hwmon(slog_val *out, int max, int *more)
 {
     static const char *const unit[K_N] = { "C", "RPM", "V", "W", "W", "A", "%RH", "MHz", "%" };
     static const int dec[K_N] = { 1, 0, 3, 2, 2, 3, 1, 0, 0 };
@@ -987,14 +987,15 @@ int sens_log_hwmon(slog_val *out, int max)
     int nc, i, k, j, n = 0;
     pthread_mutex_lock(&g_mx);
     nc = collect(&cs, 1);
-    for (i = 0; i < nc && n < max; i++) {
+    for (i = 0; i < nc; i++) {
         const chip *c = &cs[i];
         int dup = 0;
         for (j = 0; j < nc; j++) if (j != i && !strcmp(cs[j].name, c->name)) dup = 1;
-        for (k = 0; k < c->n && n < max; k++) {
+        for (k = 0; k < c->n; k++) {
             const sens *x = &c->s[k];
             slog_val *v = &out[n];
             if (x->nc || x->ignored) continue;
+            if (n >= max) { if (more) (*more)++; continue; }   /* counted: the summary says how many did not fit */
             memset(v, 0, sizeof *v);
             snprintf(v->key, sizeof v->key, "%s/%s", c->cname, x->base);
             snprintf(v->name, sizeof v->name, "%s %s%s", dup ? c->cname : c->name, x->label, x->kind == K_ENERGY ? " power" : "");

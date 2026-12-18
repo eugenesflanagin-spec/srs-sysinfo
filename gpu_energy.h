@@ -48,23 +48,34 @@ typedef struct {
     unsigned long long raw;    /* the counter in counts (GE_OK only) */
 } ge_read_t;
 
-/* the plausibility check (4.2.1): over at least GE_CHECK_S seconds in which the card's sampled power (power1_average)
-   averaged GE_CHECK_W or more, the counter's joules must be GE_CHECK_LO - GE_CHECK_HI times the sampled power's. A wrong
-   unit is off by 1000 or more; the counter may include more of the card than the sampled power does, hence the width.
-   Passed: the counter may be used from then on; failed: not for the rest of that session */
+/* the plausibility check (4.2.1): the counter's joules must be GE_CHECK_LO - GE_CHECK_HI times the sampled power's
+   (power1_average) over the last GE_CHECK_S seconds in which the card's sampled power was GE_CHECK_W or more. A wrong unit
+   is off by 1000 or more; the counter may include more of the card than the sampled power does, hence the width.
+   (Fable review of 4.2.1, finding 3) A sliding window: time below GE_CHECK_W is left out (it would let an idle stretch
+   decide for a later load), only the last GE_CHECK_S seconds count, and the comparison goes on after a pass - a counter
+   that leaves the band is not used again until a later window agrees. A counter is never used before its first full
+   window has agreed */
 #define GE_CHECK_S  20.0
 #define GE_CHECK_W  5.0
 #define GE_CHECK_LO 0.5
 #define GE_CHECK_HI 2.0
+#define GE_CHECK_N  128                        /* intervals kept (at 1 s reads 20 fill the window; at 0.25 s, 80) */
 typedef struct {
-    int st;                    /* 0 = running (not used yet), 1 = passed, -1 = failed */
-    double cj, sj, t;          /* the sums: the counter's joules, the sampled power's joules, the seconds */
-    double ratio;              /* counter / sampled at the end of the check (NAN while running) */
+    int st;                    /* 0 = no full window yet (not used), 1 = the last window agreed (used), -1 = it did not */
+    int passes, fails;         /* how many times the verdict became 1, and -1 (a counter that agreed, then left the band: both) */
+    double cj, sj, t;          /* the window's sums: the counter's joules, the sampled power's joules, its seconds */
+    double ratio;              /* counter / sampled over the last full window (NAN before the first) */
+    int head, n;               /* the window's intervals (a ring) */
+    double wc[GE_CHECK_N], ws[GE_CHECK_N], wt[GE_CHECK_N];
 } ge_check_t;
 void ge_check_init(ge_check_t *k);
 /* one interval of span seconds in which the counter gave counter_w watts and the sampled power was sampled_w (NAN = no
-   reading: the interval is not counted). Returns k->st */
+   reading: the interval is not counted; below GE_CHECK_W: not counted either). Returns k->st */
 int ge_check_add(ge_check_t *k, double counter_w, double sampled_w, double span);
+/* (finding 9) an interval in which a 32-bit counter seems to have wrapped around: a counter that restarted (a GPU reset, a
+   resume) just below 2^32 looks the same. Plausible only when its watts are GE_CHECK_LO - GE_CHECK_HI times the sampled
+   power (NAN: no sampled power, not plausible). Such an interval never feeds the check, and is used only when plausible */
+int ge_wrap_plausible(double counter_w, double sampled_w);
 
 /* decode a gpu_metrics blob; returns r->st */
 int ge_decode(const unsigned char *buf, size_t len, ge_read_t *r);
