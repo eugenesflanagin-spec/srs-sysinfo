@@ -69,6 +69,7 @@
 #include "burnerd_nvidia.h"
 #include "burner_card.h"
 #include "burner_plan.h"
+#include "gpu_tune.h"   /* GTUNE_ERR_MAX only: the size check at msg[] below (no GUI, no I/O in this header) */
 #include "burnerd_req.h"
 #include "burnerd_session.h"
 #include "burnerd_watch.h"
@@ -1614,6 +1615,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     fan_now f0, f1;
     bc_fan *raw0 = NULL, *raw1 = NULL;
     char msg[2400], why[900], cmd[64], shown[BF_POINTS_TEXT * 2];   /* (msg: R4, room for a triple fault; gtune_result.error matches) */
+    _Static_assert(sizeof msg == GTUNE_ERR_MAX, "burnerd_write.c msg[] and gpu_tune.h GTUNE_ERR_MAX (gtune_result.error) must be the same size");
     int gated = 0, rc, i, fc = -1, committed = 0, failed = 0, nc = 0, noted = 0, staged_pts = 0, k, was_dirty = FD_NONE, marked = 0;
     int curve_raw = 0, zero_raw = 0, stop_raw = 0;   /* the three files as read (bc_fan states), parsed or not */
     char pw_moved[600] = "";        /* what became of the power limit a commit of this request moved ("" = it did not) */
