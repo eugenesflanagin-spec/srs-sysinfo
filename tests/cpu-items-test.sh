@@ -341,6 +341,67 @@ else
     echo "  skip  [ec-live] through the service (no SRS-BURNERD-TEST / FAKE-SYSFS.SO given)"
 fi
 
+echo "== [stornvme] (4.2.2 R1): each NVMe drive's power state in the report, through SRS's GPU service (asked once per report)"
+n=$("$BIN" --list | grep -c '^stornvme\b'); [ "$n" = 1 ] && ok "--list names stornvme once" || bad "stornvme listed $n times"
+O=$(run '[stornvme]')
+hasnt "$O" "Power state" "no service asked (test mode, no test socket): no power-state row, the 4.2.1 report"
+# the report reads the real /sys/class/nvme (names, model: plain sysfs reads, as every report does); the test service answers for
+# those names from a made-up root - no real drive is ever sent a command
+RN=$(ls /sys/class/nvme 2>/dev/null | grep -E '^nvme[0-9]+$' | sort -V | head -2 | tr '\n' ' ')
+set -- $RN
+if [ $# -ge 1 ] && [ -n "$BDT" ] && [ -x "$BDT" ]; then
+    R=$TMP/nvroot; NF=$R/fake-nvme; SOCK=$TMP/run/srs-burnerd.sock; CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+    mkdir -p "$R/proc" "$R/run" "$R/dev" "$TMP/run" "$TMP/etc/srs-burner"; chmod 755 "$TMP/etc/srs-burner"
+    k=0
+    for c in "$@"; do
+        mkdir -p "$R/sys/class/nvme/$c" "$NF/$c"; : >"$R/dev/$c"
+        printf 'pcie\n' >"$R/sys/class/nvme/$c/transport"; printf 'SN%s\n' "$c" >"$R/sys/class/nvme/$c/serial"; printf 'Made-up\n' >"$R/sys/class/nvme/$c/model"
+        if [ $k = 0 ]; then printf 'live\n' >"$R/sys/class/nvme/$c/state"; else printf 'resetting\n' >"$R/sys/class/nvme/$c/state"; fi
+        python3 -I -c 'import sys
+b = bytearray(4096); b[263] = 4
+for n, (mp, fl) in enumerate([(800, 0), (500, 0), (300, 0), (100, 2), (500, 3)]):
+    o = 2048 + 32 * n; b[o] = mp & 255; b[o + 1] = mp >> 8; b[o + 3] = fl
+open(sys.argv[1], "wb").write(b)' "$NF/$c/idctrl.bin"
+        echo 4 >"$NF/$c/ps"; k=$((k + 1))
+    done
+    printf 'allowed_uids = %s\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
+    SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh \
+        FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent "$BDT" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && break; sleep 0.05; done
+    O=$(SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK run '[stornvme]')
+    grep -E "^Power state +PS4, up to 0\.05 W \(sleeping\)$" <<<"$O" >/dev/null && ok "$1: \"Power state  PS4, up to 0.05 W (sleeping)\", the Power Usage page's text" \
+        || { bad "$1's power-state row"; grep -F "Power state" <<<"$O"; }
+    if [ $# -ge 2 ]; then
+        grep -E "^Power state +n/a \(not live \(resetting\)\)$" <<<"$O" >/dev/null && ok "$2 (the service could not read it): \"n/a (not live (resetting))\"" \
+            || { bad "$2's power-state row"; grep -F "Power state" <<<"$O"; }
+    fi
+    has "$O" "a rating, not a measurement" "the note under the list says what the number is"
+    [ "$(grep -c . "$NF/opcodes.log" 2>/dev/null)" = 2 ] && ok "one ask for the whole report: Identify + Get Features, once, for the one live drive" \
+        || { bad "commands for one report"; cat "$NF/opcodes.log"; }
+    O=$(SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK run '[stornvme]')
+    [ "$(grep -c . "$NF/opcodes.log" 2>/dev/null)" = 2 ] && ok "a second report within 5 s: the service's cache (no new command)" || bad "a second report sent commands"
+    kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+    printf '{"ok":false,"error":"unknown method (the requests are: status, ...)","code":"bad-request"}\n' >"$TMP/old.reply"
+    python3 -I - "$TMP/old.sock" "$TMP/old.reply" <<'PY' &
+import os, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(sys.argv[1]); s.listen(8); s.settimeout(20)
+r = open(sys.argv[2], "rb").read()
+try:
+    while True:
+        c, _ = s.accept(); c.recv(65536); c.sendall(r); c.close()
+except Exception:
+    pass
+PY
+    DPID=$!
+    for i in $(seq 1 50); do [ -S "$TMP/old.sock" ] && break; sleep 0.05; done
+    O=$(SRS_TESTING=1 SRS_BURNERD_SOCKET=$TMP/old.sock run '[stornvme]')
+    hasnt "$O" "Power state" "an older service (unknown method): no power-state row, no error - the 4.2.1 report"
+    kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+else
+    echo "  skip  [stornvme] through the service (no NVMe controller on this PC, or no SRS-BURNERD-TEST given)"
+fi
+
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "ALL OK" || echo "cpu-items-test: FAILED"
 exit $fail

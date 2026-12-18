@@ -1513,29 +1513,13 @@ void pd_nvme_text(const pd_nvme *d, char *out, int n) { pd_nvme_text_as(d, geteu
 void pd_nvme_text_as(const pd_nvme *d, int root, char *out, int n)
 {
     int o;
-    if (d->ps_have) {
-        /* 4.2.2: "PS3, up to 0.05 W" - the drive's rated maximum for its current state (never measured), " (sleeping)" for a
-           non-operational state. A state with no stated maximum (max_w <= 0: MP 0 or a state beyond NPSS) is "PSn" alone - no
-           number is made up. Watts are printed without losing what the drive stated (whole 0.01 W, or whole 0.0001 W with the MXPS
-           bit; the service sends %.6g, so exactness is judged with a 1e-6 tolerance): 1 W and up have one decimal when that is
-           exact (8.0), else two when exact (1.25), else four (1.2345); under 1 W two decimals when exact (0.05, 0.35), else four
-           (0.0050, 0.0150). */
-        char w[24] = "";
-        if (d->ps_max_w > 0) {
-            double m = d->ps_max_w, t1 = floor(m * 10 + 0.5) / 10, t2 = floor(m * 100 + 0.5) / 100;
-            if (m >= 1.0 && fabs(m - t1) < 1e-6) snprintf(w, sizeof w, "%.1f", m);
-            else if (fabs(m - t2) < 1e-6) snprintf(w, sizeof w, "%.2f", m);
-            else snprintf(w, sizeof w, "%.4f", m);
-        }
-        o = snprintf(out, (size_t)n, "PS%d", d->ps);
-        if (w[0] && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), ", up to %s W", w);
-        if (d->ps_nonop == 1 && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), " (sleeping)");
-    } else if (d->ps_why[0]) {   /* the service could not read this drive: its short reason, cut at 60 characters */
-        if (strlen(d->ps_why) > 60) {
-            int k = 60;
-            while (k > 0 && d->ps_why[k - 1] == ' ') k--;
-            o = snprintf(out, (size_t)n, "n/a (%.*s\u2026)", k, d->ps_why);
-        } else o = snprintf(out, (size_t)n, "n/a (%s)", d->ps_why);
+    if (d->ps_have) {   /* 4.2.2: "PS3, up to 0.05 W" - the drive's rated maximum for its current state (never measured), " (sleeping)"
+                           for a non-operational state, "PSn" alone when the drive states no maximum (cpu_hwread_client.c's one rule) */
+        chr_nvme_ps_fmt(d->ps, d->ps_max_w, d->ps_nonop, out, (size_t)n);
+        o = (int)strlen(out);
+    } else if (d->ps_why[0]) {   /* the service could not read this drive: "n/a (<its short reason>)" */
+        chr_nvme_na_fmt(d->ps_why, out, (size_t)n);
+        o = (int)strlen(out);
     } else
         /* as root the power state is not "needs root": SRS never sends the drive a command itself */
         o = snprintf(out, (size_t)n, "%s", root ? "not read (SRS never sends the drive a command)" : "n/a (needs root)");

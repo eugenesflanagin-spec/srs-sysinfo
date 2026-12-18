@@ -12,6 +12,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "cpu_hwread.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -1556,7 +1557,8 @@ static int disk_hwmon(const char *disk, char *o, size_t sz)
     return 1;
 }
 
-static void nvme_ctrl(srs_out *o, const char *c)
+/* the controller's rows; 1 = it has a power-state row (4.2.2, R1: srs-burnerd's nvme_ps_read, asked once for the whole report) */
+static int nvme_ctrl(srs_out *o, const char *c)
 {
     static const char *const f[][2] = { { "model", "Model" }, { "serial", "Serial number" }, { "firmware_rev", "Firmware" }, { "state", "State" },
                                         { "transport", "Transport" }, { "cntlid", "Controller ID" }, { "cntrltype", "Controller type" },
@@ -1564,12 +1566,18 @@ static void nvme_ctrl(srs_out *o, const char *c)
                                         { "numa_node", "NUMA node" }, { "kato", "Keep-alive" } };
     char p[300], b[512], b2[64], hw[400], rp[PATH_MAX], **n;
     size_t i;
-    int k, cn;
+    int k, cn, ps = 0;
     snprintf(b, sizeof b, "/dev/%s", c);
     so_b(o, C_TEAL, b); so_par(o);
     for (i = 0; i < sizeof f / sizeof *f; i++) {
         snprintf(p, sizeof p, "/sys/class/nvme/%s/%s", c, f[i][0]);
         if (rd_str(p, b, sizeof b)) so_kv(o, f[i][1], i == 0 ? C_BLACK : i == 3 ? C_GREEN : C_VALUE, b);
+        /* 4.2.2 (R1): the drive's NVMe power state, as on the Power Usage page ("PS3, up to 0.05 W", "n/a (<why>)"); no answer
+           from SRS's GPU service (not installed, an older one, not allowed) = no row, as in 4.2.1 */
+        if (i == 3 && chr_nvme_ps_item(c, CHR_NVME_ITEM_WAIT_MS, b, sizeof b) == 0) {
+            so_kv(o, "Power state", strncmp(b, "n/a", 3) ? C_VALUE : C_GRAY, b);
+            ps = 1;
+        }
     }
     snprintf(p, sizeof p, "/sys/class/nvme/%s/device", c);
     if (realpath(p, rp)) so_kv(o, "PCI address", C_PURPLE, base_name(rp));
@@ -1606,6 +1614,7 @@ static void nvme_ctrl(srs_out *o, const char *c)
         }
     }
     dir_free(n, cn);
+    return ps;
 }
 
 static void root_dump(srs_out *o, const char *dev, int full)
@@ -1627,14 +1636,14 @@ static void nvme_list(srs_out *o, int samsung_only)
 {
     static const int tabs[] = { 200 };
     char **n;
-    int c = dir_list("/sys/class/nvme", &n), i, shown = 0, any_cache = 0;
+    int c = dir_list("/sys/class/nvme", &n), i, shown = 0, any_cache = 0, any_ps = 0;
     so_tabs(o, tabs, 1);
     for (i = 0; i < c; i++) {
         char v[32] = "", m[128] = "", ns[80];
         rd_fmt(v, sizeof v, "/sys/class/nvme/%s/device/vendor", n[i]);
         rd_fmt(m, sizeof m, "/sys/class/nvme/%s/model", n[i]);
         if (samsung_only && strcmp(v, "0x144d") && !strstr(m, "Samsung")) continue;
-        nvme_ctrl(o, n[i]);
+        any_ps |= nvme_ctrl(o, n[i]);
         snprintf(ns, sizeof ns, "%sn1", n[i]);
         if (so_root_file((snprintf(m, sizeof m, "nvme-%s.txt", ns), m)) || so_root_file((snprintf(m, sizeof m, "nvme-%s.txt", n[i]), m))) any_cache = 1;
         root_dump(o, ns, 0);
@@ -1645,6 +1654,8 @@ static void nvme_list(srs_out *o, int samsung_only)
     dir_free(n, c);
     if (!shown) so_kv(o, "Status", C_ORANGE, samsung_only ? "No Samsung NVMe controllers found" : "No NVMe controllers found");
     if (shown && !any_cache) so_kv(o, "Identify/SMART", C_GRAY, "Needs root: Menu > Run as root (srs-root)");
+    if (any_ps) so_note(o, "Power state: the drive's current NVMe power state, read by SRS's GPU service (srs-burnerd), and the most power "
+                           "the drive's own table allows in that state - a rating, not a measurement. \"Sleeping\" = a non-operational state.");
     so_note(o, "Linux uses the in-kernel nvme driver for all vendors (Samsung's secnvme / Microsoft's stornvme are Windows-only).");
 }
 

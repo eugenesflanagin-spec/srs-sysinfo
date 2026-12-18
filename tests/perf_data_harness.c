@@ -3,12 +3,14 @@
  *   perf_data_harness --total     (4.2.1) pd_power_total and pd_nvme_text on hand-made snapshots, one line each
  *   perf_data_harness --nvme-ps ROOT_T0 ROOT_T1   (4.2.2) pd_set_nvme_ps(on): the service's answer is $PDH_STUB_REPLY
  *   perf_data_harness --nvme-ps-two|--nvme-ps-reopen ROOT_T0 ROOT_T1   then a second ask ($PDH_STUB_REPLY2), the page reopened or not
+ *   perf_data_harness --nvme-item CTRL...   (4.2.2 R1) the report's power-state row of each controller (cpu_hwread_client.c)
  * With two roots (SRS_TEST_PROC_ROOT trees) it samples ROOT_T0, then ROOT_T1 with dt = 1 s and
  * prints the second snapshot (rates and percentages come from the difference). --live N samples
  * the real system N times one second apart and prints the last one.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../perf_data.h"
+#include "../cpu_hwread.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -176,6 +178,15 @@ int main(int argc, char **argv)
     const pd_snap *s = NULL;
     pd_sampler *ps;
     if (argc == 2 && !strcmp(argv[1], "--total")) return totals();
+    if (argc >= 2 && !strcmp(argv[1], "--nvme-item")) {   /* 4.2.2 R1: the report's NVMe power-state row, per controller named */
+        char tx[160];
+        for (a = 2; a < argc; a++) {
+            if (chr_nvme_ps_item(argv[a], CHR_NVME_ITEM_WAIT_MS, tx, sizeof tx) == 0) printf("item %s: %s\n", argv[a], tx);
+            else printf("item %s: (no row)\n", argv[a]);
+        }
+        printf("stub asks: %d\n", pd_stub_asks);
+        return 0;
+    }
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (!strcmp(argv[a], "--gpu")) gpu = 1;
         else if (!strcmp(argv[a], "--no-procs")) noprocs = 1;

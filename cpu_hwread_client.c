@@ -16,10 +16,13 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define CHR_SOCKET "/run/srs-burnerd.sock"
@@ -73,6 +76,9 @@ static int ask(const char *req, const char *what, int wait_ms, char **line, chr_
         else if (!strcmp(what, "the EC"))   /* (task 11: 256 EC transactions can take a moment; the service keeps the reading) */
             snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (reading the EC's 256 registers can take a moment, or the "
                      "service is just starting); try again in a second", wait_ms / 1000.0);
+        else if (!strcmp(what, "the NVMe power states"))   /* (4.2.2: the service answers within about 2 s whatever the drives do) */
+            snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (it may be just starting); try again in a few seconds",
+                     wait_ms / 1000.0);
         else
             snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (srs-root may be reading the memory controller, or the "
                      "service is just starting); try again in a few seconds", wait_ms / 1000.0);
@@ -147,14 +153,15 @@ int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st)
 /* 4.2.2: the NVMe power states. Unlike the other reads the answer has no "result" wrapper: {"ok":true,"age_ms":N,"nvme":[{"ctrl":
    "nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false}, {"ctrl":"nvme1","ok":false,"why":"..."}]}; max_w and nonop may
    be null (never invented) */
-int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_status *st)
+static int nvme_ps_read_within(int wait_ms, chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_status *st)
 {
     char *line = NULL;
     const char *arr, *e;
     int i, k = 0, age = -1;
     *n = 0;
     if (age_ms) *age_ms = -1;
-    if (ask("{\"method\":\"nvme_ps_read\"}\n", "the NVMe power states", CHR_WAIT_MS, &line, st)) return -1;
+    if (wait_ms <= 0 || wait_ms > CHR_WAIT_MS) wait_ms = CHR_WAIT_MS;
+    if (ask("{\"method\":\"nvme_ps_read\"}\n", "the NVMe power states", wait_ms, &line, st)) return -1;
     arr = tj_key(line, "nvme");
     if (!arr || *arr != '[') {
         st_set(st, CHR_FAILED, NULL, "SRS's GPU service gave an answer SRS does not understand");
@@ -187,6 +194,76 @@ int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_statu
     if (age_ms) *age_ms = st->age_ms;
     free(line);
     return 0;
+}
+
+int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_status *st)
+{
+    return nvme_ps_read_within(CHR_WAIT_MS, rows, max, n, age_ms, st);
+}
+
+void chr_nvme_ps_fmt(int ps, double max_w, int nonop, char *out, size_t n)
+{
+    char w[24] = "";
+    int o;
+    if (max_w > 0) {
+        double t1 = floor(max_w * 10 + 0.5) / 10, t2 = floor(max_w * 100 + 0.5) / 100;
+        if (max_w >= 1.0 && fabs(max_w - t1) < 1e-6) snprintf(w, sizeof w, "%.1f", max_w);
+        else if (fabs(max_w - t2) < 1e-6) snprintf(w, sizeof w, "%.2f", max_w);
+        else snprintf(w, sizeof w, "%.4f", max_w);
+    }
+    o = snprintf(out, n, "PS%d", ps);
+    if (w[0] && o >= 0 && (size_t)o < n) o += snprintf(out + o, n - (size_t)o, ", up to %s W", w);
+    if (nonop == 1 && o >= 0 && (size_t)o < n) snprintf(out + o, n - (size_t)o, " (sleeping)");
+}
+
+void chr_nvme_na_fmt(const char *why, char *out, size_t n)
+{
+    int k = (int)strlen(why);
+    if (k <= 60) { snprintf(out, n, "n/a (%s)", why); return; }
+    for (k = 60; k > 0 && why[k - 1] == ' '; k--) { }
+    snprintf(out, n, "n/a (%.*s\u2026)", k, why);
+}
+
+/* R1: one answer for the whole process, asked at most once per CHR_NVME_ITEM_MS (a report renders [stornvme] and [secnvme], each
+   with several drives: one ask). No answer is kept for the same time, so a refused or missing service is not asked in a loop either */
+static struct {
+    pthread_mutex_t mu;
+    int asked, ok, n;
+    long long at;
+    chr_nvme_ps rows[32];
+} nvi = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static long long chr_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int chr_nvme_ps_item(const char *ctrl, int wait_ms, char *out, size_t n)
+{
+    int i, r = -1;
+    long long now = chr_mono_ms();
+    pthread_mutex_lock(&nvi.mu);
+    if (!nvi.asked || now - nvi.at >= CHR_NVME_ITEM_MS) {
+        chr_status st;
+        int k = 0;
+        nvi.ok = nvme_ps_read_within(wait_ms, nvi.rows, 32, &k, NULL, &st) == 0 && st.state == CHR_OK;
+        nvi.n = nvi.ok ? k : 0;
+        nvi.asked = 1;
+        nvi.at = chr_mono_ms();
+    }
+    for (i = 0; i < nvi.n; i++) {
+        const chr_nvme_ps *x = &nvi.rows[i];
+        if (strcmp(x->ctrl, ctrl)) continue;
+        if (x->ok) chr_nvme_ps_fmt(x->ps, x->max_w, x->nonop, out, n);
+        else if (x->why[0]) chr_nvme_na_fmt(x->why, out, n);
+        else break;
+        r = 0;
+        break;
+    }
+    pthread_mutex_unlock(&nvi.mu);
+    return r;
 }
 
 int chr_umc_read(int channel, chr_umc *out, chr_status *st) { return chr_umc_read_within(channel, CHR_WAIT_MS, out, st); }

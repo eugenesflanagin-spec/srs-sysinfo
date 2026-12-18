@@ -185,6 +185,24 @@ has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state PS1, up to 5.0 W · PC
 NV=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY="$OKR" PDH_STUB_REPLY2='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":false,"why":"still waiting for the drive'"'"'s answer"},{"ctrl":"nvme1","ok":true,"ps":2,"npss":4,"max_w":3,"nonop":false}]}' "$TMP/pdh" --nvme-ps-two "$F/t0" "$F/t1")
 has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state n/a (still waiting for the drive's answer) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "partial answer: the slow nvme0 says why"
 has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state PS2, up to 3.0 W · PCI D3hot · APST off" "partial answer: the healthy nvme1 is fresh"
+# R1 (4.2.2): the report's [stornvme] / [secnvme] row, through the same client: asked once for all the controllers of a report,
+# the same text; no answer (no service, an older one, a refusal, test mode) = no row, as in the 4.2.1 report
+it() { env "$@" XDG_DATA_HOME=/nonexistent SRS_TESTING=1 "$TMP/pdh" --nvme-item nvme0 nvme1 nvme7 nvme0; }
+IT=$(it SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":4,"npss":4,"max_w":0.005,"nonop":true},{"ctrl":"nvme1","ok":false,"why":"not live (resetting)"}]}')
+has "$IT" "item nvme0: PS4, up to 0.0050 W (sleeping)" "report row: the service's answer, the Power Usage page's text"
+has "$IT" "item nvme1: n/a (not live (resetting))" "report row: a drive the service could not read says why"
+has "$IT" "item nvme7: (no row)" "report row: a controller the answer does not name: no row"
+has "$IT" "stub asks: 1" "report row: one ask for four rows (never in a loop)"
+IT=$(it SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":false,"error":"unknown method (the requests are: status, ...)","code":"bad-request"}')
+has "$IT" "item nvme0: (no row)" "report row: an older service: no row (the 4.2.1 report)"
+has "$IT" "stub asks: 1" "report row: ... asked once"
+IT=$(it SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":false,"error":"refused","code":"not-allowed"}')
+has "$IT" "item nvme0: (no row)" "report row: not allowed: no row, no error"
+IT=$(it SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":false,"error":"busy","code":"busy"}')
+has "$IT" "item nvme0: (no row)" "report row: busy: no row"
+IT=$(it -u SRS_BURNERD_SOCKET)
+has "$IT" "item nvme0: (no row)" "report row: test mode without a test socket: no row"
+has "$IT" "stub asks: 0" "report row: ... and the service is never asked"
 N0=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 "$TMP/pdh" "$F/t0" "$F/t1")
 [ "$(grep '^power_total:' <<<"$NV")" = "$(grep '^power_total:' <<<"$N0")" ] && ok "pd_power_total identical with and without the NVMe answer" || bad "power_total changed with the NVMe answer"
 N1=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false}]}' "$TMP/pdh" "$F/t0" "$F/t1")

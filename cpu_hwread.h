@@ -96,6 +96,19 @@ int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st);
    treats as "no answer", not as an error */
 typedef struct { char ctrl[16]; int ok; int ps; double max_w; int nonop; char why[96]; } chr_nvme_ps;   /* why: ok 0's reason ("" = none) */
 int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_status *st);
+/* the one text of an NVMe power state (the Power Usage page and the report): "PS0, up to 8.0 W", "PS4, up to 0.0050 W (sleeping)",
+   "PS2" when the drive states no maximum (max_w <= 0). Watts without losing what the drive stated: 1 W and up one decimal when that
+   is exact, else two when exact, else four; under 1 W two decimals when exact, else four (judged with a 1e-6 tolerance) */
+void chr_nvme_ps_fmt(int ps, double max_w, int nonop, char *out, size_t n);
+/* a drive the service could not read: "n/a (<why>)", the reason cut at 60 characters with an ellipsis */
+void chr_nvme_na_fmt(const char *why, char *out, size_t n);
+/* 4.2.2 (R1): the report's [stornvme] / [secnvme] power-state row for controller ctrl ("nvme0"): 0 = out holds the text
+   (chr_nvme_ps_fmt's, or "n/a (<why>)" for a drive the service could not read); -1 = no row (no answer: no service, an older one,
+   a refusal, busy, test mode, or the answer does not name ctrl). The service is asked at most once per CHR_NVME_ITEM_MS for the
+   whole process (every row of a report shares that answer), waiting at most wait_ms (the GTK main thread renders the items) */
+#define CHR_NVME_ITEM_MS 5000
+#define CHR_NVME_ITEM_WAIT_MS 2500     /* the service answers within about 2 s whatever the drives do (BN_WAIT_MS) */
+int chr_nvme_ps_item(const char *ctrl, int wait_ms, char *out, size_t n);
 /* task 10: one MSR on every CPU SRS's GPU service was handed a descriptor for. ok[i] 1 = v[i] read; 0 = "not readable" (the CPU
    lacks it: never shown as 0). cpu[i] = the CPU of slot i, ncpu slots */
 typedef struct { unsigned msr; char name[40]; int ncpu; int cpu[CHR_MSR_CPUS]; unsigned long long v[CHR_MSR_CPUS]; unsigned char ok[CHR_MSR_CPUS]; } chr_msr;
