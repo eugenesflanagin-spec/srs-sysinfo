@@ -439,6 +439,39 @@ int bench_cancelled(void) { return g_bench_cancel && *g_bench_cancel; }
 typedef struct { bench_mode m; brow *r; int n; double secs; const char *note; } bctx;
 static void bench_fn(srs_out *o, void *c) { bctx *b = c; render_bench(o, b->m, b->r, b->n, b->secs, b->note); }
 
+/* 4.2.2: the Benchmark History result of a CPU Benchmark run: totals, then the slowest and the fastest CPU.
+   CPUs are ranked by Dhrystone (by Whetstone when no Dhrystone was measured); a kind that was not measured is left
+   out, never shown as 0. A Stopped run says "(partial)". */
+static void cpu_hist_text(char *b, size_t bn, const brow *r, int n, int partial)
+{
+    double td = 0, tw = 0;
+    int i, lo = -1, hi = -1, hasd = 0, haswv = 0;
+    const char *pre = partial ? "(partial) " : "";
+    for (i = 0; i < n; i++) { td += r[i].d; tw += r[i].w; if (r[i].d > 0) hasd = 1; if (r[i].w > 0) haswv = 1; }
+    if (!hasd && !haswv) { snprintf(b, bn, "%snothing measured", pre); return; }
+    for (i = 0; i < n; i++) {
+        double v = hasd ? r[i].d : r[i].w;
+        if (v <= 0) continue;
+        if (lo < 0 || v < (hasd ? r[lo].d : r[lo].w)) lo = i;
+        if (hi < 0 || v > (hasd ? r[hi].d : r[hi].w)) hi = i;
+    }
+    {
+        char tot[96] = "", ex[2][128];
+        const int idx[2] = { lo, hi };
+        int k;
+        if (hasd) snprintf(tot, sizeof tot, "%.0f DMIPS", td);
+        if (haswv) { size_t l = strlen(tot); snprintf(tot + l, sizeof tot - l, "%s%.0f MWIPS", l ? ", " : "", tw); }
+        for (k = 0; k < 2; k++) {
+            const brow *x = &r[idx[k]];
+            char v[64] = "";
+            if (x->d > 0) snprintf(v, sizeof v, "%.0f DMIPS", x->d);
+            if (x->w > 0) { size_t l = strlen(v); snprintf(v + l, sizeof v - l, "%s%.0f MWIPS", l ? " / " : "", x->w); }
+            snprintf(ex[k], sizeof ex[k], "%s CPU-%d %s", k ? "highest" : "lowest", x->cpu, v);
+        }
+        snprintf(b, bn, "%s%s; %s, %s", pre, tot, ex[0], ex[1]);
+    }
+}
+
 int bench_run(bench_mode m, double secs, srs_out *o)
 {
     int ncpu = burn_ncpu(), i, n = 0;
@@ -509,6 +542,12 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     c.m = m; c.r = r; c.n = n; c.secs = secs;
     c.note = bench_cancelled() ? "Stopped before the end - the CPUs not listed (and empty cells) were not measured" : NULL;
     bench_save_render(mode_ids[m], bench_fn, &c, o);
+    {   /* 4.2.2: one Benchmark History line per run, like the other benchmarks */
+        char params[96], res[400];
+        snprintf(params, sizeof params, "mode=%s seconds=%g cpus=%d", mode_ids[m], secs, n);
+        cpu_hist_text(res, sizeof res, r, n, bench_cancelled());
+        bench_history_add(mode_ids[m], params, res);
+    }
     return bench_cancelled() ? 1 : 0;
 }
 
@@ -714,6 +753,31 @@ static void ipi_fn(srs_out *o, void *c)
     so_board_footer(o);
 }
 
+/* 4.2.2: the Benchmark History result of an IPI Delay run: min/avg/max over the pairs that share a core (SMT
+   siblings) and over the pairs on different cores; "n/a" for a kind with no pair (no SMT, or only siblings measured).
+   sib(cpu) = the SMT sibling of a CPU, -1 when it has none. */
+static void ipi_hist_text(char *b, size_t bn, const double *m, int n, int (*sib)(int))
+{
+    double mn[2] = { 0, 0 }, mx[2] = { 0, 0 }, sum[2] = { 0, 0 };
+    int cnt[2] = { 0, 0 }, i, j, k;
+    char part[2][96];
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++) {
+            double v = m[i * n + j];
+            k = sib(i) == j ? 0 : 1;
+            if (!cnt[k] || v < mn[k]) mn[k] = v;
+            if (!cnt[k] || v > mx[k]) mx[k] = v;
+            sum[k] += v;
+            cnt[k]++;
+        }
+    for (k = 0; k < 2; k++) {
+        const char *nm = k ? "cross-core" : "sibling";
+        if (cnt[k]) snprintf(part[k], sizeof part[k], "%s min/avg/max %.0f/%.0f/%.0f ns", nm, mn[k], sum[k] / cnt[k], mx[k]);
+        else snprintf(part[k], sizeof part[k], "%s n/a", nm);
+    }
+    snprintf(b, bn, "%s; %s", part[0], part[1]);
+}
+
 int bench_ipi(int max_cpus, int rounds, srs_out *o)
 {
     int n = burn_ncpu(), i, j;
@@ -734,6 +798,12 @@ int bench_ipi(int max_cpus, int rounds, srs_out *o)
     sched_setaffinity(0, sizeof saved, &saved);
     if (bench_cancelled()) { free(c.m); return -2; }   /* a half matrix is not a result: the last one stays */
     bench_save_render("ipi-delay", ipi_fn, &c, o);
+    {   /* 4.2.2: one Benchmark History line per finished run (a Stopped or one-CPU run wrote none above) */
+        char params[64], res[260];
+        snprintf(params, sizeof params, "cpus=%d rounds=%d", n, rounds);
+        ipi_hist_text(res, sizeof res, c.m, n, sibling_of);
+        bench_history_add("ipi-delay", params, res);
+    }
     free(g_ipi_m);
     g_ipi_m = c.m;   /* kept for the GUI heat map */
     g_ipi_n = n;
