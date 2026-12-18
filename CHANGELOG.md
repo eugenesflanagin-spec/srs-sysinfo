@@ -269,7 +269,7 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   of the start-up before the one that logged it, fault bits, machine-check counts, pstore records per start-up, and the
   page; and the release review's cases: a 20,000-character machine-check line, "System userspace is rebooting.", 5000
   start-ups (the newest kept), and absurd times (1e300, a 30-digit time, a pstore time past 9999).
-- `tests/reset-history-test.sh` (43 checks with the window, in `make test-reports`; the command-line part also in
+- `tests/reset-history-test.sh` (50 checks with the window, in `make test-reports`; the command-line part also in
   `make test-asan`): `sysreport-search resets` against a stand-in `journalctl` and made-up pstore folders. It checks the
   rows and words, the exact `journalctl` arguments (no pattern search), the plain-table fallback for older systemd (and a
   journalctl that ignores `-o json`), `--boots`, usage errors, no `journalctl`, test mode, a pstore folder only root may
