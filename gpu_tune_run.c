@@ -2132,11 +2132,12 @@ int gtr_search(const gtr_opts *o)
     static gtr_ctx X;
     gtr_ctx *x = &X;
     const gtune_gpu *g;
-    char why[1200], code[32], msg[1600], started[40], d[400], when[40] = "", q[6600], rrun[64] = "";
+    char why[1200], code[32], msg[GTUNE_ERR_MAX], started[40], d[400], when[40] = "", q[6600], rrun[64] = "";
     int end_ok = 0, returned = 0, lockfd = -1, i, have_good = 0, last_good = BS_NONE, first_fail = BS_NONE, have_sug = 0, sug = BS_NONE, checked = 0,
         end_v[GTV_N], rc, have_part = 0, part = BS_NONE, running = 0, rpid = 0, keep_nomkdir = g_nomkdir, svc_last_try = 0;
     const char *ending = "completed", *failure = "";
     char final_result[200] = "none", summary[3200], end_sess[16] = "";
+    _Static_assert(sizeof msg >= sizeof ((gtune_result *)0)->error, "msg must hold the service's longest sentence whole (4.2.2, R4 minor)");
     const char *sess_word;
     int wr;
     struct sigaction sa;
@@ -3403,7 +3404,8 @@ static int safe_return(gtr_ctx *x, int sug)
 {
     static const int gv[3] = { GTV_VO, GTV_SCLK, GTV_MCLK }, ax[3] = { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_VRAM };
     static const char *const un[GTV_N] = { "mV", "MHz", "MHz", "W" };
-    char why[3][500], from[3][300], t[2000], w2[500], vb[16], code[32] = "", msg[600] = "", code2[32] = "", msg2[600] = "";
+    char why[3][500], from[3][300], t[2000], w2[500], vb[16], code[32] = "", msg[GTUNE_ERR_MAX] = "", code2[32] = "", msg2[GTUNE_ERR_MAX] = "";
+    _Static_assert(sizeof msg >= sizeof ((gtune_result *)0)->error && sizeof msg2 >= sizeof ((gtune_result *)0)->error, "msg and msg2 must hold the service's longest sentence whole (4.2.2, R4 minor)");
     int bad[3] = { 0, 0, 0 }, k, any = 0, tv[GTV_N], factory = 0, sent = -1, f;
     size_t o = 0;
     bp_want w;

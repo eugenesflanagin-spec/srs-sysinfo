@@ -365,6 +365,8 @@ fixture; FAULT=reject-fan,commit-then-fails start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and d['error'].count('On Linux 7.3.9 and newer this commit keeps') == 1" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	0 35 30|gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_curve	0 25 15" ] \
     && ok "  ... (R4) a put-back \"r\" the driver answers with an error (it may have reached the card): the old-kernel sentence, once" || { bad "  ... R4 r error: $(writes)"; cat "$TMP/a.json"; }
+js "$TMP/a.json" "d['error'].count('The failed commit may have reached the card, so the card may run what SRS asked for.') == 1" \
+    && ok "  ... (4.2.2, R4 minor) the put-back-only \"r\" error names that the values may have reached the card (same sentence as the other commit errors), once" || { bad "  ... 4.2.2 put-back r error sentence"; cat "$TMP/a.json"; }
 [ "$(curve "$F0/fan_curve.committed")" = "0: 25C 15%|1: 39C 19%|2: 56C 60%|3: 70C 85%|4: 80C 100%" ] && ok "  ... the card runs its own curve" || bad "  ... committed: $(curve "$F0/fan_curve.committed")"
 fixture; FAULT=reject-commit start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"

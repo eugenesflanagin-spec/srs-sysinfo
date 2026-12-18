@@ -255,13 +255,14 @@ int  gtune_badge(const gtune_status *st, int idx, char *b, size_t n);
    report: SRS's GPU service is not asked) */
 int  gtune_badge_pci(const char *pci, char *b, size_t n);
 
+#define GTUNE_ERR_MAX 2400   /* (R4) as long as srs-burnerd's fan answer (burnerd_write.c: msg[2400]); every copy of a service sentence holds it whole */
 typedef struct {
     int ok;                         /* 1 = the service made the change (or found nothing to change) */
     int sent;                       /* the request reached the service */
     int unknown;                    /* sent, but no whole answer came in time: SRS cannot say whether the card changed */
     char code[32];                  /* the service's refusal code (foreign-value, lact-running, asleep, ...), or SRS's own:
                                        no-service, no-agreement-user, timeout */
-    char error[2400];               /* the service's own sentence, unchanged (R4: as long as srs-burnerd's fan answer) */
+    char error[GTUNE_ERR_MAX];      /* the service's own sentence, unchanged (R4: as long as srs-burnerd's fan answer) */
     char words[700];                /* the same in plain words (burner_warn.c bw_refusal_words), "" on success */
     int before[GTV_N], after[GTV_N];   /* as the service read the card (GTN_NONE = not given) */
     int changed;                    /* the service wrote something */

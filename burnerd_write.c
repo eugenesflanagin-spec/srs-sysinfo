@@ -1895,7 +1895,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 char ow[600];
                 int owner_now = fan_owner(ctx->root, &oc2, ow, sizeof ow);
                 if (owner_now) ADD(" LACT or CoolerControl runs now (%s), so SRS writes nothing more to the fan.", oc2 && !strcmp(oc2, "lact-fan") ? "LACT" : "CoolerControl");
-                if (L.commit_unknown) ADD(" The failed commit may have reached the card, so the card may run what SRS asked for.");
+                if (L.commit_unknown || R.commit_unknown) ADD(" The failed commit may have reached the card, so the card may run what SRS asked for.");   /* (4.2.2, R4 minor: also a put-back "r" the driver answered with an error) */
                 if (rq->method == BDM_APPLY_FAN_CURVE && staged_pts && !committed && !owner_now) {
                     /* "r" was not possible: the points the file showed before are staged back (staging only), as the OverDrive
                        stage-back does. The card STAYS marked (fan-staged) - 3.0 phase 10 triple check: every point written put
