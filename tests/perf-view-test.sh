@@ -22,8 +22,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 . "$PWD/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 CC=/usr/bin/gcc   # full path, like the Makefile (/opt/aocc/bin shadows gcc here; $CC may be clang)
-FLAGS="-std=c11 -Wall -Wextra -Werror -Wno-format-truncation -O2 -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread -D_FORTIFY_SOURCE=2"
-DATA="perf_data.c cpu_clock.c power_src.c power_model.c gpu_energy.c gpu_top.c gpu_top_amd.c gpu_top_nvml.c lists.c plat_posix.c"
+FLAGS="-std=c11 -Wall -Wextra -Werror -Wno-format-truncation -O2 -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I."
+DATA="perf_data.c cpu_clock.c power_src.c power_model.c gpu_energy.c gpu_top.c gpu_top_amd.c gpu_top_nvml.c lists.c plat_posix.c cpu_hwread_client.c cpu_hwread.c tjson.c runenv.c sec_core.c tests/pd_bd_stub.c"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -122,6 +122,47 @@ has "$T" "total cpu-wait-nothing: n/a (Nothing measured (zenergy gave no CPU rea
 has "$T" "nvme as-root: not read (SRS never sends the drive a command) · PCI D0 · APST off" "Fable finding 10: as root the NVMe power state is not 'needs root' - SRS never sends the drive a command"
 has "$T" "nvme apst-any: n/a (needs root) · PCI D3hot · APST allowed" "APST with no latency limit"
 has "$T" "nvme no-apst: n/a (needs root) · PCI D0 · no APST" "no APST file"
+# 4.2.2: the service's answer as text (the formatting rule is in perf_data.c's pd_nvme_text_as); the PCI / APST suffix still follows
+has "$T" "nvme-ps ps0: PS0, up to 8.0 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "PS0, up to 8.0 W (operational)"
+has "$T" "nvme-ps ps3: PS3, up to 0.05 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "PS3, up to 0.05 W (two decimals when exact)"
+has "$T" "nvme-ps ps4-sleeping: PS4, up to 0.0050 W (sleeping) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "PS4, up to 0.0050 W (sleeping) (four decimals for 0.0001 W units)"
+has "$T" "nvme-ps no-watts: PS2 · PCI D0 · APST allowed (wake-up up to 100000 µs)" "no stated maximum: PSn alone, no number invented"
+has "$T" "nvme-ps no-watts-sleeping: PS4 (sleeping) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "no maximum, non-operational: PS4 (sleeping)"
+has "$T" "nvme-ps nonop-unknown: PS5, up to 0.35 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "operational-ness not known (null): no (sleeping) suffix"
+has "$T" "nvme-ps as-root: PS0, up to 8.0 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "as root the service's answer reads the same"
+has "$T" "nvme-ps tenths: PS1, up to 3.5 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "3.5 W: one decimal"
+has "$T" "nvme-ps hundredths-over-1: PS1, up to 1.25 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "1.25 W: not rounded to 1.2 / 1.3"
+has "$T" "nvme-ps fine-units: PS3, up to 0.0150 W (sleeping) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "0.0150 W: four decimals, nothing lost"
+has "$T" "nvme-total unchanged: yes (165.5 vs 165.5; CPU + 1 GPU)" "owner rule 'measured parts only': NVMe rated watts never enter pd_power_total"
+# nvme-ps-client-fallback: pd_set_nvme_ps(on) through the real client (cpu_hwread_client.c) against a stand-in for the service
+# (tests/pd_bd_stub.c: no socket is opened, the real srs-burnerd is never reached). SRS_TESTING=1 as in every test.
+PSEUDO=$TMP/test.sock
+nv() { env "$@" XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 "$TMP/pdh" --nvme-ps "$F/t0" "$F/t1"; }
+TODAY0="nvme nvme0: model=Fixture NVMe 1TB power state n/a (needs root) · PCI D0 · APST allowed (wake-up up to 100000 µs)"
+NV=$(nv -u SRS_BURNERD_SOCKET)   # (the test environment may already name a socket: this case names none)
+has "$NV" "$TODAY0" "nvme-ps-client-fallback: test mode, no test socket: today's text for nvme0"
+has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state n/a (needs root) · PCI D3hot · APST off" "... and for nvme1"
+has "$NV" "stub asks: 0" "... the real service is never asked (nothing reached the stand-in)"
+NV=$(nv -u PDH_STUB_REPLY SRS_BURNERD_SOCKET=$PSEUDO)
+has "$NV" "$TODAY0" "nvme-ps-client-fallback: a test socket nobody listens on (service not running): today's text"
+NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":false,"error":"unknown method (the requests are: status, ...)","code":"bad-request"}')
+has "$NV" "$TODAY0" "nvme-ps-client-fallback: an older service (unknown method): today's text, no error line"
+has "$NV" "stub asks: 1" "... asked once for two samples a second apart (at most every 5 s)"
+has "$NV" "stub request: $PSEUDO {\"method\":\"nvme_ps_read\"}" "... the fixed request, no fields, to the test socket"
+NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":false,"error":"not set up","code":"not-set-up"}')
+has "$NV" "$TODAY0" "nvme-ps-client-fallback: service refuses (not set up): today's text"
+NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":"junk"}')
+has "$NV" "$TODAY0" "nvme-ps-client-fallback: an answer SRS does not understand: today's text"
+NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":120,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false},{"ctrl":"nvme1","ok":true,"ps":4,"npss":4,"max_w":0.005,"nonop":true},{"ctrl":"nvme10","ok":false,"why":"no usable /dev/nvme10"}]}')
+has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state PS3, up to 0.05 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "service answer: nvme0 shows PS3, up to 0.05 W"
+has "$NV" "nvme nvme1: model=Fixture NVMe 2TB power state PS4, up to 0.0050 W (sleeping) · PCI D3hot · APST off" "service answer: nvme1 PS4 (sleeping), matched by controller name"
+has "$NV" "nvme nvme10: model=Fixture NVMe Ten power state n/a (needs root) · controller resetting · no APST" "service could not read nvme10 (ok false): that drive keeps today's text"
+NV=$(nv SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":2,"npss":2,"max_w":null,"nonop":null}]}')
+has "$NV" "nvme nvme0: model=Fixture NVMe 1TB power state PS2 · PCI D0 · APST allowed (wake-up up to 100000 µs)" "null max_w and null nonop: PS2 alone"
+N0=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 "$TMP/pdh" "$F/t0" "$F/t1")
+[ "$(grep '^power_total:' <<<"$NV")" = "$(grep '^power_total:' <<<"$N0")" ] && ok "pd_power_total identical with and without the NVMe answer" || bad "power_total changed with the NVMe answer"
+N1=$(env XDG_DATA_DIRS=$F XDG_DATA_HOME=/nonexistent SRS_TESTING=1 SRS_BURNERD_SOCKET=$PSEUDO PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false}]}' "$TMP/pdh" "$F/t0" "$F/t1")
+grep -q "PS3" <<<"$N1" && bad "the page asks the service without pd_set_nvme_ps(on)" || ok "without pd_set_nvme_ps(on) the service is never asked (page not open)"
 
 echo "== a process that exec()s keeps its PID and start time: the name is read again"
 cp "$(command -v sleep)" "$TMP/srs-exec-after"
@@ -193,11 +234,16 @@ else
             # 4.2.1: "power" = the Performance page on Power Usage (SRS_PERF_RES keeps its old token "power"), labels printed
             [ "$pg" = power ] && res=power
             shot=""; [ -n "${SRS_PERF_SHOTS:-}" ] && shot="$SRS_PERF_SHOTS/$pg-${th/:/-}.png"
+            # 4.2.2: the Power Usage page asks srs-burnerd for the NVMe power states: here the stand-in of tests/pd_bd_stub.c answers
+            # for nvme0 (a test socket is named, SRS_TESTING=1: the real service is never asked); every other page: nothing named
+            nvenv="SRS_NONE=1"
+            [ "$pg" = power ] && nvenv="SRS_TESTING=1"
             out=$(env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 NO_AT_BRIDGE=1 GTK_THEME="$th" HOME="$H" XDG_CONFIG_HOME="$H/.config" \
                 XDG_CACHE_HOME="$H/.cache" XDG_DATA_HOME="$H/.local/share" XDG_STATE_HOME="$H/.local/state" \
                 XDG_CONFIG_DIRS="$PWD/tests/autostart_fixtures/sys" SRS_TEST_AUTOSTART_NO_ETC=1 XDG_CURRENT_DESKTOP=KDE \
                 SRS_TEST_SYSTEMCTL="$PWD/tests/fake-systemctl.sh" SRS_TEST_LOGINCTL="$PWD/tests/fake-systemctl.sh" \
-                FAKE_SYSTEMCTL_DIR="$TMP/fake" FAKE_SYSTEMCTL_LOG="$TMP/fake/log" \
+                FAKE_SYSTEMCTL_DIR="$TMP/fake" FAKE_SYSTEMCTL_LOG="$TMP/fake/log" $nvenv SRS_BURNERD_SOCKET="$TMP/gui.sock" \
+                PDH_STUB_REPLY='{"ok":true,"age_ms":0,"nvme":[{"ctrl":"nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false}]}' \
                 SRS_TEST_GPU_ROOT="$PWD/tests/gpu_top_fixtures/rx9070xt" SRS_PERF_PAGE=${pg/power/performance} SRS_PERF_RES=$res \
                 SRS_PERF_DEMO_SECONDS=11 SRS_PERF_DEMO_LABELS=$([ "$pg" = power ] && echo 1 || echo 0) xvfb-run -a -s "-screen 0 1400x900x24" bash -c "\"$TMP/demo\" & P=\$!; sleep 9; [ -n \"$shot\" ] && import -window root \"$shot\"; wait \$P; echo exit=\$?" 2>&1)
             if grep -q '^exit=0$' <<<"$out" && ! grep -qE 'CRITICAL|Segmentation|Aborted|AddressSanitizer' <<<"$out"; then ok "$pg ($th)"
@@ -214,7 +260,11 @@ else
                 # the window reads this PC's /proc and /sys (CPU watts if zenergy etc. is there) and the fixture card
                 grep -qE '^label: (CPU \+ 1 GPU|1 GPU only \(CPU (n/a|needs root)\))$' <<<"$out" \
                     && ok "tile line 2 and Included say what the total holds ($th)" || bad "what the total holds ($th)"
-                if [ -d /sys/class/nvme/nvme0 ]; then has "$out" "label: nvme0 Power State:" "NVMe row ($th)"
+                if [ -d /sys/class/nvme/nvme0 ]; then
+                    has "$out" "label: nvme0 Power State:" "NVMe row ($th)"
+                    # (the hub asked the stand-in because the Power Usage page is open; the demo prints a row's value label just before its name label)
+                    grep -B1 -xF "label: nvme0 Power State:" <<<"$out" | grep -q '^label: PS3, up to 0.05 W' \
+                        && ok "NVMe row shows the service's answer: PS3, up to 0.05 W ($th)" || bad "NVMe row did not show PS3, up to 0.05 W ($th)"
                 else ok "no NVMe drive on this PC: no NVMe row checked ($th)"; fi
                 has "$out" "label: The rest of the PC (board, drives, RAM, fans, PSU losses) is not measured" "Note row ($th)"
             fi

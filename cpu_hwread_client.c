@@ -144,6 +144,50 @@ int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st)
     return 0;
 }
 
+/* 4.2.2: the NVMe power states. Unlike the other reads the answer has no "result" wrapper: {"ok":true,"age_ms":N,"nvme":[{"ctrl":
+   "nvme0","ok":true,"ps":3,"npss":4,"max_w":0.05,"nonop":false}, {"ctrl":"nvme1","ok":false,"why":"..."}]}; max_w and nonop may
+   be null (never invented) */
+int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_status *st)
+{
+    char *line = NULL;
+    const char *arr, *e;
+    int i, k = 0, age = -1;
+    *n = 0;
+    if (age_ms) *age_ms = -1;
+    if (ask("{\"method\":\"nvme_ps_read\"}\n", "the NVMe power states", CHR_WAIT_MS, &line, st)) return -1;
+    arr = tj_key(line, "nvme");
+    if (!arr || *arr != '[') {
+        st_set(st, CHR_FAILED, NULL, "SRS's GPU service gave an answer SRS does not understand");
+        free(line);
+        return -1;
+    }
+    (void)tj_num(tj_key(line, "age_ms"), &age);
+    for (i = 0; k < max && (e = tj_at(arr, i)) != NULL; i++) {
+        chr_nvme_ps *r = &rows[k];
+        const char *mw, *no;
+        double d = 0;
+        memset(r, 0, sizeof *r);
+        r->max_w = -1;
+        r->nonop = -1;
+        if (!tj_text(tj_key(e, "ctrl"), r->ctrl, sizeof r->ctrl) || strncmp(r->ctrl, "nvme", 4)) continue;
+        r->ok = tj_true(tj_key(e, "ok"));
+        if (r->ok && (tj_num(tj_key(e, "ps"), &r->ps) == 0 || r->ps < 0 || r->ps > 31)) r->ok = 0;
+        if (r->ok) {
+            mw = tj_key(e, "max_w");
+            if (mw && mw[0] != 'n' && tj_decimal(tj_ws(mw), &d) != tj_ws(mw) && d > 0) r->max_w = d;   /* null = none stated */
+            no = tj_key(e, "nonop");
+            if (tj_true(no)) r->nonop = 1;
+            else if (no && !strncmp(tj_ws(no), "false", 5)) r->nonop = 0;   /* null stays -1 */
+        }
+        k++;
+    }
+    *n = k;
+    st->age_ms = age >= 0 ? age : 0;
+    if (age_ms) *age_ms = st->age_ms;
+    free(line);
+    return 0;
+}
+
 int chr_umc_read(int channel, chr_umc *out, chr_status *st) { return chr_umc_read_within(channel, CHR_WAIT_MS, out, st); }
 
 int chr_umc_read_within(int channel, int wait_ms, chr_umc *out, chr_status *st)

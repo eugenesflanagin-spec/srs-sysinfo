@@ -4,7 +4,8 @@
  * /proc/diskstats, /proc/net/dev, /proc/uptime, /proc/loadavg, /proc/<pid>/{stat,statm,io,cmdline,
  * cgroup,environ}, /sys/devices/system/cpu (cpufreq, topology), /sys/class/hwmon (k10temp / coretemp /
  * zenpower, NVMe and drivetemp), /sys/block, /sys/class/net, /sys/class/nvme (4.2.1: controller state,
- * PCI power state, APST latency; no NVMe command is ever sent); CPU package power through power_src.c
+ * PCI power state, APST latency; no NVMe command is ever sent by SRS itself - 4.2.2: while the Power Usage page is open the
+ * drive's NVMe power state is asked of srs-burnerd, whose root service sends Identify and Get Features only); CPU package power through power_src.c
  * (zenergy / amd_energy / readable powercap, the same sources as the Power & Cost page); GPUs through
  * gpu_top.h with GRBM performance counters off. /proc/<pid>/io of other users' processes is root-only:
  * those rows say so (rd < 0) and the file is not tried again for that process.
@@ -16,6 +17,7 @@
 #include "perf_data.h"
 #include "power_src.h"
 #include "cpu_clock.h"
+#include "cpu_hwread.h"
 
 #include <glib.h>
 
@@ -157,6 +159,10 @@ typedef struct {
 struct pd_sampler {
     pd_snap s;
     int with_gpu, no_procs;
+    int nvme_ps_on;                /* 4.2.2: ask the service for the NVMe power states (the Power Usage page is open) */
+    gint64 nvme_ps_next;           /* monotonic us: the next ask */
+    chr_nvme_ps nvps[PD_MAX_NVME]; /* the last answer, applied to the rows every sample (nvme_scan may rebuild them) */
+    int nnvps;
     double t_prev;
     unsigned gen;
     long hz;
@@ -424,11 +430,30 @@ static void nvme_scan(pd_sampler *s)
     }
 }
 
-/* every sample: plain sysfs files that never wake a drive (no NVMe command is sent; the NVMe power state is root-only) */
+/* 4.2.2: the NVMe power states from srs-burnerd, at most every PD_NVME_PS_MS while asked for. Any status but CHR_OK (no service,
+   an older 1.9 one that does not know the request, test mode, a refusal) is "no answer": no rows, today's text, nothing shown
+   or logged. A drive the service could not read (ok 0) stays without a state too. */
+#define PD_NVME_PS_MS 5000
+static void nvme_ps_ask(pd_sampler *s)
+{
+    gint64 now = g_get_monotonic_time();
+    chr_nvme_ps rows[PD_MAX_NVME];
+    chr_status st;
+    long age = -1;
+    int n = 0;
+    if (now < s->nvme_ps_next) return;
+    s->nvme_ps_next = now + (gint64)PD_NVME_PS_MS * 1000;
+    if (chr_nvme_ps_read(rows, PD_MAX_NVME, &n, &age, &st) != 0 || st.state != CHR_OK) n = 0;
+    s->nnvps = n;
+    for (int i = 0; i < n; i++) s->nvps[i] = rows[i];
+}
+
+/* every sample: plain sysfs files that never wake a drive (the NVMe power state is the service's answer, kept between asks) */
 static void nvme_sample(pd_sampler *s)
 {
     pd_snap *o = &s->s;
     char p[400], b[64];
+    if (s->nvme_ps_on) nvme_ps_ask(s);
     for (int i = 0; i < o->nnvme; i++) {
         pd_nvme *k = &o->nvme[i];
         pth(p, sizeof p, "/sys/class/nvme/%s/state", k->name);
@@ -439,6 +464,17 @@ static void nvme_sample(pd_sampler *s)
         if (!rd_line(p, b, sizeof b)) k->apst_us = -2;
         else if (isdigit((unsigned char)b[0])) k->apst_us = strtol(b, NULL, 10);
         else k->apst_us = -1;   /* "any" / "auto": no limit set */
+        k->ps_have = 0;
+        if (!s->nvme_ps_on) continue;
+        for (int j = 0; j < s->nnvps; j++) {
+            const chr_nvme_ps *r = &s->nvps[j];
+            if (strcmp(r->ctrl, k->name) || !r->ok) continue;
+            k->ps_have = 1;
+            k->ps = r->ps;
+            k->ps_max_w = r->max_w;
+            k->ps_nonop = r->nonop;
+            break;
+        }
     }
 }
 
@@ -1315,6 +1351,15 @@ void pd_set_procs(pd_sampler *s, int on)
     for (int i = 0; i < PD_MAX_GPU; i++) if (s->gs[i].d) gt_set_no_fdinfo(s->gs[i].d, !on);
 }
 
+void pd_set_nvme_ps(pd_sampler *s, int on)
+{
+    if (!s || s->nvme_ps_on == !!on) return;
+    s->nvme_ps_on = !!on;
+    s->nvme_ps_next = 0;   /* turned on: ask at the next sample; off: forget the answer (the text is today's again) */
+    s->nnvps = 0;
+    if (!on) for (int i = 0; i < s->s.nnvme; i++) s->s.nvme[i].ps_have = 0;
+}
+
 void pd_snap_copy(pd_snap *dst, const pd_snap *src)
 {
     pd_proc *keep = dst->proc;
@@ -1446,9 +1491,25 @@ void pd_nvme_text(const pd_nvme *d, char *out, int n) { pd_nvme_text_as(d, geteu
 
 void pd_nvme_text_as(const pd_nvme *d, int root, char *out, int n)
 {
-    /* (Fable review finding 10) as root the power state is not "needs root": SRS reads it only with an admin command to
-       the drive, and it never sends one */
-    int o = snprintf(out, (size_t)n, "%s", root ? "not read (SRS never sends the drive a command)" : "n/a (needs root)");
+    int o;
+    if (d->ps_have) {
+        /* 4.2.2: "PS3, up to 0.05 W" - the drive's rated maximum for its current state (never measured), " (sleeping)" for a
+           non-operational state. A state with no stated maximum (max_w <= 0: MP 0 or a state beyond NPSS) is "PSn" alone - no
+           number is made up. Watts are printed without losing what the drive stated (its numbers are whole 0.01 W, or whole
+           0.0001 W with the MXPS bit): 1 W and up have one decimal when that is exact (8.0), else two; under 1 W have two
+           decimals when that is exact (0.05, 0.35), else four (0.0050, 0.0150). */
+        char w[24] = "";
+        if (d->ps_max_w > 0) {
+            double m = d->ps_max_w, t1 = floor(m * 10 + 0.5) / 10, t2 = floor(m * 100 + 0.5) / 100;
+            if (m >= 1.0) snprintf(w, sizeof w, fabs(m - t1) < 1e-6 ? "%.1f" : "%.2f", m);
+            else snprintf(w, sizeof w, fabs(m - t2) < 1e-6 ? "%.2f" : "%.4f", m);
+        }
+        o = snprintf(out, (size_t)n, "PS%d", d->ps);
+        if (w[0] && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), ", up to %s W", w);
+        if (d->ps_nonop == 1 && o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), " (sleeping)");
+    } else
+        /* (Fable review finding 10) as root the power state is not "needs root": SRS never sends the drive a command itself */
+        o = snprintf(out, (size_t)n, "%s", root ? "not read (SRS never sends the drive a command)" : "n/a (needs root)");
 #define A(...) do { if (o >= 0 && o < n) o += snprintf(out + o, (size_t)(n - o), __VA_ARGS__); } while (0)
     if (d->state[0] && strcmp(d->state, "live")) A(" \u00b7 controller %s", d->state);
     if (d->pci[0]) A(" \u00b7 PCI %s", d->pci);

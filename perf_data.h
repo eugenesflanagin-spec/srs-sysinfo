@@ -101,9 +101,12 @@ typedef struct {
     pd_ring h_busy, h_vram, h_power, h_temp;   /* %, % of total VRAM, W, C */
 } pd_gpu;
 
-/* 4.2.1: an NVMe controller's power, as text only (Linux has no live NVMe watts). Its NVMe power state (PS0, PS3 ...)
-   needs an NVMe admin command on /dev/nvmeN, which only root may send: SRS does not send it. What a normal user can read
-   is its PCI power state and whether the kernel lets it use APST (Autonomous Power State Transitions). */
+/* 4.2.1: an NVMe controller's power, as text only (Linux has no live NVMe watts). 4.2.2: its NVMe power state (PS0, PS3 ...)
+   needs an NVMe admin command on /dev/nvmeN, which only root may send: SRS never sends one itself. While the Power Usage page is
+   open (pd_set_nvme_ps) it asks srs-burnerd (nvme_ps_read), whose root service sends the drive only Identify and Get Features,
+   and shows "PSn, up to X W": the drive's RATED maximum for that state, never a measurement, never part of the page's measured
+   total. Without that answer (page closed, no service, an older service, a drive the service could not read) the text is the
+   4.2.1 one: the PCI power state and whether the kernel lets the drive use APST (Autonomous Power State Transitions). */
 #define PD_MAX_NVME 8
 typedef struct {
     char name[16];                 /* "nvme0" */
@@ -112,6 +115,10 @@ typedef struct {
     char pci[12];                  /* PCI power state: "D0", "D3hot" ("" not a PCI drive or unreadable) */
     long apst_us;                  /* power/pm_qos_latency_tolerance_us: 0 = APST off, > 0 = allowed (most wake-up time, us),
                                       -1 = allowed, no limit ("any" / "auto"), -2 = no such file (no APST) */
+    int ps_have;                   /* 4.2.2: 1 = the service answered for this drive: ps etc. below are valid; 0 = no answer */
+    int ps;                        /* the current NVMe power state number (PS0 ...) */
+    double ps_max_w;               /* the drive's rated maximum for that state, W; < 0 = the drive states none */
+    int ps_nonop;                  /* 1 = a non-operational state (" (sleeping)"), 0 = operational, -1 = not known */
 } pd_nvme;
 
 typedef struct {
@@ -192,6 +199,11 @@ const pd_snap *pd_sample(pd_sampler *s, double dt);
 /* skip (0) or do (1, the default) the process walk in pd_sample: a sampler that needs only the
    whole-machine numbers (the tray meters) saves most of its time; nproc / napps stay 0 then */
 void pd_set_procs(pd_sampler *s, int on);
+/* 4.2.2: ask srs-burnerd for the NVMe drives' power states (on) or not (off, the default). Only while the Power Usage page is
+   open: when on, pd_sample asks at most every 5 s (the service itself serves one fresh read per user per 5 s) and matches the
+   rows by controller name; off forgets the answer. Any failure (no service, an older one, a drive it could not read) leaves
+   ps_have 0 for that drive, with no error shown. Blocks the calling thread while it asks (the hub's sampler thread) */
+void pd_set_nvme_ps(pd_sampler *s, int on);
 /* switch the test root (SRS_TEST_PROC_ROOT) for the following samples; NULL = the environment's */
 void pd_set_root(const char *root);
 /* the root prefix in use ("" = the real system) */

@@ -1427,6 +1427,8 @@ static void update_perf(pv *v)
     update_detail(v);
 }
 
+static void sync_nvme_ps(pv *v);
+
 static void on_res_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer d)
 {
     pv *v = d;
@@ -1435,6 +1437,7 @@ static void on_res_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer d)
     if (!row || !(r = g_object_get_data(G_OBJECT(row), "res"))) return;
     v->sel_kind = r->kind;
     v->sel_idx = r->idx;
+    sync_nvme_ps(v);   /* 4.2.2: the Power Usage row selected = ask for the NVMe power states, any other = stop */
     if (v->v.seq) update_detail(v);
 }
 
@@ -2117,6 +2120,13 @@ static void on_snap(const pd_snap *s, void *user)
     refresh_page(v);
 }
 
+/* 4.2.2: the hub asks srs-burnerd for the NVMe power states only while this view is subscribed (mapped, not minimised) AND
+   shows the Power Usage page of the Performance tab (PWR_NAME); every other page, a hidden tab and a minimised window: off */
+static void sync_nvme_ps(pv *v)
+{
+    if (v->sub) perf_hub_set_nvme_ps(v->sub, v->page == PG_PERF && v->sel_kind == K_PWR);
+}
+
 /* subscribe while the tab is mapped and its window is not minimised */
 static void sync_sub(pv *v)
 {
@@ -2124,7 +2134,7 @@ static void sync_sub(pv *v)
     GdkWindow *gw = gtk_widget_get_window(top);
     int iconic = gw && (gdk_window_get_state(gw) & GDK_WINDOW_STATE_ICONIFIED);
     int want = v->mapped && !iconic;
-    if (want && !v->sub) v->sub = perf_hub_subscribe(on_snap, v, 1);
+    if (want && !v->sub) { v->sub = perf_hub_subscribe(on_snap, v, 1); sync_nvme_ps(v); }
     else if (!want && v->sub) { perf_hub_unsubscribe(v->sub); v->sub = 0; v->paused_at = g_get_monotonic_time(); }
 }
 
@@ -2191,6 +2201,7 @@ static void on_nav(GtkListBox *lb, GtkListBoxRow *row, gpointer d)
     if (!row) return;
     v->page = gtk_list_box_row_get_index(row);
     if (v->page < 0 || v->page >= PG_N) v->page = 0;
+    sync_nvme_ps(v);   /* 4.2.2: only the Performance page's Power Usage row asks for the NVMe power states */
     {   /* the user guide section of this page, for the GPU Top window's Guide button / F1 */
         static const char *const guide[PG_N] = { "perf-summary", "perf-performance", "perf-processes", "perf-startup-apps",
                                                  "perf-users", "perf-services" };

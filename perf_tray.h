@@ -86,6 +86,9 @@ guint perf_hub_subscribe(perf_hub_cb cb, void *user, int need_procs);
 void perf_hub_unsubscribe(guint id);
 /* the last snapshot (NULL before the first); GUI thread only, valid until the next sample */
 const pd_snap *perf_hub_last(void);
+/* 4.2.2: this subscriber shows the Power Usage page (on = 1) or not: while any subscriber does, the hub's sampler asks srs-burnerd
+   for the NVMe power states (pd_set_nvme_ps), at most every 5 s. Unsubscribing clears it. GUI thread only */
+void perf_hub_set_nvme_ps(guint id, int on);
 
 /* ---- the tray meters ---- */
 /* what SRS's main window gives the tray (gui_gtk.c fills this once at start; any member may be NULL) */

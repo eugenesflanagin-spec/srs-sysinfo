@@ -218,7 +218,7 @@ static int fs_pick(const char *want, fs_use *out)
 /* ======================================================================
  * the shared sampler
  * ====================================================================== */
-typedef struct { guint id; perf_hub_cb cb; void *user; int procs; int tray; gint64 last; } hub_sub;   /* tray: runs at the Tray Meter rate */
+typedef struct { guint id; perf_hub_cb cb; void *user; int procs; int tray; gint64 last; int nvme; } hub_sub;   /* tray: runs at the Tray Meter rate */
 typedef struct { int stop; } hub_ctx;
 static struct {
     GMutex mu;
@@ -231,6 +231,7 @@ static struct {
     GArray *subs;
     guint next_id;
     int procs;                     /* 1 = a subscriber needs the process list (else pd_sample skips the walk) */
+    int nvme;                      /* 1 = a subscriber shows the Power Usage page: pd_set_nvme_ps (4.2.2) */
     char want_mnt[256];
     fs_use space;                  /* written by the thread under mu */
     int space_ok;
@@ -289,14 +290,14 @@ static gpointer hub_thread(gpointer d)
     char last_want[256] = "";
     g_mutex_lock(&H.mu);
     while (!ctx->stop) {
-        int ms = H.interval, procs = H.procs;
+        int ms = H.interval, procs = H.procs, nvme = H.nvme;
         char want[256];
         const pd_snap *sn;
         fs_use u;
         int fs_ok = -1;
         snprintf(want, sizeof want, "%s", H.want_mnt);
         g_mutex_unlock(&H.mu);
-        if (s) pd_set_procs(s, procs);
+        if (s) { pd_set_procs(s, procs); pd_set_nvme_ps(s, nvme); }
         sn = s ? pd_sample(s, 0) : NULL;
         if (tick++ % 10 == 0 || strcmp(want, last_want)) { fs_ok = fs_pick(want, &u); snprintf(last_want, sizeof last_want, "%s", want); }
         g_mutex_lock(&H.mu);
@@ -430,6 +431,15 @@ static void hub_procs_update(void)
     g_mutex_unlock(&H.mu);
 }
 
+static void hub_nvme_update(void)
+{
+    int need = 0;
+    for (guint i = 0; H.subs && i < H.subs->len; i++) need |= g_array_index(H.subs, hub_sub, i).nvme;
+    g_mutex_lock(&H.mu);
+    H.nvme = need;
+    g_mutex_unlock(&H.mu);
+}
+
 static void hub_interval_changed(void)
 {
     int ms = hub_want_ms();
@@ -443,7 +453,7 @@ static void hub_interval_changed(void)
 
 static guint hub_subscribe(perf_hub_cb cb, void *user, int need_procs, int tray)
 {
-    hub_sub s = { ++H.next_id, cb, user, need_procs, tray, 0 };
+    hub_sub s = { ++H.next_id, cb, user, need_procs, tray, 0, 0 };
     if (!H.subs) H.subs = g_array_new(FALSE, FALSE, sizeof(hub_sub));
     g_array_append_val(H.subs, s);
     hub_procs_update();
@@ -466,10 +476,17 @@ void perf_hub_unsubscribe(guint id)
         if (g_array_index(H.subs, hub_sub, i).id == id) {
             g_array_remove_index(H.subs, i);
             hub_procs_update();
+            hub_nvme_update();
             if (!H.subs->len) hub_stop();
             else hub_interval_changed();   /* back to the slower rate when the Performance tab goes */
             return;
         }
+}
+
+void perf_hub_set_nvme_ps(guint id, int on)
+{
+    for (guint i = 0; H.subs && i < H.subs->len; i++)
+        if (g_array_index(H.subs, hub_sub, i).id == id) { g_array_index(H.subs, hub_sub, i).nvme = on ? 1 : 0; hub_nvme_update(); return; }
 }
 
 const pd_snap *perf_hub_last(void) { return H.have ? H.cur : NULL; }

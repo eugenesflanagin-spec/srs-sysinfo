@@ -1,6 +1,7 @@
 /* perf_data_harness.c - prints what perf_data.c samples, for tests/perf-view-test.sh.
  *   perf_data_harness [--gpu] [--no-procs] [--live N] [ROOT_T0 ROOT_T1]
  *   perf_data_harness --total     (4.2.1) pd_power_total and pd_nvme_text on hand-made snapshots, one line each
+ *   perf_data_harness --nvme-ps ROOT_T0 ROOT_T1   (4.2.2) pd_set_nvme_ps(on): the service's answer is $PDH_STUB_REPLY
  * With two roots (SRS_TEST_PROC_ROOT trees) it samples ROOT_T0, then ROOT_T1 with dt = 1 s and
  * prints the second snapshot (rates and percentages come from the difference). --live N samples
  * the real system N times one second apart and prints the last one.
@@ -12,6 +13,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+/* 4.2.2: perf_data.c asks srs-burnerd through cpu_hwread_client.c; tests/pd_bd_stub.c stands in for the service (counts the asks,
+   answers $PDH_STUB_REPLY) */
+extern int pd_stub_asks;
+extern char pd_stub_req[];
 
 /* 4.2.1 Power Usage: the measured total on hand-made snapshots (CPU watts are never read in test mode). Cards: "W" a
    discrete card's watts, "aW" an integrated GPU (APU), "-" a card not read (asleep or unreadable), "fW" a card whose read
@@ -79,6 +85,39 @@ static void nvme_case(const char *name, const char *state, const char *pci, long
     printf("nvme %s: %s\n", name, t);
 }
 
+/* 4.2.2: the service's answer for a drive (ps_have = 1): PSn, up to X W, (sleeping); nonop -1 = not known */
+static void nvme_ps_case(const char *name, int ps, double max_w, int nonop, int root)
+{
+    pd_nvme d;
+    char t[160];
+    memset(&d, 0, sizeof d);
+    snprintf(d.state, sizeof d.state, "live");
+    snprintf(d.pci, sizeof d.pci, "D0");
+    d.apst_us = 100000;
+    d.ps_have = 1; d.ps = ps; d.ps_max_w = max_w; d.ps_nonop = nonop;
+    pd_nvme_text_as(&d, root, t, sizeof t);
+    printf("nvme-ps %s: %s\n", name, t);
+}
+
+/* the measured total must not move when NVMe rows carry a rated maximum (owner rule: measured parts only) */
+static void nvme_total_case(void)
+{
+    static pd_snap a, b;
+    char wa[160], wb[160];
+    double ta, tb;
+    memset(&a, 0, sizeof a);
+    a.cpu_w = 45.5; a.cpu_w_state = PD_W_OK;
+    snprintf(a.cpu_w_src, sizeof a.cpu_w_src, "measured (zenergy)");
+    a.ngpu = 1; a.gpu[0].open = 1; a.gpu[0].have = 1; a.gpu[0].power = 120;
+    a.gpu_w = 120; a.gpu_w_n = 1;
+    memcpy(&b, &a, sizeof b);
+    b.nnvme = 2;
+    for (int i = 0; i < 2; i++) { snprintf(b.nvme[i].name, sizeof b.nvme[i].name, "nvme%d", i); b.nvme[i].ps_have = 1; b.nvme[i].ps_max_w = 8.0; }
+    pd_power_total(&a, &ta, wa, sizeof wa);
+    pd_power_total(&b, &tb, wb, sizeof wb);
+    printf("nvme-total unchanged: %s (%.1f vs %.1f; %s)\n", ta == tb && !strcmp(wa, wb) ? "yes" : "NO", ta, tb, wb);
+}
+
 static int totals(void)
 {
     double nan = 0.0 / 0.0;
@@ -113,12 +152,23 @@ static int totals(void)
     nvme_case("no-apst", "live", "D0", -2, 0);
     nvme_case("resetting", "resetting", "", -2, 0);
     nvme_case("as-root", "live", "D0", 0, 1);
+    nvme_ps_case("ps0", 0, 8.0, 0, 0);
+    nvme_ps_case("ps3", 3, 0.05, 0, 0);
+    nvme_ps_case("ps4-sleeping", 4, 0.005, 1, 0);
+    nvme_ps_case("no-watts", 2, -1, 0, 0);
+    nvme_ps_case("no-watts-sleeping", 4, -1, 1, 0);
+    nvme_ps_case("nonop-unknown", 5, 0.35, -1, 0);
+    nvme_ps_case("as-root", 0, 8.0, 0, 1);
+    nvme_ps_case("tenths", 1, 3.5, 0, 0);
+    nvme_ps_case("hundredths-over-1", 1, 1.25, 0, 0);
+    nvme_ps_case("fine-units", 3, 0.015, 1, 0);
+    nvme_total_case();
     return 0;
 }
 
 int main(int argc, char **argv)
 {
-    int gpu = 0, live = 0, a = 1, noprocs = 0;
+    int gpu = 0, live = 0, a = 1, noprocs = 0, nvmeps = 0;
     static char buf[1 << 22];
     const pd_snap *s = NULL;
     pd_sampler *ps;
@@ -126,12 +176,14 @@ int main(int argc, char **argv)
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (!strcmp(argv[a], "--gpu")) gpu = 1;
         else if (!strcmp(argv[a], "--no-procs")) noprocs = 1;
+        else if (!strcmp(argv[a], "--nvme-ps")) nvmeps = 1;   /* 4.2.2: pd_set_nvme_ps(on): ask the service (a test socket) */
         else if (!strcmp(argv[a], "--live") && a + 1 < argc) live = atoi(argv[++a]);
     }
     if (!live && argc - a == 2) pd_set_root(argv[a]);
     ps = pd_new(gpu);
     if (!ps) return 1;
     if (noprocs) pd_set_procs(ps, 0);
+    if (nvmeps) pd_set_nvme_ps(ps, 1);
     if (live) {
         for (int i = 0; i < live; i++) { if (i) sleep(1); s = pd_sample(ps, 0); }
     } else if (argc - a == 2) {
@@ -144,6 +196,7 @@ int main(int argc, char **argv)
     }
     pd_dump(s, buf, sizeof buf);
     fputs(buf, stdout);
+    if (nvmeps) { printf("stub asks: %d\n", pd_stub_asks); if (pd_stub_asks) printf("stub request: %s", pd_stub_req); }
     pd_free(ps);
     return 0;
 }

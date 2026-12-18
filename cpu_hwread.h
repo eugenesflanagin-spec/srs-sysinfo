@@ -87,6 +87,15 @@ int chr_umc_read_within(int channel, int wait_ms, chr_umc *out, chr_status *st);
 /* the raw PM table through srs-burnerd's cpu_pm_read (the fallback when pm_table cannot be read as this user): *ver, t[0..*n-1]
    (at most max floats). 0 = read (st->age_ms: the service's cache, at most once a second per user); -1 = st says why */
 int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st);
+/* 4.2.2: each NVMe drive's current power state through srs-burnerd's nvme_ps_read (protocol 1.10; the service sends the drive only
+   Identify and Get Features, rate-limited to one fresh read per user per 5 s). rows[0..*n-1], at most max, in the service's order
+   (nvme0, nvme1 ...). ctrl = "nvmeN"; ok 0 = the service could not read that drive (it is left out of the text); ps = the current
+   power state number; max_w = the drive's RATED maximum for that state in watts, -1 = the drive states none (never invented);
+   nonop 1 = a non-operational state (the drive is sleeping), 0 = operational, -1 = not known (a state beyond NPSS). 0 = read
+   (st->age_ms: the service's cache); -1 = st says why. An older service (1.9, "unknown method") is CHR_OLD_SERVICE, which a caller
+   treats as "no answer", not as an error */
+typedef struct { char ctrl[16]; int ok; int ps; double max_w; int nonop; } chr_nvme_ps;
+int chr_nvme_ps_read(chr_nvme_ps *rows, int max, int *n, long *age_ms, chr_status *st);
 /* task 10: one MSR on every CPU SRS's GPU service was handed a descriptor for. ok[i] 1 = v[i] read; 0 = "not readable" (the CPU
    lacks it: never shown as 0). cpu[i] = the CPU of slot i, ncpu slots */
 typedef struct { unsigned msr; char name[40]; int ncpu; int cpu[CHR_MSR_CPUS]; unsigned long long v[CHR_MSR_CPUS]; unsigned char ok[CHR_MSR_CPUS]; } chr_msr;
