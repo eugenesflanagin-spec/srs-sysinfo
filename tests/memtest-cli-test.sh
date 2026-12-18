@@ -266,8 +266,20 @@ if waitfor "$TMP/r.out" "^Step 1 of 2" 15; then
     out=$(mt_run env SRS_TEST_SYSFS_ROOT="$WR" "$BIN" memtest --resume --yes --skip-late-wait </dev/null 2>&1); rc=$?
     [ $rc = 1 ] && grep -q "^Warning: .*battery" <<<"$out" && grep -q "starting anyway (--yes)" <<<"$out" && ok "--resume --yes: the warning is printed, then it goes on (exit 1)" || bad "--resume --yes: $rc $out"
     cp "$TMP/crash.json" "$ST/memtest-run.json"
-    out=$(mt --resume --skip-late-wait); rc=$?
-    [ $rc = 1 ] && grep -qi "restarted" <<<"$out" && ! grep -q "^Warning:" <<<"$out" && ok "--resume continues: the crash row is red, exit 1 (no warnings, no question)" || bad "--resume: $rc $out"
+    if lock_ok; then
+        out=$(mt --resume --skip-late-wait); rc=$?
+        [ $rc = 1 ] && grep -qi "restarted" <<<"$out" && ! grep -q "^Warning:" <<<"$out" && ok "--resume continues: the crash row is red, exit 1 (no warnings, no question)" || bad "--resume: $rc $out"
+    else
+        # 4.2.3 (CI): below the 32 MB area (a GitHub runner's lock limit is 8 MB) a Resume warns about the lock limit like a
+        # Start (I-2) and, with no terminal, needs --yes; with --yes it goes on and the crash row is still red
+        out=$(mt --resume --skip-late-wait); rc=$?
+        [ $rc = 2 ] && [ "$(grep -c '^Warning:' <<<"$out")" = 1 ] && grep -q "^Warning: The area can't be fully locked" <<<"$out" \
+            && ok "--resume below the lock limit ($HL KB): only the lock-limit warning, and it asks (exit 2)" || bad "--resume, lock limit $HL KB: $rc $out"
+        cmp -s "$ST/memtest-run.json" "$TMP/crash.json" && ok "  ... and the record is untouched (nothing started)" || bad "  ... the record changed"
+        out=$(mt --resume --yes --skip-late-wait); rc=$?
+        [ $rc = 1 ] && grep -qi "restarted" <<<"$out" && ok "--resume --yes below the lock limit: it goes on, the crash row is red, exit 1" || bad "--resume --yes, lock limit $HL KB: $rc $out"
+        skip "--resume with no warning and no question (lock limit $HL KB is below the 32 MB area)"
+    fi
 else
     bad "resume: the run did not reach step 1: $(cat "$TMP/r.out")"; kill -9 "$K" 2>/dev/null; wait "$K" 2>/dev/null
 fi
