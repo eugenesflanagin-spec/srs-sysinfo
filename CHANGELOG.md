@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.2.2 - 2026-12-XX
+## 4.2.2 - 2026-12-18
 
 A small update to SRS 4.2.1. The Big Top's **Power Usage** page now shows each NVMe drive's current power state and the
 most power the drive says that state may use, for example `PS0, up to 8.0 W` (the system report's NVMe drive list shows the

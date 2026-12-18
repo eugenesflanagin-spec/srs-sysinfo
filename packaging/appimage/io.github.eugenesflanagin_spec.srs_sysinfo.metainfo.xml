@@ -83,7 +83,7 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="4.2.2" date="2026-12-19">
+    <release version="4.2.2" date="2026-12-18">
       <description>
         <p>New: The Big Top's Power Usage page shows each NVMe drive's current power state and the most power the drive
         says that state may use ("PS0, up to 8.0 W"; these watts are the drive's rated maximum, not a measurement, and
