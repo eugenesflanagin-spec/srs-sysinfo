@@ -664,8 +664,9 @@ except that on a card marked by an unfinished change of SRS's the automatic retu
 "back to factory" (gpu_reset_defaults) puts the card's own fan settings back too \(em except while LACT or
 CoolerControl controls the fan (LACT running or set to start; CoolerControl by the rule above): then the driver's own reset ("r", which resets the fan too)
 is not used. The voltage offset and the core clock offset are set to 0 and committed, the factory power limit is
-written, the fan stays as that program set it, and the memory clock (and an RDNA 3 card's core clock limits) stay as
-they are, because only the driver's own reset knows their factory values; the answer says which values were NOT
+written, the fan stays as that program set it, and the memory clock (and an RDNA 3 card's core clock limits) are not
+written, because only the driver's own reset knows their factory values (on Linux before 7.3.9 that commit can still
+put the memory clock back to factory while the file shows the old value); the answer says which values were NOT
 reset and why, and how to reset them too (quit that program, then back to factory settings again). On a card marked
 fan-staged it is then refused (that commit would send the staged fan values). gpu_reset_fan works also when the
 curve file cannot be read as amdgpu prints it ("r" takes no numbers); a zero-RPM file that is there but cannot be read

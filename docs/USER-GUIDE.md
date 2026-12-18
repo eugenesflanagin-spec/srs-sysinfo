@@ -5782,8 +5782,9 @@ count.
   puts the card's own fan settings back too - **except while LACT or CoolerControl controls the fan** (running or
   set to start): SRS changes a fan only when neither does, so then it does not use the driver's own reset (which
   resets the fan as well). It sets the voltage offset and the core clock offset to 0, writes the factory power
-  limit, leaves the fan as that program set it, and leaves the memory clock as it is (only the driver's own reset
-  knows its factory value). The answer says plainly what was **not** reset (the fan, the memory clock - on RDNA 3
+  limit, leaves the fan as that program set it, and does not write the memory clock (only the driver's own reset
+  knows its factory value; on Linux before 7.3.9 that commit can still put it back to factory while the file shows
+  the old value). The answer says plainly what was **not** reset (the fan, the memory clock - on RDNA 3
   also the core clock limits) and why. To reset those too: quit LACT or CoolerControl (and turn its service off),
   then use *Go back to factory settings* again. Profiles and the start-up profile carry no fan settings. Save for LACT
   copies the fan settings LACT already has for the card, unchanged, and adds none of its own.
