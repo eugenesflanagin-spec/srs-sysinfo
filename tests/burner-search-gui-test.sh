@@ -81,6 +81,9 @@ rm -rf "$R"; mkdir -p "$D0/power" "$H0" "$R/proc/sys/kernel/random" "$R/run" "$R
 printf '0x1002\n' >"$D0/vendor"; printf '0x7550\n' >"$D0/device"; printf '0x1234\n' >"$D0/subsystem_vendor"; printf '0x5678\n' >"$D0/subsystem_device"
 printf '0xc0\n' >"$D0/revision"; printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=%s\n' "$PCI" >"$D0/uevent"; printf 'active\n' >"$D0/power/runtime_status"
 printf 'OD_SCLK_OFFSET:\n0Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1258MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n0mV\n' >"$D0/pp_od_clk_voltage"
+# od_same: no OverDrive VALUE was changed - 4.2.1: a power limit alone on a card with a memory clock line is a re-commit, the
+# card's own lines staged again as they are (0 mV, 0 MHz, one memory clock), then "c"; never "r"
+od_same() { ! cut -f2 "$LOG" | grep -E '^(vo|s|m|c|r)( |$)' | grep -qvE '^(vo 0|s 0|m 1 [0-9]+|c)$' && [ "$(cut -f2 "$LOG" | grep '^m 1 ' | sort -u | wc -l)" -le 1 ]; }
 printf 'amdgpu\n' >"$H0/name"
 printf '304000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
 printf 'edge\n' >"$H0/temp1_label"; printf '41000\n' >"$H0/temp1_input"
@@ -564,8 +567,8 @@ has "$TMP/o5" "row: +525 MHz | passed" "after the typed number: +525 MHz was tes
 has "$TMP/o5" "Suggested: +550 MHz (checked by the final check). Highest value that passed: +600 MHz" "the result: +550 MHz, checked"
 has "$TMP/o5" "It is ABOVE the suggested cap (+500 MHz): you confirmed going past it at the pause" "the result says it is above the cap, and what that means"
 has "$TMP/o5" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
-[ "$(cut -f2 "$LOG" | grep '^s ' | cut -d' ' -f2 | paste -sd' ')" = "450 475 500 525 550 575 600 550 450" ] && ! grep -q power1_cap "$LOG" && ! cut -f2 "$LOG" | grep -q '^vo' && ! grep -q BLOCKED "$LOG" \
-    && ok "only clock offsets were written (no power limit, no voltage), +525 and above only after the typed number" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
+[ "$(cut -f2 "$LOG" | grep '^s ' | cut -d' ' -f2 | paste -sd' ')" = "450 475 500 525 550 575 600 550 450" ] && ! grep -q power1_cap "$LOG" && ! cut -f2 "$LOG" | grep -qvE '^(s -?[0-9]+|vo 0|m 1 1258|c)$' && ! grep -q BLOCKED "$LOG" \
+    && ok "only clock offsets were changed (no power limit; 0 mV and 1258 MHz only staged again, 4.2.1), +525 and above only after the typed number" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
 
 echo "== the pause: Decide later, Answer the pause..., End the search here"
 : >"$LOG"
@@ -628,8 +631,8 @@ sect "$L" 11 >"$TMP/e3"
 has "$TMP/e3" "row: 250 W | passed: 0.394 GFLOPS/W | 1 s | 77 C | 236 W | 93 GFLOPS" "the table shows each row's work per watt, its draw and its speed"
 has "$TMP/e3" "Suggested: power limit 250 W (checked by the final check)" "the result: 250 W, checked"
 has "$TMP/e3" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
-! cut -f2 "$LOG" | grep -qE '^(vo|s|m|c|r)( |$)' && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "286 268 250 232 214 250 304 " ] && ! grep -q BLOCKED "$LOG" \
-    && ok "only the power limit was written, never above 304 W; no OverDrive line" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+od_same && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "286 268 250 232 214 250 304 " ] && ! grep -q BLOCKED "$LOG" \
+    && ok "only the power limit was changed, never above 304 W; no OverDrive value changed (its lines only staged again)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
 echo "== 3.1.0: the card ABOVE factory (374 W of 304 W): by default from 304 W; the tick starts at 374 W, typed to confirm it"
 printf '374000000\n' >| "$H0/power1_cap"
@@ -679,7 +682,7 @@ has "$L" "--start 374 --to 212" "the search's command line: from 374 W"
 has "$L" "--confirm start=374" "  ... with the typed number (--confirm start=374)"
 sect "$L" 17 >"$TMP/a4"
 has "$TMP/a4" "Suggested: power limit 278 W (checked by the final check)" "the result: 278 W, below factory (342 W did more work per watt, but it is above factory)"
-! cut -f2 "$LOG" | grep -qE '^(vo|s|m|c|r)( |$)' && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "342 310 278 246 214 278 374 " ] && ! grep -q BLOCKED "$LOG" \
+od_same && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "342 310 278 246 214 278 374 " ] && ! grep -q BLOCKED "$LOG" \
     && ok "only the power limit was written: 342 and 310 above factory (the service writes them only with above_factory_power), never above 374 W, back to 374 W" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 printf '304000000\n' >| "$H0/power1_cap"
 echo "== 3.1.0: the card on a value that crashed it recently - the Start dialog says so first (and Cancel changes nothing)"
@@ -770,7 +773,7 @@ has "$TMP/v5" "Memory clocks: 1258 MHz to" "the First memory clock field cannot 
 sect "$L" 18 >"$TMP/v6"
 has "$TMP/v6" "Memory clocks: 1258 MHz to" "  ... nor below it (1201 typed: still 1258 - the search only goes up from the card's memory clock now)"
 hasnt "$TMP/v6" "Memory clocks: 1201" "  ... 1201 MHz never becomes the first memory clock"
-[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
+[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c|vo 0|s 0)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
     && ok "only the memory clock was written (the step at 1258 measured the card as it was, nothing written; 1283 .. 1333, back to 1308, the final check at 1283, back to 1258); no power limit, voltage or core clock" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
 
@@ -871,7 +874,7 @@ has "$TMP/w2" "step: 30 (lowest 30, highest 100)" "  ... 25 typed: the field sta
 has "$TMP/w2" "Memory clocks: 2518 MHz to 2638 MHz in 30 MHz steps (5 steps)" "  ... the numbers: 2518 .. 2638 MHz in 30 MHz steps, so the search CAN start"
 grep -q "^start: on" "$TMP/w2t" && ok "  ... with the tick, Start is not greyed" || { bad "  ... Start greyed at 2518 MHz"; grep "^why\|^start" "$TMP/w2t"; }
 has "$TMP/w3" "Suggested: memory clock 2608 MHz (checked by the final check)" "  ... a whole search from the page: 2608 MHz suggested, one step below the best (2638)"
-[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "2548 2578 2608 2638 2608 2518" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
+[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "2548 2578 2608 2638 2608 2518" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c|vo 0|s 450)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
     && ok "  ... only the memory clock was written, in 30 MHz steps (2518 measured as the card was, nothing written; 2548 .. 2638, the final check at 2608, back to 2518)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 has "$TMP/w4" "in 40 MHz steps" "  ... a larger step (40 MHz) is taken by the field"
 widthok "$TMP/w3" "the VRAM page at 2518 MHz with its result"

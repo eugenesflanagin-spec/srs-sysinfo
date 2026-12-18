@@ -386,7 +386,9 @@ fixture; FAULT=suspend-after-2 start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; printf 'active\n' >"$D0/power/runtime_status"
 w gpu_reset_defaults; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Go back to factory settings also clears it" || { bad "factory while staged"; cat "$TMP/a.json"; }
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... (then a voltage change works)" || { bad "voltage after factory"; cat "$TMP/a.json"; }
-fixture; FAULT=suspend-after-4 start; FAULT=
+# (4.2.1: a voltage or power change on this card is three (voltage) or four (power limit) writes and a commit - its other lines are staged again - so the
+#  card falls asleep later in the count than before: suspend-after-N counts those writes too)
+fixture; FAULT=suspend-after-6 start; FAULT=
 ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
 TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
 w gpu_apply_voltage_offset "\"voltage_offset_mv\":-50,\"session\":\"$TOK\""
@@ -395,7 +397,7 @@ js "$TMP/a.json" "d['ok'] is False and 'fan-staged' in d['error']" && ok "in a s
 printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
 for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
-[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	m 1 1375|pp_od_clk_voltage	c" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
     && ok "  ... the session's return first puts the card's own fan back (\"r\"), then 0 mV: no staged curve is ever committed by it" || { bad "return with fan-staged: $(writes)"; cat "$TMP/st.json"; }
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... and the mark is gone (a voltage change works)" || { bad "after return"; cat "$TMP/a.json"; }
 echo "== srs-burnerd: fan-staged kept across a restart, found at the start (phase 10 triple check)"
@@ -494,7 +496,9 @@ python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if "2147483648
     && ok "RTM review L41: Fans back to automatic on a card that falls asleep after its last write: the power limit is \"not reported\" (no -2147483648 W)" || { bad "L41 asleep power text"; cat "$TMP/a.json"; }
 printf 'active\n' >"$D0/power/runtime_status"
 # the return of a session whose start had a power limit above factory, on a card SRS left fan-staged: the fan back first
-fixture; FAULT=suspend-after-3 start; FAULT=
+# (4.2.1: once "r" has put the fan back the card is no longer fan-staged, so the power limit is a re-commit: the card's
+# own lines staged again as they are, the power limit, "c")
+fixture; FAULT=suspend-after-11 start; FAULT=
 w gpu_apply_power_limit '"power_limit_w":310,"above_factory_power":true'
 ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
 TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
@@ -503,10 +507,10 @@ w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$
 printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
 for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
-writes | grep -qE '^gpu_od/fan_ctrl/fan_curve	r\|hwmon/hwmon4/power1_cap	3(0[5-9]|1[0-9])[0-9]{6}$' && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
+writes | grep -qE '^gpu_od/fan_ctrl/fan_curve	r\|pp_od_clk_voltage	vo 0\|pp_od_clk_voltage	s 0\|pp_od_clk_voltage	m 1 1375\|hwmon/hwmon4/power1_cap	3(0[5-9]|1[0-9])[0-9]{6}\|pp_od_clk_voltage	c$' && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
     && ok "a return that only puts back a power limit ABOVE factory on a fan-staged card: the fan back first (\"r\"), then 310 W (one rule for both)" || { bad "power-only return: $(writes)"; cat "$TMP/st.json"; }
 # M30 / L46: the same for a return that LOWERS the power limit (its start 280 W, below factory; the session raised it to 300 W)
-fixture; printf '280000000\n' >"$H0/power1_cap"; FAULT=suspend-after-3 start; FAULT=
+fixture; printf '280000000\n' >"$H0/power1_cap"; FAULT=suspend-after-6 start; FAULT=
 ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
 TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
 w gpu_apply_power_limit "\"power_limit_w\":300,\"session\":\"$TOK\""
@@ -514,7 +518,7 @@ w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$
 printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
 for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
-[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	280000000" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	m 1 1375|hwmon/hwmon4/power1_cap	280000000|pp_od_clk_voltage	c" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
     && ok "  ... and a return that LOWERS the power limit (300 -> 280 W) on a fan-staged card: the fan back first too (M30 / L46)" || { bad "lowering return: $(writes)"; cat "$TMP/st.json"; }
 # burner live reads the chosen card alone: an awake second card's files are never opened
 if command -v strace >/dev/null; then
@@ -643,7 +647,7 @@ w gpu_apply_zero_rpm '"zero_rpm":false'
 js "$TMP/a.json" "d['ok'] is False and 'cannot be read as SRS knows it' in d['error']" && [ -z "$(writes)" ] && ok "RTM review L90: an OverDrive table that opens but cannot be read: no fan commit (never judged as an empty table), nothing written" || { bad "L90: $(writes)"; cat "$TMP/a.json"; }
 rmdir "$D0/pp_od_clk_voltage"; mv "$TMP/od.keep" "$D0/pp_od_clk_voltage"
 # L92: the return's "r" on a fan-staged card commits the table; a commit that moves the power limit (SMU 14) is written back right then
-fixture; FAULT=suspend-after-5,commit-resets-cap start; FAULT=
+fixture; FAULT=suspend-after-7,commit-resets-cap start; FAULT=
 ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
 TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
 w gpu_apply_voltage_offset "\"voltage_offset_mv\":-50,\"session\":\"$TOK\""
@@ -651,7 +655,7 @@ w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$
 printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
 for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
-[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	290000000|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	290000000|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	m 1 1375|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
     && ok "RTM review L92: the return's fan \"r\" moved the power limit (304 W): written back to 290 W at once, then 0 mV (and its commit checked the same way)" || { bad "L92: $(writes)"; cat "$TMP/st.json"; }
 js "$TMP/st.json" 'd["result"]["last_return"]["message"].startswith("the card\x27s own automatic fan was put back first")' && ok "  ... and the return's outcome names that fan commit" || { bad "  ... L92 outcome"; cat "$TMP/st.json"; }
 # RTM fix F1 L3: the return's fan "r" is answered with an error after it was handed over (it may have reached the card): the
@@ -813,7 +817,7 @@ CMDLINE=$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$GAM
 sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
 [ $rc = 7 ] && [ "$(cat "$TMP/during" 2>/dev/null)" = "-50mV" ] && [ "$(sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")" = "0mV" ] \
     && ok "the line run by a shell: -50 mV while the game ran, back to 0 mV after it, the game's exit code (7) passed on" || { bad "until-exit: rc $rc during $(cat "$TMP/during" 2>/dev/null)"; cat "$TMP/o"; writes; }
-[ "$(writes)" = "pp_od_clk_voltage	vo -50|pp_od_clk_voltage	c|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c" ] && ok "  ... the writes: the profile, then the session's return - nothing else" || bad "  ... writes: $(writes)"
+[ "$(writes)" = "pp_od_clk_voltage	vo -50|pp_od_clk_voltage	s 0|pp_od_clk_voltage	m 1 1375|pp_od_clk_voltage	c|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	m 1 1375|pp_od_clk_voltage	c" ] && ok "  ... the writes: the profile, then the session's return - nothing else" || bad "  ... writes: $(writes)"
 grep -q "is on the card while" "$TMP/o" && grep -q "the card is back on what it had before" "$TMP/o" && ok "  ... and it says so (on standard error)" || { bad "  ... words"; cat "$TMP/o"; }
 # 3.0 phase 10 triple check: the quoted line from the "R&D (x)" folder, run by a shell - the game starts
 fixture; start; rm -f "$TMP/during"
@@ -932,3 +936,4 @@ nodeny
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "burner-fan-test: all ok" || echo "burner-fan-test: SOME FAILED"
 exit $fail
+

@@ -148,9 +148,10 @@ expect() {
     ! grep -q BLOCKED "$LOG" && ok "  ... no real file touched" || bad "  ... BLOCKED write: $(grep BLOCKED "$LOG" | head -2)"
 }
 # the VRAM search's hard rule, from the made-up driver's own record of every write: only the highest memory clock and
-# commits - never the power limit, never a voltage line, never the core clock
+# commits - never the power limit, never another voltage or core clock (4.2.1: every commit stages the card's other lines
+# again at the values they show - here the made-up card's 0 mV and 0 MHz - so the card keeps them on older kernels)
 vram_only() {
-    if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(m 1 [0-9]+|c)$'; then ok "  ... only the memory clock was written: no power limit, no voltage, no core clock ($(writes | tr '|' '\n' | grep -c '^m 1 ') values)"
+    if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(m 1 [0-9]+|c|vo 0|s 0)$'; then ok "  ... only the memory clock was changed: no power limit, the voltage (0 mV) and core clock (0 MHz) only staged again ($(writes | tr '|' '\n' | grep -c '^m 1 ') values)"
     else bad "  ... something else was written: $(writes)"; fi
     [ "$(vo)" = "0mV" ] && [ "$(sclk)" = "0Mhz" ] && [ "$(cap)" = 290 ] && ok "  ... the voltage offset (0 mV), the core clock offset (0 MHz) and the power limit (290 W) are as before" || bad "  ... vo $(vo), sclk $(sclk), power $(cap)"
 }
@@ -194,7 +195,7 @@ nice -n 19 "$SRS" burner search vram --plan --step 26 --to 2622 >"$TMP/p.out" 2>
 search vram "" --to 2638
 expect "a whole search from 2518 MHz with the default step: 2518 .. 2638 MHz, every step faster, suggested 2608 MHz, checked" 0 completed "" 2608 True
 [ "$(mwrites)" = "2548 2578 2608 2638 2608 2518" ] && ok "  ... (2518 measured as the card was, nothing written) 2548, 2578, 2608, 2638, the suggestion, then the session's return (2518)" || bad "  ... memory clock writes: $(mwrites)"
-if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(m 1 [0-9]+|c)$'; then ok "  ... only the memory clock was written"; else bad "  ... something else was written: $(writes)"; fi
+if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(m 1 [0-9]+|c|vo 0|s 0)$'; then ok "  ... only the memory clock was written"; else bad "  ... something else was written: $(writes)"; fi
 js "$REC" 'd["plan"]["step"] == 30 and d["plan"]["values"] == [2518,2548,2578,2608,2638]' && js "$RES" 'd["values"] == {"mclk_max_mhz": 2608} and d["checked_by"]["step"] == 30 and d["start_mclk_mhz"] == 2518 and d["best_mhz"] == 2638' \
     && ok "  ... the records: step 30 MHz; the result 2608 MHz, one step below the best (2638)" || { bad "  ... records at 2518"; cat "$REC" | head -c 600; }
 nice -n 19 "$SRS" burner profile import-result "f$N" --name "vram 2608" --yes >"$TMP/i2518" 2>&1; rc=$?
@@ -353,7 +354,7 @@ expect "a voltage offset of -50 mV staged by another program during the step at 
 js "$REC" '"voltage offset read -50 mV" in d["steps"][1]["detail"] and "another program" in d["steps"][1]["detail"]' && ok "  ... the step says the voltage offset read -50 mV, not the 0 mV of the start" || { bad "  ... detail"; cat "$REC"; }
 [ ! -e "$RES" ] && [ "$(vo)" = "0mV" ] && [ "$(mclk)" = "1375MHz" ] && ok "  ... no result record (nothing checked with -50 mV); the card back on 0 mV and 1375 MHz" || bad "  ... result $( [ -e "$RES" ] && echo kept), vo $(vo), mclk $(mclk)"
 ! mwrites | tr ' ' '\n' | grep -qx 1425 && ok "  ... 1425 MHz was never sent (no commit carried the staged value)" || bad "  ... memory clock writes: $(mwrites)"
-[ "$(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | paste -sd'|')" = "vo 0" ] && ok "  ... the only voltage line written was the session's return to the start value (vo 0)" || bad "  ... voltage lines: $(writes)"
+[ "$(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | sort -u)" = "vo 0" ] && ok "  ... every voltage line written was the start value (vo 0: staged again with each commit, 4.2.1, and the session's return); never the other program's -50 mV" || bad "  ... voltage lines: $(writes)"
 : >"$LOG"   # (that return is the one voltage line of this test: the check at the end looks at the VRAM searches' own writes)
 
 echo "== the other ways a VRAM step ends"
@@ -411,7 +412,7 @@ expect "a card already at 1450 MHz: the search starts there (1450, 1475, 1500), 
 # suggestion 1475 MHz back - higher than the crashed start - and wrote vo 0 / s 0)
 grep -q "CAUTION: the card is on a value that crashed it: 1450 MHz" "$TMP/out.$N" && grep -q "At the end SRS puts this memory clock back as it was" "$TMP/out.$N" && ! grep -q "NOT put back" "$TMP/out.$N" \
     && ok "  ... 1450 MHz crashed the card earlier: warned first, and put back as it was (the memory clock is never lowered by the return)" || { bad "  ... the safe-return words for a memory clock"; grep -E "CAUTION|put back" "$TMP/out.$N" | sed 's/^/        /'; }
-! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -qE '^(vo|s) ' && ok "  ... and no voltage or core clock line was written at its end" || bad "  ... a voltage or core clock line: $(grep -v $'\tforeign' "$LOG" | cut -f2 | grep -E '^(vo|s) ' | head -3)"
+! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -E '^(vo|s) ' | grep -qvxE 'vo 0|s 0' && ok "  ... and no other voltage or core clock was written at its end (only 0 mV / 0 MHz staged again, 4.2.1)" || bad "  ... a voltage or core clock line: $(grep -v $'\tforeign' "$LOG" | cut -f2 | grep -E '^(vo|s) ' | head -3)"
 fixture; start
 # 3.1.0 (the owner's hands-on test): 3.0 took a start below the card's memory clock and sent it as its first step - the
 # change that froze the owner's PC. Now refused before anything is written
@@ -555,7 +556,7 @@ grep -qE '1375 \.\. 1500 MHz' "$TMP/h.out" && grep -qE ' vram ' "$TMP/h.out" && 
 echo "== nothing real was touched"
 cat "$LOG" >>"$TMP/all-writes.log"
 ! grep -q BLOCKED "$TMP/all-writes.log" && ok "no write to a real /sys, /proc/sys or /dev path was attempted" || { bad "BLOCKED writes"; grep BLOCKED "$TMP/all-writes.log" | head -3; }
-! grep -v $'\tforeign' "$TMP/all-writes.log" | cut -f2 | grep -qE '^(vo|s) ' && ok "no voltage or core clock line was written by any VRAM search or apply in this test" || bad "a voltage or core clock line: $(grep -v $'\tforeign' "$TMP/all-writes.log" | cut -f2 | grep -E '^(vo|s) ' | head -3)"
+! grep -v $'\tforeign' "$TMP/all-writes.log" | cut -f2 | grep -E '^(vo|s) ' | grep -qvxE 'vo 0|s 0' && ok "no voltage or core clock was changed by any VRAM search or apply in this test (4.2.1: only the start 0 mV / 0 MHz staged again with each commit)" || bad "a voltage or core clock line: $(grep -v $'\tforeign' "$TMP/all-writes.log" | cut -f2 | grep -E '^(vo|s) ' | head -3)"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "burner-vram-test: all ok" || echo "burner-vram-test: FAILED"

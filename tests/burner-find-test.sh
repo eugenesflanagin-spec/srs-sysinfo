@@ -145,9 +145,10 @@ expect() {
     ! grep -q BLOCKED "$LOG" && ok "  ... no real file touched" || bad "  ... BLOCKED write: $(grep BLOCKED "$LOG" | head -2)"
 }
 # the overclock's hard rule, from the made-up driver's own record of every write: only clock offsets and commits -
-# never the power limit, never a voltage line, never the memory clock
+# never the power limit, never another voltage or memory clock (4.2.1: every commit stages the card's other lines again
+# at the values they show - here the made-up card's 0 mV and 1375 MHz - so the card keeps them on older kernels)
 oc_only() {
-    if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(s -?[0-9]+|c)$'; then ok "  ... only the clock offset was written: no power limit, no voltage, no memory clock ($(writes | tr '|' '\n' | grep -c '^s ') values)"
+    if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(s -?[0-9]+|c|vo 0|m 1 1375)$'; then ok "  ... only the clock offset was changed: no power limit, the voltage (0 mV) and memory clock (1375 MHz) only staged again as they are ($(writes | tr '|' '\n' | grep -c '^s ') values)"
     else bad "  ... something else was written: $(writes)"; fi
     [ "$(vo)" = "0mV" ] && [ "$(cap)" = 290 ] && ok "  ... the voltage offset (0 mV) and the power limit (290 W) are as before" || bad "  ... vo $(vo), power $(cap)"
 }
@@ -155,7 +156,9 @@ oc_only() {
 eff_only() {
     local top=$1 startw=$2 all body over=0 w
     all=$(pwrites); body=${all% *}
-    if writes | tr '|' '\n' | grep -qE '^(vo|s|m|c|r)( |$)'; then bad "  ... an OverDrive line was written: $(writes)"; else ok "  ... no OverDrive line and no commit: only the power limit was written"; fi
+    # (4.2.1: a power limit alone on a card with a memory clock line is a re-commit - the card's own lines staged again as
+    # they are (0 mV, its clock offset, 1375 MHz), the power limit, "c" - so no OverDrive VALUE may change, and no "r")
+    if writes | tr '|' '\n' | grep -E '^(vo|s|m|c|r)( |$)' | grep -qvE '^(vo 0|s -?[0-9]+|m 1 1375|c)$' || [ "$(writes | tr '|' '\n' | grep '^s ' | sort -u | wc -l)" -gt 1 ]; then bad "  ... an OverDrive value was changed: $(writes)"; else ok "  ... only the power limit was changed (the card's own OverDrive lines only staged again as they are, and committed)"; fi
     for w in $body; do [ "$w" -gt "$top" ] && over=1; done
     [ $over = 0 ] && [ -n "$all" ] && ok "  ... every power limit the search sent is at or below $top W ($body)" || bad "  ... a power limit above $top W: $all"
     # (above the factory limit the made-up driver, like SMU 14, keeps whole percent steps: it may read up to 4 W less)
@@ -279,7 +282,7 @@ search overclock "" --to 600
 t1=$(date +%s)
 expect "no answer in time (--yes does not answer, an answer file from before does not count): the search ENDS AT THE CAP, suggested +450 MHz" 0 cap "" 450 True
 [ "$(swrites)" = "450 475 500 450" ] && ! swrites | tr ' ' '\n' | grep -qE '^(5[0-9][1-9]|5[1-9][0-9]|[6-9][0-9][0-9])$' && ok "  ... +525 MHz was never sent: 450 475 500, then the suggestion +450 (which is also the start value the card ends on)" || bad "  ... clock writes: $(swrites)"
-oc_only_450() { ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(s -?[0-9]+|c)$' && ok "  ... only the clock offset was written" || bad "  ... other writes: $(writes)"; }
+oc_only_450() { ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(s -?[0-9]+|c|vo 0|m 1 1375)$' && ok "  ... only the clock offset was changed (0 mV and 1375 MHz only staged again)" || bad "  ... other writes: $(writes)"; }
 oc_only_450
 grep -q '"event":"pause"' "$RUNS/f$N.jsonl" && grep -q '"event":"pause_end".*"confirmed":false' "$RUNS/f$N.jsonl" && ok "  ... the event log has the pause and its end (not confirmed)" || { bad "  ... pause events"; grep pause "$RUNS/f$N.jsonl"; }
 grep -q "PAUSED at the suggested cap" "$TMP/out.$N" && grep -q "burner search continue --confirm to=600" "$TMP/out.$N" && grep -q "No answer in time" "$TMP/out.$N" && ok "  ... the text says how to answer, and that no answer came" || { bad "  ... pause text"; show; }

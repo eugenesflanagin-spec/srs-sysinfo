@@ -137,7 +137,9 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   voltage or clock offset or a memory clock line, the service stages the card's values again and commits after the
   power limit (a *re-commit*), and says so; a card with none of those still gets the power limit alone. If another
   program changes one of those lines while SRS writes, SRS stops before the commit and says so (a session's automatic
-  return stages its start values over it, as before). This covers Try
+  return stages its start values over it, as before). This holds for every change through the service, also each step
+  of the searches: Find a safe overclock and Find best VRAM speed stage the card's voltage offset and other clock again
+  at their values, and each step of Find best efficiency is a re-commit; what each search changes is as before. This covers Try
   a setting, profiles, every search step, the tuning session's return and "how it was". If a commit puts a raised power
   limit back to factory, the service puts it back the same way; only if that does not hold does it write the limit
   alone, and the answer warns that this can drop the undervolt on an older kernel. On a newer kernel either order is
