@@ -126,6 +126,16 @@ PY2
 }
 mkrec "$HERE/fixtures/mce-zen4-mixed.txt" 0 >| "$TMP/kmsg-mixed"
 mkrec "$HERE/fixtures/mce-zen4-mixed.txt" 1234 >| "$TMP/kmsg-wrapped"
+# 4.2.3 (CI): "Core N" comes from the CPU list (a report's CPU:3 is the core that CPU 3 sits on), so the section runs on a
+# made-up 8-core x 2-thread CPU (CPU N and N+8 share core N, as on a Ryzen 7) - on a 4-CPU cloud runner CPU 3 is core 1
+# and CPU 7 is not there at all, which failed "Core 3" / "Core 7" there
+MR8=$TMP/madeup8
+for i in $(seq 0 15); do
+    d=$MR8/sys/devices/system/cpu/cpu$i/topology; mkdir -p "$d"
+    echo $((i % 8)) >"$d/core_id"; echo 0 >"$d/physical_package_id"; echo 0 >"$d/die_id"; echo "$((i % 8)),$((i % 8 + 8))" >"$d/thread_siblings_list"
+done
+OLD_ROOT=${SRS_TEST_SYSFS_ROOT-}
+export SRS_TEST_SYSFS_ROOT=$MR8   # read only with SRS_TESTING=1, as every run below sets it; put back after this section
 mc() { SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$1 run '[machine-checks]'; }
 O=$(mc "$TMP/kmsg-mixed")
 has "$O" "Machine Checks" "the page has its title"
@@ -177,6 +187,12 @@ kill -TERM "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; frc=$?
 has "$(cat "$TMP/follow.out")" "Core 7: corrected error in the Decode Unit (bank 3)" "the new report is printed"
 has "$(cat "$TMP/follow.out")" "totals now: 6 corrected, 2 uncorrected or deferred, 1 logged but not decoded" "... with the new totals"
 [ "$frc" = 1 ] && ok "--follow ends cleanly on SIGTERM; errors were seen: exit 1" || bad "--follow exit $frc"
+echo "== the same log on a 2-core x 2-thread CPU (4.2.3: as a 4-CPU cloud runner): threads of one core count as that core"
+O=$(SRS_TEST_SYSFS_ROOT=$MR mc "$TMP/kmsg-mixed")
+has "$O" "Core 1  2 corrected, 1 uncorrected or deferred" "CPU 3 (twice) and CPU 1 are counted on Core 1, their core"
+has "$O" "Core 0  1 corrected" "CPU 2 is counted on Core 0"
+has "$O" "CPU 4 (not in the core list)  1 uncorrected or deferred" "a CPU the list does not have is named as a CPU, not as a core"
+if [ -n "$OLD_ROOT" ]; then SRS_TEST_SYSFS_ROOT=$OLD_ROOT; else unset SRS_TEST_SYSFS_ROOT; fi
 
 echo "== [umc-regs] (task 9): the named UMC registers, through SRS's GPU service"
 n=$("$BIN" --list | grep -c '^umc-regs\b'); [ "$n" = 1 ] && ok "--list names umc-regs once" || bad "umc-regs listed $n times"
