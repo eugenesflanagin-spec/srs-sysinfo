@@ -665,6 +665,17 @@ waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not
     && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "failed before its commit" in d["result"]["last_return"]["message"] and "committed the start values once more" not in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"]' \
     && ok "... and when the second try stops before its commit: no second c, and the outcome says it failed before its commit (never 'committed once more')" \
     || { bad "R2 N7: $(since)"; cat "$TMP/s.json"; }
+# (R3 review B1) the second try's commit IS made and a step after it fails (the commit puts the power limit back, and the
+# limit cannot be written back): never "failed before its commit"
+fresh; start $FAST || exit 1
+begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\""
+stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails-once,commit-resets-cap,reject-cap || exit 1
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+cp "$TMP/s.json" "$TMP/b1.json"
+[ "$(since)" = "vo -100|s 300|m 1 1375|c|c|290000000|290000000" ] \
+    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "failed before its commit" not in d["result"]["last_return"]["message"] and "that commit was made" in d["result"]["last_return"]["message"]' \
+    && ok "... and when the second commit is made and the power-limit put-back after it fails: the outcome says the commit was made and what failed after it (never 'failed before its commit')" \
+    || { bad "R3 B1: $(since)"; cat "$TMP/s.json"; }
 
 fresh; start $FAST || exit 1
 begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""

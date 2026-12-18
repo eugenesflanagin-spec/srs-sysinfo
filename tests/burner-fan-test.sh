@@ -357,6 +357,8 @@ fixture; FAULT=reject-fan start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'automatic fan control back' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	0 35 30|gpu_od/fan_ctrl/fan_curve	r" ] \
     && ok "the driver refuses a point: no commit of a half curve; \"r\" puts the card's own automatic fan back" || { bad "reject-fan: $(writes)"; cat "$TMP/a.json"; }
+js "$TMP/a.json" "'On Linux 7.3.9 and newer this commit keeps' in d['error'] and 'set them again after this fan change' in d['error']" \
+    && ok "  ... (R3 N1) that \"r\" commits: the answer says that on older kernels it can put the voltage / clock / memory values back to factory" || { bad "  ... R3 N1 r sentence"; cat "$TMP/a.json"; }
 [ "$(curve "$F0/fan_curve.committed")" = "0: 25C 15%|1: 39C 19%|2: 56C 60%|3: 70C 85%|4: 80C 100%" ] && ok "  ... the card runs its own curve" || bad "  ... committed: $(curve "$F0/fan_curve.committed")"
 fixture; FAULT=reject-commit start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
@@ -616,6 +618,8 @@ ZE=gpu_od/fan_ctrl/fan_zero_rpm_enable PC=hwmon/hwmon4/power1_cap
 js "$TMP/a.json" "d['ok'] is False and 'earlier zero-RPM setting was put back' in d['error'] and 'SRS wrote the earlier 290 W back' in d['error']" \
     && [ "$(writes)" = "$ZE	0|$ZE	c|$PC	290000000|$ZE	1|$ZE	c|$PC	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
     && ok "RTM fix F1 M1: a zero-RPM commit error that moved the power limit 290 -> 304 W: 290 W written back after it and after the put-back's commit; said" || { bad "F1 M1 fan: $(writes) cap $(cat "$H0/power1_cap")"; cat "$TMP/a.json"; }
+js "$TMP/a.json" "d['error'].count('On Linux 7.3.9 and newer this commit keeps') == 1" \
+    && ok "  ... (R3 N1) the put-back commits: the old-kernel sentence, once" || { bad "  ... R3 N1 zero-RPM sentence"; cat "$TMP/a.json"; }
 # RTM fix F1 L6: Fans back to automatic - the first "r" moves the power limit, the next "r" is refused, and writing the power limit
 # back fails too: the moved power limit is said even though the request had already failed
 fixture; FAULT=commit-resets-cap,reject-cap,reject-write-2,reject-write-4 start; FAULT=

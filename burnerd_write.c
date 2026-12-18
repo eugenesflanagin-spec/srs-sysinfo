@@ -30,7 +30,9 @@
  *      are read at the start of the plan and again right before every "c" (afresh after "r", which commits the
  *      factory ones): a difference means another program staged a fan value meanwhile, so nothing is committed
  *      ("foreign-value", the files named). A fan value staged BEFORE the plan started cannot be seen (the driver
- *      shows only its staged table). A successful answer lists the other values the commit sent along ("also_committed");
+ *      shows only its staged table). A successful answer lists the other values the commit sent along ("also_committed";
+ *      for a fan commit and the line-by-line factory reset: the values the driver's table showed, which on Linux before
+ *      7.3.9 that commit may not keep - nothing staged them again, fan_od_kept_text);
  *      a refused power-limit write (no commit) is followed by a read of the power limit: amdgpu sets the firmware's
  *      message limit before the step that can fail, so it may have moved; then the earlier value is written back
  *      (through the planner's checks) and the answer says what the card reads;
@@ -134,6 +136,7 @@ typedef struct {
     int last_reached;               /* the last write was handed to the driver */
     int commit_unknown;             /* a commit ("c" / "r") was handed to the driver and failed: it may have reached the card (M29) */
     int commit_i;                   /* run_plan: the index of that commit in its plan (RTM fix F1 M2: the return tries it once more) */
+    int commit_ok;                  /* run_plan: a commit write ("c" / "r") succeeded (R3 review B1: the return's second try) */
     int cap_moved;                  /* run_plan: SRS's own commit moved the power limit (SMU 14), not another program */
     int cap_repair;                 /* 4.2.1, run_plan step 6: 1 = the limit was put back by staging the values again, the power
                                        limit and one more commit; 2 = only by writing the power limit alone after the commit */
@@ -450,6 +453,7 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
             RET(-1);
         }
         if (!strcmp(p->w[i].text, "r") && p->w[i].file == BPF_OD) bc_read_fan(&w->d, fan0);   /* the factory fan settings, committed */
+        if (is_commit(&p->w[i])) Lg->commit_ok = 1;
         if (is_commit(&p->w[i]) || p->w[i].file == BPF_POWER) *committed = 1;   /* a power limit takes effect at once */
         else if (p->w[i].file == BPF_OD && staged) *staged = i + 1;
         /* (RTM review L91: not after "back to factory settings" - its power limit is the driver's to set; see bd_write's note) */
@@ -1048,6 +1052,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             for (k = L.commit_i; k < plan.n; k++) rest.w[rest.n++] = plan.w[k];
             L.commit_unknown = 0;
             L.commit_i = -1;
+            L.commit_ok = 0;
             if (!run_plan(&W, rq, &before, &gt.limits, &rest, &L, &c2, &s2, &nc2, cr, why2, sizeof why2)) {
                 rc = 0;
                 committed = 1;
@@ -1056,13 +1061,15 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 retried = 1;
             } else {
                 size_t wl = strlen(why);
-                int reached2 = L.commit_i >= 0;   /* (did the second try reach its commit? R2 review N7) */
+                /* what the second try reached (R2 review N7, R3 review B1): its commit made and something after it failed,
+                   its commit answered with an error, or a failure before its commit */
+                int made2 = L.commit_ok, err2 = !made2 && L.commit_i >= 0;
                 L.commit_unknown = 1;
-                /* rest's index as plan's: what failed is named below; when the second try failed before its commit, the
-                   first try's commit is the one whose result is not known */
-                L.commit_i = reached2 ? L.commit_i + ci0 : ci0;
+                /* rest's index as plan's: what failed is named below; else the first try's commit (the one the try was for) */
+                L.commit_i = err2 ? L.commit_i + ci0 : ci0;
                 if (c2) committed = 1;
-                snprintf(why + wl, sizeof why - wl, reached2 ? "; SRS committed the start values once more and that failed too: %s" :
+                snprintf(why + wl, sizeof why - wl, made2 ? "; SRS committed the start values once more (that commit was made), and after it: %s" :
+                         err2 ? "; SRS committed the start values once more and that failed too: %s" :
                          "; SRS tried to commit the start values once more, but that failed before its commit: %s", why2);
             }
         }
@@ -1253,7 +1260,10 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             l += (size_t)snprintf(note + l, sizeof note - l, "%sthe driver answered the first commit with an error (it may or may not have reached the "
                                   "card), so the start values, still staged, were committed once more and read back", l ? "; " : "");
         bp_carry_text(carry, nc, ct, sizeof ct);
-        if (nc && l < sizeof note)
+        if (nc && l < sizeof note && keep_fan)   /* (R3 review B2: the line-by-line reset stages nothing again - as the fan answers) */
+            snprintf(note + l, sizeof note - l, "%sthe driver's table also showed these values, all inside SRS's limits: %s (already on the "
+                     "card, or staged by another program: the driver does not say which)", l ? "; " : "", ct);
+        else if (nc && l < sizeof note)
             snprintf(note + l, sizeof note - l, "%sthe commit also sent the driver's other values as its table showed them, all inside SRS's "
                      "limits: %s (already on the card, or staged by another program: the driver does not say which)", l ? "; " : "", ct);
         bd_jstr(o, note);
@@ -1291,6 +1301,17 @@ out:
  * minimum, the floor line, 100 % at 85 C or lower) and confirmed by the number the user typed (fan_full_c). If a curve
  * did not reach the card as asked, the card's own automatic fan control is put back ("r" in fan_curve) whenever the
  * table may be committed - the safest fan state there is; else nothing more is committed and the answer says so. */
+
+/* 4.2.1 (R2/R3 review N1): a fan commit (and the line-by-line factory reset) does not stage the card's other OverDrive lines
+   again, so on the older kernels it can put them back to factory. The plain sentence for the answer of every such commit,
+   starting lower case; "" on a card with none of those lines */
+static const char *fan_od_kept_text(const bc_card *c)
+{
+    if (c->vo_mv == BC_NONE && c->sclk_off_mhz == BC_NONE && c->mclk_max_mhz == BC_NONE) return "";
+    return "on Linux 7.3.9 and newer this commit keeps the card's voltage offset, clock offset and memory clock, but on older "
+           "kernels it can put them back to factory while the driver's file still shows them: there, set them again after "
+           "this fan change";
+}
 
 /* the card's fan folder, held open (O_PATH, no link followed): -1 = none */
 static int fan_dir(const wr_card *w)
@@ -1827,7 +1848,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         wr_log R;
         size_t l;
         char rwhy[600] = "";
-        int back = 0;
+        int back = 0, fan_c = committed || L.commit_unknown;   /* (a fan commit reached the driver in this request: R3 N1 item 4) */
         memset(&R, 0, sizeof R);
         R.o = &tmp;
         R.first = 1;
@@ -1844,6 +1865,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             if (!fan_commit_ok(&W, &gt.limits, raw0, rq->method == BDM_RESET_FAN ? BDM_RESET_FAN : BDM_APPLY_FAN_CURVE, 0, 0, &nc2, c2, rwhy, sizeof rwhy, NULL) &&
                 !fan_write(&W, fc, "fan_curve", "r", &R)) back = 1;
             if (back) {
+                fan_c = 1;
                 fan_dirty_set(before.pci, FD_NONE);
                 fan_own_note(&W.d, &before);
                 ADD(" SRS put the card's own automatic fan control back (\"r\" in the fan curve file, committed with the driver's table,"
@@ -1904,6 +1926,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 int nc2 = 0;
                 bp_carry c2[BP_MAX_CARRY];
                 back = !fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_ZERO_RPM, sets_stop, FCO_OWN_MARK, &nc2, c2, rwhy, sizeof rwhy, NULL) && !fan_write(&W, fc, "fan_zero_rpm_enable", "c", &R);
+                if (back) fan_c = 1;
             }
             if (may) {   /* (RTM fix F1 M1: the put-back's own commit can move the power limit too) */
                 char pm[500];
@@ -1924,6 +1947,7 @@ zero_done:;
         /* the fan-staged mark (set before the first point of a curve): off after a successful "r" (above); kept while any write
            reached the driver; as before this request when nothing did */
         if (marked && !back && !L.reached) fan_dirty_set(before.pci, was_dirty);
+        if (fan_c && fan_od_kept_text(&before)[0]) ADD(" O%s.", fan_od_kept_text(&before) + 1);   /* ("on Linux ..." -> "On Linux ...") */
         if (marked && fan_dirty_has(before.pci))
             ADD(" Until the fan is put back, SRS commits no voltage or clock change on this card (code fan-staged): a commit would send the staged fan values.");
         fan_read(&W, &f1, raw1);
@@ -1948,14 +1972,12 @@ zero_done:;
     {
         char note[1000], ct[400];
         bp_carry_text(carry, nc, ct, sizeof ct);
-        snprintf(note, sizeof note, "%s%s%s%s", rq->method == BDM_RESET_FAN ? "the card's own fan settings are back (its automatic fan control)" :
+        const char *kt = fan_od_kept_text(&before);
+        snprintf(note, sizeof note, "%s%s%s%s%s", rq->method == BDM_RESET_FAN ? "the card's own fan settings are back (its automatic fan control)" :
                  rq->method == BDM_APPLY_FAN_CURVE ? "the driver took this fan curve and committed it (above its last point the curve asks for full speed; how "
                                                      "a real card's firmware follows a curve between and above its points is not checked yet)" :
                  "zero RPM is set", nc ? "; the driver's table also showed these values, all inside SRS's limits: " : "", nc ? ct : "",
-                 before.vo_mv == BC_NONE && before.sclk_off_mhz == BC_NONE && before.mclk_max_mhz == BC_NONE ? "" :
-                 "; on Linux 7.3.9 and newer this commit keeps the card's voltage offset, clock offset and memory clock, but on older "
-                 "kernels it can put them back to factory while the driver's file still shows them: there, set them again after "
-                 "this fan change");
+                 kt[0] ? "; " : "", kt);
         bd_jstr(o, note);
     }
     bd_puts(o, "}}\n");
