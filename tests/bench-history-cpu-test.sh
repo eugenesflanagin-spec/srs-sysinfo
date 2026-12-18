@@ -50,7 +50,6 @@ cat >"$TMP/harness.c" <<'C'
 #include "bench.c"
 #include <unistd.h>
 static volatile int cancel;
-static void *stopper(void *p) { struct timespec d = { 0, (long)(size_t)p }; nanosleep(&d, NULL); cancel = 1; return NULL; }
 static int none(int c) { (void)c; return -1; }
 static int pairs(int c) { return c ^ 1; }   /* 0-1, 2-3 are siblings */
 int main(void)
@@ -59,7 +58,6 @@ int main(void)
     brow r[3] = { { 0, 100, 10 }, { 1, 300, 30 }, { 2, 200, 20 } };
     double m4[16] = { 0, 10, 50, 60, 10, 0, 70, 80, 50, 70, 0, 20, 60, 80, 20, 0 };
     double m2[4] = { 0, 40, 40, 0 };
-    pthread_t t;
     cpu_hist_text(b, sizeof b, r, 3, 0);                printf("T1|%s\n", b);
     cpu_hist_text(b, sizeof b, r, 3, 1);                printf("T2|%s\n", b);
     r[0].w = r[1].w = r[2].w = 0;
@@ -69,11 +67,13 @@ int main(void)
     ipi_hist_text(b, sizeof b, m4, 4, none);            printf("T6|%s\n", b);
     ipi_hist_text(b, sizeof b, m4, 4, pairs);           printf("T7|%s\n", b);
     ipi_hist_text(b, sizeof b, m2, 2, pairs);           printf("T8|%s\n", b);
-    /* a real run stopped part-way: one CPU at a time, so some CPUs are measured and the rest are not */
-    bench_set_cancel(&cancel);
-    pthread_create(&t, NULL, stopper, (void *)(size_t)700000000L);
+    /* a real run stopped part-way: the test hook SRS_TEST_BENCH_STOP_ROWS=2 stops it after exactly two CPUs, whatever the machine */
     printf("RC|%d\n", bench_run(BM_AS, 0.1, NULL));
-    pthread_join(t, NULL);
+    /* a run Stopped before any CPU was measured: no history line */
+    bench_set_cancel(&cancel);
+    cancel = 1;
+    unsetenv("SRS_TEST_BENCH_STOP_ROWS");
+    printf("RC0|%d\n", bench_run(BM_PP, 0.1, NULL));
     return 0;
 }
 C
@@ -81,7 +81,7 @@ SECS=$(make -s -C "$SRC" --no-print-directory --eval 'srs-print-secs:; @echo $(S
 ( cd "$SRC" && /usr/bin/gcc -std=c11 -Wall -Wextra -Wno-format-truncation -O2 -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread \
     -DSRS_NO_MAIN -I"$SRC" -o "$TMP/harness" "$TMP/harness.c" core.c cli.c plat_posix.c $SECS -lm ) 2>"$TMP/build.log"
 [ -x "$TMP/harness" ] || { cat "$TMP/build.log"; bad "test program does not build"; exit 1; }
-out=$("$TMP/harness")
+out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 "$TMP/harness")
 g() { grep "^$1|" <<<"$out" | cut -d'|' -f2-; }
 [ "$(g T1)" = "600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "full run" || bad "T1: $(g T1)"
 [ "$(g T2)" = "(partial) 600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "Stopped run is prefixed (partial)" || bad "T2: $(g T2)"
@@ -92,8 +92,11 @@ g() { grep "^$1|" <<<"$out" | cut -d'|' -f2-; }
 [ "$(g T7)" = "sibling min/avg/max 10/15/20 ns; cross-core min/avg/max 50/65/80 ns" ] && ok "SMT split by sibling pairs" || bad "T7: $(g T7)"
 [ "$(g T8)" = "sibling min/avg/max 40/40/40 ns; cross-core n/a" ] && ok "only siblings measured: cross-core n/a" || bad "T8: $(g T8)"
 [ "$(g RC)" = 1 ] && ok "the stopped real run reports stopped" || bad "RC: $(g RC)"
-hl=$(tail -1 "$H" | cut -f2,4)
-grep -qE '^benchmark-as	\(partial\) ' <<<"$hl" && ok "stopped real run: history line starts (partial): ${hl#*	}" || bad "stopped real run line: $hl"
+hl=$(grep -a "^[^	]*	benchmark-as	" "$H" | tail -1 | cut -f3,4)
+grep -qE '^mode=benchmark-as seconds=0.1 cpus=2	\(partial\) [0-9]+ DMIPS, [0-9]+ MWIPS; lowest CPU-[0-9]+ .*highest CPU-[0-9]+ ' <<<"$hl" \
+    && ok "stopped real run: (partial), exactly 2 CPUs measured: $hl" || bad "stopped real run line: $hl"
+[ "$(g RC0)" = 1 ] && [ "$(grep -c 'benchmark-pp' "$H")" = 0 ] && [ "$(wc -l <"$H")" = 4 ] \
+    && ok "stopped before any CPU was measured: no history line" || bad "empty stopped run: RC0=$(g RC0), lines $(wc -l <"$H")"
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "bench-history-cpu-test: all passed" || echo "bench-history-cpu-test: SOME FAILED"
 exit $fail

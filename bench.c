@@ -434,7 +434,8 @@ void bench_lock_release(void) {}
 
 static volatile int *g_bench_cancel;
 void bench_set_cancel(volatile int *cancel) { g_bench_cancel = cancel; }
-int bench_cancelled(void) { return g_bench_cancel && *g_bench_cancel; }
+static int g_test_stop;   /* test hook (SRS_TESTING=1, SRS_TEST_BENCH_STOP_ROWS=N): the one-CPU-at-a-time modes act as Stopped after N CPUs */
+int bench_cancelled(void) { return g_test_stop || (g_bench_cancel && *g_bench_cancel); }
 
 typedef struct { bench_mode m; brow *r; int n; double secs; const char *note; } bctx;
 static void bench_fn(srs_out *o, void *c) { bctx *b = c; render_bench(o, b->m, b->r, b->n, b->secs, b->note); }
@@ -479,13 +480,18 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     job js[BURN_MAXCPU];
     bctx c;
     unsigned char is_e[BURN_MAXCPU];
-    int ne;
+    int ne, stop_rows;
     bench_no_page_merge();
     if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
     ne = bench_ecores(is_e, ncpu);
     if ((m == BM_EC || m == BM_EP) && !ne) {
         if (o) so_err(o, "No efficiency cores detected (Linux lists them in /sys/devices/cpu_atom/cpus on hybrid CPUs)");
         return -1;
+    }
+    {
+        const char *t = getenv("SRS_TESTING"), *v = getenv("SRS_TEST_BENCH_STOP_ROWS");
+        stop_rows = t && !strcmp(t, "1") && v ? atoi(v) : 0;
+        g_test_stop = 0;
     }
     calibrate(secs);
     memset(r, 0, sizeof r);
@@ -515,6 +521,7 @@ int bench_run(bench_mode m, double secs, srs_out *o)
             run_set(js, 1);
             r[n].cpu = i; r[n].d = js[0].dmips; r[n].w = js[0].mwips;
             n++;
+            if (stop_rows > 0 && n >= stop_rows) g_test_stop = 1;
         }
         break;
     case BM_DD: case BM_DW:
@@ -542,13 +549,17 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     c.m = m; c.r = r; c.n = n; c.secs = secs;
     c.note = bench_cancelled() ? "Stopped before the end - the CPUs not listed (and empty cells) were not measured" : NULL;
     bench_save_render(mode_ids[m], bench_fn, &c, o);
-    {   /* 4.2.2: one Benchmark History line per run, like the other benchmarks */
+    {   /* 4.2.2: one Benchmark History line per run, like the other benchmarks; a run Stopped before any CPU was measured is no result (as for IPI Delay) */
         char params[96], res[400];
         snprintf(params, sizeof params, "mode=%s seconds=%g cpus=%d", mode_ids[m], secs, n);
         cpu_hist_text(res, sizeof res, r, n, bench_cancelled());
-        bench_history_add(mode_ids[m], params, res);
+        if (n > 0) bench_history_add(mode_ids[m], params, res);
     }
-    return bench_cancelled() ? 1 : 0;
+    {
+        int stopped = bench_cancelled();
+        g_test_stop = 0;
+        return stopped ? 1 : 0;
+    }
 }
 
 /* ======================================================================
