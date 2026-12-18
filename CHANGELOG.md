@@ -7,7 +7,8 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 ## 4.2.2 - 2026-12-XX
 
 A small update to SRS 4.2.1. The Big Top's **Power Usage** page now shows each NVMe drive's current power state and the
-most power the drive says that state may use, for example `PS0, up to 8.0 W`, and **Benchmark History** now also records
+most power the drive says that state may use, for example `PS0, up to 8.0 W` (the system report's NVMe drive list shows the
+same), and **Benchmark History** now also records
 the CPU Benchmark and the CPU IPI Delay. Two sentences that told you too little or were cut off are fixed. To read a drive's
 power state, SRS's GPU service (`srs-burnerd`) now holds one capability, `CAP_SYS_ADMIN`, which is a change to how that
 service is locked in (see Changed, and **read the note for NVIDIA PCs**). SRS still never writes to a drive and never
@@ -18,7 +19,7 @@ card hidden from them: the service's NVMe request on made-up drives (a fake `/de
 file), the Power Usage text on made-up answers, the History lines on made-up runs, and the rewritten unit file with
 `systemd-analyze` (exposure 1.6). **The NVMe power-state read has not yet been run against a real drive through the
 installed service**, so **untested hardware may have bugs**: some drives may answer differently from the NVMe
-specification, and a drive that does not answer could behave badly. If you see a wrong power state, a wrong wattage or any
+specification. If you see a wrong power state, a wrong wattage or any
 trouble after SRS asks a drive, please report it on GitHub (issues), with the drive's model.
 
 ### Added
@@ -28,13 +29,32 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
   `PS4, up to 0.0050 W (sleeping)`. **The watts are the drive's rated maximum for that state, from the drive's own
   table, not a measurement.** They are never added to the measured total and never drawn in the graph. The figure has as
   many decimals as the drive states (one, two or four); a drive that states no figure, or a state beyond its table, shows
-  just `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds (after a failed ask, such as a service that does not answer, it waits 30 seconds before asking again), and the service answers each user
-  at most once in 5 seconds. Without the service, with an older service (before 4.2.2), or when a drive cannot be read,
-  the row says what it said before ("n/a (needs root)" and the PCI and APST parts); no error is shown. The question is
-  read only: the service sends a drive only the NVMe commands Identify Controller and Get Features (feature 0x02, the power
-  state), each with a 5 second limit, and refuses every other command before it reaches the drive.
+  just `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds (after a failed ask, such as a
+  service that does not answer, it waits 30 seconds before asking again). Without the service or with an older service
+  (before 4.2.2) the row says what it said before ("n/a (needs root)" and the PCI and APST parts); no error is shown. When
+  the service says you are not on its list of allowed users, or it is not set up, SRS stops asking until you open the page
+  again. A drive the service could not read says why, shortly: for example `n/a (not live (resetting))` or
+  `n/a (skipped for 10 minutes after a slow answer)`; the other drives keep their power state. When the service is busy
+  reading the drives for another program, the rows keep what they showed and SRS asks again 5 seconds later. The service
+  sends a drive only the NVMe commands Identify Controller and Get Features (feature 0x02, the power state) and refuses
+  every other command, and every unexpected field, before it reaches the drive.
+- **NVMe power state in the system report.** The report's NVMe drive list (Storage, items `[stornvme]` and `[secnvme]`,
+  in the window and with `sysreport-search`) has a **Power state** row per drive with the same text, and a note under the
+  list says the watts are a rating, not a measurement. SRS asks the GPU service once for the whole report (every drive and
+  both items share one answer for 5 seconds) and waits at most 1 second for it, as the EC item does. Without an answer (no
+  service, an older one, not allowed, busy, or slower than 1 second) the row is left out, as in 4.2.1; no error is shown.
+  The report has no JSON output, so there are no JSON fields for it.
+- **Safe with a slow or unhealthy drive.** The service asks only a drive whose controller is working normally (`live`) and
+  connected over PCIe; others say why (`not live (resetting)`, `not a PCIe drive (tcp)`). It sets no time limit of its
+  own: the kernel's own limit for admin commands applies (60 seconds by default), so SRS's question never makes the kernel
+  reset a drive that is only slow. A drive that took more than 1 second, or failed a command, is left alone for 10 minutes
+  (until a different drive appears under that name). The service waits at most 2 seconds for the drives, then answers
+  with what it has (a drive still being read says `still waiting for the drive's answer`); while a read is still running,
+  a second ask, from any user, gets the last answer (with its age) or `busy` at once. Nothing waits on a drive: the
+  service's watchdog and its own stuck check are never held up by one.
 - **A new request in the GPU service**, `nvme_ps_read` (protocol 1.10, ability `nvme-ps-read-v1`; no fields). The service
-  keeps each drive's power-state table for as long as it runs and reads the current state on each fresh ask. See the
+  keeps each drive's power-state table for as long as it runs and reads the current state on each fresh ask. A drive it
+  could not read has `"ok":false` and a short `why`; the answer lists at most 32 drives, the lowest numbers first. See the
   `srs-burnerd` man page and the CLI reference.
 - **Benchmark History for the CPU Benchmark and the CPU IPI Delay.** Both used to leave nothing in the history. A CPU
   Benchmark run now adds a line with the DMIPS and MWIPS totals and the lowest and highest CPU (a kind the run did not
@@ -48,10 +68,20 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
 - **The GPU service holds `CAP_SYS_ADMIN` (the author's decision).** The Linux kernel allows the NVMe command that reads a drive's
   current power state (Get Features) only to a program with that capability, so the unit's `CapabilityBoundingSet=` is now
   `CAP_SYS_ADMIN` (it was empty) and the service no longer drops it at its start (that drop could not work anyway: it needs
-  the `capset` system call, which the unit's filter blocks). What keeps it from doing more: the service's allow-list of two
-  read-only NVMe commands, checked before any ioctl; no code that writes to a drive; the unit's system call filter, which
-  blocks mounting, loading modules and namespaces; no network; a read-only disk. The `@mount` tripwire (never add `@mount` to
-  the unit's filter) now holds always, not only with the NVIDIA drop-in. NVIDIA drop-in form 2 no longer lists `capset`.
+  the `capset` system call, which the unit's filter blocks). **What that capability costs:** with `CAP_SYS_ADMIN` the
+  kernel checks nothing else for an NVMe command. Opening the drive read-only, or `DeviceAllow=char-nvme r`, does not limit
+  it. So if someone broke into the service, they could send any admin command to every NVMe drive (format, sanitize, a
+  firmware update), reset a drive, and read or write raw data on a drive with one namespace. What stands in the way: the
+  service's own allow-list of the two read commands with every other field fixed, checked before any ioctl, and no code
+  that writes to a drive; the list of users allowed to talk to the service; and the rest of the lock: the unit's system
+  call filter, which blocks the mount calls, `open_tree` (which could copy a part of the file tree without its read-only
+  parts), the key ring calls, loading modules and new namespaces; no network; a read-only disk. The `@mount` tripwire
+  (never add `@mount` to the unit's filter) now holds always, not only with the NVIDIA drop-in. NVIDIA drop-in form 2 no
+  longer lists `capset`.
+- **The unit's system call filter also blocks `open_tree`, `open_tree_attr` and the key ring calls** (`add_key`,
+  `keyctl`, `request_key`). The service uses none of them. A test now expands the whole filter with systemd's own lists
+  and checks that none of 33 dangerous calls (mount, key ring, module, kexec, reboot, BPF, `ptrace` and others) is
+  allowed.
 - **The GPU service's `/dev` is read-only.** The unit now says `ReadOnlyPaths=/dev` and `NoExecPaths=/dev`, and uses
   `DevicePolicy=closed` with `DeviceAllow=` for the CPU's MSR files and the NVMe controllers (`char-nvme`) in place of
   `PrivateDevices=yes`, so the NVMe controller files are visible but nothing in `/dev` can be written or run.
@@ -78,9 +108,8 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
 - The NVMe power state has not been read on a real drive through the installed service (see the note above); the
   capability and the read-only `/dev` have not been run in the real unit on a real PC beyond `systemd-analyze`.
 - Linux has no live NVMe watts: the figure is the drive's rated maximum for its current state, not what it uses now.
-- A drive that does not answer a command within 5 seconds is given up on. As far as the author remembers, the Linux NVMe
-  driver can reset a controller whose admin command times out, so a hung drive could be reset; a healthy drive never gets
-  near the limit.
+- A drive that does not answer at all for the kernel's whole limit (60 seconds by default) is reset by the kernel, as it
+  would be for any program's command; SRS then leaves it alone for 10 minutes.
 
 ## 4.2.1 - 2026-12-18
 

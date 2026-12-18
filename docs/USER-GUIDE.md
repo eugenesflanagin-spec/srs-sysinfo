@@ -1464,7 +1464,8 @@ Which page opens first is **Default Start Page** in the settings (Summary at fir
 
 Everything on Summary and Performance is read without root, except the CPU package power on PCs
 where only the root-only RAPL counter exists ("n/a (needs root)"; the `zenergy` driver makes it
-readable) and an NVMe drive's own power state (PS0, PS1 ...: only root may ask the drive, so SRS
+readable) and an NVMe drive's own power state (PS0, PS1 ...: the kernel lets only a program with
+`CAP_SYS_ADMIN` ask the drive, so SRS asks through its GPU service since 4.2.2; without the service it
 says "n/a (needs root)"). A graphics card that is asleep is not woken: it says "Suspended (not
 woken)".
 
@@ -1524,17 +1525,26 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   from the drive's own table - they are not measured.** They are never added to the measured total and
   never drawn in the graph (Linux has no live NVMe watts). The figure has as many decimals as the drive's
   table states (one, two or four); a drive that states no figure, or a state beyond its table, shows just
-  `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds (after a failed ask, such as a service that does not answer, it waits 30 seconds before asking again), and the service answers
+  `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds (after a failed ask,
+  such as a service that does not answer, it waits 30 seconds before asking again), and the service answers
   each user at most once in 5 seconds. The question only reads: the service never changes a drive. Without
-  the service (not installed, not set up, not running, or one older than 4.2.2), or when a drive cannot be
-  read, the row says what it said before: "n/a (needs root)" (when SRS runs as root: "not read (SRS never
-  sends the drive a command)"). After the power state comes what a normal user can read - the drive's
+  the service (not installed, not running, or one older than 4.2.2) the row says what it said before:
+  "n/a (needs root)" (when SRS runs as root: "not read (SRS never sends the drive a command)"). When the
+  service says you are not on its list of users, or it is not set up, SRS says the same and stops asking
+  until you open the page again. A drive the service could not read says why, in short:
+  `n/a (not live (resetting))` (the drive is being reset or is not working normally; SRS asks only drives that are),
+  `n/a (not a PCIe drive (tcp))` (a network drive), `n/a (skipped for 10 minutes after a slow answer)` (the drive
+  took more than a second; SRS leaves it alone for 10 minutes) or `n/a (still waiting for the drive's answer)`. The
+  other drives keep their power state. When the service is busy reading the drives for another program, the rows
+  keep what they showed and SRS asks again 5 seconds later. SRS never sets a shorter time limit than the
+  kernel's own, so its question never makes the kernel reset a drive that is only slow. After the power state comes what a normal user can read - the drive's
   **PCI** power state (D0 = on, D3hot = asleep) and **APST** (the drive's own idle power saving): "APST
   allowed (wake-up up to 100000 µs)" when the kernel lets the drive use it, "APST off" when the kernel
   turned it off (`nvme_core.default_ps_max_latency_us=0`), "no APST" when the drive does not offer it.
   For example, on a PC with zenergy and one card the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W";
   a drive row reads `nvme0 Power State: PS0, up to 8.0 W · PCI D0 · APST off` (without the service:
-  `nvme0 Power State: n/a (needs root) · PCI D0 · APST off`).
+  `nvme0 Power State: n/a (needs root) · PCI D0 · APST off`). The system report's NVMe list shows the same
+  power state (see [13.1](#131-save-report-and-save-all-items-siv-format-text)).
 - **Thermals:** every temperature sensor: CPU, GPU hotspot and edge, NVMe drives, hard disks.
 - **Disks** (not loop, RAM, zram, device-mapper, RAID or optical devices, nor empty card readers):
   active time, average response, read / write speed, capacity, type, device and totals since start.
@@ -4741,9 +4751,9 @@ checks, with the warnings - and writes nothing. It is what *Show what would chan
 list it answers nobody, not even root. It looks at the list again before every answer, so taking a user off works
 at once. Removing the SRS package switches the service off (and removes the NVIDIA drop-in, if any); the list stays
 in `/etc/srs-burner/` until you delete it. It never wakes a card the kernel has powered down - not to look at it, and not to change it (a change to a
-sleeping card is refused). It runs with **almost no special rights** beyond
-being root: one capability, `CAP_SYS_ADMIN` (since 4.2.2, only so that it can ask an NVMe drive which power state it is in - see
-*NVIDIA cards* and *What this costs* below), a read-only `/dev` and a read-only view of the disk except the card's device files
+sleeping card is refused). It runs as root with **one capability**, `CAP_SYS_ADMIN` (since 4.2.2, only so that it can
+ask an NVMe drive which power state it is in). That is a wide power - see *NVIDIA cards* and *What this costs* below for
+what it would allow if someone broke into the service. Beyond it the service has a read-only `/dev` and a read-only view of the disk except the card's device files
 and its own folder `/var/lib/srs-burnerd`, and no network (it only hears the kernel's own device messages, for the reset
 watch). On a PC with an NVIDIA card set-up adds the NVIDIA device files. Full details: `man 8 srs-burnerd`.
 
@@ -6081,11 +6091,16 @@ removing SRS's package. An AMD-only PC never gets it. Everything else in the uni
 *What this costs.* In plain words, `CAP_SYS_ADMIN` is the widest of root's split-off powers (it covers many
 administration actions). Until 4.2.1 the service held no capability on an AMD-only PC. Since 4.2.2 it always holds this one,
 with or without the drop-in, because the Linux kernel allows the NVMe command that reads a drive's current power state
-(Get Features) only to a program that has it (the Power Usage page's NVMe rows need that). What keeps it from doing more:
-the service sends a drive only the two read commands of its allow-list (Identify and Get Features, feature 2) and
-refuses every other one before it reaches the drive; it never writes to a drive; and the unit's other rules stay (no
-network, a read-only disk, a read-only `/dev` that nothing in it can run from, the system call filter that blocks mounting,
-loading modules and namespaces). The service is still less tightly locked in than before:
+(Get Features) only to a program that has it (the Power Usage page's NVMe rows need that). **With that capability the
+kernel checks nothing else for an NVMe command** - opening the drive read-only does not limit it. So if someone broke
+into the service, they could send any NVMe drive any administration command (including format, sanitize and a firmware
+update), reset a drive, and read or write raw data on a drive with one namespace. What stands in the way: the service's
+own code, which sends a drive only the two read commands of its allow-list (Identify and Get Features, feature 2) with
+every other part of the command fixed, refuses everything else before it reaches the drive, and has no code that writes
+to a drive; the list of users allowed to talk to the service; and the unit's other rules (no network, a read-only disk,
+a read-only `/dev` that nothing in it can run from, and a system call filter that blocks the mount calls - including
+`open_tree`, which could copy a part of the file tree without its read-only parts -, the key ring calls, loading modules
+and new namespaces). The service is still less tightly locked in than before:
 `systemd-analyze security` gives the unit 1.6, with or without the drop-in. The service never drops the capability by
 itself any more, so a drop-in left from a card you took out does no harm and adds nothing.
 **NVIDIA PCs, plainly:** on a PC where the NVIDIA agreement has **not** been accepted, the service's own agreement check is now
@@ -7865,6 +7880,14 @@ L1 Data Cache         32K       8         64          64         2              
 
 Saving a report **never** starts the burner or a benchmark; benchmark items show their last stored
 result.
+
+**NVMe power state in the report (4.2.2).** The NVMe items (`[stornvme]` and the Samsung-only `[secnvme]`, Storage) have
+a **Power state** row per drive with the same text as the Power Usage page ([6.14.2](#6142-performance)): for example
+`Power state  PS3, up to 0.05 W`, `PS4, up to 0.0050 W (sleeping)`, or `n/a (not live (resetting))` for a drive SRS's
+GPU service could not read; a note under the list says the watts are the drive's rating, not a measurement. SRS asks the
+service once for the whole report (every drive and both items share one answer for 5 seconds) and waits at most 1
+second. Without an answer - no service, one older than 4.2.2, you are not on its list of users, or it is busy - the row is
+left out, as before 4.2.2; no error is shown. The window and `sysreport-search -save` work the same way.
 
 ### 13.2 Copy
 

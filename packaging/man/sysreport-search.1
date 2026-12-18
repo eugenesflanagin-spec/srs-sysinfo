@@ -48,6 +48,7 @@ boot/machine IDs and the host name), and the report's second line says so;
 \fB\-\-redact\fR still works; both at once are refused.
 Quote the argument in zsh or fish ([..] is a glob there).
 In a virtual machine or inside a Flatpak or Snap sandbox the report says so right under its first line; the item \fB[hypervisor]\fR names it and lists what is limited.
+Since 4.2.2 the NVMe items \fB[stornvme]\fR and \fB[secnvme]\fR have a Power state row per drive (\(lqPS3, up to 0.05 W\(rq, \(lq(sleeping)\(rq for a non\-operational state, \(lqn/a (\fIwhy\fR)\(rq for a drive the service could not read), the drive's rated maximum, never a measurement; read through \fBsrs\-burnerd\fR(8)'s nvme_ps_read, asked once per run and waited for at most 1 s; without an answer the row is left out.
 .TP
 \fB\-\-list\fR
 list every item: id, category, bucket, group, title.

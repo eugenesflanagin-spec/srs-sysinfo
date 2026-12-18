@@ -103,7 +103,7 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     - **Performance** tab, a task manager: **Summary** (LED meters, CPU overview, top processes,
       memory, pressure, network, disk and GPU tiles), **Performance** (CPU per logical CPU, memory,
       power usage - measured CPU and GPU watts, and (4.2.2, through the GPU service, read only) each NVMe
-      drive's power state with its rated maximum, never added to the total - thermals, every disk, adapter and GPU, with graphs), **Processes** (grouped,
+      drive's power state with its rated maximum, never added to the total; the report's NVMe list shows it too - thermals, every disk, adapter and GPU, with graphs), **Processes** (grouped,
       sortable, filterable; End Task, Force Kill, End Process Tree, Suspend / Resume, Priority, CPU
       Affinity, Properties - always asking first, never touching PID 1 or kernel threads, other users'
       processes through a polkit password; zombies explained, with End Parent Process),
@@ -671,10 +671,16 @@ NVIDIA card (only there) `--setup` adds a drop-in to the service's unit,
 tuning agreement is accepted - a line naming the capability `CAP_SYS_ADMIN`, which the NVIDIA driver asks for before a change (as
 its open kernel module's source reads - not yet checked on a real card). **What the capability costs (4.2.2):** `CAP_SYS_ADMIN` is the
 widest of root's split-off powers, and since 4.2.2 the service's unit holds it always, on every PC, because the kernel lets only a
-program with it ask an NVMe drive which power state it is in (Power Usage shows that). The service sends a drive only two read
-commands (Identify and Get Features, feature 2) and refuses every other one before it reaches the drive; it never writes to a
-drive. The unit's other rules stay (no network, a read-only disk, a read-only `/dev`, the system call filter that blocks mounting;
-`systemd-analyze security` 1.6, with or without the drop-in). **NVIDIA PCs:** where the NVIDIA agreement has not been accepted,
+program with it ask an NVMe drive which power state it is in (Power Usage and the report's NVMe list show that). With it the
+kernel checks nothing else for an NVMe command (opening the drive read-only does not limit it), so someone who broke into the
+service could send any drive any administration command (format, sanitize, a firmware update), reset it, or read and write a
+single-namespace drive's raw data. What stands in the way: the service's own code sends a drive only two read commands
+(Identify and Get Features, feature 2, every other field fixed), refuses everything else before it reaches the drive and has no
+code that writes to a drive; only the users on its list may talk to it; and the unit's other rules stay (no network, a read-only
+disk, a read-only `/dev`, a system call filter that blocks the mount calls, `open_tree`, the key ring calls and loading
+modules; `systemd-analyze security` 1.6, with or without the drop-in). It asks only drives that work normally over PCIe, sets
+no time limit shorter than the kernel's (so its question never gets a slow drive reset) and leaves a slow drive alone for 10
+minutes. **NVIDIA PCs:** where the NVIDIA agreement has not been accepted,
 the service's own agreement check is now the only barrier to NVIDIA clock and power-limit writes (before 4.2.2 the missing
 capability blocked them too); AMD PCs are not affected. The service no longer drops the capability at its start. To remove the NVIDIA drop-in: `sudo /usr/lib/srs/srs-burnerd --remove`, or delete
 the file and run `sudo systemctl daemon-reload && sudo systemctl try-restart srs-burnerd.service` (NVIDIA tuning then

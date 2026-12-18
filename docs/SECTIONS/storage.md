@@ -971,6 +971,7 @@ it publishes.
 |---|---|---|
 | Model / Serial number / Firmware | Identity | Firmware updates fix real bugs on many SSDs. |
 | State | `live` is normal | `resetting`, `connecting`, `dead`: the drive is having trouble. |
+| Power state (4.2.2) | The drive's current NVMe power state and the most power its own table allows in it: `PS0, up to 8.0 W`, `PS4, up to 0.0050 W (sleeping)`; `n/a (why)` when SRS's GPU service could not read it (for example `n/a (not live (resetting))`) | A rating, not a measurement. PS0 is full speed; a drive that idles in PS0 all the time may have APST off. Only with SRS's GPU service set up; otherwise the row is left out. |
 | Transport | `pcie` for an internal SSD (`tcp`, `rdma`, `fc` for network NVMe) | |
 | Controller ID | The controller's number inside the subsystem | |
 | Controller type | `io`, `admin`, `discovery`, or `reserved` (older drives that do not report a type) | |
@@ -986,7 +987,9 @@ it publishes.
 | Namespace nvmeXnY | Size and LBA (block) size of each namespace | |
 
 Then either "SMART log available in the srs-root cache, see [smart]" or, if no cache exists,
-"Identify/SMART: Needs root".
+"Identify/SMART: Needs root". When a Power state row is shown, a note under the list says the watts are the drive's
+rating, not a measurement. SRS asks the GPU service once for the whole report and waits at most 1 second; without an
+answer (no service, an older one, you are not on its list of users, busy) the row is left out.
 
 **Healthy / typical values.** On the author's PC all three SSDs show "16.0 GT/s PCIe x4 (max 16.0 GT/s
 PCIe x4)" (PCIe 4.0 x4, full speed), state `live`, 17 I/O queues on a 16-thread CPU, and NUMA node -1.
@@ -1003,7 +1006,9 @@ The PNY's NQN contains its serial, shown here as `nqn.2014-08.com.00000:nvme:XXX
 
 **Where Linux gets it.** `/sys/class/nvme/<ctrl>/{model,serial,firmware_rev,state,transport,cntlid,
 cntrltype,subsysnqn,queue_count,sqsize,numa_node,kato}`, the PCI device's `current_link_speed`,
-`current_link_width`, `max_link_speed`, `max_link_width`, and the controller's hwmon sensor.
+`current_link_width`, `max_link_speed`, `max_link_width`, and the controller's hwmon sensor. The power state comes from
+SRS's GPU service (`srs-burnerd`, request `nvme_ps_read`): the NVMe commands Identify Controller (the power state table)
+and Get Features, feature 0x02 (the current state), which the kernel allows only to a program with `CAP_SYS_ADMIN`.
 
 **Background.** *NVMe* (Non-Volatile Memory Express) is the protocol fast SSDs use over *PCIe*
 (PCI Express). *GT/s* (gigatransfers per second) is the per-lane speed: 8.0 = PCIe 3.0, 16.0 = PCIe
