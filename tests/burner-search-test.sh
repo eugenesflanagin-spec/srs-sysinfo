@@ -128,7 +128,8 @@ expect() {
     else bad "$m (exit $RC)"; [ -f "$REC" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("        ending", d["ending"], d["failure"], "suggestion", d["suggestion"], "checked", d["checked"], "|", d["summary"])' "$REC"; show; fi
     # every search: the card ends on its start values (0 mV), the power limit is never written, nothing BLOCKED
     if [ -n "$back" ]; then
-        writes | grep -q "vo $back|c" && ok "  ... stepped back to the last good value ($back mV) through the service" || bad "  ... no step back to $back mV: $(writes)"
+        # (once on the way down, once more as the step back; 4.2.1: each with the card's other lines staged again, then "c")
+        [ "$(writes | tr '|' '\n' | grep -cx "vo $back")" -ge 2 ] && writes | grep -qE "(^|\|)vo $back(\|s -?[0-9]+)?(\|m 1 [0-9]+)?\|c" && ok "  ... stepped back to the last good value ($back mV) through the service" || bad "  ... no step back to $back mV: $(writes)"
     fi
     if [ -z "$nocard" ]; then
         [ "$(vo)" = "0mV" ] && js "$REC" 'd["card_returned"] is True' && ok "  ... the card ends on its start value (0 mV), and the record says so" || bad "  ... the card reads $(vo) at the end"
@@ -432,7 +433,7 @@ fixture; start; waitfree   # (the service again: it gives the search's old sessi
 "$SRS" burner search forget-crash --yes >/dev/null 2>&1 && [ ! -e "$MK" ] || bad "  ... forget-crash after the service came back"
 
 echo "== (Fable release check L1) the return at the search's end FAILS: the search never says the service still puts the card back"
-fixture; FAKE_SYSFS_FAULT=reject-write-3 start   # (writes 1-2: -30 mV and its commit; write 3: the return's "vo 0", refused)
+fixture; FAKE_SYSFS_FAULT=reject-write-5 start   # (writes 1-4: -30 mV, the clock and memory clock lines staged again (4.2.1), the commit; write 5: the return's "vo 0", refused)
 search "-30 exit 11\n"
 [ "$RC" = 1 ] && [ "$(vo)" = "-30mV" ] && js "$REC" 'd["card_returned"] is False' && ok "the return's write refused by the driver: the card stays on -30 mV, not confirmed back (exit 1)" || { bad "failed return: exit $RC, card $(vo)"; show; }
 grep -q "SRS's GPU service could NOT put the start values back (return-failed): .*were NOT put back.*It does not try again, and nothing else will put them back by itself: check the card (burner status)" "$TMP/out.$N" &&
