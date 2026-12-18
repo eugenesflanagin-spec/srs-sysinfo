@@ -393,7 +393,7 @@ python3 -I - "$HERE/../srs-burnerd.service.in" <<'PYU' && ok "the unit: the thre
 import re, sys
 t = open(sys.argv[1]).read()
 rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
-ro = [l for l in t.splitlines() if l.startswith("ReadOnlyPaths=") and l != "ReadOnlyPaths=/dev"]   # (4.2.2, owner decision 2026-12-18: the separate ReadOnlyPaths=/dev line is checked by tests/burnerd-unit-test.sh)
+ro = [l for l in t.splitlines() if l.startswith("ReadOnlyPaths=") and l != "ReadOnlyPaths=/dev"]   # (4.2.2, the author's decision of 2026-12-18: the separate ReadOnlyPaths=/dev line is checked by tests/burnerd-unit-test.sh)
 # 4.0: chain C's and chain D's own ReadWritePaths= lines (systemd merges them); A's line stays the first, then C's, then D's (contract order)
 # chain C: its line holds the ryzen_smu smn file only
 assert len(rw) == 3 and rw[1] == "ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn", rw[1:]

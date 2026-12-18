@@ -868,7 +868,7 @@ static int active_count(void)
     return n;
 }
 
-/* 4.2.2 (owner decision 2026-12-18): CAP_SYS_ADMIN stays. Until 4.2.1 this place gave it up again at every start without an NVIDIA card
+/* 4.2.2 (the author's decision of 2026-12-18): CAP_SYS_ADMIN stays. Until 4.2.1 this place gave it up again at every start without an NVIDIA card
    or an accepted agreement (the capability then came only from the NVIDIA drop-in). The unit itself now holds it (nvme_ps_read's
    Get Features, the drive's current power state, is refused by the kernel without it; burnerd_nvme.c sends only Identify and that
    one Get Features, and the unit's system call filter blocks mount, module and the other privileged calls), so there is nothing to
@@ -1332,7 +1332,7 @@ static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL
    reads; not yet checked on a real card). Written ONLY on a PC where --setup finds an NVIDIA card (vendor 0x10de, driver
    nvidia): an AMD-only PC keeps the unit exactly as shipped. 3.0 phase 11 triple check: TWO variants, kept as they were -
    until the GPU tuning agreement is accepted the drop-in gives ONLY the device files, and a --setup that keeps the agreement
-   adds the CapabilityBoundingSet=CAP_SYS_ADMIN line. Since 4.2.2 (owner decision 2026-12-18) the unit itself holds CAP_SYS_ADMIN
+   adds the CapabilityBoundingSet=CAP_SYS_ADMIN line. Since 4.2.2 (the author's decision of 2026-12-18) the unit itself holds CAP_SYS_ADMIN
    (the NVMe power-state read needs it), so that line only restates it, and the service no longer gives the capability up at
    its start (the old drop needed the capability-set system call, which the unit's ~@privileged filter blocks; the drop-in's
    system call filter line was removed with it). On an NVIDIA PC without an accepted agreement the agreement check in this program

@@ -232,7 +232,7 @@ void pd_fmt_uptime(double s, char *out, int n);
    counter that stopped moving reads 0 W (power_src.c) and is named so */
 #define PD_CPU_WAIT_MAX 10
 void pd_power_total(const pd_snap *s, double *w, char *what, int n);
-/* 4.2.1 (Fable review finding 2): does card i count in the measured total? Not without a power reading, and not an
+/* 4.2.1: does card i count in the measured total? Not without a power reading, and not an
    integrated GPU (APU) while the CPU package has a reading: amdgpu's power for an APU is the socket's, already inside the
    CPU package. Without a CPU reading an APU's power counts (it is then the best measure of the socket) */
 int pd_gpu_in_total(const pd_snap *s, int i);

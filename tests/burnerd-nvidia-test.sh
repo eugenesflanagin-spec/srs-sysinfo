@@ -463,7 +463,7 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreeme
 : >"$TMP/systemctl.log"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1
 ! grep -q "daemon-reload\|try-restart" "$TMP/systemctl.log" && ok "  ... once it worked, a further set-up does not reload or restart again" || { bad "  ... reload repeated"; cat "$TMP/systemctl.log"; }
-echo "== the capability is never given up at the service's start (4.2.2, owner decision 2026-12-18: the unit holds CAP_SYS_ADMIN for the NVMe power state)"
+echo "== the capability is never given up at the service's start (4.2.2, the author's decision of 2026-12-18: the unit holds CAP_SYS_ADMIN for the NVMe power state)"
 # Until 4.2.1 the service gave CAP_SYS_ADMIN up at its start without an NVIDIA card or an accepted agreement. It must not any more: the NVMe
 # Get Features read needs it on every PC. The test build has no capabilities to observe, so this is a static check of the program and the
 # unit: no capset / PR_CAPBSET_DROP call anywhere in srs_burnerd.c (a drop added again would fail here), no capset in the unit or the drop-in.

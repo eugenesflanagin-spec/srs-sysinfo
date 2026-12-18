@@ -104,7 +104,7 @@ if [ -n "$bad" ]; then fail "a D source opens a pwm file for writing:"; echo "$b
 
 # ---- static (4): the service unit
 svc=srs-burnerd.service.in
-# (4.2.2, owner decision 2026-12-18) the NVMe power-state read needs /dev/nvmeN and CAP_SYS_ADMIN: PrivateDevices=no with DevicePolicy=closed
+# (4.2.2, the author's decision of 2026-12-18) the NVMe power-state read needs /dev/nvmeN and CAP_SYS_ADMIN: PrivateDevices=no with DevicePolicy=closed
 # and exactly the two DeviceAllow lines below replace PrivateDevices=yes
 if grep -q '^PrivateDevices=no' "$svc" && grep -q '^DevicePolicy=closed' "$svc"; then ok "$svc keeps the devices closed (PrivateDevices=no + DevicePolicy=closed, 4.2.2)"; else fail "$svc lost DevicePolicy=closed"; fi
 # (SYNC 4.0-dev) chain C's msr_read hands each CPU's MSR file over READ-ONLY: exactly "DeviceAllow=char-cpu/msr r" and
@@ -151,8 +151,8 @@ else
     fail "  the block's comment must say \"This block adds cpufreq write paths\" and quote both header lines that cover it (IR-9)"
 fi
 # the header lines outside D's block name every ReadWritePaths= block (IR-9: updated on 4.0-dev, never by D)
-# (4.2.2, owner decision 2026-12-18: the header line that used to say "Capabilities: NONE (on a PC with an NVIDIA card ..." now names CAP_SYS_ADMIN)
-if sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'Capabilities: ONE, CAP_SYS_ADMIN (4.2.2, owner decision 2026-12-18' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
+# (4.2.2, the author's decision of 2026-12-18: the header line that used to say "Capabilities: NONE (on a PC with an NVIDIA card ..." now names CAP_SYS_ADMIN)
+if sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'Capabilities: ONE, CAP_SYS_ADMIN (4.2.2, the author.s decision of 2026-12-18' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
     ok "  the header lines cover every ReadWritePaths= block (IR-9, done on 4.0-dev)"
 else
     fail "  a header line no longer covers the ReadWritePaths= blocks (IR-9 is the integrator's)"

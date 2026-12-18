@@ -102,7 +102,7 @@ static void nvme_ps_case(const char *name, int ps, double max_w, int nonop, int 
     printf("nvme-ps %s: %s\n", name, t);
 }
 
-/* the measured total must not move when NVMe rows carry a rated maximum (owner rule: measured parts only) */
+/* the measured total must not move when NVMe rows carry a rated maximum (the rule: measured parts only) */
 static void nvme_total_case(void)
 {
     static pd_snap a, b;

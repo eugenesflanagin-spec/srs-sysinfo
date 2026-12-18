@@ -135,7 +135,7 @@ has "$T" "nvme-ps hundredths-over-1: PS1, up to 1.25 W · PCI D0 · APST allowed
 has "$T" "nvme-ps fine-over-1: PS1, up to 1.2345 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "1.2345 W: four decimals, nothing lost"
 has "$T" "nvme-ps fine-1.0049: PS1, up to 1.0049 W · PCI D0 · APST allowed (wake-up up to 100000 µs)" "1.0049 W is not shown as 1.00 W"
 has "$T" "nvme-ps fine-units: PS3, up to 0.0150 W (sleeping) · PCI D0 · APST allowed (wake-up up to 100000 µs)" "0.0150 W: four decimals, nothing lost"
-has "$T" "nvme-total unchanged: yes (165.5 vs 165.5; CPU + 1 GPU)" "owner rule 'measured parts only': NVMe rated watts never enter pd_power_total"
+has "$T" "nvme-total unchanged: yes (165.5 vs 165.5; CPU + 1 GPU)" "the rule 'measured parts only': NVMe rated watts never enter pd_power_total"
 # nvme-ps-client-fallback: pd_set_nvme_ps(on) through the real client (cpu_hwread_client.c) against a stand-in for the service
 # (tests/pd_bd_stub.c: no socket is opened, the real srs-burnerd is never reached). SRS_TESTING=1 as in every test.
 PSEUDO=$TMP/test.sock

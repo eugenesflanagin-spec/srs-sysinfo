@@ -175,8 +175,8 @@ static void a_cached(bd_ctx *ctx, bd_buf *o, bhr_ucache *C, long long window, bh
             if (k < 0 || !C->e[i].used || (C->e[k].used && C->e[i].at < C->e[k].at)) k = i;
             if (!C->e[k].used) break;
         }
-        /* review I-2 / M-10: evicting a user's slot younger than the window would reset that user's once-per-window throttle (owner
-           rule PLATYPUS), so with every slot young the answer is "busy", never an eviction */
+        /* review I-2 / M-10: evicting a user's slot younger than the window would reset that user's once-per-window throttle (a
+           design rule), so with every slot young the answer is "busy", never an eviction */
         if (k < 0 || (C->e[k].used && now - C->e[k].at < window)) {
             pthread_mutex_unlock(&C->mu);
             bd_error(o, "busy", busy_msg);

@@ -403,7 +403,7 @@ static int nvme_cmp(const void *a, const void *b)
 static void nvme_scan(pd_sampler *s)
 {
     pd_snap *o = &s->s;
-    char p[400], b[128], names[256][16];   /* (Fable review finding 10: all of them first, then the lowest numbers kept -
+    char p[400], b[128], names[256][16];   /* all of them first, then the lowest numbers kept -
                                               never whichever PD_MAX_NVME the folder happened to list first) */
     int nn = 0;
     DIR *d;
@@ -590,7 +590,7 @@ static void net_scan(pd_sampler *s)
 
 void pd_gpu_read_failed(pd_snap *o, pd_gpu *g)
 {
-    /* 4.2.1 (Fable review finding 10): one failed read keeps the last power for this sample, in the row AND the total (no
+    /* 4.2.1: one failed read keeps the last power for this sample, in the row AND the total (no
        dip, and the rows add up, as for the CPU); a second one in a row makes it n/a in both. Before the card's first good
        read there is nothing to keep: n/a, never "0.0 W (kept ...)" and never in the total (R2 review N5) */
     if (++g->miss > 1 || !g->have) g->power = -1;
