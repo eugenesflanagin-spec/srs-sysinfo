@@ -421,13 +421,14 @@ T plan --yes >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "unknown option '--yes'" "$T
 T plan >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "name a value" "$TMP/u5" && ok "plan without a value: exit 2" || bad "plan without a value"
 T plan --factory --voltage-offset -50 >"$TMP/u5" 2>&1; [ $? = 2 ] && ok "plan --factory with a value: exit 2" || bad "plan --factory with a value"
 # 3.0 RTM final fixes (p1-F7, the service's rule): while CoolerControl (or LACT) controls the fan, back to factory resets line
-# by line - no "r" - and the fan and the memory clock stay; the plan and the confirmation say so
+# by line - no "r" - and the fan and the memory clock are not written (4.2.1: an older kernel's commit can still reset the
+# memory clock); the plan and the confirmation say so
 T plan --pci 0000:03:00.0 --factory --json >"$TMP/f0.json" 2>&1
 jsok "$TMP/f0.json" '[x["text"] for x in d["writes"]][0] == "r" and d["fan_left_as_is"] is None' "plan --factory, no fan owner: the driver's own reset (r)"
 mkdir -p "$DRM/card0/device/gpu_od/fan_ctrl" "$R/proc/4250"; printf 'coolercontrold\n' >"$R/proc/4250/comm"
 T plan --pci 0000:03:00.0 --factory --json >"$TMP/f1.json" 2>&1
-jsok "$TMP/f1.json" '[x["text"] for x in d["writes"]] == ["vo 0", "s 0", "c", "304000000"] and "CoolerControl controls this card" in d["fan_left_as_is"] and "memory" in d["fan_left_as_is"]' \
-    "plan --factory while CoolerControl controls the fan: vo 0, s 0, c, the factory power limit - no r; says the fan and the memory clock stay"
+jsok "$TMP/f1.json" '[x["text"] for x in d["writes"]] == ["vo 0", "s 0", "c", "304000000"] and "CoolerControl controls this card" in d["fan_left_as_is"] and "memory" in d["fan_left_as_is"] and "before 7.3.9" in d["fan_left_as_is"]' \
+    "plan --factory while CoolerControl controls the fan: vo 0, s 0, c, the factory power limit - no r; says the fan and the memory clock are not written (and the older-kernel limit)"
 T plan --pci 0000:03:00.0 --factory >"$TMP/f1" 2>&1
 has "$TMP/f1" "The fan and the memory clock" "  ... the text plan says so too"
 ! grep -q "echo 'r'" "$TMP/f1" && ok "  ... and shows no 'r'" || bad "  ... the text plan still shows r"

@@ -261,7 +261,7 @@ typedef struct {
     int unknown;                    /* sent, but no whole answer came in time: SRS cannot say whether the card changed */
     char code[32];                  /* the service's refusal code (foreign-value, lact-running, asleep, ...), or SRS's own:
                                        no-service, no-agreement-user, timeout */
-    char error[1600];               /* the service's own sentence, unchanged */
+    char error[2400];               /* the service's own sentence, unchanged (R4: as long as srs-burnerd's fan answer) */
     char words[700];                /* the same in plain words (burner_warn.c bw_refusal_words), "" on success */
     int before[GTV_N], after[GTV_N];   /* as the service read the card (GTN_NONE = not given) */
     int changed;                    /* the service wrote something */
@@ -436,7 +436,8 @@ const char *gtune_test_root(void);
 int  gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why, size_t n);
 /* 3.0 RTM final fixes (p1-F7, the service's rule): does "back to factory settings" leave this AMD card's fan alone, because
    LACT (1) or CoolerControl (2) controls it? Then the service resets line by line - voltage and core clock offsets 0, the
-   factory power limit - and leaves the fan and the memory clock (an RDNA 3 card's core clock limits too) as they are.
+   factory power limit - and does not write the fan or the memory clock (an RDNA 3 card's core clock limits too; on Linux
+   before 7.3.9 that commit can still put the memory clock back to factory).
    0 = no (the driver's own reset "r", which resets the fan too), also for an NVIDIA card or one without fan files */
 int  gtune_reset_keeps_fan(const gtune_status *st, int idx);
 /* 3.0 RTM (owner F6): does CoolerControl control a graphics card's fan, as SRS's GPU service says (only it can read

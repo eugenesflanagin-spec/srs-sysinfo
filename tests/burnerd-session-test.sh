@@ -652,7 +652,7 @@ begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\
 stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails || exit 1
 waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
 [ "$(since)" = "vo -100|s 300|m 1 1375|c|c" ] && ! since | grep -q "vo -60" \
-    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"] and "restore start" in d["result"]["last_return"]["message"] and "restore stock" in d["result"]["last_return"]["message"]' \
+    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"] and "restore start" in d["result"]["last_return"]["message"] and "restore stock" in d["result"]["last_return"]["message"] and "committed the start values once more and that failed too" in d["result"]["last_return"]["message"]' \
     && ok "... and when the second commit errors too: nothing more is written (no vo -60), the outcome says the start values may or may not have reached the card" \
     || { bad "F1 M2 twice: $(since)"; cat "$TMP/s.json"; }
 # (R2 review N7) the second try stops before its commit (another program staged -120 mV after the first commit): the
@@ -676,6 +676,18 @@ cp "$TMP/s.json" "$TMP/b1.json"
     && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "failed before its commit" not in d["result"]["last_return"]["message"] and "that commit was made" in d["result"]["last_return"]["message"]' \
     && ok "... and when the second commit is made and the power-limit put-back after it fails: the outcome says the commit was made and what failed after it (never 'failed before its commit')" \
     || { bad "R3 B1: $(since)"; cat "$TMP/s.json"; }
+# (R4) the first failure is the power-limit upload (old kernels: that write sends the staged table); the second try writes the
+# limit again, then another program stages -120 mV and the check before the commit refuses: the outcome says that power-limit
+# write may have sent the start values to the card
+fresh; start $FAST || exit 1
+begin; w gpu_apply_settings "\"voltage_offset_mv\":-60,\"power_limit_w\":250,\"session\":\"$TOK\""
+js "$TMP/a.json" 'd["ok"] is True' || { bad "R4 trial"; cat "$TMP/a.json"; }
+stop; mark; start $FAST FAKE_SYSFS_FAULT=cap-moves-then-fails-once "FAKE_SYSFS_FOREIGN=5:vo -120" || exit 1
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+[ "$(since)" = "vo -100|s 300|m 1 1375|290000000|290000000" ] \
+    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "wrote the power limit again, but that failed before its commit" in d["result"]["last_return"]["message"] and "may or may not have reached the card" in d["result"]["last_return"]["message"]' \
+    && ok "... and when the second try's power-limit write goes through and the check before its commit refuses: no c, and the outcome says that write may have sent the start values to the card" \
+    || { bad "R4 item 5: $(since)"; cat "$TMP/s.json"; }
 
 fresh; start $FAST || exit 1
 begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""

@@ -359,6 +359,12 @@ js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'automati
     && ok "the driver refuses a point: no commit of a half curve; \"r\" puts the card's own automatic fan back" || { bad "reject-fan: $(writes)"; cat "$TMP/a.json"; }
 js "$TMP/a.json" "'On Linux 7.3.9 and newer this commit keeps' in d['error'] and 'set them again after this fan change' in d['error']" \
     && ok "  ... (R3 N1) that \"r\" commits: the answer says that on older kernels it can put the voltage / clock / memory values back to factory" || { bad "  ... R3 N1 r sentence"; cat "$TMP/a.json"; }
+# (R4) the same, but the put-back "r" is answered with an error after the driver took it (it may have reached the card): the
+# old-kernel sentence too, once (the stage-back of the earlier points then stops at its first point: reject-fan)
+fixture; FAULT=reject-fan,commit-then-fails start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
+js "$TMP/a.json" "d['ok'] is False and d['error'].count('On Linux 7.3.9 and newer this commit keeps') == 1" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	0 35 30|gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_curve	0 25 15" ] \
+    && ok "  ... (R4) a put-back \"r\" the driver answers with an error (it may have reached the card): the old-kernel sentence, once" || { bad "  ... R4 r error: $(writes)"; cat "$TMP/a.json"; }
 [ "$(curve "$F0/fan_curve.committed")" = "0: 25C 15%|1: 39C 19%|2: 56C 60%|3: 70C 85%|4: 80C 100%" ] && ok "  ... the card runs its own curve" || bad "  ... committed: $(curve "$F0/fan_curve.committed")"
 fixture; FAULT=reject-commit start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"

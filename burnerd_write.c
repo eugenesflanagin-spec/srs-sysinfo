@@ -1064,12 +1064,18 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 /* what the second try reached (R2 review N7, R3 review B1): its commit made and something after it failed,
                    its commit answered with an error, or a failure before its commit */
                 int made2 = L.commit_ok, err2 = !made2 && L.commit_i >= 0;
+                /* (R4) the second try began at a power-limit write (the first failure was that upload) and it went through, then
+                   the check before the commit refused: on the older kernels that write sent the staged table to the card */
+                int pw2 = !made2 && !err2 && c2 && rest.n && rest.w[0].file == BPF_POWER;
                 L.commit_unknown = 1;
                 /* rest's index as plan's: what failed is named below; else the first try's commit (the one the try was for) */
                 L.commit_i = err2 ? L.commit_i + ci0 : ci0;
                 if (c2) committed = 1;
                 snprintf(why + wl, sizeof why - wl, made2 ? "; SRS committed the start values once more (that commit was made), and after it: %s" :
                          err2 ? "; SRS committed the start values once more and that failed too: %s" :
+                         pw2 ? "; SRS tried to commit the start values once more and wrote the power limit again, but that failed before "
+                               "its commit (on Linux before 7.3.9 that power-limit write sends the staged table to the card, as a commit "
+                               "does, so the start values may or may not have reached the card): %s" :
                          "; SRS tried to commit the start values once more, but that failed before its commit: %s", why2);
             }
         }
@@ -1607,7 +1613,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bp_carry carry[BP_MAX_CARRY];
     fan_now f0, f1;
     bc_fan *raw0 = NULL, *raw1 = NULL;
-    char msg[1600], why[900], cmd[64], shown[BF_POINTS_TEXT * 2];
+    char msg[2400], why[900], cmd[64], shown[BF_POINTS_TEXT * 2];   /* (msg: R4, room for a triple fault; gtune_result.error matches) */
     int gated = 0, rc, i, fc = -1, committed = 0, failed = 0, nc = 0, noted = 0, staged_pts = 0, k, was_dirty = FD_NONE, marked = 0;
     int curve_raw = 0, zero_raw = 0, stop_raw = 0;   /* the three files as read (bc_fan states), parsed or not */
     char pw_moved[600] = "";        /* what became of the power limit a commit of this request moved ("" = it did not) */
@@ -1947,6 +1953,7 @@ zero_done:;
         /* the fan-staged mark (set before the first point of a curve): off after a successful "r" (above); kept while any write
            reached the driver; as before this request when nothing did */
         if (marked && !back && !L.reached) fan_dirty_set(before.pci, was_dirty);
+        fan_c |= R.commit_unknown;   /* (R4: a put-back "r" / "c" that the driver answered with an error may have reached the card too) */
         if (fan_c && fan_od_kept_text(&before)[0]) ADD(" O%s.", fan_od_kept_text(&before) + 1);   /* ("on Linux ..." -> "On Linux ...") */
         if (marked && fan_dirty_has(before.pci))
             ADD(" Until the fan is put back, SRS commits no voltage or clock change on this card (code fan-staged): a commit would send the staged fan values.");
