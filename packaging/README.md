@@ -132,6 +132,14 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    the snap comment; `packaging/release-notes/v4.2.1.md`; `make guide`. Step 4 was done on 2026-12-17: hwdata v0.414 is
    still the newest release, so the pin stayed. After the v4.2.1 tag the Flatpak manifest names the v4.2.1 tarball and
    its sum, and the AUR files go to 4.2.1-1.
+
+   **For 4.2.2** (2026-12-18, in the 4.2.2 version commit; local only until the author pushes; the release date stays
+   `2026-12-XX` in the CHANGELOG until the author's hands-on test, and the metainfo's `<release>` date, which must be a
+   real date for `appstreamcli validate`, is a planned day that moves with it) the same list applied, from 4.2.1: `srs.h`; a
+   new CHANGELOG heading (`4.2.2 - 2026-12-XX`); the places in `docs/CLI-REFERENCE.md`; the GPU Service row in
+   `docs/SECTIONS/tools.md`; the guide's "Version" line; a 4.2.2 `<release>` in the metainfo; the `.TH` lines; the issue
+   forms; the snap comment; `packaging/release-notes/v4.2.2.md`; `make guide`. After the v4.2.2 tag the Flatpak manifest
+   names the v4.2.2 tarball and its sum, and the AUR files go to 4.2.2-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the

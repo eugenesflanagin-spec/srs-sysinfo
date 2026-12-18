@@ -1,4 +1,4 @@
-.TH SRS-BURNERD 8 "December 2026" "srs-sysinfo 4.2.1" "System Administration"
+.TH SRS-BURNERD 8 "December 2026" "srs-sysinfo 4.2.2" "System Administration"
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
@@ -780,21 +780,23 @@ the rest goes back. The start-up profile is refused for NVIDIA cards (not-suppor
 applied by the service on its own.
 .PP
 .B The unit.
-srs-burnerd.service as installed hides the device files (PrivateDevices=yes) and has no capability, so NVML cannot
-work in it. On a PC with an NVIDIA card (vendor 0x10de, driver nvidia), and only there, \-\-setup writes the drop-in
+srs-burnerd.service as installed gives the service no NVIDIA device file (since 4.2.2 it uses DevicePolicy=closed with an
+allow-list in place of PrivateDevices=yes: only the pseudo devices such as null, zero and random, the MSR files and the
+NVMe controllers), so NVML cannot work in it. On a PC with an NVIDIA card (vendor 0x10de, driver nvidia), and only there,
+\-\-setup writes the drop-in
 .I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
 in one of two forms:
 .IP \(bu 2
 before the GPU tuning agreement is accepted: PrivateDevices=no, DevicePolicy=closed and DeviceAllow= for
 /dev/nvidiactl and /dev/nvidia0 .. 7 only (the rest of /dev stays closed, except the pseudo devices such as null,
-zero and random). The service can READ the card through NVML and has no capability at all;
+zero and random). The service can READ the card through NVML;
 .IP \(bu 2
-once the agreement is accepted (\-\-setup \-\-accept\-agreement=1): also CapabilityBoundingSet=CAP_SYS_ADMIN, which
-the NVIDIA driver asks for before it changes clocks or the power limit (as NVIDIA's open kernel module's source reads;
-not yet checked on a real card), and SystemCallFilter=capset, only so that the service can drop that capability
-again.
+once the agreement is accepted (\-\-setup \-\-accept\-agreement=1): the same, plus a CapabilityBoundingSet=CAP_SYS_ADMIN line.
+The NVIDIA driver asks for that capability before it changes clocks or the power limit (as NVIDIA's open kernel module's
+source reads; not yet checked on a real card). Since 4.2.2 the unit holds CAP_SYS_ADMIN anyway (see below), so the line
+only restates it. Form 2 no longer lists the capset system call: nothing in the service drops the capability any more.
 .PP
-A \-\-setup that does not keep the agreement writes the first form again (the capability is taken away). The file is
+A \-\-setup that does not keep the agreement writes the first form again. The file is
 written only when its content changes; then \-\-setup runs systemctl daemon-reload and systemctl try-restart
 srs-burnerd.service, so a running service gets it at once. If one of the two fails, \-\-setup prints a WARNING and
 notes it in the drop-in's folder (.srs-burnerd-reload-pending); the next \-\-setup then runs both again even though
@@ -803,6 +805,13 @@ existing srs-burnerd.service.d folder must be a real folder that belongs to root
 the drop-in cannot be written or removed, \-\-setup prints a WARNING and goes on (exit status 0). \-\-remove
 removes it first; \-\-setup on a PC without an NVIDIA card removes it too, and so does removing the package (the
 folder goes too when it is empty). An AMD-only PC never gets it. Everything else in the unit stays.
+.PP
+.B NVIDIA PCs: what changed in 4.2.2.
+Until 4.2.1 the service gave CAP_SYS_ADMIN up again at its start unless an NVIDIA card and an accepted agreement were
+there, so a PC where the agreement had NOT been accepted had two barriers against NVIDIA clock and power-limit writes: the
+program's own agreement check and the missing capability. Since 4.2.2 the unit holds the capability always, so on such a PC
+the program's agreement check in srs-burnerd is the only barrier (the author's decision, made plain here). It does not
+write to an NVIDIA card without the accepted agreement and its own limits. PCs with AMD cards only are not affected.
 .PP
 (4.0) The unit's own ReadWritePaths= has one more block for the live CPU settings: the kernel's cpufreq files
 (the global
@@ -817,30 +826,38 @@ core's scaling_max_freq were written through them and read back. The EPP file wa
 locked it there; the tests run on made-up files.) A unit file without the block cannot write them: boost, EPP and the highest clock then show as read only
 (boost-read-only).
 .PP
-At its start the service drops CAP_SYS_ADMIN again (capset of its effective, permitted and inheritable sets; the
-bounding set is dropped only if the kernel lets it, because that needs CAP_SETPCAP, which the unit does not give, and
-NoNewPrivileges= keeps it from coming back) when it finds no NVIDIA card with the nvidia driver, or no accepted
-agreement in its settings file. So a drop-in left from a card that was taken out gives nothing. The log says so. When its capabilities cannot be read (/proc/self/task), it drops anyway and says that too. (Not yet checked in a running
-unit: the tests run without privileges and without the system call filter.)
+.B Why the unit holds CAP_SYS_ADMIN (4.2.2).
+The NVMe request nvme_ps_read (see below) needs the drive's current power state. That is the NVMe admin command Get
+Features, feature 0x02, and the Linux kernel refuses it (EACCES) to a program without CAP_SYS_ADMIN; Identify it allows
+without. So the unit's CapabilityBoundingSet= is CAP_SYS_ADMIN (it was empty); AmbientCapabilities= stays empty, and the
+service runs as root. The program does not drop the capability at its start any more (that drop needed the capset system
+call, which the unit's SystemCallFilter=~@privileged blocks anyway). What keeps the capability from doing more is the
+program: it sends only the two admin commands of the allow-list (see nvme_ps_read), through one function that checks
+them before any ioctl, and no code that writes to a drive exists in it.
 .PP
 .B What CAP_SYS_ADMIN costs.
-In plain words: it is the widest of root's split-off powers (it covers many administration actions). On an AMD-only
-PC the service has no capability at all; with the second form it has this one and is less tightly locked in. The
-unit's other rules stay: no network, a read-only disk, the system call filter (systemd-analyze security: exposure 1.1
-without the drop-in, 1.3 with the first form, 1.7 with the second).
+In plain words: it is the widest of root's split-off powers (it covers many administration actions), so the service is
+now less tightly locked in than before. The unit's other rules stay: no network, a read-only disk, the system call
+filter, RestrictNamespaces=yes, NoNewPrivileges=yes. The host's /dev is read-only for the service (ReadOnlyPaths=/dev and
+NoExecPaths=/dev; PrivateDevices=yes gave that before, and it is kept): opening an existing device node, which the NVMe
+read, the NVIDIA nodes of the drop-in and the MSR descriptors do, is not a write to that file system. /dev/shm and
+/dev/mqueue become read-only too, which the service never uses. systemd-analyze security (offline) measures an exposure
+of 1.6 for the unit alone, and the same 1.6 with drop-in form 1 or form 2.
 .B TRIPWIRE:
-while the drop-in exists, never add @mount to the unit's SystemCallFilter=, never remove its
-SystemCallFilter=~@privileged line and never remove RestrictNamespaces=yes. With CAP_SYS_ADMIN, these are what keep
-mount calls from undoing ProtectSystem=, ProtectHome=, PrivateTmp= and the read-only /sys.
+this holds with or without the NVIDIA drop-in (the @mount tripwire is unconditional since 4.2.2). Never add @mount (or any
+mount-related system call) to the unit's SystemCallFilter=, never remove its SystemCallFilter=~@privileged line and
+never remove RestrictNamespaces=yes. With CAP_SYS_ADMIN, these are what keep mount calls from undoing ProtectSystem=,
+ProtectHome=, PrivateTmp=, the read-only /sys and the read-only /dev.
 .PP
-To take the capability away: run
+To take the NVIDIA drop-in away: run
 .BR "srs-burnerd \-\-remove" ;
 or delete the drop-in and run
 .B "sudo systemctl daemon-reload && sudo systemctl try-restart srs-burnerd.service"
 (NVIDIA tuning then stops working; \-\-setup writes it again); or keep NVIDIA reading only by not accepting the
-agreement (the first form). Not checked without an NVIDIA card: whether NVML needs more (MemoryDenyWriteExecute=, the
-system call filter). If NVML did not start ("nvml": "unavailable", "NVML did not start"), run \-\-setup again on the
-PC with the card.
+agreement (the first form). The unit's own CAP_SYS_ADMIN stays either way (it is for the NVMe read); to remove it, edit
+the unit's CapabilityBoundingSet= line, and nvme_ps_read then shows no power states. Not checked without an NVIDIA card:
+whether NVML needs more (MemoryDenyWriteExecute=, the system call filter, the read-only /dev). If NVML did not start
+("nvml": "unavailable", "NVML did not start"), run \-\-setup again on the PC with the card.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
@@ -859,7 +876,7 @@ set back into the card then either.
 .PP
 Why not the kernel log: reading
 .I /dev/kmsg
-would need the unit's PrivateDevices=, ProtectKernelLogs= protections switched off and, where
+would need the unit's DevicePolicy=closed and ProtectKernelLogs= protections switched off and, where
 .B kernel.dmesg_restrict = 1 ,
 the CAP_SYSLOG capability; the device events need no capability and no log, only the address family AF_NETLINK in
 the unit (never add PrivateUsers= to it: the kernel sends uevents only to network namespaces of the first user
@@ -878,11 +895,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.9; a client checks the minor it needs - 1.7 for the CPU CO session, 1.8 for the CPU reads, 1.9 for boost - and the abilities; the limits came later inside 1.9, so a client checks cpu-limits-tune-v1 for them), abilities
+version, protocol (1.10; a client checks the minor it needs - 1.7 for the CPU CO session, 1.8 for the CPU reads, 1.9 for boost, 1.10 for the NVMe power state - and the abilities; the limits came later inside 1.9, so a client checks cpu-limits-tune-v1 for them), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ", " cpu-pm-read-v1 ", " umc-read-v1 ", " msr-read-v1 ", " ec-read-v1 ", " cpu-boost-tune-v1 ", " cpu-limits-tune-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ", " cpu-pm-read-v1 ", " umc-read-v1 ", " msr-read-v1 ", " ec-read-v1 ", " cpu-boost-tune-v1 ", " cpu-limits-tune-v1 ", " nvme-ps-read-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -1125,7 +1142,7 @@ One SMN user at a time with srs\-root: first srs\-root's lock file
 every CPU whose
 .I /dev/cpu/N/msr
 systemd opened read\-only and handed over (\fBOpenFile=\fR, systemd 253 or newer, with \fBDeviceAllow=char\-cpu/msr r\fR; the msr driver is loaded first by
-modprobe@msr.service). The service has no capability and never opens an msr file itself; it keeps only a descriptor named msrN that is
+modprobe@msr.service). The service never opens an msr file itself (its CAP_SYS_ADMIN is for the NVMe read, not for this); it keeps only a descriptor named msrN that is
 char 202:N opened read\-only, and a read\-only descriptor cannot write an MSR. An MSR not on the list is refused before any file is touched; the
 list holds no register with a kernel or physical address and no RAPL energy MSR (0xC0010299 to 0xC001029B: PLATYPUS). Each MSR is read fresh at most once a
 second for each user, a machine\-check bank register only one at a time. The answer: msrs (msr, name, cpus), and age_ms; a CPU that lacks a register is
@@ -1139,6 +1156,24 @@ opened read\-only (4 registers at a time; a read still running after 5 seconds i
 for the whole PC. It never writes the EC and never switches its register bank. With ec_sys not loaded the answer says so
 ("the EC reader (ec_sys) is not loaded"): \fBpkexec srs\-root \-\-ec\-sys load\fR loads it read only (see
 .BR srs-root (1)).
+.TP
+.B nvme_ps_read
+(4.2.2, protocol 1.10, ability nvme-ps-read-v1; no fields, any field is refused) each NVMe drive's CURRENT power state and the
+maximum power its drive rates for that state, for the Power Usage page of SRS's The Big Top. READ only: the service never
+writes to a drive. It sends exactly two NVMe admin commands and refuses every other one before any ioctl is made (the
+allow-list): Identify Controller (opcode 0x06, CNS 1; its power state table, kept for as long as the service runs) and Get
+Features (opcode 0x0A) for feature 0x02 only, the power management feature (its value is the state's number). Set Features,
+format, sanitize, firmware and every other opcode and feature do not exist in the service. The controller's device file
+(/dev/nvmeN, not the block node) is opened read\-only, and each of the two commands carries a time limit of 5 seconds, so
+a drive that does not answer cannot hold the request for the kernel's default of about a minute. At most one fresh read
+every 5 seconds for each user (the peer's user id): a second ask within 5 seconds gets the same answer with its age
+(age_ms). The answer has ok, age_ms and nvme, a list with one entry per controller: ctrl (such as nvme0), ok, ps, npss, max_w and nonop.
+In an entry, ps is the state's number (PS0 is full speed), npss the number of the drive's last state, max_w the state's maximum power in
+watts as the drive states it (the drive's rated figure, NEVER a measurement; null when the drive gives none or the state is
+beyond its table) and nonop true when the drive calls the state non\-operational (a sleeping state). A drive the service cannot
+read gets ok false and a why sentence in its entry, and the others are still answered; no NVMe drive gives an empty "nvme"
+array. The kernel allows Get Features to a program with CAP_SYS_ADMIN only, which is why the unit holds that capability
+(see THE UNIT under NVIDIA). An older service (protocol 1.9) answers "unknown method", and SRS then shows today's text.
 .TP
 .B cpu_boost_set
 (4.0; protocol 1.9, ability cpu-boost-tune-v1) session, then at least one of boost (true or false), epp (a word: performance,
@@ -1277,7 +1312,7 @@ Burner still runs" / "is not gone yet"), with what to do. Nothing of Tux Burner'
 CoolerControl are never switched off. If CoreCtrl's helper runs, it says so (CoreCtrl has no service to switch off).
 On a PC with an NVIDIA card (only there) it also
 writes the unit's NVIDIA drop-in, in the form the agreement calls for (see NVIDIA: the device files only, or with
-CAP_SYS_ADMIN once the agreement is accepted), and when the file changed runs
+a CAP_SYS_ADMIN line once the agreement is accepted), and when the file changed runs
 .B "systemctl daemon-reload"
 and
 .BR "systemctl try-restart srs-burnerd.service" .
@@ -1472,7 +1507,7 @@ the card and the writes.
 .SH FILES
 .TP
 .I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
-the unit's NVIDIA drop-in, only on a PC with an NVIDIA card: the NVIDIA device files, and CAP_SYS_ADMIN once the
+the unit's NVIDIA drop-in, only on a PC with an NVIDIA card: the NVIDIA device files, and a CAP_SYS_ADMIN line once the
 agreement is accepted (see NVIDIA). Written by
 .BR \-\-setup ,
 removed by
@@ -1490,8 +1525,8 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 .I /usr/lib/systemd/system/srs-burnerd.socket
 .TQ
 .I /usr/lib/systemd/system/srs-burnerd.service
-the systemd units (not enabled by the package). The service runs with no capabilities at all (on a PC with an
-NVIDIA card and an accepted agreement the drop-in adds one, CAP_SYS_ADMIN; see NVIDIA), no network,
+the systemd units (not enabled by the package). The service holds one capability, CAP_SYS_ADMIN (4.2.2, for the NVMe power state; see
+Why the unit holds CAP_SYS_ADMIN under NVIDIA), a read-only /dev (ReadOnlyPaths=/dev, NoExecPaths=/dev), no network,
 a read-only file system except, for card0 .. card15, the card's
 .I pp_od_clk_voltage
 , its three OverDrive fan files
@@ -1527,7 +1562,7 @@ its own state folder
 .B OpenFile=
 lines (N 0 to 255; systemd 253 or newer; a CPU or the msr driver that is missing is skipped, "graceful") with
 .B DeviceAllow=char\-cpu/msr r .
-The service gets no capability for it. On an older systemd the lines are unknown keys that systemd ignores and msr_read says so.
+The service needs nothing more for it. On an older systemd the lines are unknown keys that systemd ignores and msr_read says so.
 .TP
 .I /etc/srs-burner/srs-burnerd.conf
 the settings file:
@@ -1661,9 +1696,7 @@ SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS, SRS_BURNERD_TEST_STALE
 and for the CPU CO session SRS_BURNERD_TEST_CPU_RETRY_MS (how often a failed return is tried again),
 SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER, SRS_BURNERD_TEST_LOCK_OWNER_UID and SRS_BURNERD_TEST_EXT (and SIGUSR2),
 and for NVIDIA SRS_BURNERD_TEST_NVML_LIB / SRS_BURNERD_TEST_NVAPI_LIB \(em an absolute stand-in library, nothing
-without one \(em, SRS_BURNERD_TEST_DROPIN \(em where \-\-setup writes the NVIDIA drop-in \(em and
-SRS_BURNERD_TEST_CAPDROP=1 \(em try the capability drop at the start, which the test build, having no capability,
-otherwise skips), and it refuses to run without the first four. This program ignores all of them: their code, the feed of made-up
+without one \(em, SRS_BURNERD_TEST_DROPIN \(em where \-\-setup writes the NVIDIA drop-in), and it refuses to run without the first four. This program ignores all of them: their code, the feed of made-up
 device events included, is not compiled into it. A conformance run compares it with Tux Burner's service on the same requests.
 The NVIDIA path is tested only against a stand-in NVML / NVAPI (tests/nvml_stub.c, which can also play a second
 card), never on a real card:

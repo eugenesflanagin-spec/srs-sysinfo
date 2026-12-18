@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-#define SRS_VERSION "4.2.1"
+#define SRS_VERSION "4.2.2"
 
 /* qsort/bsearch callbacks: winelib links wine's msvcrt, whose callbacks are ms_abi */
 #ifdef _WIN32
@@ -138,6 +138,6 @@ int srs_cli_main(int argc, char **argv);
                         "Menu -> Options -> Redact on (the default), hides serial numbers, MAC addresses and your PC's name. " \
                         "IP addresses, Wi-Fi names and folder paths (which can hold your user name) are not hidden: check the " \
                         "file before you post it."
-void srs_version_line(char *buf, size_t n);   /* the first line of --version: "sysreport-search 4.2.1 (ELF x86-64, ...)" */
+void srs_version_line(char *buf, size_t n);   /* the first line of --version: "sysreport-search 4.2.2 (ELF x86-64, ...)" */
 
 #endif

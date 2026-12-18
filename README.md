@@ -102,7 +102,8 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     each graphics card.
     - **Performance** tab, a task manager: **Summary** (LED meters, CPU overview, top processes,
       memory, pressure, network, disk and GPU tiles), **Performance** (CPU per logical CPU, memory,
-      power usage, thermals, every disk, adapter and GPU, with graphs), **Processes** (grouped,
+      power usage - measured CPU and GPU watts, and (4.2.2, through the GPU service, read only) each NVMe
+      drive's power state with its rated maximum, never added to the total - thermals, every disk, adapter and GPU, with graphs), **Processes** (grouped,
       sortable, filterable; End Task, Force Kill, End Process Tree, Suspend / Resume, Priority, CPU
       Affinity, Properties - always asking first, never touching PID 1 or kernel threads, other users'
       processes through a polkit password; zombies explained, with End Parent Process),
@@ -430,8 +431,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     SuperPi), one or more threads, every digit checked against built-in SHA-256 checksums.
   - **Crypto** - AES-128-CTR and SHA-256 in MB/s, with AES-NI / SHA-NI and in plain C, one thread
     and all threads; FIPS test vectors checked first. **Prime Sieve** - counts the primes up to
-    10^8 ... 10^11, checked against the known counts. Every run of the benchmarks above (all but the
-    classic Benchmark, IPI Delay and Latency, which keep their own last result) is kept in a
+    10^8 ... 10^11, checked against the known counts. Every run of the benchmarks above (all but
+    Latency, which keeps its own last result; 4.2.2: the classic CPU Benchmark and IPI Delay are kept too) is kept in a
     **Benchmark History** (`~/.cache/srs/bench-history.tsv`) with a build tag, for fair compares.
   - Every benchmark asks before it starts (the command line too; `--yes` skips the question). **Tested on one PC** (Ryzen 7 7800X3D, Radeon RX 9070 XT,
     wired network): parts that need other hardware may have a bug or two - please report them on
@@ -667,12 +668,15 @@ please report what you see, and which card it was. **NVIDIA cards (3.0):** the s
 clock offsets, power limit (never above factory) and clock lock through NVML, and reads its curve. On a PC with an
 NVIDIA card (only there) `--setup` adds a drop-in to the service's unit,
 `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files, and - only once the GPU
-tuning agreement is accepted - one capability, `CAP_SYS_ADMIN`, which the NVIDIA driver asks for before a change (as
-its open kernel module's source reads - not yet checked on a real card). **What that costs:** `CAP_SYS_ADMIN` is the
-widest of root's split-off powers. On an AMD-only PC the service has no capability at all; with it, the service is
-less tightly locked in (its other rules stay: no network, a read-only disk, the system call filter;
-`systemd-analyze security` 1.1 without the drop-in, 1.3 with the device files only, 1.7 with CAP_SYS_ADMIN). The service drops it again at its start when it
-finds no NVIDIA card or no accepted agreement (not yet checked in a running unit). To take it away: `sudo /usr/lib/srs/srs-burnerd --remove`, or delete
+tuning agreement is accepted - a line naming the capability `CAP_SYS_ADMIN`, which the NVIDIA driver asks for before a change (as
+its open kernel module's source reads - not yet checked on a real card). **What the capability costs (4.2.2):** `CAP_SYS_ADMIN` is the
+widest of root's split-off powers, and since 4.2.2 the service's unit holds it always, on every PC, because the kernel lets only a
+program with it ask an NVMe drive which power state it is in (Power Usage shows that). The service sends a drive only two read
+commands (Identify and Get Features, feature 2) and refuses every other one before it reaches the drive; it never writes to a
+drive. The unit's other rules stay (no network, a read-only disk, a read-only `/dev`, the system call filter that blocks mounting;
+`systemd-analyze security` 1.6, with or without the drop-in). **NVIDIA PCs:** where the NVIDIA agreement has not been accepted,
+the service's own agreement check is now the only barrier to NVIDIA clock and power-limit writes (before 4.2.2 the missing
+capability blocked them too); AMD PCs are not affected. The service no longer drops the capability at its start. To remove the NVIDIA drop-in: `sudo /usr/lib/srs/srs-burnerd --remove`, or delete
 the file and run `sudo systemctl daemon-reload && sudo systemctl try-restart srs-burnerd.service` (NVIDIA tuning then
 stops working); to keep the card read-only, do not accept the agreement. `--remove` and removing the package delete
 the drop-in. NVML is used only when it is the loaded NVIDIA driver's own (a root-owned file, the same driver version
@@ -797,8 +801,9 @@ start values back. The EPP, raising a limit, and the returns after a lost heartb
 memory-controller registers (SRS names a channel, never an address; the driver's `smn` file gets only the 4-byte select), the MSRs
 on a fixed list of named registers (never a register that holds a kernel or physical address, and never the RAPL energy
 counters: PLATYPUS), and the EC's 256 registers (through `ec_sys`, loaded read only on request and offered for unloading when
-SRS quits). The service still has no capability: systemd hands it each CPU's MSR file already opened read-only (`OpenFile=`,
-systemd 253 or newer). The CPU checks are the one load it starts, only after asking. **IR Blaster**
+SRS quits). The service never opens an MSR file itself: systemd hands it each CPU's MSR file already opened read-only (`OpenFile=`,
+systemd 253 or newer). Its one capability, `CAP_SYS_ADMIN` (4.2.2), is for the NVMe power-state read (`nvme_ps_read`, read only; see
+the NVIDIA paragraph above). The CPU checks are the one load it starts, only after asking. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy. The **Memory Test** (4.0) writes no setting and loads no
 module: it allocates and locks ordinary memory in its own process (the child has `oom_score_adj` 1000, so Linux ends the

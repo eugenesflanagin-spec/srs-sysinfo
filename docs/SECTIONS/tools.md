@@ -1339,7 +1339,7 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 |---|---|
 | **Card** | The kernel's name for the card (`card0`), its PCI address and its driver |
 | **Modified From Stock** | (3.0) *MODIFIED FROM STOCK: voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W)*, in orange, whenever the card's voltage offset, core clock offset or power limit differs from the driver's defaults - whoever set it; *(set by LACT)* when LACT's saved values are on the card. *no - factory settings* otherwise. Read from the card, so it is right after a crash; it cannot be switched off. The factory memory clock is not known to SRS, so it is not judged. The same line is in the GPU Information item and on the Try a setting page (an orange bar, and an orange dot on the tab) |
-| **GPU Service** | SRS's GPU service (`srs-burnerd`): *not installed* / *installed, not set up (or not running)* / *srs-burnerd 4.2.1 running (changes allowed, inside its limits)* / *... (changes locked: the agreement is not accepted)* / *... (changes locked: its limits file cannot be used)* / *running, but it does not serve this user* / *running, but not set up for any user* / a version this SRS cannot use |
+| **GPU Service** | SRS's GPU service (`srs-burnerd`): *not installed* / *installed, not set up (or not running)* / *srs-burnerd 4.2.2 running (changes allowed, inside its limits)* / *... (changes locked: the agreement is not accepted)* / *... (changes locked: its limits file cannot be used)* / *running, but it does not serve this user* / *running, but not set up for any user* / a version this SRS cannot use |
 | **LACT** | Running or not; when it runs and a profile is selected, the profile's name |
 | **Settings Back End** | *SRS's GPU service (srs-burnerd), AMD OverDrive* when the service knows this AMD card (with *, changes locked* while its changes are locked); *SRS's GPU service (srs-burnerd), NVIDIA NVML* when the service read this NVIDIA card through NVML (untested on real cards). Missing otherwise |
 | **NVIDIA Support** | (NVIDIA cards only, orange) *UNTESTED - no NVIDIA card was ever used to build or test it (only a stand-in library). Please report what you see* |
@@ -1809,7 +1809,8 @@ line `sysreport-search prime` asks the same; `--yes` starts at once.
 ## Benchmark History  
 `bench-history` - Linux data
 
-**In plain words.** A list of every SRS Pi, Crypto and Prime Sieve run, newest first, so you can
+**In plain words.** A list of every benchmark run - CPU Benchmark and CPU IPI Delay since 4.2.2, and SRS Pi,
+Crypto, Prime Sieve, the memory, storage, network and GPU tests - newest first, so you can
 compare before and after a change (BIOS setting, kernel, cooler).
 
 **What you see.** When, Test, Settings (digits, threads, method), Result, and Build. Results in red
@@ -1818,6 +1819,14 @@ were wrong.
 **Where Linux gets it.** `~/.cache/srs/bench-history.tsv`, a tab-separated text file (one line per
 run) that any spreadsheet opens. Only compare lines with the same settings and the same Build: a
 package built for every x86-64 CPU can be much slower than one built for this CPU.
+
+**CPU Benchmark and CPU IPI Delay (4.2.2).** A CPU Benchmark run adds one line (the test is named after
+the mode, such as `benchmark-ac`; settings: mode, seconds, number of CPUs measured) with the DMIPS and
+MWIPS totals and the lowest and highest CPU; a kind the run did not measure is left out, never shown as 0.
+A CPU IPI Delay run adds a line with the smallest, average and largest delay in ns for sibling threads
+(two threads of one core) and for different cores: a PC without SMT says `sibling n/a`, and a run that
+measured only sibling pairs says `cross-core n/a`. A CPU Benchmark you Stop is marked `(partial)`; a
+benchmark Stopped before it measured any CPU, a Stopped IPI Delay and an IPI Delay on a single CPU add no line.
 
 ---
 ## Lookup  

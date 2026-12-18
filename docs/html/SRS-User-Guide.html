@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 4.2.1. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 4.2.2. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -2954,19 +2954,35 @@ graphics card (cyan). The figures: Measured Total, CPU Package, Graphics
 Cards, <strong>Included</strong> (what the total holds), CPU Source (the
 driver it comes from), each card's watts and power limit, and a note:
 the rest of the PC (board, drives, RAM, fans, PSU losses) is not
-measured. Each NVMe drive has a <strong>Power State</strong> row as text
-only, never in watts, never in the total or the graph (Linux has no live
-NVMe watts): its NVMe power state is "n/a (needs root)" (when SRS runs
-as root: "not read (SRS never sends the drive a command)"), followed by
-what a normal user can read - its <strong>PCI</strong> power state (D0 =
-on, D3hot = asleep) and <strong>APST</strong> (the drive's own idle
-power saving): "APST allowed (wake-up up to 100000 µs)" when the kernel
-lets the drive use it, "APST off" when the kernel turned it off
-(<code>nvme_core.default_ps_max_latency_us=0</code>), "no APST" when the
-drive does not offer it. For example, on a PC with zenergy and one card
-the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W"; a drive row
-reads
-<code>nvme0 Power State: n/a (needs root) · PCI D0 · APST off</code>.</li>
+measured. Each NVMe drive has a <strong>Power State</strong> row. Since
+4.2.2, with SRS's GPU service set up (the service is what may ask a
+drive), the row names the drive's current power state and the most power
+the drive says that state may use: <code>PS0, up to 8.0 W</code> (PS0 is
+full speed; the higher numbers save power). A deep, sleeping state is
+marked <code>PS4, up to 0.0050 W (sleeping)</code>. <strong>These watts
+are the drive's rated maximum for that state, read from the drive's own
+table - they are not measured.</strong> They are never added to the
+measured total and never drawn in the graph (Linux has no live NVMe
+watts). The figure has as many decimals as the drive's table states
+(one, two or four); a drive that states no figure, or a state beyond its
+table, shows just <code>PS3</code>. SRS asks only while the Power Usage
+page is open, at most every 5 seconds, and the service answers each user
+at most once in 5 seconds. The question only reads: the service never
+changes a drive. Without the service (not installed, not set up, not
+running, or one older than 4.2.2), or when a drive cannot be read, the
+row says what it said before: "n/a (needs root)" (when SRS runs as root:
+"not read (SRS never sends the drive a command)"). After the power state
+comes what a normal user can read - the drive's <strong>PCI</strong>
+power state (D0 = on, D3hot = asleep) and <strong>APST</strong> (the
+drive's own idle power saving): "APST allowed (wake-up up to 100000 µs)"
+when the kernel lets the drive use it, "APST off" when the kernel turned
+it off (<code>nvme_core.default_ps_max_latency_us=0</code>), "no APST"
+when the drive does not offer it. For example, on a PC with zenergy and
+one card the tile reads "Power Usage", "CPU + 1 GPU", "112.4 W"; a drive
+row reads
+<code>nvme0 Power State: PS0, up to 8.0 W · PCI D0 · APST off</code>
+(without the service:
+<code>nvme0 Power State: n/a (needs root) · PCI D0 · APST off</code>).</li>
 <li><strong>Thermals:</strong> every temperature sensor: CPU, GPU
 hotspot and edge, NVMe drives, hard disks.</li>
 <li><strong>Disks</strong> (not loop, RAM, zram, device-mapper, RAID or
@@ -5435,9 +5451,10 @@ answer), <strong>Stop</strong>. On the command line it asks the same;
 (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or
 highest clocks), this report ends with a line saying so.</p>
 <h3 id="user-guide--910-benchmark-history">9.10 Benchmark History</h3>
-<p>Every SRS Pi, Crypto, Prime Sieve, Cache &amp; Memory, Storage, OS
-Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin
-and GPU Compute comparison run adds a line to
+<p>Every CPU Benchmark (4.2.2), SRS Pi, Crypto, Prime Sieve, CPU IPI
+Delay (4.2.2), Cache &amp; Memory, Storage, OS Latency, CPU Compute,
+Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute
+comparison run adds a line to
 <code>~/.cache/srs/bench-history.tsv</code> (time, test, settings,
 result, build). The <strong>Benchmark History</strong> tab on the
 Benchmarks &amp; Stress page shows it, newest first. Compare only lines
@@ -5445,6 +5462,24 @@ with the same settings and the same <strong>Build</strong>: a package
 built for any x86-64 CPU (<code>-march=x86-64 -O2</code>) can score well
 below a build made for your own CPU (<code>-march=native -O3</code>) -
 for example SRS Pi 1 million digits 3.1 s vs 2.1 s on a 7800X3D.</p>
+<p><strong>CPU Benchmark and CPU IPI Delay (4.2.2).</strong> Both used
+to leave nothing in the history. A CPU Benchmark run now adds one line
+per run (the test is named after the mode, such as
+<code>benchmark-ac</code>; the settings are the mode, the seconds and
+the number of CPUs measured), with the totals and the slowest and
+fastest CPU, for example
+<code>... DMIPS, ... MWIPS; lowest CPU-3 ..., highest CPU-9 ...</code>.
+A kind the run did not measure is left out, never shown as 0. A CPU IPI
+Delay run adds a line with the smallest, average and largest delay in
+nanoseconds for sibling threads (two threads of one core) and for
+different cores:
+<code>sibling min/avg/max ... ns; cross-core min/avg/max ... ns</code>.
+A PC without SMT has no sibling pair, so the line says
+<code>sibling n/a</code> (and <code>cross-core n/a</code> when only
+sibling pairs were measured). A CPU Benchmark you Stop gets its line
+marked <code>(partial)</code>; one stopped before it measured any CPU
+gets no line. A CPU IPI Delay you Stop, or one asked for a single CPU
+(it needs a pair), gets no line either - and no result changes.</p>
 <h3 id="user-guide--911-cache--memory">9.11 Cache &amp; Memory</h3>
 <p><strong>In plain words:</strong> how fast the RAM and the L1, L2 and
 L3 caches read, write and copy, and how long they take to answer. Use it
@@ -8609,14 +8644,15 @@ package switches the service off (and removes the NVIDIA drop-in, if
 any); the list stays in <code>/etc/srs-burner/</code> until you delete
 it. It never wakes a card the kernel has powered down - not to look at
 it, and not to change it (a change to a sleeping card is refused). It
-runs with <strong>no special rights</strong> beyond being root (no
-capabilities; on a PC with an NVIDIA card set-up adds the NVIDIA device
-files, and one capability, <code>CAP_SYS_ADMIN</code>, only once the
-agreement is accepted - see <em>NVIDIA cards</em> below), no network (it
-only hears the kernel's own device messages, for the reset watch), and a
-read-only view of the disk except the card's device files and its own
-folder <code>/var/lib/srs-burnerd</code>. Full details:
-<code>man 8 srs-burnerd</code>.</p>
+runs with <strong>almost no special rights</strong> beyond being root:
+one capability, <code>CAP_SYS_ADMIN</code> (since 4.2.2, only so that it
+can ask an NVMe drive which power state it is in - see <em>NVIDIA
+cards</em> and <em>What this costs</em> below), a read-only
+<code>/dev</code> and a read-only view of the disk except the card's
+device files and its own folder <code>/var/lib/srs-burnerd</code>, and
+no network (it only hears the kernel's own device messages, for the
+reset watch). On a PC with an NVIDIA card set-up adds the NVIDIA device
+files. Full details: <code>man 8 srs-burnerd</code>.</p>
 <p><em>If something is wrong,</em> the <strong>Changing
 Settings</strong> part says what, in plain words (not set up, not
 allowed, changes locked, the service is from another SRS version and
@@ -11101,10 +11137,11 @@ nothing more to it and waits the quiet wait (the reset watch lists it as
 NVIDIA's kernel log lines (Xid), so a hang NVML does not report is not
 seen.</p>
 <p><em>What set-up adds on a PC with an NVIDIA card.</em> The service's
-unit, as installed, hides the device files and gives the service no
-capability, so NVML could not work in it. On a PC with an NVIDIA card
-(and only there), <code>srs-burnerd --setup</code> writes a
-<em>drop-in</em>,
+unit, as installed, lets the service open only a short list of devices
+(the harmless ones such as <code>/dev/null</code>, the CPU's MSR files
+and the NVMe drives' controller files), so NVML could not work in it. On
+a PC with an NVIDIA card (and only there),
+<code>srs-burnerd --setup</code> writes a <em>drop-in</em>,
 <code>/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf</code>,
 in one of two forms:</p>
 <ul>
@@ -11113,18 +11150,19 @@ the NVIDIA device files (<code>/dev/nvidiactl</code>,
 <code>/dev/nvidia0</code> .. <code>7</code>; every other device stays
 closed to the service, except harmless ones such as
 <code>/dev/null</code>). The service can <strong>read</strong> the card
-through NVML, and it has no capability at all.</li>
+through NVML.</li>
 <li><strong>Once the agreement is accepted</strong>
-(<code>--setup --accept-agreement=1</code>): also one capability,
-<code>CAP_SYS_ADMIN</code> (see the <a href="#glossary">Glossary</a>),
-which the NVIDIA driver asks for before it changes clocks or the power
-limit (as NVIDIA's open kernel module's source reads; not yet checked on
-a real card), and the one system call the service needs to drop it again
-(<code>capset</code>).</li>
+(<code>--setup --accept-agreement=1</code>): also a line that names the
+capability <code>CAP_SYS_ADMIN</code> (see the <a
+href="#glossary">Glossary</a>), which the NVIDIA driver asks for
+before it changes clocks or the power limit (as NVIDIA's open kernel
+module's source reads; not yet checked on a real card). Since 4.2.2 the
+unit holds that capability anyway (see <em>What this costs</em>), so the
+line only restates it.</li>
 </ul>
 <p>A set-up that does not keep the agreement writes the first form
-again: the capability is taken away. Set-up writes the file only when it
-changes, and then runs <code>systemctl daemon-reload</code> and
+again. Set-up writes the file only when it changes, and then runs
+<code>systemctl daemon-reload</code> and
 <code>systemctl try-restart srs-burnerd.service</code>, so a running
 service gets it at once. If the file cannot be written or removed,
 set-up prints a WARNING and goes on. If <code>daemon-reload</code> or
@@ -11133,24 +11171,36 @@ them again even though the file is already right - so running the set-up
 once more repairs it. <code>--remove</code> removes it first,
 <code>--setup</code> on a PC without an NVIDIA card removes it, and so
 does removing SRS's package. An AMD-only PC never gets it. Everything
-else in the unit stays as it is. At its start the service drops
-<code>CAP_SYS_ADMIN</code> again by itself when it finds no NVIDIA card
-or no accepted agreement, so a drop-in left from a card you took out
-gives it nothing (not yet checked in a running unit: SRS's tests run
-without privileges).</p>
+else in the unit stays as it is.</p>
 <p><em>What this costs.</em> In plain words, <code>CAP_SYS_ADMIN</code>
 is the widest of root's split-off powers (it covers many administration
-actions). On an AMD-only PC the service has no capability at all. With
-the second form it has this one: the unit's other rules stay (no
-network, a read-only disk, the system call filter), but the service is
-less tightly locked in than on an AMD PC
-(<code>systemd-analyze security</code>: 1.1 without the drop-in, 1.3
-with the device files only, 1.7 with CAP_SYS_ADMIN). Whether to keep it
-is your choice:</p>
+actions). Until 4.2.1 the service held no capability on an AMD-only PC.
+Since 4.2.2 it always holds this one, with or without the drop-in,
+because the Linux kernel allows the NVMe command that reads a drive's
+current power state (Get Features) only to a program that has it (the
+Power Usage page's NVMe rows need that). What keeps it from doing more:
+the service sends a drive only the two read commands of its allow-list
+(Identify and Get Features, feature 2) and refuses every other one
+before it reaches the drive; it never writes to a drive; and the unit's
+other rules stay (no network, a read-only disk, a read-only
+<code>/dev</code> that nothing in it can run from, the system call
+filter that blocks mounting, loading modules and namespaces). The
+service is still less tightly locked in than before:
+<code>systemd-analyze security</code> gives the unit 1.6, with or
+without the drop-in. The service never drops the capability by itself
+any more, so a drop-in left from a card you took out does no harm and
+adds nothing. <strong>NVIDIA PCs, plainly:</strong> on a PC where the
+NVIDIA agreement has <strong>not</strong> been accepted, the service's
+own agreement check is now the only barrier to NVIDIA clock and
+power-limit writes (before 4.2.2 the missing capability blocked them
+too). The service makes no NVIDIA change without the accepted agreement
+and its own limits, but if you want the old double protection you would
+need to edit the unit's <code>CapabilityBoundingSet=</code> line
+yourself, and then the NVMe power state is no longer shown. AMD PCs are
+not affected. Whether to keep the NVIDIA drop-in is your choice:</p>
 <ul>
-<li>to take it away:
-<code>sudo /usr/lib/srs/srs-burnerd --remove</code>; or delete the file
-and run
+<li>to remove it: <code>sudo /usr/lib/srs/srs-burnerd --remove</code>;
+or delete the file and run
 <code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl try-restart srs-burnerd.service</code>
 (NVIDIA tuning then stops working; <code>--setup</code> writes the file
 again);</li>
@@ -11638,12 +11688,10 @@ change, a state folder that cannot be written, an NVML of the wrong
 driver version or in a folder that is not root's, and the release
 build's way of finding NVML by name (with a test name of its own, so no
 real library can be reached). The unit with the drop-in (its form with
-<code>CAP_SYS_ADMIN</code>) was only parsed
-(<code>systemd-analyze verify</code>), never run; dropping the
-capability at the start was tried only in the test build, which has
-none. Still to be checked by somebody with an NVIDIA card: that NVML
-works in the service's unit with the drop-in (device files,
-<code>CAP_SYS_ADMIN</code>, the unit's
+the <code>CAP_SYS_ADMIN</code> line) was only parsed
+(<code>systemd-analyze verify</code>), never run. Still to be checked by
+somebody with an NVIDIA card: that NVML works in the service's unit with
+the drop-in (device files, <code>CAP_SYS_ADMIN</code>, the unit's
 <code>MemoryDenyWriteExecute=</code> and system call filter), that the
 offsets, the power limit and the lock read and write as NVML documents
 them, whether the driver rounds offsets to a step of its own, the unit
@@ -15152,10 +15200,10 @@ href="#user-guide--19-uninstall">19</a>).</td>
 <td><code>/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf</code></td>
 <td>Only on a PC with an NVIDIA card (3.0, untested on real cards): the
 GPU service unit's NVIDIA <em>drop-in</em>. It gives the service the
-NVIDIA device files, and <code>CAP_SYS_ADMIN</code> only once the GPU
-tuning agreement is accepted (<a
-href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>, <em>NVIDIA cards</em>).
-Written by <code>srs-burnerd --setup</code>; removed by
+NVIDIA device files, and a <code>CAP_SYS_ADMIN</code> line only once the
+GPU tuning agreement is accepted (the unit holds that capability anyway
+since 4.2.2) (<a href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>, <em>NVIDIA
+cards</em>). Written by <code>srs-burnerd --setup</code>; removed by
 <code>srs-burnerd --remove</code> and by removing the package.</td>
 </tr>
 <tr>
@@ -16509,7 +16557,7 @@ addresses, Wi-Fi names and folder paths (which can hold your user name)
 are not hidden, so check the file before you post it (<a
 href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
 <li>It shows your version line
-(<code>sysreport-search 4.2.1 (...)</code>, the first line of
+(<code>sysreport-search 4.2.2 (...)</code>, the first line of
 <code>sysreport-search --version</code>). <strong>Copy version</strong>
 puts it on the clipboard (the window stays open), ready for the form's
 "SRS version" box.</li>
@@ -44199,7 +44247,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-4.2.1 running (changes allowed, inside its limits)</em> / <em>...
+4.2.2 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -45515,9 +45563,11 @@ cache, shared between threads. Stored in
 <hr />
 <h2 id="sections-tools--benchmark-history">Benchmark History</h2>
 <p><code>bench-history</code> - Linux data</p>
-<p><strong>In plain words.</strong> A list of every SRS Pi, Crypto and
-Prime Sieve run, newest first, so you can compare before and after a
-change (BIOS setting, kernel, cooler).</p>
+<p><strong>In plain words.</strong> A list of every benchmark run - CPU
+Benchmark and CPU IPI Delay since 4.2.2, and SRS Pi, Crypto, Prime
+Sieve, the memory, storage, network and GPU tests - newest first, so you
+can compare before and after a change (BIOS setting, kernel,
+cooler).</p>
 <p><strong>What you see.</strong> When, Test, Settings (digits, threads,
 method), Result, and Build. Results in red were wrong.</p>
 <p><strong>Where Linux gets it.</strong>
@@ -45525,6 +45575,18 @@ method), Result, and Build. Results in red were wrong.</p>
 (one line per run) that any spreadsheet opens. Only compare lines with
 the same settings and the same Build: a package built for every x86-64
 CPU can be much slower than one built for this CPU.</p>
+<p><strong>CPU Benchmark and CPU IPI Delay (4.2.2).</strong> A CPU
+Benchmark run adds one line (the test is named after the mode, such as
+<code>benchmark-ac</code>; settings: mode, seconds, number of CPUs
+measured) with the DMIPS and MWIPS totals and the lowest and highest
+CPU; a kind the run did not measure is left out, never shown as 0. A CPU
+IPI Delay run adds a line with the smallest, average and largest delay
+in ns for sibling threads (two threads of one core) and for different
+cores: a PC without SMT says <code>sibling n/a</code>, and a run that
+measured only sibling pairs says <code>cross-core n/a</code>. A CPU
+Benchmark you Stop is marked <code>(partial)</code>; a benchmark Stopped
+before it measured any CPU, a Stopped IPI Delay and an IPI Delay on a
+single CPU add no line.</p>
 <hr />
 <h2 id="sections-tools--lookup">Lookup</h2>
 <p><code>lookup</code> - Linux data</p>
@@ -49282,7 +49344,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 4.2.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 4.2.2 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -49304,7 +49366,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.2.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.2.2 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC&#39;s name:
@@ -49435,7 +49497,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V4.2.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V4.2.2 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -50078,7 +50140,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb18-7"><a href="#cli-reference--cb18-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-8"><a href="#cli-reference--cb18-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-9"><a href="#cli-reference--cb18-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.1&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.2&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.2&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-11"><a href="#cli-reference--cb18-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-12"><a href="#cli-reference--cb18-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-13"><a href="#cli-reference--cb18-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
@@ -54379,8 +54441,11 @@ threads are busy at a time, for about a second at the defaults.
 <strong>Asks first</strong>; <code>--yes</code> starts at once. Prints a
 matrix of nanoseconds, one row and column per CPU. With one CPU
 (<code>--cpus 1</code>, or a one-CPU system) there is no pair to
-measure: it says so, exits with 2 and keeps the last saved result. See
-<a href="#sections-tools--cpu-ipi-delay">tools.md</a>.</p>
+measure: it says so, exits with 2 and keeps the last saved result.
+(4.2.2) A finished run adds a line to the Benchmark History (sibling and
+cross-core delay in ns, <code>sibling n/a</code> on a PC without SMT); a
+one-CPU or stopped run adds none. See <a
+href="#sections-tools--cpu-ipi-delay">tools.md</a>.</p>
 <h3 id="cli-reference--latency---memory-latency-by-block-size"><code>latency</code> -
 memory latency by block size</h3>
 <pre><code>sysreport-search latency [--max MB] [--yes]</code></pre>
@@ -55963,12 +56028,17 @@ uses the newer of your copy and the system's
 downloaded (answered no, no terminal, or every download failed); 2: a
 bad option. The window has the same on the Tools page (User Guide
 9.21).</p>
-<p>Every <code>cachemem</code>, <code>storage</code> (the SLC cache size
-test as <code>storage-slc</code>), <code>os-latency</code>,
+<p>Every <code>bench</code> (4.2.2; the test is named after the mode,
+such as <code>benchmark-ac</code>), <code>ipi</code> (4.2.2),
+<code>cachemem</code>, <code>storage</code> (the SLC cache size test as
+<code>storage-slc</code>), <code>os-latency</code>,
 <code>compute</code>, <code>work</code>, <code>net</code>,
 <code>gpu</code>, <code>gpu-burn</code>, <code>gpu-compare</code>,
 <code>pi</code>, <code>crypto</code> and <code>prime</code> run is added
-to <code>~/.cache/srs/bench-history.tsv</code>.</p>
+to <code>~/.cache/srs/bench-history.tsv</code>. A <code>bench</code> run
+that was stopped is marked <code>(partial)</code>; a <code>bench</code>
+stopped before any CPU was measured, a stopped <code>ipi</code> and
+<code>ipi</code> on one CPU add no line.</p>
 <hr />
 <h2 id="cli-reference--srs-gui-window-options"><code>srs-gui</code> window options</h2>
 <table>
@@ -56641,24 +56711,25 @@ unknown field or method is refused by name):</p>
 <tr>
 <td><code>{"method":"status"}</code></td>
 <td><code>service</code>, <code>version</code>, <code>build</code>,
-<code>protocol_major</code> 1, <code>protocol_minor</code> 9 (4.0; a
+<code>protocol_major</code> 1, <code>protocol_minor</code> 10 (4.2.2; a
 client checks the minor it needs - <code>&gt;= 7</code> for the CPU CO
 session, <code>&gt;= 8</code> for the CPU reads, <code>&gt;= 9</code>
-for boost; the limits came later inside 1.9, so check
-<code>cpu-limits-tune-v1</code> for them - and the capability words),
-<code>capabilities</code> (<code>srs-burnerd-v1</code>,
-<code>gpu-capabilities-v1</code>, <code>gpu-telemetry-v1</code>,
-<code>amd-tuning-v1</code>, <code>amd-lact-gate-v1</code>,
-<code>amd-sclk-ceiling-v1</code>, <code>amd-limits-file-v1</code>,
-<code>gpu-reset-defaults-v1</code>, <code>tuning-session-v1</code>,
-<code>gpu-reset-events-v1</code>, <code>start-values-v1</code>,
-<code>boot-profile-v1</code>, <code>fan-curve-v1</code>,
-<code>nvidia-tuning-v1</code>, <code>cpu-co-read-v1</code>,
-<code>cpu-co-tune-v1</code>, <code>cpu-pm-read-v1</code>,
-<code>umc-read-v1</code>, <code>msr-read-v1</code>,
-<code>ec-read-v1</code>, <code>cpu-boost-tune-v1</code>,
-<code>cpu-limits-tune-v1</code>), <code>mode</code> (<code>tuning</code>
-/ <code>read-only</code>), <code>agreement_version</code>,
+for boost, <code>&gt;= 10</code> for the NVMe power state; the limits
+came later inside 1.9, so check <code>cpu-limits-tune-v1</code> for them
+- and the capability words), <code>capabilities</code>
+(<code>srs-burnerd-v1</code>, <code>gpu-capabilities-v1</code>,
+<code>gpu-telemetry-v1</code>, <code>amd-tuning-v1</code>,
+<code>amd-lact-gate-v1</code>, <code>amd-sclk-ceiling-v1</code>,
+<code>amd-limits-file-v1</code>, <code>gpu-reset-defaults-v1</code>,
+<code>tuning-session-v1</code>, <code>gpu-reset-events-v1</code>,
+<code>start-values-v1</code>, <code>boot-profile-v1</code>,
+<code>fan-curve-v1</code>, <code>nvidia-tuning-v1</code>,
+<code>cpu-co-read-v1</code>, <code>cpu-co-tune-v1</code>,
+<code>cpu-pm-read-v1</code>, <code>umc-read-v1</code>,
+<code>msr-read-v1</code>, <code>ec-read-v1</code>,
+<code>cpu-boost-tune-v1</code>, <code>cpu-limits-tune-v1</code>,
+<code>nvme-ps-read-v1</code>), <code>mode</code> (<code>tuning</code> /
+<code>read-only</code>), <code>agreement_version</code>,
 <code>agreement_accepted</code>, <code>writes_locked</code>
 (<code>null</code>, or <code>code</code> and <code>why</code>);
 <code>session</code>, <code>last_return</code>, <code>reset_watch</code>
@@ -56934,6 +57005,28 @@ full reading. At most one fresh read a second for the whole PC.
 <code>ec_sys</code> not loaded: <code>not-here</code> "the EC reader
 (ec_sys) is not loaded" (<code>pkexec srs-root --ec-sys load</code>
 loads it read only). Never a write, never a bank switch</td>
+</tr>
+<tr>
+<td><code>{"method":"nvme_ps_read"}</code> (no fields, any field is
+refused; protocol 1.10, <code>nvme-ps-read-v1</code>, 4.2.2)</td>
+<td>every NVMe drive's current power state, READ only: <code>ok</code>,
+<code>age_ms</code> and <code>nvme</code>, a list with one entry per
+controller: <code>ctrl</code> (<code>nvme0</code>), <code>ok</code>,
+<code>ps</code> (the state's number), <code>npss</code> (the last
+state's number), <code>max_w</code> (the drive's <strong>rated</strong>
+maximum for that state in watts, <code>null</code> when it states none;
+never measured) and <code>nonop</code> (true for a sleeping,
+non-operational state, <code>null</code> for a state beyond the drive's
+table); a drive that cannot be read has <code>ok</code> false and
+<code>why</code>, and the others are still answered. Only two NVMe admin
+commands exist in the service (the allow-list): Identify Controller
+(opcode 0x06, CNS 1) and Get Features (opcode 0x0A) for feature 0x02,
+each with a 5 s limit; the controller's <code>/dev/nvmeN</code> is
+opened read-only; every other opcode is refused before any ioctl. At
+most one fresh read every 5 s for each user (the peer's user id); a
+second ask within 5 s gets the same answer with its age. The unit holds
+<code>CAP_SYS_ADMIN</code> because the kernel allows Get Features only
+to a program that has it. An older service answers "unknown method"</td>
 </tr>
 <tr>
 <td><code>{"method":"cpu_boost_set","session":"...",...}</code> (at
@@ -58440,18 +58533,21 @@ counterpart of a Windows privilege. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>CAP_SYS_ADMIN</strong> - the widest of root's split-off
 powers (<em>capabilities</em>): it covers many administration actions.
-The NVIDIA driver asks for it before a program changes clocks or power
-limits (as NVIDIA's open kernel module's source reads; not yet checked
-on a real card). SRS's GPU service has no capability at all on an
-AMD-only PC; on a PC with an NVIDIA card it gets this one through its
-<em>drop-in</em>, only once the GPU tuning agreement is accepted, and
-drops it again at its start when it finds no NVIDIA card or no accepted
-agreement. The trade-off: with it the service is less tightly locked in
-(its other rules stay: no network, a read-only disk, the system call
-filter). To take it away: <code>srs-burnerd --remove</code>, or delete
-the drop-in and run
-<code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl try-restart srs-burnerd.service</code>
-(NVIDIA tuning then stops working). <em>See: <a
+SRS's GPU service holds this one capability since 4.2.2 (before, none):
+the Linux kernel lets only a program with it ask an NVMe drive which
+power state it is in (the NVMe command Get Features), and The Big Top's
+Power Usage page shows that state. The service sends a drive only two
+read commands and nothing else, and its unit keeps a read-only
+<code>/dev</code>, no network, a read-only disk and a system call filter
+that blocks mounting. The NVIDIA driver also asks for the capability
+before a program changes clocks or power limits (as NVIDIA's open kernel
+module's source reads; not yet checked on a real card), so on a PC where
+the GPU tuning agreement has not been accepted the service's own
+agreement check is now the only barrier to NVIDIA writes (AMD PCs are
+not affected). The trade-off: the service is less tightly locked in
+(<code>systemd-analyze security</code> 1.6). To remove it, edit the
+unit's <code>CapabilityBoundingSet=</code> line (the NVMe power state
+then goes back to "n/a"). <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -58862,10 +58958,10 @@ service's unit. <code>srs-burnerd --setup</code> writes one
 (<code>/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf</code>)
 only on a PC with an NVIDIA card, in one of two forms: before the GPU
 tuning agreement is accepted it gives the service only the NVIDIA device
-files (it can read the card, and has no capability); once the agreement
-is accepted also one capability, <code>CAP_SYS_ADMIN</code>.
-<code>--remove</code> and removing the package remove it. Untested on
-real cards. <em>See: <a
+files (it can read the card); once the agreement is accepted it also
+names <code>CAP_SYS_ADMIN</code>, which the unit holds anyway since
+4.2.2. <code>--remove</code> and removing the package remove it.
+Untested on real cards. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -60347,11 +60443,22 @@ href="#sections-sensors">sensors</a>.</em></li>
 <li><strong>NVMe power state (PS0, PS1 ...)</strong> - the power levels
 an NVMe drive offers: PS0 is full speed; the higher numbers use less
 power, and the deepest ones are "non-operational" (the drive must wake
-before it works). Only root may ask a drive which state it is in, so The
-Big Top's Power Usage page says "n/a (needs root)" and shows the PCI
-power state and APST instead (4.2.1). Linux has no live NVMe watts.
-<em>See: <a href="#user-guide--perf-performance">User Guide
-6.14.2</a>.</em></li>
+before it works). Since 4.2.2, with SRS's GPU service set up, The Big
+Top's Power Usage page shows the drive's current state and that state's
+<em>rated maximum</em> power, for example <code>PS0, up to 8.0 W</code>
+or <code>PS4, up to 0.0050 W (sleeping)</code>. Without the service the
+page says "n/a (needs root)" and shows only the PCI power state and APST
+(4.2.1). Linux has no live NVMe watts. <em>See: <a
+href="#user-guide--perf-performance">User Guide 6.14.2</a>. Related
+words: non-operational state, PSD / NPSS, rated maximum.</em></li>
+<li><strong>Non-operational state (NVMe)</strong> - a power state in
+which the drive cannot run commands until it wakes (the drive's own
+table marks it, the NOPS bit); the deepest, cheapest states are of this
+kind. Power Usage adds "(sleeping)" to such a state. Linux's
+<em>APST</em> only drops a drive into one whose wake-up time is under
+its limit. <em>See: User Guide <a
+href="#user-guide--perf-performance">6.14.2</a>, <a
+href="#sections-storage">storage</a>.</em></li>
 <li><strong>NVML (NVIDIA Management Library)</strong> - NVIDIA's library
 (<code>libnvidia-ml.so.1</code>, part of the NVIDIA driver) that tells
 programs the clocks, temperatures, memory use and processes of NVIDIA
@@ -60742,6 +60849,17 @@ alone. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>PSD / NPSS (NVMe power state descriptor, number of power
+states)</strong> - the table an NVMe drive carries about itself: NPSS is
+how many power states it has beyond PS0 (a drive with NPSS 4 has PS0 ..
+PS4), and each state has a PSD, a 32-byte entry that holds, among other
+things, the state's maximum power (MP, in steps of 0.01 W or, when the
+entry's MXPS bit is set, 0.0001 W) and whether the state is
+non-operational. SRS's GPU service reads the table once with the NVMe
+Identify command; Power Usage shows the figure with as many decimals as
+the table states. A state with MP 0, or one beyond NPSS, shows no watts.
+<em>See: User Guide <a href="#user-guide--perf-performance">6.14.2</a>,
+<a href="#sections-storage">storage</a>.</em></li>
 <li><strong>PSP (Platform Security Processor)</strong> - A small
 security processor inside AMD chips (the <code>MP0</code> block); it
 loads and checks other firmware. <em>See: <a
@@ -60849,6 +60967,14 @@ the undervolt floor. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>Rated maximum vs measured (power)</strong> - a
+<em>rated</em> figure is what the maker says a part may use (an NVMe
+state's maximum in its own table, a card's power limit); a
+<em>measured</em> figure is what a sensor or an energy counter actually
+saw. SRS never mixes them: Power Usage's measured total holds only
+measured parts (the CPU and the graphics cards), and an NVMe drive's "up
+to X W" is rated, shown beside it and never added. <em>See: User Guide
+<a href="#user-guide--perf-performance">6.14.2</a>.</em></li>
 <li><strong>Raw value</strong> - A SMART attribute's actual counter
 (sectors, hours, degrees); its format is up to the maker. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>

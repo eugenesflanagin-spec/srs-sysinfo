@@ -83,6 +83,20 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.2.2" date="2026-12-19">
+      <description>
+        <p>New: The Big Top's Power Usage page shows each NVMe drive's current power state and the most power the drive
+        says that state may use ("PS0, up to 8.0 W"; these watts are the drive's rated maximum, not a measurement, and
+        are never added to the total). To read it, SRS's GPU service now holds one capability, CAP_SYS_ADMIN, and its
+        /dev is read-only; the service only ever sends a drive two read commands. On an NVIDIA PC where the agreement has
+        not been accepted, the service's own agreement check is now the only barrier to NVIDIA writes. Benchmark History
+        now also records the CPU Benchmark and the CPU IPI Delay. Fixed: a failed put-back on a fan change now says the
+        values may have reached the card, and the longest fan answers are no longer cut.</p>
+        <p>Tested with automated tests on made-up hardware, the real graphics card hidden; the NVMe power state has not
+        yet been read on a real drive through the installed service. Untested hardware may have bugs - please report
+        them.</p>
+      </description>
+    </release>
     <release version="4.2.1" date="2026-12-18">
       <description>
         <p>SRS Burner now writes the graphics card's power limit before the commit and stages the card's other values

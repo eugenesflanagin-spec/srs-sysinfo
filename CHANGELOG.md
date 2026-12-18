@@ -4,6 +4,84 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.2.2 - 2026-12-XX
+
+A small update to SRS 4.2.1. The Big Top's **Power Usage** page now shows each NVMe drive's current power state and the
+most power the drive says that state may use, for example `PS0, up to 8.0 W`, and **Benchmark History** now also records
+the CPU Benchmark and the CPU IPI Delay. Two sentences that told you too little or were cut off are fixed. To read a drive's
+power state, SRS's GPU service (`srs-burnerd`) now holds one capability, `CAP_SYS_ADMIN`, which is a change to how that
+service is locked in (see Changed, and **read the note for NVIDIA PCs**). SRS still never writes to a drive and never
+reads the RAPL energy registers.
+
+What was tested, and where. Everything was checked with SRS's automated tests on made-up hardware, with the real graphics
+card hidden from them: the service's NVMe request on made-up drives (a fake `/dev` and a fake drive that answers from a
+file), the Power Usage text on made-up answers, the History lines on made-up runs, and the rewritten unit file with
+`systemd-analyze` (exposure 1.6). **The NVMe power-state read has not yet been run against a real drive through the
+installed service**, so **untested hardware may have bugs**: some drives may answer differently from the NVMe
+specification, and a drive that does not answer could behave badly. If you see a wrong power state, a wrong wattage or any
+trouble after SRS asks a drive, please report it on GitHub (issues), with the drive's model.
+
+### Added
+
+- **NVMe power state on the Power Usage page.** Each NVMe drive's **Power State** row now reads `PS0, up to 8.0 W`
+  (PS0 is full speed; the higher numbers use less power), and a deep, non-operational state adds ` (sleeping)`:
+  `PS4, up to 0.0050 W (sleeping)`. **The watts are the drive's rated maximum for that state, from the drive's own
+  table, not a measurement.** They are never added to the measured total and never drawn in the graph. The figure has as
+  many decimals as the drive states (one, two or four); a drive that states no figure, or a state beyond its table, shows
+  just `PS3`. SRS asks only while the Power Usage page is open, at most every 5 seconds, and the service answers each user
+  at most once in 5 seconds. Without the service, with an older service (before 4.2.2), or when a drive cannot be read,
+  the row says what it said before ("n/a (needs root)" and the PCI and APST parts); no error is shown. The question is
+  read only: the service sends a drive only the NVMe commands Identify Controller and Get Features (feature 0x02, the power
+  state), each with a 5 second limit, and refuses every other command before it reaches the drive.
+- **A new request in the GPU service**, `nvme_ps_read` (protocol 1.10, ability `nvme-ps-read-v1`; no fields). The service
+  keeps each drive's power-state table for as long as it runs and reads the current state on each fresh ask. See the
+  `srs-burnerd` man page and the CLI reference.
+- **Benchmark History for the CPU Benchmark and the CPU IPI Delay.** Both used to leave nothing in the history. A CPU
+  Benchmark run now adds a line with the DMIPS and MWIPS totals and the lowest and highest CPU (a kind the run did not
+  measure is left out, never shown as 0; a run you Stop is marked `(partial)`), and an IPI Delay run adds the smallest,
+  average and largest delay for sibling threads and for different cores (`sibling n/a` on a PC without SMT). A run stopped
+  before it measured anything, and an IPI Delay on a single CPU, add no line.
+- Glossary entries for the NVMe power state, PSD and NPSS, the non-operational state, and "rated maximum vs measured".
+
+### Changed
+
+- **The GPU service holds `CAP_SYS_ADMIN` (the author's decision).** The Linux kernel allows the NVMe command that reads a drive's
+  current power state (Get Features) only to a program with that capability, so the unit's `CapabilityBoundingSet=` is now
+  `CAP_SYS_ADMIN` (it was empty) and the service no longer drops it at its start (that drop could not work anyway: it needs
+  the `capset` system call, which the unit's filter blocks). What keeps it from doing more: the service's allow-list of two
+  read-only NVMe commands, checked before any ioctl; no code that writes to a drive; the unit's system call filter, which
+  blocks mounting, loading modules and namespaces; no network; a read-only disk. The `@mount` tripwire (never add `@mount` to
+  the unit's filter) now holds always, not only with the NVIDIA drop-in. NVIDIA drop-in form 2 no longer lists `capset`.
+- **The GPU service's `/dev` is read-only.** The unit now says `ReadOnlyPaths=/dev` and `NoExecPaths=/dev`, and uses
+  `DevicePolicy=closed` with `DeviceAllow=` for the CPU's MSR files and the NVMe controllers (`char-nvme`) in place of
+  `PrivateDevices=yes`, so the NVMe controller files are visible but nothing in `/dev` can be written or run.
+  `systemd-analyze security` gives the unit 1.6, with or without the NVIDIA drop-in (1.1 before).
+- **NVIDIA PCs, plainly.** On a PC where the GPU tuning agreement for NVIDIA has **not** been accepted, the service's own
+  agreement check is now the only barrier to NVIDIA clock and power-limit writes: before 4.2.2 the missing capability
+  blocked them too. The service still makes no NVIDIA change without the accepted agreement and its own limits. PCs with
+  AMD cards only are not affected. (NVIDIA support is still untested on real cards.)
+- The Power Usage page's NVMe description and the guide, the man pages (`srs-burnerd.8`, `srs-gui.1`,
+  `sysreport-search.1`), the CLI reference, the section reference, the README and the glossary say all of this.
+
+### Fixed
+
+- **SRS Burner's fan answer: a put-back that failed.** When SRS's attempt to put the card's values back was the only thing
+  that failed, the answer did not say that the values may have reached the card. It now says so, with the same words as
+  for a commit that failed.
+- **Long fan answers are no longer cut.** The service's longest fan answer (2400 characters, a triple fault) was cut by
+  SRS's smaller copies of it; every copy now holds it whole.
+- **The GPU Tuning test** expects the pulsed-load button of Find a safe undervolt (added in 4.2.1) in its button list, and
+  a build check ties the service's answer buffer to the size SRS holds.
+
+### Known limits
+
+- The NVMe power state has not been read on a real drive through the installed service (see the note above); the
+  capability and the read-only `/dev` have not been run in the real unit on a real PC beyond `systemd-analyze`.
+- Linux has no live NVMe watts: the figure is the drive's rated maximum for its current state, not what it uses now.
+- A drive that does not answer a command within 5 seconds is given up on. As far as the author remembers, the Linux NVMe
+  driver can reset a controller whose admin command times out, so a hung drive could be reset; a healthy drive never gets
+  near the limit.
+
 ## 4.2.1 - 2026-12-18
 
 An update to SRS 4.2 with fixes and a few new tools. SRS Burner now writes the graphics card's power limit before the

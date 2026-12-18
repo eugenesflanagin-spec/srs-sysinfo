@@ -66,8 +66,8 @@ Install system-wide (recommended: /usr/local)
                                     in SRS: the CPU Tuning window, or sysreport-search cpu-tune agree)
   On a PC with an NVIDIA card (only there; NVIDIA support is UNTESTED on real cards, please report what you see)
   --setup also writes a drop-in for the unit, /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf: the
-  NVIDIA device files, and the capability CAP_SYS_ADMIN only once the agreement is accepted (man 8 srs-burnerd,
-  NVIDIA). --remove deletes it.
+  NVIDIA device files, and a CAP_SYS_ADMIN line only once the agreement is accepted (man 8 srs-burnerd,
+  NVIDIA; since 4.2.2 the unit holds CAP_SYS_ADMIN anyway, for the NVMe power state). --remove deletes it.
   The service's own messages always name /usr/lib/srs/srs-burnerd (the path the packages use), for example
   "To switch it off again: pkexec /usr/lib/srs/srs-burnerd --remove". Installed as above, type
   /usr/local/lib/srs/srs-burnerd instead.
