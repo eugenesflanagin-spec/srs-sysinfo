@@ -107,7 +107,10 @@ void chr_nvme_na_fmt(const char *why, char *out, size_t n);
    a refusal, busy, test mode, or the answer does not name ctrl). The service is asked at most once per CHR_NVME_ITEM_MS for the
    whole process (every row of a report shares that answer), waiting at most wait_ms (the GTK main thread renders the items) */
 #define CHR_NVME_ITEM_MS 5000
-#define CHR_NVME_ITEM_WAIT_MS 2500     /* the service answers within about 2 s whatever the drives do (BN_WAIT_MS) */
+/* the items render on the GTK main thread: at most 1 s, as the [ec-live] item (CHR_EC_ITEM_WAIT_MS). A healthy drive answers in
+   milliseconds; a drive the service is still waiting for (it waits up to 2 s, BN_WAIT_MS) gives no row this time, and the
+   service keeps its answer for the next ask */
+#define CHR_NVME_ITEM_WAIT_MS 1000
 int chr_nvme_ps_item(const char *ctrl, int wait_ms, char *out, size_t n);
 /* task 10: one MSR on every CPU SRS's GPU service was handed a descriptor for. ok[i] 1 = v[i] read; 0 = "not readable" (the CPU
    lacks it: never shown as 0). cpu[i] = the CPU of slot i, ncpu slots */
