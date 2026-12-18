@@ -965,7 +965,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
        The driver's own reset ("r") puts the card's own fan settings back too, and SRS changes the fan only when neither of
        them controls it - so then the values SRS sets are reset line by line instead ("vo 0", "s 0", one "c"; the factory
        power limit as always), and the fan is left as it is. The memory clock (and an RDNA 3 card's core clock limits) are
-       left as they are: their factory values are known only to the driver's own reset. Said in the answer */
+       not written: their factory values are known only to the driver's own reset. (4.2.1: on Linux before 7.3.9 that one "c"
+       can still put the memory clock back to factory, as it is not staged again here - said in the answer; staging it
+       again is fan-release work.) Said in the answer */
     if (want.reset) {
         int fd = fan_dir(&W);
         const char *oc = NULL;
@@ -1054,10 +1056,14 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 retried = 1;
             } else {
                 size_t wl = strlen(why);
+                int reached2 = L.commit_i >= 0;   /* (did the second try reach its commit? R2 review N7) */
                 L.commit_unknown = 1;
-                if (L.commit_i >= 0) L.commit_i += ci0;   /* (rest's index as plan's: what failed is named below) */
+                /* rest's index as plan's: what failed is named below; when the second try failed before its commit, the
+                   first try's commit is the one whose result is not known */
+                L.commit_i = reached2 ? L.commit_i + ci0 : ci0;
                 if (c2) committed = 1;
-                snprintf(why + wl, sizeof why - wl, "; SRS committed the start values once more and that failed too: %s", why2);
+                snprintf(why + wl, sizeof why - wl, reached2 ? "; SRS committed the start values once more and that failed too: %s" :
+                         "; SRS tried to commit the start values once more, but that failed before its commit: %s", why2);
             }
         }
     }
@@ -1139,8 +1145,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                  "amdgpu can send the table to the card before it reports one, so the reset may or may not have reached the card)" :
                                  " (the reset was not committed; these may be staged values)");
             if (keep_fan) ADD(" NOT reset in any case: the fan and the memory clock - %s controls the fan, so the driver's own reset was not used (the "
-                              "voltage and core clock offsets were set line by line). To reset them too: quit %s, then use Go back to factory "
-                              "settings again.", keep_fan == 1 ? "LACT" : "CoolerControl", keep_fan == 1 ? "LACT" : "CoolerControl");
+                              "voltage and core clock offsets were set line by line; on Linux before 7.3.9 a commit of those can still put the "
+                              "memory clock back to factory while the file shows the old value). To reset them too: quit %s, then use Go back "
+                              "to factory settings again.", keep_fan == 1 ? "LACT" : "CoolerControl", keep_fan == 1 ? "LACT" : "CoolerControl");
         } else if (ctx->internal) {
             /* RTM fix F1 M2: the session's automatic return committed (or its commit may have reached the card, and the one
                more try above did not work). Its "before" is the trial state the return is there to remove, so nothing of it
@@ -1228,9 +1235,10 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         if (keep_fan && l < sizeof note)   /* (RTM fix p1-F7) */
             l += (size_t)snprintf(note + l, sizeof note - l, "%sNOT reset: the fan%s%s. %s controls this card's fan, and SRS changes a fan "
                                   "only when LACT and CoolerControl do not, so the driver's own reset (which resets the fan too, and is the only thing "
-                                  "that knows the factory memory clock) was not used: the voltage%s offset%s set to 0 and committed%s. To reset the rest "
-                                  "too: quit %s (and turn its service off), then use Go back to factory settings (sysreport-search burner restore "
-                                  "stock) again", l ? "; " : "", before.mclk_max_mhz != BC_NONE ? ", the memory clock" : "",
+                                  "that knows the factory memory clock) was not used: the voltage%s offset%s set to 0 and committed%s. On Linux before 7.3.9 "
+                                  "that commit can also put the memory clock back to factory while the driver's file still shows the old value. To "
+                                  "reset the rest too: quit %s (and turn its service off), then use Go back to factory settings (sysreport-search "
+                                  "burner restore stock) again", l ? "; " : "", before.mclk_max_mhz != BC_NONE ? ", the memory clock" : "",
                                   before.sclk_max_mhz != BC_NONE ? ", the core clock limits" : "", keep_fan == 1 ? "LACT" : "CoolerControl",
                                   before.sclk_off_mhz != BC_NONE ? " and core clock" : "", before.sclk_off_mhz != BC_NONE ? "s were" : " was",
                                   plan.want_power_w != BC_NONE ? ", and the factory power limit was written" : "", keep_fan == 1 ? "LACT" : "CoolerControl");
@@ -1273,7 +1281,9 @@ out:
  * fan then), never while CoolerControl runs or is set to start AND its settings control a graphics card's fan or cannot be
  * read (bc_coolercontrol_fan reads them; owner F6 - a CoolerControl that only reads the card's temperature does not
  * block the fan). A fan commit ("c" or "r" in a fan file) sends the
- * driver's WHOLE OverDrive table, so the table's other values must be inside SRS's limits (bp_carried; else
+ * driver's WHOLE OverDrive table on Linux 7.3.9 and newer; before 7.3.9 it can instead put the voltage offset, core clock
+ * offset and memory clock back to factory (they are not staged again before a fan commit - fan-release work; the
+ * answer says so). Either way the table's other values must be inside SRS's limits (bp_carried; else
  * foreign-value) before the first write and right before every commit, and the fan files SRS does not write must not
  * change meanwhile. Only three files are ever opened for writing: fan_curve, fan_zero_rpm_enable and
  * fan_zero_rpm_stop_temperature (never hwmon pwm1 / pwm1_enable, fan_minimum_pwm, fan_target_temperature or the
@@ -1936,12 +1946,16 @@ zero_done:;
     for (i = 0; i < nc; i++) { bd_puts(o, i ? "," : ""); bd_jint(o, carry[i].key, carry[i].value); }
     bd_puts(o, "},\"note\":");
     {
-        char note[700], ct[400];
+        char note[1000], ct[400];
         bp_carry_text(carry, nc, ct, sizeof ct);
-        snprintf(note, sizeof note, "%s%s%s", rq->method == BDM_RESET_FAN ? "the card's own fan settings are back (its automatic fan control)" :
+        snprintf(note, sizeof note, "%s%s%s%s", rq->method == BDM_RESET_FAN ? "the card's own fan settings are back (its automatic fan control)" :
                  rq->method == BDM_APPLY_FAN_CURVE ? "the driver took this fan curve and committed it (above its last point the curve asks for full speed; how "
                                                      "a real card's firmware follows a curve between and above its points is not checked yet)" :
-                 "zero RPM is set", nc ? "; the commit also sent the driver's other values as its table showed them, all inside SRS's limits: " : "", nc ? ct : "");
+                 "zero RPM is set", nc ? "; the driver's table also showed these values, all inside SRS's limits: " : "", nc ? ct : "",
+                 before.vo_mv == BC_NONE && before.sclk_off_mhz == BC_NONE && before.mclk_max_mhz == BC_NONE ? "" :
+                 "; on Linux 7.3.9 and newer this commit keeps the card's voltage offset, clock offset and memory clock, but on older "
+                 "kernels it can put them back to factory while the driver's file still shows them: there, set them again after "
+                 "this fan change");
         bd_jstr(o, note);
     }
     bd_puts(o, "}}\n");

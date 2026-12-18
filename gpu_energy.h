@@ -59,7 +59,12 @@ typedef struct {
 #define GE_CHECK_W  5.0
 #define GE_CHECK_LO 0.5
 #define GE_CHECK_HI 2.0
-#define GE_CHECK_N  128                        /* intervals kept (at 1 s reads 20 fill the window; at 0.25 s, 80) */
+/* intervals kept: at 1 s reads 20 fill the window, at 0.25 s 80. When the ring is full the two oldest become one, and
+   with spans shorter than about 0.16 s (128 of them under 20 s) the merged oldest interval keeps growing, so the window
+   stops sliding and the check no longer follows the last 20 s. Today's callers never go below 0.25 s (the Performance
+   view's fastest refresh; the sensor log's shortest interval is 0.5 s, Power & Cost's 1 s), so the ring always holds 20 s.
+   A caller with shorter spans must add them up to 0.25 s or more first (or GE_CHECK_N must grow) - R2 review N3 */
+#define GE_CHECK_N  128
 typedef struct {
     int st;                    /* 0 = no full window yet (not used), 1 = the last window agreed (used), -1 = it did not */
     int passes, fails;         /* how many times the verdict became 1, and -1 (a counter that agreed, then left the band: both) */
@@ -70,7 +75,8 @@ typedef struct {
 } ge_check_t;
 void ge_check_init(ge_check_t *k);
 /* one interval of span seconds in which the counter gave counter_w watts and the sampled power was sampled_w (NAN = no
-   reading: the interval is not counted; below GE_CHECK_W: not counted either). Returns k->st */
+   reading: the interval is not counted; below GE_CHECK_W: not counted either). Returns k->st. span is expected to be
+   0.25 s or more (see GE_CHECK_N: shorter spans make the window stop sliding; nothing clamps or asserts it) */
 int ge_check_add(ge_check_t *k, double counter_w, double sampled_w, double span);
 /* (finding 9) an interval in which a 32-bit counter seems to have wrapped around: a counter that restarted (a GPU reset, a
    resume) just below 2^32 looks the same. Plausible only when its watts are GE_CHECK_LO - GE_CHECK_HI times the sampled

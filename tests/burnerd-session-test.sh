@@ -655,6 +655,16 @@ waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not
     && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"] and "restore start" in d["result"]["last_return"]["message"] and "restore stock" in d["result"]["last_return"]["message"]' \
     && ok "... and when the second commit errors too: nothing more is written (no vo -60), the outcome says the start values may or may not have reached the card" \
     || { bad "F1 M2 twice: $(since)"; cat "$TMP/s.json"; }
+# (R2 review N7) the second try stops before its commit (another program staged -120 mV after the first commit): the
+# outcome never says the start values were committed once more
+fresh; start $FAST || exit 1
+begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\""
+stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails-once "FAKE_SYSFS_FOREIGN=4:vo -120" || exit 1
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+[ "$(since)" = "vo -100|s 300|m 1 1375|c" ] \
+    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "failed before its commit" in d["result"]["last_return"]["message"] and "committed the start values once more" not in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"]' \
+    && ok "... and when the second try stops before its commit: no second c, and the outcome says it failed before its commit (never 'committed once more')" \
+    || { bad "R2 N7: $(since)"; cat "$TMP/s.json"; }
 
 fresh; start $FAST || exit 1
 begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""

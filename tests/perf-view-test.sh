@@ -109,6 +109,12 @@ has "$T" "total apu-only: 80.0 (CPU only (the integrated GPU inside the CPU pack
 has "$T" "total apu-cpuna: 260.0 (2 GPUs only (CPU n/a)) [60.0 W] [200.0 W]" "... without a CPU reading the APU's power counts (the best measure of the socket then)"
 has "$T" "total gpu-failed-once: 165.5 (CPU + 1 GPU) [120.0 W (kept from the last reading: this read failed)]" "Fable finding 10: one failed card read keeps its last watts in the row AND the total (no dip; the rows add up)"
 has "$T" "total gpu-failed-twice: 45.5 (CPU only (1 GPU not read)) [not read (the last reads failed)]" "... two in a row: n/a in the row and out of the total, said"
+# R2 review N5: through perf_data.c's own pd_gpu_read_failed; a card that never had a good read has nothing to keep
+has "$T" "readfail first: 45.5 (CPU only (1 GPU not read)) [not read (this read failed)] gpu_w=-1.0 n=0" "R2 N5: a card's FIRST read fails: n/a in the row and out of the total (never \"0.0 W (kept ...)\")"
+has "$T" "readfail first-zeroed: 45.5 (CPU only (1 GPU not read)) [not read (this read failed)] gpu_w=-1.0 n=0" "... also when its power still holds 0 from a zeroed card"
+has "$T" "readfail first-twice: 45.5 (CPU only (1 GPU not read)) [not read (the last reads failed)] gpu_w=-1.0 n=0" "... and a second failure says so"
+has "$T" "readfail after-good: 165.5 (CPU + 1 GPU) [120.0 W (kept from the last reading: this read failed)] gpu_w=120.0 n=1" "... after a good read one failure keeps the last watts (row and total)"
+has "$T" "readfail after-good-twice: 45.5 (CPU only (1 GPU not read)) [not read (the last reads failed)] gpu_w=-1.0 n=0" "... and two in a row make it n/a"
 has "$T" "total cpu-stalled: 120.0 (CPU 0 W (its counter is not moving) + 1 GPU) [120.0 W]" "a CPU counter that stopped moving (0 W): the label says so, not a plain 'CPU + 1 GPU'"
 has "$T" "total cpu-wait-9: n/a (Waiting for the CPU reading) [120.0 W]" "9 samples without a CPU reading: still waiting"
 has "$T" "total cpu-wait-10: 120.0 (1 GPU only (zenergy gave no CPU reading for 10 samples)) [120.0 W]" "10 in a row: the cards alone, and why (never 'Waiting' for ever)"

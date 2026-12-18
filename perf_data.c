@@ -535,6 +535,17 @@ static void net_scan(pd_sampler *s)
 
 /* ---------------------------------------------------------------- GPUs (gpu_top.h, GRBM off) */
 
+void pd_gpu_read_failed(pd_snap *o, pd_gpu *g)
+{
+    /* 4.2.1 (Fable review finding 10): one failed read keeps the last power for this sample, in the row AND the total (no
+       dip, and the rows add up, as for the CPU); a second one in a row makes it n/a in both. Before the card's first good
+       read there is nothing to keep: n/a, never "0.0 W (kept ...)" and never in the total (R2 review N5) */
+    if (++g->miss > 1 || !g->have) g->power = -1;
+    pd_ring_push(&g->h_busy, NAN); pd_ring_push(&g->h_vram, NAN); pd_ring_push(&g->h_temp, NAN);
+    pd_ring_push(&g->h_power, g->power >= 0 ? g->power : NAN);
+    if (g->power >= 0) { o->gpu_w = (o->gpu_w < 0 ? 0 : o->gpu_w) + g->power; o->gpu_w_n++; }
+}
+
 static void gpu_scan(pd_sampler *s)
 {
     gt_device list[GT_MAX_DEV];
@@ -544,7 +555,7 @@ static void gpu_scan(pd_sampler *s)
     for (int i = 0; i < n; i++) {
         pd_gpu *g = &o->gpu[i];
         gslot *gs = &s->gs[i];
-        if (i >= o->ngpu) { memset(g, 0, sizeof *g); gs->index = i; }
+        if (i >= o->ngpu) { memset(g, 0, sizeof *g); g->power = -1; gs->index = i; }   /* (power unknown until a good read: R2 review N5) */
         g->dev = list[i];
         if (gs->d) continue;
         /* a runtime-suspended card is not woken just to be shown here (the GPU tab opens it when picked) */
@@ -599,13 +610,8 @@ static void gpu_sample(pd_sampler *s, double dt)
             continue;
         }
         if (gt_finish(gs->d, (int)(dt * 1000 + 0.5), st) != 0) {
-            /* 4.2.1 (Fable review finding 10): one failed read keeps the last power for this sample, in the row AND the
-               total (no dip, and the rows add up, as for the CPU); a second one in a row makes it n/a in both */
             gt_pc_begin(gs->d);
-            if (++g->miss > 1) g->power = -1;
-            pd_ring_push(&g->h_busy, NAN); pd_ring_push(&g->h_vram, NAN); pd_ring_push(&g->h_temp, NAN);
-            pd_ring_push(&g->h_power, g->power >= 0 ? g->power : NAN);
-            if (g->power >= 0) { o->gpu_w = (o->gpu_w < 0 ? 0 : o->gpu_w) + g->power; o->gpu_w_n++; }
+            pd_gpu_read_failed(o, g);
             continue;
         }
         gt_pc_begin(gs->d);
@@ -1392,7 +1398,7 @@ void pd_gpu_power_text(const pd_snap *s, int i, char *out, int n)
 {
     const pd_gpu *g = &s->gpu[i];
     if (!g->open) { snprintf(out, (size_t)n, "%s", g->why); return; }
-    if (g->power < 0) { snprintf(out, (size_t)n, "%s", g->miss > 1 ? "not read (the last reads failed)" : "\u2014"); return; }
+    if (g->power < 0) { snprintf(out, (size_t)n, "%s", g->miss > 1 ? "not read (the last reads failed)" : g->miss ? "not read (this read failed)" : "\u2014"); return; }
     if (g->apu && !isnan(s->cpu_w)) snprintf(out, (size_t)n, "%.1f W (integrated: inside the CPU package, not added to the total)", g->power);
     else if (g->power_cap > 0) snprintf(out, (size_t)n, "%.1f W of %d W cap%s", g->power, g->power_cap, g->miss ? " (kept from the last reading: this read failed)" : "");
     else snprintf(out, (size_t)n, "%.1f W%s", g->power, g->miss ? " (kept from the last reading: this read failed)" : "");

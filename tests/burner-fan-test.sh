@@ -173,6 +173,10 @@ if js "$TMP/a.json" "d['ok'] is True and d['result']['fan_after']['fan_curve'] =
 [ "$(writes)" = "$FIRST" ] && ok "  ... the writes: all five points, then one commit, in fan_curve only" || bad "  ... writes: $(writes)"
 [ "$(curve "$F0/fan_curve.committed")" = "0: 35C 30%|1: 47C 34%|2: 60C 58%|3: 72C 81%|4: 85C 100%" ] && ok "  ... the made-up driver committed exactly that curve" || bad "  ... committed: $(curve "$F0/fan_curve.committed")"
 grep -q 'pp_od_clk_voltage\|power1_cap\|pwm1' "$LOG" && bad "  ... another file was written: $(cut -f1,2 "$LOG")" || ok "  ... no OverDrive clock / voltage line, no power limit, never pwm1 or pwm1_enable"
+# (R2 review N1, 4.2.1) a fan commit does not stage the card's other lines again: the note never says they were sent, and
+# says that on older kernels they can go back to factory
+js "$TMP/a.json" "'also sent' not in d['result']['note'] and 'on older kernels it can put them back to factory' in d['result']['note'] and 'set them again after this fan change' in d['result']['note']" \
+    && ok "  ... the note: on Linux before 7.3.9 this fan commit can put the voltage / clock / memory values back to factory (set them again), never \"also sent\"" || { bad "  ... fan note (N1)"; cat "$TMP/a.json"; }
 nodeny
 grep -q 'gpu_apply_fan_curve on' "$TMP/daemon.log" && ok "  ... the service's log names the change and its writes" || bad "  ... daemon log"
 fixture; start
@@ -630,7 +634,7 @@ chmod 644 "$F0/fan_zero_rpm_enable"
 fixture; printf 'OD_SCLK_OFFSET:\n150Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-60mV\n' >"$D0/pp_od_clk_voltage"
 mkdir -p "$R/proc/4245"; printf 'coolercontrold\n' >"$R/proc/4245/comm"; curvefile '0: 30C 20%\n1: 45C 35%\n2: 60C 60%\n3: 70C 80%\n4: 80C 100%\n' >"$F0/fan_curve"; start
 w gpu_reset_defaults
-js "$TMP/a.json" "d['ok'] is True and 'NOT reset: the fan, the memory clock. CoolerControl controls' in d['result']['note'] and 'To reset the rest too: quit CoolerControl (and turn its service off), then use Go back to factory settings (sysreport-search burner restore stock) again' in d['result']['note']" \
+js "$TMP/a.json" "d['ok'] is True and 'NOT reset: the fan, the memory clock. CoolerControl controls' in d['result']['note'] and 'On Linux before 7.3.9 that commit can also put the memory clock back to factory' in d['result']['note'] and 'To reset the rest too: quit CoolerControl (and turn its service off), then use Go back to factory settings (sysreport-search burner restore stock) again' in d['result']['note']" \
     && [ "$(writes)" = "pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	304000000" ] \
     && [ "$(curve "$F0/fan_curve.committed")" = "0: 30C 20%|1: 45C 35%|2: 60C 60%|3: 70C 80%|4: 80C 100%" ] \
     && ok "RTM fix p1-F7: back to factory while CoolerControl runs: vo 0, s 0, c, factory power - no \"r\", CoolerControl's fan curve stays; the answer names what was NOT reset (fan, memory clock) and how to reset it (quit CoolerControl, then back to factory again)" || { bad "p1-F7: $(writes)"; cat "$TMP/a.json"; curve "$F0/fan_curve.committed"; }

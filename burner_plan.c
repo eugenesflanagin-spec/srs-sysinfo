@@ -369,8 +369,9 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
         if (p->want_power_w != BC_NONE)
             snprintf(p->note + l, sizeof p->note - l, "%sthe card's other OverDrive values were staged again as they are and the power limit "
                      "written before the commit, so the card keeps its other values: on Linux before 7.3.9 a commit or a power-limit "
-                     "change could silently put a value that was not staged with it back to factory while the file still showed it",
-                     l ? "; " : "");
+                     "change could silently put a value that was not staged with it back to factory while the file still showed it. "
+                     "These values are the ones the file shows as staged, so one that another program staged and did not commit "
+                     "goes to the card with this commit too", l ? "; " : "");
         else
             snprintf(p->note + l, sizeof p->note - l, "%sthe card's other OverDrive values were staged again as they are before the commit, "
                      "so the card keeps its other values: on Linux before 7.3.9 a commit could silently put a value that was not "

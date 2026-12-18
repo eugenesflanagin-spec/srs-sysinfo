@@ -47,6 +47,26 @@ static void total_case_w(const char *name, double cpu, int cpu_state, int wait, 
 }
 static void total_case(const char *name, double cpu, int cpu_state, const char *cards) { total_case_w(name, cpu, cpu_state, 0, cards); }
 
+/* R2 review N5: a card's reads that fail, through perf_data.c's own pd_gpu_read_failed. have = the card had a good read
+   (with watts w; without one, w is what the card's power held before: -1 as gpu_scan opens a card, 0 as a zeroed card
+   held it before R2); then nfail failed reads in a row; the total and the row after the last */
+static void read_fail_case(const char *name, int have, double w, int nfail)
+{
+    static pd_snap s;
+    char what[160], row[128];
+    double t;
+    memset(&s, 0, sizeof s);
+    s.cpu_w = 45.5; s.cpu_w_state = PD_W_OK;
+    snprintf(s.cpu_w_src, sizeof s.cpu_w_src, "measured (zenergy)");
+    s.ngpu = 1;
+    s.gpu[0].open = 1; s.gpu[0].have = have; s.gpu[0].power = w;
+    for (int k = 0; k < nfail; k++) { s.gpu_w = -1; s.gpu_w_n = 0; pd_gpu_read_failed(&s, &s.gpu[0]); }
+    pd_power_total(&s, &t, what, sizeof what);
+    pd_gpu_power_text(&s, 0, row, sizeof row);
+    if (t != t) printf("readfail %s: n/a (%s) [%s] gpu_w=%.1f n=%d\n", name, what, row, s.gpu_w, s.gpu_w_n);
+    else printf("readfail %s: %.1f (%s) [%s] gpu_w=%.1f n=%d\n", name, t, what, row, s.gpu_w, s.gpu_w_n);
+}
+
 static void nvme_case(const char *name, const char *state, const char *pci, long apst, int root)
 {
     pd_nvme d;
@@ -78,6 +98,11 @@ static int totals(void)
     /* finding 10: a card's failed read keeps its last watts for one sample (row and total agree), then n/a in both */
     total_case("gpu-failed-once", 45.5, PD_W_OK, "f120");
     total_case("gpu-failed-twice", 45.5, PD_W_OK, "x");
+    read_fail_case("first", 0, -1, 1);
+    read_fail_case("first-zeroed", 0, 0, 1);
+    read_fail_case("first-twice", 0, -1, 2);
+    read_fail_case("after-good", 1, 120, 1);
+    read_fail_case("after-good-twice", 1, 120, 2);
     total_case("cpu-stalled", 0.0, PD_W_OK, "120");
     total_case_w("cpu-wait-9", nan, PD_W_OK, 9, "120");
     total_case_w("cpu-wait-10", nan, PD_W_OK, 10, "120");

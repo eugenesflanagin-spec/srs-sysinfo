@@ -220,6 +220,9 @@ void pd_power_total(const pd_snap *s, double *w, char *what, int n);
    integrated GPU (APU) while the CPU package has a reading: amdgpu's power for an APU is the socket's, already inside the
    CPU package. Without a CPU reading an APU's power counts (it is then the best measure of the socket) */
 int pd_gpu_in_total(const pd_snap *s, int i);
+/* 4.2.1: the sample of card g (in o) when its read failed: the last power kept once (in the row and in o->gpu_w), n/a
+   after a second failure in a row - and n/a from the start while the card has no good read yet (have = 0; R2 review N5) */
+void pd_gpu_read_failed(pd_snap *o, pd_gpu *g);
 /* card i's row on the Power Usage page: "120.0 W of 304 W cap", "35.0 W (inside the CPU package, not added)", or why
    there is none */
 void pd_gpu_power_text(const pd_snap *s, int i, char *out, int n);

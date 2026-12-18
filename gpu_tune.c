@@ -1694,7 +1694,8 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
         k.note[0] = 0;
         snprintf(keepmsg, sizeof keepmsg, "%s controls this card's fan, so the driver's own reset (\"r\", which resets the fan too) is not used: the "
                  "voltage and core clock offsets are set back line by line and the factory power limit is written. The fan and the memory "
-                 "clock (on RDNA 3 cards also the lowest and highest core clock) stay as they are. To reset them too: quit %s (and turn "
+                 "clock (on RDNA 3 cards also the lowest and highest core clock) are not written (on Linux before 7.3.9 the commit can "
+                 "still put the memory clock back to factory while the driver's file shows the old value). To reset them too: quit %s (and turn "
                  "its service off), then use sysreport-search burner restore stock again. The commit sends the driver's table as it "
                  "is, so the service refuses (fan-staged) while that table holds fan values SRS cannot vouch for.", keep == 1 ? "LACT" : "CoolerControl",
                  keep == 1 ? "LACT" : "CoolerControl");
