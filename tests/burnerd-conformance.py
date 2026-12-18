@@ -139,6 +139,8 @@ SRS_ONLY_METHODS = [
     # chain D (protocol 1.9): cpu_boost_set; cpu_limits_set (Task 11, the PBO limits in the same session)
     ("cpu_boost_set", {"session": "0" * 32, "boost": False}, "cpu-boost-tune-v1"),
     ("cpu_limits_set", {"session": "0" * 32, "ppt_w": 120}, "cpu-limits-tune-v1"),
+    # 4.2.2 (protocol 1.10): each NVMe drive's power state, READ only (no field)
+    ("nvme_ps_read", {}, "nvme-ps-read-v1"),
 ]
 
 

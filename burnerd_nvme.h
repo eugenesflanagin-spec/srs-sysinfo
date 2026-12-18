@@ -6,7 +6,8 @@
  *
  * Only two admin commands can ever be sent: opcode 0x06 (Identify, CNS 1) and 0x0A (Get Features, FID 0x02). They all pass one
  * function (burnerd_nvme.c's bn_admin), which refuses every other opcode before any ioctl; the device is opened O_RDONLY. No
- * Set Features, format, sanitize, firmware or APST change exists anywhere in the service.
+ * Set Features, format, sanitize, firmware or APST change exists anywhere in the service. (The kernel refuses Get Features to a
+ * process without CAP_SYS_ADMIN, so srs-burnerd.service holds that one capability, 4.2.2 owner decision; this allow-list is the boundary.)
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_NVME_H
@@ -23,7 +24,7 @@ typedef struct {
     int ps;                         /* the current power state (Get Features dword 0, bits 4:0) */
     int npss;                       /* the highest state the controller lists (states 0 .. npss) */
     double max_w;                   /* the state's rated maximum power in watts; < 0 = unknown (MP 0, or the state is beyond npss) */
-    int nonop;                      /* 1 = a non-operational state (no I/O in it) */
+    int nonop;                      /* 1 = a non-operational state (no I/O in it), 0 = operational, -1 = unknown (the state is beyond npss) */
     int ok;                         /* 1 = this controller answered; 0 = skipped, why says why */
     char why[96];
 } bn_ps;

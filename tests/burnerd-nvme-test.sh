@@ -72,6 +72,7 @@ for n, e in enumerate(sys.argv[3].split()):
 open(sys.argv[1], "wb").write(b)
 PY
     printf '%s\n' "$2" >"$F/$1/ps"
+    printf 'SN%s\n' "$1" >"$R/sys/class/nvme/$1/serial"; printf 'Made-up SSD\n' >"$R/sys/class/nvme/$1/model"
 }
 fresh_root() { rm -rf "$R"; mkdir -p "$R/proc" "$R/run" "$R/sys/class" "$F"; }
 
@@ -148,8 +149,37 @@ ctrl nvme0 9 4 "800,0 500,0 300,2 100,2 5,3"         # PS9, the table lists 0..4
 ctrl nvme1 2 4 "800,0 500,0 0,0 100,2 5,3"           # PS2 has MP 0
 start || exit 1
 ask '{"method":"nvme_ps_read"}' >"$TMP/a.json"
-jsok "$TMP/a.json" 'd["nvme"][0]["ok"] is True and d["nvme"][0]["ps"] == 9 and d["nvme"][0]["max_w"] is None and d["nvme"][0]["nonop"] is False' "edges: PS9 beyond NPSS 4: ok, max_w null"
-jsok "$TMP/a.json" 'd["nvme"][1]["ps"] == 2 and d["nvme"][1]["max_w"] is None' "edges: MP 0: max_w null"
+jsok "$TMP/a.json" 'd["nvme"][0]["ok"] is True and d["nvme"][0]["ps"] == 9 and d["nvme"][0]["max_w"] is None and d["nvme"][0]["nonop"] is None' "edges: PS9 beyond NPSS 4: ok, max_w null, nonop null (nothing is known of the state)"
+jsok "$TMP/a.json" 'd["nvme"][1]["ps"] == 2 and d["nvme"][1]["max_w"] is None and d["nvme"][1]["nonop"] is False' "edges: MP 0: max_w null, the state itself is known (operational)"
+
+echo "== identify-rekey: a different drive under the same nvmeN is identified again (serial / model are part of the key)"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"
+start SRS_TEST_NVME_CACHE_MS=0 || exit 1
+rm -f "$F/opcodes.log"
+ask '{"method":"nvme_ps_read"}' >"$TMP/k1.json"; ask '{"method":"nvme_ps_read"}' >"$TMP/k2.json"
+[ "$(cnt 06)" = 1 ] && ok "identify-rekey: the same drive: Identify once over two asks" || bad "identify-rekey: $(cnt 06) Identify commands for one drive"
+python3 -I - "$F/nvme0/idctrl.bin" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read()); b[2048] = 0x2c; b[2049] = 0x01   # PS0 now MP 300 = 3 W
+open(sys.argv[1], "wb").write(b)
+PY
+printf 'SNother\n' >"$R/sys/class/nvme/nvme0/serial"          # another drive took the name
+ask '{"method":"nvme_ps_read"}' >"$TMP/k3.json"
+[ "$(cnt 06)" = 2 ] && ok "identify-rekey: another serial: Identify sent again" || bad "identify-rekey: $(cnt 06) Identify commands after a serial change"
+jsok "$TMP/k3.json" 'd["nvme"][0]["max_w"] == 3.0' "identify-rekey: and the new drive's table is used (PS0 3 W, not the old 8 W)"
+printf 'Another model\n' >"$R/sys/class/nvme/nvme0/model"
+ask '{"method":"nvme_ps_read"}' >"$TMP/k4.json"
+[ "$(cnt 06)" = 3 ] && ok "identify-rekey: another model: Identify sent again" || bad "identify-rekey: $(cnt 06) Identify commands after a model change"
+
+echo "== not_chardev: a /dev/nvmeN that is not a character device is skipped with a reason"
+fresh_root
+ctrl nvme0 0 2 "800,0 500,0 100,2"
+mkdir -p "$R/sys/class/nvme/nvme5" "$R/dev/nvme5"        # a folder where the device node should be
+start || exit 1
+ask '{"method":"nvme_ps_read"}' >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["nvme"][0]["ok"] is True and d["nvme"][1]["ctrl"] == "nvme5" and d["nvme"][1]["ok"] is False and "not a character device" in d["nvme"][1]["why"]' "not_chardev: nvme5 is ok:false, \"not a character device\"; nvme0 still answered"
+[ "$(cnt 06)" = 1 ] && ok "not_chardev: no command was sent to the folder" || bad "not_chardev: $(cnt 06) Identify commands"
 
 echo "== no_nvme: no drive at all is ok with an empty list; a root without sys/class/nvme too"
 fresh_root

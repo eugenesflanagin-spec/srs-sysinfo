@@ -42,7 +42,10 @@
    (3.2, protocol 1.6): cpu_co_read, every CPU core's Curve Optimizer value (cpu_smu.c; read only, no agreement). cpu-co-tune-v1
    (4.0, protocol 1.7): the CPU CO session (burnerd_cpu.c; the CPU agreement) and status "cpu". cpu-boost-tune-v1 (4.0, protocol 1.9,
    chain D): cpu_boost_set, boost / EPP / each core's highest clock in the same session. cpu-limits-tune-v1 (4.0, protocol 1.9, chain D
-   Task 11): cpu_limits_set, the PBO limits (PPT, TDC, EDC, Tctl) in the same session, each write read back from the PM table */
+   Task 11): cpu_limits_set, the PBO limits (PPT, TDC, EDC, Tctl) in the same session, each write read back from the PM table.
+   nvme-ps-read-v1 (4.2.2, protocol 1.10): nvme_ps_read, every NVMe controller's current power state and that state's RATED maximum power
+   (never a measurement), read only - burnerd_nvme.c sends nothing to a drive but Identify Controller (0x06, CNS 1) and Get Features
+   FID 0x02 (0x0A); no field in the request names a device or a command; at most one fresh read per user in 5 s (burnerd_hwread.c) */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
@@ -52,7 +55,11 @@ static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gp
                                        the EC's 256 registers, read only) */
                                     "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1",
                                     /* 4.0 chain D (protocol 1.9): cpu_boost_set; cpu_limits_set (Task 11) */
-                                    "cpu-boost-tune-v1", "cpu-limits-tune-v1" };
+                                    "cpu-boost-tune-v1", "cpu-limits-tune-v1",
+                                    /* 4.2.2 (protocol 1.10): nvme_ps_read - each NVMe drive's current power state and that state's rated
+                                       maximum power, READ only (burnerd_nvme.c: Admin Identify Controller and Get Features FID 0x02 are the
+                                       only commands ever sent; burnerd_hwread.c answers, at most one fresh read per user in 5 s) */
+                                    "nvme-ps-read-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)

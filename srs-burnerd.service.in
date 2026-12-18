@@ -25,7 +25,7 @@ WatchdogSec=30
 Restart=on-failure
 RestartSec=2
 UMask=0077
-# Hardening. Capabilities: NONE (on a PC with an NVIDIA card and an accepted agreement the drop-in below adds one). The
+# Hardening. Capabilities: ONE, CAP_SYS_ADMIN (4.2.2, owner decision 2026-12-18; the comment above CapabilityBoundingSet= says why). The
 # service writes only the files listed in the ReadWritePaths= blocks below; each block's comment says what it adds. The
 # AMD card's block: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three OverDrive fan files
 # (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature). All the files are owned by root
@@ -35,12 +35,24 @@ UMask=0077
 # (LACT's process name, the boot's id) and its files in /etc/srs-burner; besides those blocks it writes only its state
 # folder: /etc stays read-only (set-up and --set-limit run outside this unit, through pkexec).
 NoNewPrivileges=yes
-CapabilityBoundingSet=
+# CAP_SYS_ADMIN is here for one read: the NVMe admin command Get Features (feature 0x02, the drive's CURRENT power state) is
+# refused by the kernel (EACCES, nvme_cmd_allowed) to a process without it, while Identify is not. The service runs as root (no
+# User= line), so root holds it once the bounding set allows it; AmbientCapabilities stays empty. The boundary is the code:
+# burnerd_nvme.c sends only Identify Controller (0x06, CNS 1) and Get Features FID 0x02 (0x0A) - every other opcode is refused
+# before any ioctl, no Set Features, format, sanitize or firmware command exists in the service - and the system call filter
+# at the end of this unit still blocks what the capability would otherwise open up: no @mount (mount, umount, pivot_root),
+# no @module (init_module, finit_module), no @privileged (chroot, bpf, ...), no @resources, no namespaces
+# (RestrictNamespaces=yes), no raw I/O, no reboot. NoNewPrivileges=yes stays.
+CapabilityBoundingSet=CAP_SYS_ADMIN
 AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
+# 4.2.2: the NVMe controllers' device files (/dev/nvme0, ...) must be visible, so PrivateDevices=yes is replaced by the closed device
+# policy: only the pseudo devices (null, zero, full, random, urandom, tty), the MSR files and the NVMe controller nodes below can
+# be opened; no disk, GPU or other device. (Block nodes /dev/nvme0n1 are not allowed: the service only talks to the controller.)
+PrivateDevices=no
+DevicePolicy=closed
 PrivateNetwork=yes
 IPAddressDeny=any
 # AF_NETLINK only for the reset watch (3.0 phase 5): the kernel's device events (uevents) tell srs-burnerd when amdgpu
@@ -70,8 +82,9 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # is changed through NVML, see below.) A card that appears
 # after the start is not writable until the service starts again. systemd does not expand patterns such as pci*
 # in these settings, hence the list.
-# NVIDIA (SRS 3.0; UNTESTED on real cards): this unit as shipped gives the service NO NVIDIA device file and NO
-# capability, so NVIDIA's library (NVML) cannot work in it. "srs-burnerd --setup" writes a drop-in,
+# NVIDIA (SRS 3.0; UNTESTED on real cards): this unit as shipped gives the service NO NVIDIA device file (4.2.2: it now holds
+# CAP_SYS_ADMIN for the NVMe power state, see above, but the closed device policy still hides the NVIDIA device files), so NVIDIA's
+# library (NVML) cannot work in it. "srs-burnerd --setup" writes a drop-in,
 # /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf, ONLY on a PC where it finds an NVIDIA card (vendor 0x10de,
 # driver nvidia), in one of two forms:
 #   - before the GPU tuning agreement is accepted: PrivateDevices=no with DevicePolicy=closed and DeviceAllow= for
@@ -127,6 +140,10 @@ ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn
 # PrivateDevices=yes) would refuse char 202:N. "r" allows reading only and adds no capability; the private /dev still has no
 # msr node, so the service cannot open one itself.
 DeviceAllow=char-cpu/msr r
+# 4.2.2 (nvme_ps_read, burnerd_nvme.c): the NVMe controllers' character devices (/dev/nvmeN), opened O_RDONLY. As for msr: systemd
+# drops the line silently when "nvme" is not in /proc/devices at the start (the nvme driver is not loaded: then there is no
+# drive to ask either; a drive's driver loaded later is seen after a restart of the service).
+DeviceAllow=char-nvme r
 OpenFile=/dev/cpu/0/msr:msr0:read-only,graceful
 OpenFile=/dev/cpu/1/msr:msr1:read-only,graceful
 OpenFile=/dev/cpu/2/msr:msr2:read-only,graceful

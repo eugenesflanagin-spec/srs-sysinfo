@@ -5,7 +5,7 @@
 #   the log must also hold the set lines, so an empty log cannot pass). Later D tasks add their suites' logs here.
 # STATIC: (1) no never-list ID as a hex literal in D's RSMU table rows (cpu_smu.c's chain D block, the chain D rows of
 #   cpu_smu_msgs.c's central list); (2) no open / openat / fopen of a path containing /msr with a write mode in any *.c;
-#   (3) no mp1_smu_cmd / hsmp_smu_cmd in any D file; (4) srs-burnerd.service.in keeps PrivateDevices=yes and grants no /dev
+#   (3) no mp1_smu_cmd / hsmp_smu_cmd in any D file; (4) srs-burnerd.service.in keeps the devices closed (4.2.2: PrivateDevices=no + DevicePolicy=closed) and grants no /dev
 #   path and no device.
 # Task 4 (the kernel power files; needs the third argument and DIST/native built):
 #   RUNTIME  cpufreq-logs: the whole cpu-pstate-unit run (every test but the one that opens forbidden files on purpose) has
@@ -104,10 +104,12 @@ if [ -n "$bad" ]; then fail "a D source opens a pwm file for writing:"; echo "$b
 
 # ---- static (4): the service unit
 svc=srs-burnerd.service.in
-if grep -q '^PrivateDevices=yes' "$svc"; then ok "$svc keeps PrivateDevices=yes"; else fail "$svc lost PrivateDevices=yes"; fi
+# (4.2.2, owner decision 2026-12-18) the NVMe power-state read needs /dev/nvmeN and CAP_SYS_ADMIN: PrivateDevices=no with DevicePolicy=closed
+# and exactly the two DeviceAllow lines below replace PrivateDevices=yes
+if grep -q '^PrivateDevices=no' "$svc" && grep -q '^DevicePolicy=closed' "$svc"; then ok "$svc keeps the devices closed (PrivateDevices=no + DevicePolicy=closed, 4.2.2)"; else fail "$svc lost DevicePolicy=closed"; fi
 # (SYNC 4.0-dev) chain C's msr_read hands each CPU's MSR file over READ-ONLY: exactly "DeviceAllow=char-cpu/msr r" and
 # "OpenFile=/dev/cpu/N/msr:msrN:read-only,graceful" (N = 0 .. 255) are C's and allowed; any other device or /dev line still fails
-devlines=$(grep -v '^[[:space:]]*#' "$svc" | grep -E 'DeviceAllow|/dev/|^DevicePolicy' | grep -vxE 'DeviceAllow=char-cpu/msr r|OpenFile=/dev/cpu/([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])/msr:msr([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]):read-only,graceful')
+devlines=$(grep -v '^[[:space:]]*#' "$svc" | grep -E 'DeviceAllow|/dev/|^DevicePolicy' | grep -vxE 'DevicePolicy=closed|DeviceAllow=char-cpu/msr r|DeviceAllow=char-nvme r|OpenFile=/dev/cpu/([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])/msr:msr([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]):read-only,graceful')
 badmsr=$(grep -E '^OpenFile=/dev/cpu/' "$svc" | sed -E 's|^OpenFile=/dev/cpu/([0-9]+)/msr:msr([0-9]+):.*|\1 \2|' | awk '$1 != $2')
 if [ -n "$devlines" ] || [ -n "$badmsr" ]; then
     fail "$svc grants a /dev path or a device beyond chain C's read-only MSR files (an active DeviceAllow, DevicePolicy or /dev/ line):"; echo "$devlines$badmsr"
@@ -149,7 +151,8 @@ else
     fail "  the block's comment must say \"This block adds cpufreq write paths\" and quote both header lines that cover it (IR-9)"
 fi
 # the header lines outside D's block name every ReadWritePaths= block (IR-9: updated on 4.0-dev, never by D)
-if sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'Capabilities: NONE (on a PC with an NVIDIA card' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
+# (4.2.2, owner decision 2026-12-18: the header line that used to say "Capabilities: NONE (on a PC with an NVIDIA card ..." now names CAP_SYS_ADMIN)
+if sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'Capabilities: ONE, CAP_SYS_ADMIN (4.2.2, owner decision 2026-12-18' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
     ok "  the header lines cover every ReadWritePaths= block (IR-9, done on 4.0-dev)"
 else
     fail "  a header line no longer covers the ReadWritePaths= blocks (IR-9 is the integrator's)"

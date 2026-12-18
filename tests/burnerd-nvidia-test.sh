@@ -462,21 +462,22 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreeme
 : >"$TMP/systemctl.log"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1
 ! grep -q "daemon-reload\|try-restart" "$TMP/systemctl.log" && ok "  ... once it worked, a further set-up does not reload or restart again" || { bad "  ... reload repeated"; cat "$TMP/systemctl.log"; }
-echo "== the capability at the service's start: dropped without an NVIDIA card or without the agreement"
+echo "== the capability at the service's start: never dropped (4.2.2, owner decision 2026-12-18: the unit holds CAP_SYS_ADMIN for the NVMe power state)"
+# Until 4.2.1 the service gave CAP_SYS_ADMIN up at its start without an NVIDIA card or an accepted agreement. It must not any more:
+# the NVMe Get Features read needs it on every PC. The old test switches (SRS_BURNERD_TEST_CAPDROP / _CAP_UNKNOWN) now change nothing.
 fixture
 printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
 start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
 ! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "an NVIDIA card and the agreement: CAP_SYS_ADMIN is kept (nothing said)" || { bad "capability dropped with card and agreement"; grep CAP "$TMP/daemon.log"; }
 printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
 start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
-grep -q "the GPU tuning agreement is not accepted: CAP_SYS_ADMIN dropped (effective capabilities of all 1 thread " "$TMP/daemon.log" && ok "no agreement: CAP_SYS_ADMIN is dropped at the start, before any other thread exists (said, read back from every thread's status)" || { bad "no capability drop without agreement"; cat "$TMP/daemon.log"; }
+! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "no agreement: CAP_SYS_ADMIN is not dropped any more (the NVMe read needs it)" || { bad "capability dropped without agreement"; cat "$TMP/daemon.log"; }
 printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
 rm -rf "$DRM/card1"
 start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
-grep -q "no NVIDIA card with the nvidia driver was found: CAP_SYS_ADMIN dropped" "$TMP/daemon.log" && ok "a drop-in left from a card that was taken out: CAP_SYS_ADMIN is dropped at the start" || { bad "no capability drop without card"; cat "$TMP/daemon.log"; }
-start SRS_BURNERD_TEST_CAP_UNKNOWN=1 || exit 1; stop   # RTM review L65: capabilities that cannot be read are not taken for "none"
-grep -q "no NVIDIA card with the nvidia driver was found: the service's capabilities cannot be read (/proc/self/task), so CAP_SYS_ADMIN was dropped anyway" "$TMP/daemon.log" \
-    && ok "capabilities that cannot be read: the drop is tried anyway and said (before: skipped, fails open)" || { bad "unknown capabilities: no drop"; cat "$TMP/daemon.log"; }
+! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "no NVIDIA card: CAP_SYS_ADMIN is not dropped any more" || { bad "capability dropped without card"; cat "$TMP/daemon.log"; }
+start SRS_BURNERD_TEST_CAP_UNKNOWN=1 || exit 1; stop
+! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "capabilities that cannot be read: nothing is dropped, nothing said" || { bad "unknown capabilities: a drop was tried"; cat "$TMP/daemon.log"; }
 echo "== --remove: the drop-in first"
 fixture
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >/dev/null 2>&1

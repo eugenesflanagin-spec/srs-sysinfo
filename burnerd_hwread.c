@@ -37,7 +37,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define BHR_PM_USERS 16             /* users whose last PM answer is kept (the oldest goes first) */
+#define BHR_UC_USERS 16             /* users whose last answer is kept, per cache (cpu_pm_read, nvme_ps_read; the oldest goes first) */
 #define BHR_PM_FLOATS (CPM_CACHE_BYTES / 4)
 
 static long long mono_ms(void)
@@ -57,11 +57,11 @@ static int testing(void)
 static const char *safe_root(const bd_ctx *ctx, char *why, size_t n)
 {
     const char *root = ctx->root ? ctx->root : "";
-    if (testing() && (root[0] != '/' || !root[1])) { snprintf(why, n, "test mode: the real CPU is never read"); return NULL; }
+    if (testing() && (root[0] != '/' || !root[1])) { snprintf(why, n, "test mode: the real hardware is never read"); return NULL; }
     if (root[0]) {
         char rp[PATH_MAX];
         if (!realpath(root, rp) || !strcmp(rp, "/")) {
-            snprintf(why, n, "test mode: the made-up root is the real one (or cannot be resolved); the real CPU is never read");
+            snprintf(why, n, "test mode: the made-up root is the real one (or cannot be resolved); the real hardware is never read");
             return NULL;
         }
     }
@@ -74,7 +74,7 @@ static const char *safe_root(const bd_ctx *ctx, char *why, size_t n)
 typedef struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;              /* a user's fresh read ended (inflight went back to 0) */
-    struct { int used, err, inflight; unsigned uid; long long at; int age0; char *text; } e[BHR_PM_USERS];
+    struct { int used, err, inflight; unsigned uid; long long at; int age0; char *text; } e[BHR_UC_USERS];
 } bhr_ucache;
 static bhr_ucache pmc = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 /* 4.2.2: nvme_ps_read's answers, kept the same way per user, for BHR_NVME_CACHE_MS (a drive in a non-operational state may be
@@ -161,23 +161,23 @@ static void a_cached(bd_ctx *ctx, bd_buf *o, bhr_ucache *C, long long window, bh
     if (!root) { bd_error(o, "not-asked", why); return; }
     pthread_mutex_lock(&C->mu);
     for (;;) {   /* this user's slot; while its fresh read runs, wait for that read's answer */
-        for (k = -1, i = 0; i < BHR_PM_USERS; i++) if (C->e[i].used && C->e[i].uid == ctx->uid) { k = i; break; }
+        for (k = -1, i = 0; i < BHR_UC_USERS; i++) if (C->e[i].used && C->e[i].uid == ctx->uid) { k = i; break; }
         if (k < 0 || !C->e[k].inflight) break;
         pthread_cond_wait(&C->cv, &C->mu);
     }
     now = mono_ms();
-    if (k >= 0 && now - C->e[k].at < window) {   /* PLATYPUS: a fresh read at most once a second for this user */
+    if (k >= 0 && now - C->e[k].at < window) {   /* PLATYPUS: a fresh read at most once per window (cpu_pm_read 1 s, nvme_ps_read 5 s) for this user */
         pm_emit(C, k, now, 0, age_first, o);
         pthread_mutex_unlock(&C->mu);
         return;
     }
-    if (k < 0) {   /* a new user: a free slot, else the oldest one no reading holds, and only if it is older than the second */
-        for (i = 0; i < BHR_PM_USERS; i++) {
+    if (k < 0) {   /* a new user: a free slot, else the oldest one no reading holds, and only if it is older than the window */
+        for (i = 0; i < BHR_UC_USERS; i++) {
             if (C->e[i].inflight) continue;
             if (k < 0 || !C->e[i].used || (C->e[k].used && C->e[i].at < C->e[k].at)) k = i;
             if (!C->e[k].used) break;
         }
-        /* review I-2 / M-10: evicting a user's slot younger than the second would reset that user's once-a-second throttle (owner
+        /* review I-2 / M-10: evicting a user's slot younger than the window would reset that user's once-per-window throttle (owner
            rule PLATYPUS), so with every slot young the answer is "busy", never an eviction */
         if (k < 0 || (C->e[k].used && now - C->e[k].at < window)) {
             pthread_mutex_unlock(&C->mu);
@@ -956,7 +956,7 @@ static int nvme_fresh(const char *root, bd_buf *o, int *age_ms)
         bd_putf(o, "\"ok\":true,\"ps\":%d,\"npss\":%d,", ps[i].ps, ps[i].npss);
         if (ps[i].max_w < 0) bd_puts(o, "\"max_w\":null");
         else bd_putf(o, "\"max_w\":%.6g", ps[i].max_w);
-        bd_putf(o, ",\"nonop\":%s}", ps[i].nonop ? "true" : "false");
+        bd_putf(o, ",\"nonop\":%s}", ps[i].nonop < 0 ? "null" : ps[i].nonop ? "true" : "false");
     }
     bd_puts(o, "]}\n");
     free(ps);

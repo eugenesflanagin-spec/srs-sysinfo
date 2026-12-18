@@ -868,76 +868,11 @@ static int active_count(void)
     return n;
 }
 
-static int nv_card_here(void);
-
-/* the service's effective capabilities, from /proc/self/task/ * /status (CapEff of EVERY thread, or-ed together);
-   *threads = how many threads there are; *known = 0 when /proc/self/task cannot be opened or no thread's CapEff line could
-   be read (RTM review L65: "not readable" is no longer taken for "none"). 0 = none, or not known */
-static unsigned long long cap_eff(int *threads, int *known)
-{
-    char line[200], p[300];
-    unsigned long long v = 0;
-    DIR *d = opendir("/proc/self/task");
-    struct dirent *e;
-    int seen = 0;
-    *threads = 0;
-    *known = 0;
-    if (!d) return 0;
-    while ((e = readdir(d))) {
-        FILE *f;
-        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-        (*threads)++;
-        snprintf(p, sizeof p, "/proc/self/task/%.40s/status", e->d_name);
-        if (!(f = fopen(p, "re"))) continue;
-        while (fgets(line, sizeof line, f)) if (!strncmp(line, "CapEff:", 7)) { v |= strtoull(line + 7, NULL, 16); seen++; break; }
-        fclose(f);
-    }
-    closedir(d);
-    *known = seen > 0 && seen == *threads;
-    return v;
-}
-
-/* 3.0 phase 11 triple check: at the start, with no NVIDIA card of the nvidia driver under /sys, or no accepted agreement,
-   the service gives up CAP_SYS_ADMIN (the only capability the unit can give it: the NVIDIA drop-in's) - effective,
-   permitted and inheritable sets cleared with capset (raw system call; the drop-in allows capset for this), and the
-   bounding set tried with PR_CAPBSET_DROP (that needs CAP_SETPCAP, which the unit does not give, so it is best effort:
-   NoNewPrivileges= and an empty ambient set keep it from coming back through a program it starts). The outcome is
-   read back from /proc/self/status. The test build tries it when SRS_BURNERD_TEST_CAPDROP=1 (it has no capabilities).
-   RTM review L65: when the capabilities cannot be read, the drop is tried anyway (fail closed) and that is logged; a
-   capset refused then (the plain unit filters it: there is nothing to drop) is only a note */
-static void cap_drop_unneeded(void)
-{
-    unsigned uids[BD_MAX_UIDS];
-    char why[300];
-    int agr = 0, card, force = 0, nth = 0, nth2 = 0, known = 0, known2 = 0, err = 0;
-    unsigned long long before = cap_eff(&nth, &known), after;
-    struct __user_cap_header_struct hd;
-    struct __user_cap_data_struct dt[2];
-#ifdef SRS_BURNERD_TEST
-    { const char *t = getenv("SRS_BURNERD_TEST_CAPDROP"); force = t && !strcmp(t, "1");
-      t = getenv("SRS_BURNERD_TEST_CAP_UNKNOWN"); if (t && !strcmp(t, "1")) known = 0; }
-#endif
-    if (known && !(before & (1ULL << CAP_SYS_ADMIN)) && !force) return;   /* nothing to give up (an AMD-only PC: no capability at all) */
-    card = nv_card_here();
-    if (card && load_allowed(uids, BD_MAX_UIDS, &agr, why, sizeof why) >= 0 && agr == BD_AGREEMENT_VERSION) return;   /* needed */
-    (void)prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN, 0, 0, 0);
-    memset(&hd, 0, sizeof hd);
-    memset(dt, 0, sizeof dt);
-    hd.version = _LINUX_CAPABILITY_VERSION_3;
-    hd.pid = 0;
-    if (syscall(SYS_capset, &hd, dt)) err = errno;
-    after = cap_eff(&nth2, &known2);
-    if (!known) {
-        logf_("%s: the service's capabilities cannot be read (/proc/self/task), so CAP_SYS_ADMIN was dropped anyway (capset: %s; read afterwards: %s)",
-              card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", err ? strerror(err) : "done",
-              !known2 ? "not readable either" : after & (1ULL << CAP_SYS_ADMIN) ? "STILL held" : "not held");
-        return;
-    }
-    if (err) fprintf(stderr, "<4>srs-burnerd: %s, but CAP_SYS_ADMIN could not be dropped (capset: %s)\n",
-                     card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", strerror(err));
-    logf_("%s: CAP_SYS_ADMIN %s (effective capabilities of all %d thread%s %llx before, %llx now)", card ? "the GPU tuning agreement is not accepted" :
-          "no NVIDIA card with the nvidia driver was found", !known2 ? "dropped (it cannot be read back)" : after & (1ULL << CAP_SYS_ADMIN) ? "is STILL held" : "dropped", nth2, nth2 == 1 ? "" : "s", before, after);
-}
+/* 4.2.2 (owner decision 2026-12-18): CAP_SYS_ADMIN stays. Until 4.2.1 this place gave it up again at every start without an NVIDIA card
+   or an accepted agreement (the capability then came only from the NVIDIA drop-in). The unit itself now holds it (nvme_ps_read's
+   Get Features, the drive's current power state, is refused by the kernel without it; burnerd_nvme.c sends only Identify and that
+   one Get Features, and the unit's system call filter blocks mount, module and the other privileged calls), so there is nothing to
+   give up: the drop was removed, not skipped. The NVIDIA writes stay behind their own gates (the agreement, the limits). */
 
 static int serve(void)
 {
@@ -949,11 +884,6 @@ static int serve(void)
     const char *wd = getenv("WATCHDOG_USEC"), *wp = getenv("WATCHDOG_PID");
     long long wd_ms = 0, next_wd = 0, end;
     int lfd, own = 0, left;
-    /* 3.0 phase 11 triple check: CAP_SYS_ADMIN (the NVIDIA drop-in's, after the agreement) is dropped at once when this
-       start finds no NVIDIA card or no accepted agreement - a drop-in left from a card that was taken out, or from an
-       agreement that was not kept, gives nothing then. FIRST, before any thread exists (capset changes only the calling
-       thread's sets; threads made later inherit them) and before the card reader's NVML hook is set */
-    cap_drop_unneeded();
     lfd = activated_fd();
     if (lfd == -2) return 1;
     if (lfd < 0) { if ((lfd = bind_own(&dev, &ino)) < 0) return 1; own = 1; }

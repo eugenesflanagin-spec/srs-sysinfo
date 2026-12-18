@@ -214,6 +214,10 @@ $(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR) tests/bcp_ext_stub.c
 $(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl
+# 4.2.2: the NVMe reader's one choke point (bn_admin) called directly: burnerd_nvme.c is INCLUDED, compiled with the test build's define
+$(DIST)/test/burnerd-nvme-gate-unit: tests/burnerd_nvme_gate_unit.c burnerd_nvme.c burnerd_nvme.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DSRS_BURNERD_TEST -o $@ tests/burnerd_nvme_gate_unit.c -pthread
 # (3.0 phase 6: the search runner's readers too, burner_search.c over tjson.c: they read other programs' text)
 SEARCHLIB  := burner_search.c tjson.c burner_profile.c
 SEARCHHDR  := burner_search.h tjson.h burner_profile.h
@@ -236,8 +240,9 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 $(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c tests/fake_hw_c.c cpu_smu_msgs.c cpu_smu_msgs.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -I. -o $@ tests/fake_sysfs.c tests/fake_hw_c.c cpu_smu_msgs.c -ldl -pthread
-test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
+test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-nvme-gate-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-nvme-gate-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-test.sh $(DIST)/test/srs-burnerd-test $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvme-test.sh $(DIST)/test/srs-burnerd-test
