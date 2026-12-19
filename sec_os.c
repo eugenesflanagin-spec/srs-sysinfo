@@ -14,6 +14,7 @@
 #include "sec.h"
 #include "explain.h"
 #include "reset_hist.h"   /* 4.2.1: Reset history */
+#include "bootcheck.h"    /* 4.3: Boot Check */
 
 #include <ctype.h>
 #include <gnu/libc-version.h>
@@ -3479,9 +3480,41 @@ static void s_resets(srs_out *o)
     free(r);
 }
 
-/* 4.3: Boot Check - what changed since the good settings, and how the last start-up ended. Task 1 (the shared scaffold): a
-   placeholder; stream A's Task 8 writes the item */
-static void s_bootcheck(srs_out *o) { so_t(o, C_GRAY, "Boot Check is being built."); so_par(o); }
+/* 4.3: Boot Check - what changed since the good settings, and how the last start-up ended (bootcheck_render.c's page). The item
+   only shows: it stores nothing and tells nothing (that is `sysreport-search boot-check` and the login step), never waits for the
+   session to settle and never reads the journal itself (about a minute): this start-up's stored snapshot when there is one, and
+   for the parts not stored yet what can be read now (srs-root's boot data, the user's settings), shown but not stored. (Boot
+   Check's own folders are made when missing: bc_dirs) */
+static void s_bootcheck(srs_out *o)
+{
+    char id[33], rc[1100];
+    const char *h = getenv("HOME");
+    bc_snap *now = calloc(1, sizeof *now), *tmp = calloc(1, sizeof *tmp), *good = calloc(1, sizeof *good), *prev = calloc(1, sizeof *prev);
+    bc_opts op;
+    if (!now || !tmp || !good || !prev) { so_err(o, "Boot Check: out of memory"); goto out; }
+    if (bc_boot_id(id)) { so_head(o, "Boot Check - what changed since your good settings"); so_err(o, "This start-up's ID could not be read."); goto out; }
+    snprintf(rc, sizeof rc, "%s/.cache/srs/root", h && h[0] == '/' ? h : "/nonexistent");   /* srs-root's hand-over folder */
+    bc_opts_load(&op);
+    if (bc_snap_for_boot(id, now)) { memset(now, 0, sizeof *now); now->format = BC_FORMAT; snprintf(now->boot_id, sizeof now->boot_id, "%s", id); }
+    for (int part = BC_PART_ROOT; part <= BC_PART_USER; part <<= 1) {
+        if (now->parts & part) continue;
+        memset(tmp, 0, sizeof *tmp);
+        snprintf(tmp->boot_id, sizeof tmp->boot_id, "%s", id);
+        if (part == BC_PART_ROOT) bc_collect_root(rc, tmp);
+        else bc_collect_user(tmp);
+        for (int i = 0; i < tmp->n; i++)   /* shown, not stored: the parts bits stay as stored */
+            if (!bc_snap_get(now, tmp->it[i].key)) bc_snap_set(now, tmp->it[i].key, tmp->it[i].part, tmp->it[i].ok, tmp->it[i].val);
+    }
+    if (!(now->parts & BC_PART_END)) be_from_root(rc, &now->end);   /* (not there: "not known" with why) */
+    {
+        int hg = bc_good(good) == 0, hp = bc_prev(now, prev) == 0;
+        bc_render(o, now, hg ? good : NULL, hp ? prev : NULL, &op);
+    }
+    if (!(now->parts & BC_PART_USER) || !(now->parts & BC_PART_END))
+        so_note(o, "Not everything of this start-up is stored yet: sysreport-search boot-check reads and stores it (and reads the journal when srs-root's boot data is not there).");
+out:
+    free(now); free(tmp); free(good); free(prev);
+}
 
 const srs_item sec_os[] = {
     { "acs-srv", "windows", "ASUS control service", B_ABSENT, 0, "systemctl list-units (no such service)", s_acs_srv, 0, "os" },
@@ -3538,7 +3571,7 @@ const srs_item sec_os[] = {
     { "reg-srv", "windows", "Remote registry service", B_WINONLY, 0, "none; nearest systemctl status sshd", s_reg_srv, 0, "os" },
     { "render-format", "windows", "Text converter render format", B_WINONLY, 0, "none", NULL, 0, "os" },
     { "resets", "windows", "Reset history", B_LINUX, 0, "journalctl --list-boots; journalctl -o json (the shutdown lines); journalctl -k -b ID -o cat (the AMD reset reason, machine checks); /sys/fs/pstore, /var/lib/systemd/pstore (listed only); all read only", s_resets, 0, "os" },
-    { "bootcheck", "windows", "Boot Check", B_LINUX, 0, "srs-root's boot-check folder (boot ID, previous start-up's journal lines); /sys/class/dmi/id; /proc/cpuinfo; the PM table (ryzen_smu); srs-burnerd's cpu_co_read; amdgpu sysfs; all read only", s_bootcheck, 0, "os" },
+    { "bootcheck", "windows", "Boot Check", B_LINUX, 0, "srs-root's cached data (dmidecode, the memory controller, its boot-check folder: boot ID, the previous start-up's journal lines); /proc/cpuinfo, /proc/cmdline; the PM table (ryzen_smu); srs-burnerd's cpu_co_read; amdgpu sysfs; Boot Check's stored start-ups and good settings (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check); all read only", s_bootcheck, 0, "os" },
     { "rst-srv", "windows", "Intel RST service", B_ABSENT, 0, "n/a (Intel RST)", s_rst_srv, 0, "os" },
     { "scheduling", "windows", "Scheduling", B_LINUX, 0, "/proc/sys/kernel/sched_autogroup_enabled; /sys/kernel/sched_ext; chrt", s_scheduling, 0, "os" },
     { "services-drv", "windows", "Driver services", B_LINUX, 0, "/proc/modules; /sys/module", s_services_drv, 0, "os" },

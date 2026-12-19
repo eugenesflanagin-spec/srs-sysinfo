@@ -1359,6 +1359,184 @@ static void t_opts(void)
     CHECK(bc_opts_load(&o) == 0 && o.notify_clean == 0 && o.notify_software == 1, "read back 2");
 }
 
+/* ---- Task 8: the words (notification text, the report item, the JSON) ---- */
+#include "../sec.h"
+static void diff_add(bc_diffs *d, const char *key, int state, const char *was, const char *now)
+{
+    bc_diff *x = &d->d[d->n++];
+    memset(x, 0, sizeof *x);
+    snprintf(x->key, sizeof x->key, "%s", key);
+    x->kind = bc_kind_of(key) < 0 ? BC_SOFTWARE : bc_kind_of(key);
+    x->state = state;
+    snprintf(x->was, sizeof x->was, "%s", was);
+    snprintf(x->now, sizeof x->now, "%s", now);
+}
+
+static void t_notify_text(void)
+{
+    bc_snap *s = newsnap();
+    bc_diffs *d = calloc(1, sizeof *d);
+    char title[256], body[2048];
+    bc_snap_set(s, "bios.version", BC_PART_ROOT, 1, "1817");
+    bc_snap_set(s, "bios.date", BC_PART_ROOT, 1, "12/05/2026");
+    bc_snap_set(s, "mem.interleave", BC_PART_ROOT, 1, "off");
+    bc_snap_set(s, "cpu.co.3", BC_PART_USER, 1, "5");
+    s->parts = BC_PART_ROOT | BC_PART_USER;
+    /* three changes, the identity one listed first: settings come first all the same */
+    diff_add(d, "bios.date", BC_D_CHANGED, "09/18/2026", "12/05/2026");
+    diff_add(d, "mem.interleave", BC_D_CHANGED, "on", "off");
+    diff_add(d, "cpu.co.3", BC_D_CHANGED, "-15", "5");
+    bc_notify_text(s, d, 0, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(title, "Settings changed since your good settings"), "title (got \"%s\")", title);
+    CHECK(!strcmp(body, "Changed since your good settings: memory interleaving OFF (was ON), Curve Optimizer core 3 +5 (was -15). "
+                        "BIOS 1817 re-flashed (same version, new date)."), "body, the spec's wording (got \"%s\")", body);
+    /* the same three and an unfinished shutdown: the ending's title, its sentence first, then the changes */
+    s->end.cls = BE_UNFINISHED; s->end.from_root = 1; s->end.last_us = 0; s->end.event_us = 0; s->parts |= BC_PART_END;
+    bc_notify_text(s, d, 1, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(title, "The last start-up did not end normally"), "ending's title (got \"%s\")", title);
+    char sent[600]; be_sentence(&s->end, sent, sizeof sent);
+    CHECK(!strncmp(body, sent, strlen(sent)) && body[strlen(sent)] == '\n', "body starts with the ending's sentence and a new line (got \"%s\")", body);
+    CHECK(strstr(body, "\nChanged since your good settings: memory interleaving OFF (was ON), Curve Optimizer core 3 +5 (was -15). BIOS 1817 re-flashed") != NULL,
+          "body has the changes too");
+    /* the ending alone */
+    bc_diffs *none = calloc(1, sizeof *none);
+    bc_notify_text(s, none, 1, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(title, "The last start-up did not end normally") && !strcmp(body, sent), "ending alone: its sentence only (got \"%s\")", body);
+    /* a clean ending told (the user asked for every ending): its own title */
+    s->end.cls = BE_CLEAN; s->end.certain = 1;
+    bc_notify_text(s, none, 1, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(title, "How the last start-up ended") && strstr(body, "ended normally"), "clean ending: \"%s\" / \"%s\"", title, body);
+    /* nothing at all: empty */
+    bc_notify_text(s, none, 0, title, sizeof title, body, sizeof body);
+    CHECK(!title[0] && !body[0], "nothing due: no text");
+    free(none); free(d); free(s);
+}
+
+static void t_notify_text_more(void)
+{
+    bc_snap *s = newsnap();
+    bc_diffs *d = calloc(1, sizeof *d);
+    char title[256], body[2048];
+    bc_snap_set(s, "bios.version", BC_PART_ROOT, 1, "1818");
+    s->parts = BC_PART_ROOT | BC_PART_USER;
+    diff_add(d, "bios.version", BC_D_CHANGED, "1817", "1818");
+    diff_add(d, "bios.date", BC_D_CHANGED, "12/05/2026", "12/20/2026");   /* the same flash: not named twice */
+    diff_add(d, "gpu1.vbios", BC_D_REMOVED, "113-MADEUP-100", "");
+    diff_add(d, "mem.fclk", BC_D_CHANGED, "2033", "2000");
+    diff_add(d, "mem.expo", BC_D_CHANGED, "EXPO profile 1", "off");
+    diff_add(d, "cpu.eclk", BC_D_CHANGED, "104.00 MHz", "100.00 MHz");
+    diff_add(d, "gpu1.power_cap_w", BC_D_CHANGED, "374 W", "304 W");
+    diff_add(d, "gpu1.od.voltage_mv", BC_D_CHANGED, "-95 mV", "0 mV");
+    diff_add(d, "cpu.co.0", BC_D_CHANGED, "-25", "0");
+    diff_add(d, "gpu2.vbios", BC_D_ADDED, "", "113-NEW");
+    bc_notify_text(s, d, 0, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(body, "Changed since your good settings: FCLK (fabric clock) 2000 (was 2033), EXPO/XMP profile off (was EXPO profile 1), "
+                        "base clock (eCLK) 100.00 MHz (was 104.00 MHz), GPU 1 power limit 304 W (was 374 W), GPU 1 voltage offset 0 mV (was -95 mV), "
+                        "Curve Optimizer core 0 0 (was -25) and 3 more."),
+          "six named, settings first, \"and 3 more\" (got \"%s\")", body);
+    /* identity only: under the heading, BIOS version, a card gone and a card added */
+    bc_diffs *e = calloc(1, sizeof *e);
+    diff_add(e, "bios.version", BC_D_CHANGED, "1817", "1818");
+    diff_add(e, "gpu1.vbios", BC_D_REMOVED, "113-MADEUP-100", "");
+    diff_add(e, "gpu2.vbios", BC_D_ADDED, "", "113-NEW");
+    bc_notify_text(s, e, 0, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(body, "Changed since your good settings: BIOS version 1818 (was 1817), GPU 1 VBIOS version gone (was 113-MADEUP-100), "
+                        "GPU 2 VBIOS version 113-NEW (new)."), "identity only (got \"%s\")", body);
+    /* software, when the user asked for it: its own sentence, after the settings */
+    bc_diffs *f = calloc(1, sizeof *f);
+    diff_add(f, "os.kernel", BC_D_CHANGED, "7.4-rc7", "7.4.0");
+    diff_add(f, "mem.interleave", BC_D_CHANGED, "on", "off");
+    bc_notify_text(s, f, 0, title, sizeof title, body, sizeof body);
+    CHECK(!strcmp(body, "Changed since your good settings: memory interleaving OFF (was ON). Software: kernel 7.4.0 (was 7.4-rc7)."),
+          "software last (got \"%s\")", body);
+    /* a small buffer: cut, still terminated */
+    char small[40];
+    bc_notify_text(s, d, 0, title, sizeof title, small, sizeof small);
+    CHECK(strlen(small) < sizeof small, "small body buffer: terminated (%zu)", strlen(small));
+    free(e); free(f); free(d); free(s);
+}
+
+static char *render_text(const bc_snap *now, const bc_snap *good, const bc_snap *prev)
+{
+    char *buf = NULL; size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    if (!f) exit(2);
+    srs_out o; so_text_init(&o, f);
+    bc_opts op = { 0, 0 };
+    bc_render(&o, now, good, prev, &op);
+    fclose(f);
+    return buf;
+}
+static char *json_text(const bc_snap *now, const bc_snap *good, const bc_snap *prev)
+{
+    char *buf = NULL; size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    if (!f) exit(2);
+    bc_json(f, now, good, prev);
+    fclose(f);
+    return buf;
+}
+
+static void t_render(void)
+{
+    bc_snap *now = newsnap(), *good = newsnap(), *prev = newsnap();
+    snprintf(now->boot_id, sizeof now->boot_id, "%s", "0123456789abcdef0123456789abcdef");
+    now->parts = BC_PART_ROOT | BC_PART_USER | BC_PART_END;
+    bc_snap_set(now, "bios.version", BC_PART_ROOT, 1, "1817");
+    bc_snap_set(now, "mem.interleave", BC_PART_ROOT, 0, "no read-only path on this CPU");
+    bc_snap_set(now, "cpu.co", BC_PART_USER, 0, "SRS's GPU service is not set up or not running");
+    bc_snap_set(now, "mem.fclk", BC_PART_USER, 0, "not an AMD CPU");
+    bc_snap_set(now, "os.kernel", BC_PART_USER, 1, "7.4.0");
+    bc_snap_set(now, "gpu0.power_cap_w", BC_PART_USER, 0, "card asleep");
+    bc_snap_set(now, "gpu1.power_cap_w", BC_PART_USER, 1, "304 W");
+    now->end.cls = BE_NOT_KNOWN; now->end.from_root = 1; snprintf(now->end.why, sizeof now->end.why, "the journal keeps only this start-up");
+    /* first run: no good settings */
+    char *t = render_text(now, NULL, NULL);
+    CHECK(strstr(t, "Mark as my good settings?") != NULL, "first run offers \"Mark as my good settings?\"");
+    CHECK(strstr(t, "nothing is reported as changed") != NULL, "first run: nothing reported as changed");
+    CHECK(strstr(t, "How the last start-up ended is not known: the journal keeps only this start-up.") != NULL, "the ending's sentence");
+    CHECK(strstr(t, "not readable here (no read-only path on this CPU)") && strstr(t, "not readable here (not an AMD CPU)"), "unreadable items say why");
+    CHECK(strstr(t, "Curve Optimizer") && strstr(t, "not readable here (SRS's GPU service is not set up or not running)"), "the unread CO group is \"Curve Optimizer\"");
+    CHECK(strstr(t, "card asleep") != NULL, "a sleeping card says so");
+    CHECK(strstr(t, "No earlier start-up is stored yet.") != NULL, "no previous start-up");
+    CHECK(!strstr(t, now->boot_id), "the boot ID is never printed");
+    free(t);
+    /* good settings and a previous start-up: the changes listed in both parts, the software one marked */
+    good->parts = prev->parts = BC_PART_ROOT | BC_PART_USER;
+    bc_snap_set(good, "bios.version", BC_PART_ROOT, 1, "1805");
+    bc_snap_set(good, "os.kernel", BC_PART_USER, 1, "7.4-rc7");
+    bc_snap_set(good, "gpu1.power_cap_w", BC_PART_USER, 1, "374 W");
+    bc_snap_set(good, "mem.interleave", BC_PART_ROOT, 1, "on");
+    bc_snap_set(prev, "bios.version", BC_PART_ROOT, 1, "1817");
+    bc_snap_set(prev, "os.kernel", BC_PART_USER, 1, "7.4.0");
+    bc_snap_set(prev, "gpu1.power_cap_w", BC_PART_USER, 1, "374 W");
+    t = render_text(now, good, prev);
+    const char *g = strstr(t, "Changed since your good settings"), *p = strstr(t, "Changed since the previous start-up");
+    CHECK(g && p && g < p, "both parts, good settings first");
+    CHECK(g && strstr(g, "GPU 1 power limit") && strstr(g, "was 374 W") && strstr(g, "BIOS version") && strstr(g, "was 1805"), "vs good: names the items");
+    CHECK(g && p && strstr(g, "Kernel") && strstr(g, "Kernel") < p && strstr(t, "never notify on their own"), "vs good: the software update is listed, with the note");
+    const char *e = strstr(t, "This start-up's settings");
+    CHECK(p && e && strstr(p, "GPU 1 power limit") && strstr(p, "GPU 1 power limit") < e, "vs previous: the power limit");
+    CHECK(p && e && (!strstr(p, "BIOS version") || strstr(p, "BIOS version") > e), "vs previous: not the BIOS (same as before)");
+    CHECK(strstr(t, "Mark as my good settings?") == NULL, "with good settings: no offer");
+    CHECK(strstr(t, "4 items were not compared") != NULL, "the unreadable items are counted as not compared (interleaving, CO, FCLK, the sleeping card)");
+    free(t);
+    /* the JSON: the same facts, no boot ID */
+    t = json_text(now, good, prev);
+    CHECK(t[0] == '{' && strstr(t, "\"vs_good\":{\"changes\":[") && strstr(t, "\"vs_previous\":{\"changes\":["), "json: vs_good and vs_previous");
+    CHECK(strstr(t, "\"key\":\"gpu1.power_cap_w\",\"label\":\"GPU 1 power limit\",\"kind\":\"setting\",\"state\":\"changed\",\"was\":\"374 W\",\"now\":\"304 W\"") != NULL,
+          "json: a change with its label, kind, state, was and now");
+    CHECK(strstr(t, "\"class\":\"not-known\"") && strstr(t, "\"why\":\"the journal keeps only this start-up\""), "json: the ending");
+    CHECK(strstr(t, "\"key\":\"mem.interleave\",\"label\":\"Memory interleaving\",\"kind\":\"setting\",\"part\":\"root\",\"readable\":false,\"why\":\"no read-only path on this CPU\"") != NULL,
+          "json: an unreadable item with why");
+    CHECK(!strstr(t, now->boot_id), "json: no boot ID");
+    free(t);
+    t = json_text(now, NULL, NULL);
+    CHECK(strstr(t, "\"good\":null,\"vs_good\":null,\"vs_previous\":null") != NULL, "json, first run: nulls");
+    free(t);
+    free(now); free(good); free(prev);
+}
+
 /* the folders: XDG first, ~/.cache and ~/.local/share when unset or not absolute; made 0700 */
 static void t_dirs(void)
 {
@@ -1398,6 +1576,10 @@ int main(void)
     t_cmp_unread_group();
     t_snap_read_nul();
     t_il_decode();
+    /* Task 8: the words */
+    t_notify_text();
+    t_notify_text_more();
+    t_render();
     /* Task 5: made-up data only, every state folder in the scratch folder (never the real ~/.cache/srs and friends) */
     setenv("SRS_TESTING", "1", 1);
     setenv("SRS_BASE_CLOCK_MHZ", "104", 1);   /* cpu_clock measures once per process: never the real TSC here */

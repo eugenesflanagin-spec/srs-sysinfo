@@ -38,7 +38,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets} ...\n";
+    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets,boot-check} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -257,6 +257,12 @@ static const char *HELP =
     "        journal - when each started and ended, how it ended (a clean restart, power off or shutdown, or a log\n"
     "        that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore\n"
     "        records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage\n"
+    "  boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]\n"
+    "        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU\n"
+    "        tuning) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's\n"
+    "        settings as good; --keep keeps just those changes; --notify is the login step (one desktop notification\n"
+    "        through srs-gui). Read only on the hardware. Exit codes: 0 nothing to report; 1 changes or an ending worth\n"
+    "        reporting; 2 error or usage; 3 --notify could not show its notification (the text is printed)\n"
     "  cpu status [--json]\n"
     "  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
     "  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
@@ -8999,6 +9005,430 @@ static int cmd_resets(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
+/* ---- boot-check (SRS 4.3, "Boot Check"): what changed since the good settings, and how the last start-up ended ----
+   The snapshot of this start-up (srs-root's boot part, the user's part read after login, the ending) is stored once per
+   boot ID (bootcheck_state.c) and compared with the good settings. Read only on the hardware; the only files written are
+   Boot Check's own (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check). Exit: 0 nothing to report; 1 changes since the
+   good settings, or an ending worth reporting; 2 error or usage; 3 --notify could not show its notification.
+   --notify is the login step: one at a time (<data>/login.lock, held: exit 0 at once), waits for the session to settle
+   (bc_settle), stores this start-up's parts, and hands what is due to `srs-gui --boot-check-notify FILE` (which shows it,
+   marks it as told and offers "Open Boot Check" / "Keep this change"). When srs-root's boot data was not there in time, a
+   child keeps the login lock and looks for it every 30 s for up to BC_LATE_MAX_S, at idle priority; when it comes, the
+   child stores it and hands over only the boot items (and the ending) that are due.
+   The other forms never wait for the settle: they store the user part only when no login step is at work (another
+   process holding login.lock, seen read-only in /proc/locks), so the login step's settled reading is the one kept. */
+/* bootcheck.h names a FUNCTION bc_dirs, burner_card.h (through gpu_tune.h, above) a TYPE bc_dirs: the function is
+   declared here under another C name with its link name, so both stay usable in this file */
+int bcl_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
+#define bc_dirs bcl_state_dirs
+#include "bootcheck.h"
+#undef bc_dirs
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+
+#define BC_LATE_MAX_S 900   /* the late watch for srs-root's boot data: 15 minutes after the settle */
+
+static const char *const bcl_use =
+    "usage: sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]\n"
+    "  Boot Check: what changed since your good settings (Curve Optimizer, PBO, FCLK, EXPO, memory interleaving, BIOS,\n"
+    "  GPU tuning, ...) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's\n"
+    "  settings as your good settings; --keep KEY,... keeps just those changes (the keys --json lists); --json prints it\n"
+    "  as JSON; --notify is the login step: it waits until the desktop has settled (at most 2 minutes), then shows one\n"
+    "  desktop notification through srs-gui when something changed or the last start-up did not end normally.\n"
+    "  Read only on the hardware. Identifiers are hidden unless --no-redact.\n"
+    "  Exit status: 0 nothing to report, 1 changes or an ending worth reporting, 2 error or usage, 3 --notify could not\n"
+    "  show its notification (the text is printed instead).";
+
+static int bcl_testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+
+/* srs-root's hand-over folder (as so_root_file and bc_settle): ~/.cache/srs/root */
+static void bcl_root_cache(char *out, size_t n)
+{
+    const char *h = getenv("HOME");
+    if (h && h[0] == '/') snprintf(out, n, "%s/.cache/srs/root", h);
+    else snprintf(out, n, "%s", "");
+}
+
+/* another process holds <data>/login.lock (a login step settling or watching for late data). Read only: /proc/locks,
+   matched by the inode (on btrfs the device numbers there and in stat differ); never takes the lock, so a login step
+   that starts at the same moment is never turned away. Not readable: 0 */
+static int bcl_login_running(const char *data)
+{
+    char p[4200], line[300];
+    struct stat st;
+    FILE *f;
+    int hit = 0;
+    snprintf(p, sizeof p, "%s/login.lock", data);
+    if (stat(p, &st) || !(f = fopen("/proc/locks", "re"))) return 0;
+    while (!hit && fgets(line, sizeof line, f)) {
+        char type[16];
+        unsigned long ino;
+        unsigned ma, mi;
+        if (strstr(line, "->")) continue;   /* a waiter */
+        if (sscanf(line, "%*d: %15s %*s %*s %*d %x:%x:%lu", type, &ma, &mi, &ino) == 4 && !strcmp(type, "FLOCK") && ino == (unsigned long)st.st_ino)
+            hit = 1;
+    }
+    fclose(f);
+    return hit;
+}
+
+/* how the last start-up ended: srs-root's boot data; without it (missing, from another start-up) the journal as the user.
+   The journal's "not known" is never stored (bc_update), so srs-root's data can still give it later */
+static void bcl_end(const char *root_cache, be_result *e)
+{
+    if (be_from_root(root_cache, e) < 0) be_from_live(e);
+}
+
+/* this start-up's snapshot: what is stored for it, and what is read now. user: the user part may be stored. Returns
+   bc_update's parts (now = the stored snapshot plus what was read now and not stored), -1 = error (why) */
+static int bcl_gather(bc_snap *now, const char *id, const char *root_cache, int user, char *why, size_t wn)
+{
+    bc_snap *st = calloc(1, sizeof *st);
+    be_result *e = calloc(1, sizeof *e);
+    int have, r;
+    if (!st || !e) { free(st); free(e); snprintf(why, wn, "out of memory"); return -1; }
+    have = bc_snap_for_boot(id, st) == 0;
+    memset(now, 0, sizeof *now);
+    now->format = BC_FORMAT;
+    snprintf(now->boot_id, sizeof now->boot_id, "%s", id);
+    bc_collect_root(root_cache, now);
+    if (!have || !(st->parts & BC_PART_USER)) bc_collect_user(now);   /* (a stored part is never replaced: not read again) */
+    if (!have || !(st->parts & BC_PART_END)) {
+        bcl_end(root_cache, e);
+        now->end = *e;
+        now->parts |= BC_PART_END;
+    }
+    r = bc_update(now, BC_PART_ROOT | BC_PART_END | (user ? BC_PART_USER : 0), why, wn);
+    free(st);
+    free(e);
+    return r;   /* (an ending not stored stays in now->end, so "not known (why)" is still shown) */
+}
+
+/* the changes worth telling: settings, identity, measured; software only when the user asked for it */
+static int bcl_worth(const bc_diffs *d, const bc_opts *op)
+{
+    int n = 0;
+    for (int i = 0; i < d->n; i++) {
+        int k = bc_kind_of(d->d[i].key);
+        if (k < 0 || (k == BC_SOFTWARE && !op->notify_software)) continue;
+        n++;
+    }
+    return n;
+}
+
+/* the text hidden like the rest of the command's output (fail closed: not checked = replaced) */
+static void bcl_red(char *s, size_t n)
+{
+    char *r;
+    if (!srs_redact || !s || !*s) return;
+    if ((r = srs_redact_text(s))) { snprintf(s, n, "%s", r); free(r); }
+    else if (errno == ENOMEM) snprintf(s, n, "%s", "[hidden: out of memory while hiding identifiers]");
+}
+
+/* the pending file of srs-gui --boot-check-notify (bootcheck_notify_gui.c): boot_id, title, body (one line: "\n" and
+   "\\" encoded), the due keys, end 0|1; through a temp file and rename, 0600. 0 = written */
+static int bcl_pending(const char *path, const bc_snap *now, const bc_diffs *due, int end, const char *title, const char *body)
+{
+    char tmp[4200];
+    int fd;
+    FILE *f;
+    if (snprintf(tmp, sizeof tmp, "%s.XXXXXX", path) >= (int)sizeof tmp || (fd = mkstemp(tmp)) < 0) return -1;
+    if (fchmod(fd, 0600) || !(f = fdopen(fd, "w"))) { close(fd); unlink(tmp); return -1; }
+    fprintf(f, "boot_id %s\ntitle ", now->boot_id);
+    for (const char *p = title; *p; p++) fputc((unsigned char)*p < ' ' || *p == 0x7f ? ' ' : *p, f);
+    fputs("\nbody ", f);
+    for (const char *p = body; *p; p++) {
+        if (*p == '\\') fputs("\\\\", f);
+        else if (*p == '\n') fputs("\\n", f);
+        else fputc((unsigned char)*p < ' ' || *p == 0x7f ? ' ' : *p, f);
+    }
+    fputc('\n', f);
+    for (int i = 0; due && i < due->n; i++)
+        if (due->d[i].key[0] && strspn(due->d[i].key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == strlen(due->d[i].key))
+            fprintf(f, "due %s\n", due->d[i].key);
+    fprintf(f, "end %d\n", end ? 1 : 0);
+    if (fflush(f) || fsync(fileno(f)) || fclose(f)) { unlink(tmp); return -1; }
+    if (rename(tmp, path)) { unlink(tmp); return -1; }
+    return 0;
+}
+
+/* hand what is due to srs-gui (it shows it and marks it as told); srs-gui missing: the text here, exit 3, nothing marked,
+   so the next login tries again. Returns only when srs-gui could not be started */
+static int bcl_hand(const char *cache, const char *name, const bc_snap *now, const bc_diffs *due, int end)
+{
+    char title[256], body[2048], p[4200];
+    bc_notify_text(now, due, end, title, sizeof title, body, sizeof body);
+    bcl_red(title, sizeof title);
+    bcl_red(body, sizeof body);
+    snprintf(p, sizeof p, "%s/%s", cache, name);
+    if (bcl_pending(p, now, due, end, title, body)) {
+        printf("%s\n%s\n", title, body);
+        fprintf(stderr, "boot-check: the notification could not be handed to srs-gui (%s could not be written)\n", name);
+        return 3;
+    }
+    fflush(stdout);
+    fflush(stderr);
+    execlp("srs-gui", "srs-gui", "--boot-check-notify", p, (char *)NULL);
+    {
+        int er = errno;
+        unlink(p);
+        printf("%s\n%s\n", title, body);
+        fprintf(stderr, "boot-check: srs-gui could not be started (%s): the notification was not shown\n", strerror(er));
+    }
+    return 3;
+}
+
+/* a test's number of seconds (SRS_TESTING=1 only): lo .. hi, else def */
+static double bcl_test_s(const char *name, double def, double lo, double hi)
+{
+    const char *v = bcl_testing() ? getenv(name) : NULL;
+    double d;
+    if (!v || !*v) return def;
+    d = opt_num(v);
+    return d < lo ? lo : d > hi ? hi : d;
+}
+
+static void bcl_nap(double s)
+{
+    struct timespec t;
+    if (s <= 0) return;
+    t.tv_sec = (time_t)s;
+    t.tv_nsec = (long)((s - (double)t.tv_sec) * 1e9);
+    while (nanosleep(&t, &t) && errno == EINTR) {}
+}
+
+/* the late watch (a child of the login step; it holds the login lock through the inherited descriptor): every 30 s, for up
+   to BC_LATE_MAX_S, look for srs-root's boot data of this start-up; when it comes, store it and hand over only the boot
+   items (and the ending) that are due. Idle priority; no terminal. Test (SRS_TESTING=1): SRS_TEST_BOOTCHECK_LATE_S (the
+   limit), SRS_TEST_BOOTCHECK_LATE_STEP_S (the time between looks), SRS_TEST_BOOTCHECK_LATE_PIDFILE (its PID, so a test
+   can wait for it) */
+static int bcl_late(const char *cache, const char *id, const char *root_cache)
+{
+    double max = bcl_test_s("SRS_TEST_BOOTCHECK_LATE_S", BC_LATE_MAX_S, 0, BC_LATE_MAX_S);
+    double step = bcl_test_s("SRS_TEST_BOOTCHECK_LATE_STEP_S", 30, 0.05, 30), el = 0;
+    struct timespec t0, t1;
+    char why[300];
+    bc_snap *s = calloc(1, sizeof *s), *good = calloc(1, sizeof *good);
+    bc_diffs *vs = calloc(1, sizeof *vs), *due = calloc(1, sizeof *due);
+    be_result *e = calloc(1, sizeof *e);
+    bc_opts op;
+    if (!s || !good || !vs || !due || !e) return 2;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    while (el < max) {
+        bcl_nap(max - el < step ? max - el : step);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        el = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+        memset(s, 0, sizeof *s);
+        s->format = BC_FORMAT;
+        snprintf(s->boot_id, sizeof s->boot_id, "%s", id);
+        bc_collect_root(root_cache, s);
+        if (!(s->parts & BC_PART_ROOT)) continue;
+        {
+            bc_snap *st = calloc(1, sizeof *st);
+            if (st && (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_END)) && be_from_root(root_cache, e) == 0) {
+                s->end = *e;
+                s->parts |= BC_PART_END;
+            }
+            free(st);
+        }
+        if (bc_update(s, BC_PART_ROOT | BC_PART_END, why, sizeof why) < 0) return 2;
+        bc_opts_load(&op);
+        if (bc_good(good) == 0) bc_compare(good, s, vs);
+        bc_due(s, vs, &op, due);
+        {   /* only the boot items: the login step handed over the rest already */
+            int k = 0;
+            for (int i = 0; i < due->n; i++) {
+                const bc_item *it = bc_snap_get(s, due->d[i].key), *g = bc_snap_get(good, due->d[i].key);
+                int part = it ? it->part : g ? g->part : 0;
+                if (part == BC_PART_ROOT) due->d[k++] = due->d[i];
+            }
+            due->n = k;
+        }
+        {
+            int end = bc_end_due(s, &op);
+            if (!due->n && !end) return 0;
+            return bcl_hand(cache, "notify-pending-late.txt", s, due, end);
+        }
+    }
+    return 0;
+}
+
+static void bcl_late_start(const char *cache, const char *id, const char *root_cache)
+{
+    pid_t pid;
+    fflush(stdout);
+    fflush(stderr);
+    if ((pid = fork()) != 0) return;   /* (fork failed: no late watch; the next login reads it) */
+    {
+        int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); if (fd > 2) close(fd); }   /* stderr kept: errors still show */
+    }
+    setsid();
+    if (setpriority(PRIO_PROCESS, 0, 19)) {}
+#ifdef SYS_ioprio_set
+    syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
+#endif
+    {
+        const char *pf = bcl_testing() ? getenv("SRS_TEST_BOOTCHECK_LATE_PIDFILE") : NULL;
+        FILE *f = pf && pf[0] == '/' ? fopen(pf, "w") : NULL;
+        if (f) { fprintf(f, "%d\n", (int)getpid()); fclose(f); }
+    }
+    _exit(bcl_late(cache, id, root_cache));
+}
+
+static int bcl_notify(const char *cache, const char *data, const char *id, const char *root_cache)
+{
+    char lp[4200], why[300];
+    int fd, parts, end, rc = 2;
+    bc_snap *now = calloc(1, sizeof *now), *st = calloc(1, sizeof *st), *good = calloc(1, sizeof *good);
+    bc_diffs *vs = calloc(1, sizeof *vs), *due = calloc(1, sizeof *due);
+    bc_opts op;
+    if (!now || !st || !good || !vs || !due) { fprintf(stderr, "boot-check: out of memory\n"); goto out; }
+    snprintf(lp, sizeof lp, "%s/login.lock", data);
+    if ((fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0) {
+        fprintf(stderr, "boot-check: the login lock could not be opened (%s)\n", strerror(errno));
+        goto out;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB)) { close(fd); rc = 0; goto out; }   /* another login step is at work: it tells */
+    if (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_USER)) bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
+    if ((parts = bcl_gather(now, id, root_cache, 1, why, sizeof why)) < 0) {
+        fprintf(stderr, "boot-check: %s\n", why);
+        goto out;
+    }
+    bc_opts_load(&op);
+    if (bc_good(good) == 0) bc_compare(good, now, vs);
+    bc_due(now, vs, &op, due);
+    end = bc_end_due(now, &op);
+    if (!(parts & BC_PART_ROOT)) bcl_late_start(cache, id, root_cache);
+    rc = due->n || end ? bcl_hand(cache, "notify-pending.txt", now, due, end) : 0;
+out:
+    free(now); free(st); free(good); free(vs); free(due);
+    return rc;   /* (the login lock is let go at exit; the late watch keeps its own copy) */
+}
+
+/* --keep KEY,...: keep just those changes in the good settings. A key that is not a Boot Check item: exit 2; a key with
+   nothing to keep (not different, not readable now, a part the good settings do not have): a plain sentence */
+static int bcl_keep(FILE *msg, const char *list, const bc_snap *now, const bc_snap *good, int have_good)
+{
+    char buf[2048], *save = NULL, lab[96];
+    const char *keys[64];
+    int nk = 0;
+    bc_diffs *d;
+    snprintf(buf, sizeof buf, "%s", list);
+    for (char *k = strtok_r(buf, ",", &save); k; k = strtok_r(NULL, ",", &save)) {
+        while (*k == ' ') k++;
+        size_t l = strlen(k);
+        while (l && k[l - 1] == ' ') k[--l] = 0;
+        if (!l) continue;
+        if (l >= BC_KEY || strspn(k, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != l || bc_kind_of(k) < 0) {
+            fprintf(stderr, "boot-check: --keep: '%s' is not a Boot Check item (the keys are the \"key\" values of --json)\n%s\n", k, bcl_use);
+            return 2;
+        }
+        if (nk < 64) keys[nk++] = k;
+    }
+    if (!nk) { fprintf(stderr, "boot-check: --keep needs at least one key\n%s\n", bcl_use); return 2; }
+    if (!have_good) { fprintf(stderr, "boot-check: there are no good settings yet to keep a change in: mark them first (--accept)\n"); return 2; }
+    if (!(d = calloc(1, sizeof *d))) { fprintf(stderr, "boot-check: out of memory\n"); return 2; }
+    bc_compare(good, now, d);
+    const char *take[64];
+    int nt = 0;
+    for (int i = 0; i < nk; i++) {
+        const bc_item *it = bc_snap_get(now, keys[i]), *g = bc_snap_get(good, keys[i]);
+        int differs = 0;
+        for (int j = 0; j < d->n; j++) if (!strcmp(d->d[j].key, keys[i])) differs = 1;
+        bc_label(keys[i], lab, sizeof lab);
+        if (!differs) {
+            const bc_item *grp = NULL;
+            for (int j = 0; j < now->n && !it; j++) {   /* an unread group over it ("cpu.co" for "cpu.co.3") */
+                size_t l = strlen(now->it[j].key);
+                if (!now->it[j].ok && !strncmp(keys[i], now->it[j].key, l) && keys[i][l] == '.') grp = &now->it[j];
+            }
+            if (it && !it->ok) fprintf(msg, "%s: not readable now (%s); nothing kept.\n", lab, it->val);
+            else if (grp) fprintf(msg, "%s: not readable now (%s); nothing kept.\n", lab, grp->val);
+            else if (it || g) fprintf(msg, "%s: not different from your good settings; nothing kept.\n", lab);
+            else fprintf(msg, "%s: not in this start-up's settings; nothing kept.\n", lab);
+            continue;
+        }
+        int part = it ? it->part : g ? g->part : 0;
+        if (!(good->parts & part)) { fprintf(msg, "%s: your good settings do not have that part yet; nothing kept (--accept marks everything).\n", lab); continue; }
+        if (!(now->parts & part)) { fprintf(msg, "%s: not stored for this start-up yet; nothing kept.\n", lab); continue; }
+        take[nt++] = keys[i];
+    }
+    free(d);
+    if (nt && bc_keep(now, take, nt)) { fprintf(stderr, "boot-check: the good settings could not be saved\n"); return 2; }
+    for (int i = 0; i < nt; i++) { bc_label(take[i], lab, sizeof lab); fprintf(msg, "%s: kept in your good settings.\n", lab); }
+    return 0;
+}
+
+static int cmd_bootcheck(int argc, char **argv)
+{
+    int json = 0, accept = 0, notify = 0, rc = 2, parts, user;
+    const char *keep = NULL;
+    char cache[4096], data[4096], id[33], rcache[4200], why[300];
+    bc_snap *now = NULL, *good = NULL, *prev = NULL;
+    bc_diffs *d = NULL;
+    bc_opts op;
+    for (int i = 2; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts(bcl_use); return 0; }
+        if (!strcmp(a, "--json")) json = 1;
+        else if (!strcmp(a, "--accept")) accept = 1;
+        else if (!strcmp(a, "--notify")) notify = 1;
+        else if (!strcmp(a, "--keep") && i + 1 < argc) keep = argv[++i];
+        else if (!strncmp(a, "--keep=", 7)) keep = a + 7;
+        else { fprintf(stderr, "boot-check: unknown or incomplete option '%s'\n%s\n", a, bcl_use); return 2; }
+    }
+    if (notify && (json || accept || keep)) { fprintf(stderr, "boot-check: --notify goes alone (it is the login step)\n%s\n", bcl_use); return 2; }
+    if (accept && keep) { fprintf(stderr, "boot-check: --accept and --keep do not go together (--accept keeps everything)\n%s\n", bcl_use); return 2; }
+    if (bcl_state_dirs(cache, sizeof cache, data, sizeof data)) {
+        fprintf(stderr, "boot-check: Boot Check's folders (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check) could not be made\n");
+        return 2;
+    }
+    if (bc_boot_id(id)) { fprintf(stderr, "boot-check: this start-up's ID could not be read\n"); return 2; }
+    bcl_root_cache(rcache, sizeof rcache);
+    if (notify) return bcl_notify(cache, data, id, rcache);
+
+    now = calloc(1, sizeof *now); good = calloc(1, sizeof *good); prev = calloc(1, sizeof *prev); d = calloc(1, sizeof *d);
+    if (!now || !good || !prev || !d) { fprintf(stderr, "boot-check: out of memory\n"); goto out; }
+    user = !bcl_login_running(data);
+    if ((parts = bcl_gather(now, id, rcache, user, why, sizeof why)) < 0) { fprintf(stderr, "boot-check: %s\n", why); goto out; }
+    bc_opts_load(&op);
+    int have_good = bc_good(good) == 0;
+    if (accept) {
+        if (!now->parts) {
+            fprintf(stderr, "boot-check: nothing of this start-up has been read yet, so there is nothing to mark as good; try again in a minute\n");
+            goto out;
+        }
+        if (bc_accept_all(now)) { fprintf(stderr, "boot-check: the good settings could not be saved\n"); goto out; }
+        fprintf(json ? stderr : stdout, "Marked this start-up's settings as your good settings.\n");
+        have_good = bc_good(good) == 0;
+    }
+    if (keep) {
+        int k = bcl_keep(json ? stderr : stdout, keep, now, good, have_good);
+        if (k) { rc = k; goto out; }
+        have_good = bc_good(good) == 0;
+    }
+    if (!(parts & BC_PART_USER)) {
+        const char *n = !user ? "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): they are shown as read now and stored by it."
+                              : "This start-up's desktop settings are shown as read now.";
+        if (accept && !user) n = "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): only the start-up settings were marked as good. Run --accept again in a few minutes.";
+        fprintf(json ? stderr : stdout, "%s\n", n);
+    }
+    int havep = bc_prev(now, prev) == 0;
+    if (json) bc_json(stdout, now, have_good ? good : NULL, havep ? prev : NULL);
+    else {
+        srs_out o;
+        so_text_init(&o, stdout);
+        bc_render(&o, now, have_good ? good : NULL, havep ? prev : NULL, &op);
+    }
+    if (have_good) bc_compare(good, now, d);
+    rc = (have_good && bcl_worth(d, &op)) || be_notifies(&now->end, op.notify_clean) ? 1 : 0;
+out:
+    free(now); free(good); free(prev); free(d);
+    return rc;
+}
+
 /* ---- explain (SRS 3.1, "Problems and errors"): the PC's warnings and errors, explained; or explain given lines ----
    Read only. Its output is redacted by default (log lines carry host names, serials, addresses and the user's name),
    like a saved report: --no-redact keeps them. Exit: 0 = done (a list) or at least one line explained; 3 = only lines
@@ -9402,6 +9832,7 @@ int srs_cli_main(int argc, char **argv)
         return cmd_explain(argc, argv);
     }
     if (!strcmp(cmd, "resets")) return cmd_resets(argc, argv);   /* 4.2.1: Reset history, read only */
+    if (!strcmp(cmd, "boot-check")) { srs_redact = redact_opt != 0; return cmd_bootcheck(argc, argv); }   /* 4.3: Boot Check; hidden identifiers unless --no-redact */
     if (!strcmp(cmd, "intel-imc-dump")) return mt_intel_dump(stdout);   /* srs-root only (root): Intel memory timings, read-only */
 #endif
     if (!strcmp(cmd, "guide")) {
