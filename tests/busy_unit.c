@@ -341,13 +341,17 @@ static void t_window_leaves_run_alone(void)
 }
 
 /* ---- Task 18 (spec 5.3): "your usual" RAM bandwidth from made-up history files (tests/busy_fixtures/history) ---- */
-static int usual(const char *file, int mts, int mb, double *w, double *c)
+#define DEF_SET "threads=16 seconds=1.0 code=AVX2"   /* a default run's settings field */
+
+static int usual_set(const char *file, const char *set, int mts, int mb, double *w, double *c)
 {
     char p[PATH_MAX + 32];
     snprintf(p, sizeof p, "%s/history/%s", g_fix, file);
     *w = *c = -1;
-    return bench_mem_usual(p, mts, mb, w, c);
+    return bench_mem_usual(p, set, mts, mb, w, c);
 }
+
+static int usual(const char *file, int mts, int mb, double *w, double *c) { return usual_set(file, DEF_SET, mts, mb, w, c); }
 
 /* mixed.tsv: 6 good 6000 MT/s MB rows (the oldest, 99000, outside the last 5), every kind of row that must not count
    between them (busy 10 % / 50 %, STOPPED, partial, write 0, "-" / "6000x" speed, another test, no RAM part, broken,
@@ -385,22 +389,41 @@ static void t_mem_usual_lines(void)
     char out[2][BENCH_MEM_LOW_LEN];
     int n;
     memset(out, 0, sizeof out);
-    n = bench_mem_low(0, 6000, 60, 82, 60, 82 * 0.69, out);   /* copy 31 % lower */
+    n = bench_mem_low(0, 0, 6000, 60, 82, 60, 82 * 0.69, out);   /* copy 31 % lower */
     CHECK(n == 1, "copy 31 %% lower: %d lines, want 1", n);
     CHECK(!strcmp(out[0], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"),
           "copy line: [%s]", out[0]);
-    n = bench_mem_low(0, 6000, 60, 82, 60 * 0.71, 82, out);   /* write 29 % lower */
+    n = bench_mem_low(0, 0, 6000, 60, 82, 60 * 0.71, 82, out);   /* write 29 % lower */
     CHECK(n == 0, "write 29 %% lower: %d lines, want 0", n);
-    n = bench_mem_low(0, 6000, 60, 82, 42, 82, out);          /* exactly 30 %: not MORE than 30 % */
+    n = bench_mem_low(0, 0, 6000, 60, 82, 42, 82, out);          /* exactly 30 %: not MORE than 30 % */
     CHECK(n == 0, "write exactly 30 %% lower: %d lines, want 0", n);
-    n = bench_mem_low(0, 6000, 60, 82, 30, 40, out);
+    n = bench_mem_low(0, 0, 6000, 60, 82, 30, 40, out);
     CHECK(n == 2, "both lower: %d lines, want 2", n);
     CHECK(n == 2 && !strcmp(out[0], "RAM write speed is much lower than your usual 60 GB/s - check memory interleaving and channels in the BIOS")
           && !strcmp(out[1], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"), "both: [%s] [%s]", out[0], out[1]);
-    CHECK(bench_mem_low(1, 6000, 60, 82, 30, 40, out) == 0, "busy now: a line");
-    CHECK(bench_mem_low(0, 0, 60, 82, 30, 40, out) == 0, "memory speed unknown: a line");
-    CHECK(bench_mem_low(0, 6000, 60, 82, 0, 0, out) == 0, "not measured (0): a line");
-    CHECK(bench_mem_low(0, 6000, 0, 0, 30, 40, out) == 0, "no usual (0): a line");
+    CHECK(bench_mem_low(1, 0, 6000, 60, 82, 30, 40, out) == 0, "busy now: a line");
+    CHECK(bench_mem_low(0, 0, 0, 60, 82, 30, 40, out) == 0, "memory speed unknown: a line");
+    CHECK(bench_mem_low(0, 1, 6000, 60, 82, 30, 40, out) == 0, "a RAM result not valid (KSM): a line");
+    CHECK(bench_mem_low(0, 0, 6000, 60, 82, 0, 0, out) == 0, "not measured (0): a line");
+    CHECK(bench_mem_low(0, 0, 6000, 0, 0, 30, 40, out) == 0, "no usual (0): a line");
+}
+
+/* settings.tsv: four default-settings rows (one only longer: seconds=2.0) -> the even-count median; rows with other
+   threads, vector code, block size (mem=) or RAM write method (mw=), RAM-NOT-VALID, and damaged inf / nan / 1e300 rows
+   never count (each would move the median) */
+static void t_mem_usual_same_settings(void)
+{
+    double w, c;
+    CHECK(usual("settings.tsv", 6000, 1000000, &w, &c) == 1 && NEAR(w, 61.5) && NEAR(c, 81.5),
+          "settings default: %.3f / %.3f GB/s, want 61.5 / 81.5 (4 rows: the mean of the middle two)", w, c);
+    CHECK(usual_set("settings.tsv", "threads=16 seconds=3.0 code=AVX2", 6000, 1000000, &w, &c) == 1 && NEAR(w, 61.5),
+          "a longer run (seconds=3.0): %.3f GB/s, want 61.5 (the run length does not matter)", w);
+    CHECK(usual_set("settings.tsv", DEF_SET " mw=stream", 6000, 1000000, &w, &c) == 1 && NEAR(w, 31.0) && NEAR(c, 41.0),
+          "mw=stream: %.3f / %.3f GB/s, want 31 / 41 (only the stream rows)", w, c);
+    CHECK(usual_set("settings.tsv", "threads=8 seconds=1.0 code=AVX2", 6000, 1000000, &w, &c) == 0, "threads=8 (one row): a usual");
+    CHECK(usual_set("settings.tsv", "threads=16 seconds=1.0 code=SSE2", 6000, 1000000, &w, &c) == 0, "code=SSE2 (one row): a usual");
+    CHECK(usual_set("settings.tsv", DEF_SET " mem=4096MiB", 6000, 1000000, &w, &c) == 0, "mem=4096MiB (one row): a usual");
+    CHECK(usual("settings.tsv", 6000, 1000000, &w, &c) == 1 && isfinite(w) && isfinite(c), "a damaged row made the usual inf / nan");
 }
 
 static void t_mem_usual_then_line(void)   /* the two together, as Cache & Memory uses them */
@@ -408,7 +431,7 @@ static void t_mem_usual_then_line(void)   /* the two together, as Cache & Memory
     char out[2][BENCH_MEM_LOW_LEN];
     double w, c;
     int n = -1;
-    if (usual("mixed.tsv", 6000, 1000000, &w, &c)) n = bench_mem_low(0, 6000, w, c, 59.5, 56.0, out);
+    if (usual("mixed.tsv", 6000, 1000000, &w, &c)) n = bench_mem_low(0, 0, 6000, w, c, 59.5, 56.0, out);
     CHECK(n == 1 && !strcmp(out[0], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"), "mixed + copy 56: %d lines", n);
 }
 
@@ -440,6 +463,7 @@ int main(void)
     t_mem_usual_needs_three();
     t_mem_usual_lines();
     t_mem_usual_then_line();
+    t_mem_usual_same_settings();
     hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;

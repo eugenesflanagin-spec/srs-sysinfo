@@ -850,29 +850,42 @@ static void dimms(int *count, int *mts, char *type, size_t tn, int *channels)
 
 static const char *const cm_row_name[CM_NLEVEL] = { "Memory (RAM)", "L1 cache", "L2 cache", "L3 cache" };
 
-/* low: 4.3 (spec 5.3) "RAM ... much lower than your usual ..." lines (nlow of them), made once before the result is
-   rendered (bench_save_render renders it twice: the saved file and the window / terminal) */
-typedef struct { cm_result r; double base; int mib, cancelled, nlow; char when[32], fclk[96], low[2][BENCH_MEM_LOW_LEN]; } cmctx;
+/* Worked out once before the result is rendered (bench_save_render renders it twice: the saved file and the window /
+   terminal): the sticks (dimms), which RAM cells are not valid (bad, nbad), and (4.3, spec 5.3) the "RAM ... much lower
+   than your usual ..." lines (low, nlow of them) */
+typedef struct {
+    cm_result r;
+    double base, peak;
+    int mib, cancelled, nlow, mts, nstick, nch, nbad, bad[CM_NTEST];
+    char when[32], fclk[96], type[32], low[2][BENCH_MEM_LOW_LEN];
+} cmctx;
+
+/* the sticks, and which RAM results are not a measurement */
+static void cm_ram_check(cmctx *x)
+{
+    int te;
+    dimms(&x->nstick, &x->mts, x->type, sizeof x->type, &x->nch);
+    /* 2.4.1: a RAM result above what the sticks can deliver is not a measurement (merged pages read from the cache);
+       peak = transfers/s x 8 bytes per 64-bit channel x channels, plus 10 % for rounding in the reported speed */
+    if (x->mts > 0 && x->nch > 0) x->peak = (double)x->mts * 1e6 * 8.0 * x->nch * 1.10 / (x->mib ? 1048576.0 : 1e6);
+    for (te = 0; te < CM_NTEST; te++) {
+        double v = x->r.v[CM_MEM][te];
+        if (te == CM_LAT || v <= 0) continue;
+        if (x->peak > 0 ? v > x->peak : (te == CM_READ && x->r.v[CM_MEM][CM_COPY] > 0 && v > 4.0 * x->r.v[CM_MEM][CM_COPY]))
+            x->bad[te] = 1, x->nbad++;
+    }
+}
 
 static void cm_render(srs_out *o, void *c)
 {
     static const int tabs[] = { 150, 290, 430, 570 }, tabs2[] = { 230 };
     cmctx *x = c;
-    int lv, te, mts = 0, n = 0, nch = 0, nbad = 0, bad[CM_NTEST] = { 0 };
-    char type[32];
-    double peak = 0;
+    int lv, te, mts = x->mts, n = x->nstick, nch = x->nch, nbad = x->nbad;
+    const int *bad = x->bad;
+    const char *type = x->type;
+    double peak = x->peak;
     so_siv_header(o, "Cache & Memory benchmark (bandwidth and latency of the RAM and each cache level)");
     bench_busy_note(o);   /* 4.3: another program was busy - under the title */
-    dimms(&n, &mts, type, sizeof type, &nch);
-    /* 2.4.1: a RAM result above what the sticks can deliver is not a measurement (merged pages read from the cache);
-       peak = transfers/s x 8 bytes per 64-bit channel x channels, plus 10 % for rounding in the reported speed */
-    if (mts > 0 && nch > 0) peak = (double)mts * 1e6 * 8.0 * nch * 1.10 / (x->mib ? 1048576.0 : 1e6);
-    for (te = 0; te < CM_NTEST; te++) {
-        double v = x->r.v[CM_MEM][te];
-        if (te == CM_LAT || v <= 0) continue;
-        if (peak > 0 ? v > peak : (te == CM_READ && x->r.v[CM_MEM][CM_COPY] > 0 && v > 4.0 * x->r.v[CM_MEM][CM_COPY]))
-            bad[te] = 1, nbad++;
-    }
     so_tabs(o, tabs, 4);
     so_row(o, 5, (const char *const[]){ "", "Read", "Write", "Copy", "Latency" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (lv = 0; lv < CM_NLEVEL; lv++) {
@@ -944,8 +957,8 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
 {
     cmctx *x = calloc(1, sizeof *x);
     time_t now = time(NULL);
-    char params[96], res[200], type[32], ms[16] = "";
-    int rc, lv, te, mts = 0, nd = 0, nch = 0;
+    char params[128], res[256], ms[16] = "";
+    int rc, lv, te;
     busy_result br;
     if (!x) return -1;
     x->mib = c->mb > 1e6;
@@ -957,23 +970,31 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
     x->base = base_clock_mhz();
     fclk(x->fclk, sizeof x->fclk);
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    /* 4.3 (spec 5.3): RAM write / copy much lower than the user's usual at this memory speed (memory interleaving or a
-       channel off in the BIOS), from the history BEFORE this run's line is added. A busy run never says it (busy_end
-       is what bench_save_render would call next; a run that was not measured counts as not busy) */
-    dimms(&nd, &mts, type, sizeof type, &nch);
+    cm_ram_check(x);
+    /* the settings: what changes the bandwidth (threads, vector code; 4.3: the RAM write method and the RAM block size,
+       written only when not the default, so a default run's settings stay exactly as before 4.3) and the run length */
+    {
+        char mw[16] = "", blk[24] = "";
+        if (c->mem_write == CM_MW_STREAM && cm_have_clzero()) snprintf(mw, sizeof mw, " mw=stream");   /* auto = CLZERO here */
+        if (c->mem_mib > 0 && c->mem_mib != 1024) snprintf(blk, sizeof blk, " mem=%ldMiB", c->mem_mib);   /* 1024 = the default */
+        snprintf(params, sizeof params, "threads=%d seconds=%.1f code=%s%s%s%s", x->r.threads, c->seconds,
+                 cm_isa_name(x->r.isa), mw, blk, c->run_mask ? " partial" : "");
+    }
+    /* 4.3 (spec 5.3): RAM write / copy much lower than the user's usual at this memory speed and these settings (memory
+       interleaving or a channel off in the BIOS), from the history BEFORE this run's line is added. A busy run, or one
+       with a RAM result that is not valid, never says it (busy_end is what bench_save_render would call next; a run that
+       was not measured counts as not busy) */
     busy_end(NULL);
-    if (mts > 0) {
+    if (x->mts > 0) {
         double uw, uc, k = (x->mib ? 1048576.0 : 1e6) / 1e9;   /* the run's MB/s (or MiB/s) -> GB/s */
         char hp[1100];
         bench_history_path(hp, sizeof hp);
-        if (bench_mem_usual(hp, mts, x->mib ? 1048576 : 1000000, &uw, &uc))
-            x->nlow = bench_mem_low(busy_last(&br) && br.warn, mts, uw, uc, x->r.v[CM_MEM][CM_WRITE] * k,
+        if (bench_mem_usual(hp, params, x->mts, x->mib ? 1048576 : 1000000, &uw, &uc))
+            x->nlow = bench_mem_low(busy_last(&br) && br.warn, x->nbad > 0, x->mts, uw, uc, x->r.v[CM_MEM][CM_WRITE] * k,
                                     x->r.v[CM_MEM][CM_COPY] * k, x->low);
-        snprintf(ms, sizeof ms, "%d", mts);
+        snprintf(ms, sizeof ms, "%d", x->mts);
     }
     bench_save_render("cachemem", cm_render, x, o);
-    snprintf(params, sizeof params, "threads=%d seconds=%.1f code=%s%s", x->r.threads, c->seconds, cm_isa_name(x->r.isa),
-             c->run_mask ? " partial" : "");
     res[0] = 0;
     for (lv = 0; lv < CM_NLEVEL; lv++) {
         size_t l = strlen(res);
@@ -983,6 +1004,7 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
             snprintf(res + l, sizeof res - l, te == CM_LAT ? " %.1fns" : " %.0f", x->r.v[lv][te]);
         }
     }
+    if (x->nbad) strncat(res, " RAM-NOT-VALID", sizeof res - strlen(res) - 1);   /* 4.3: never part of "your usual" */
     if (x->cancelled) strncat(res, " STOPPED", sizeof res - strlen(res) - 1);
     bench_history_mem(ms, x->mib ? "1048576" : "1000000");   /* 4.3: the memory speed ("-" unknown) and the MB unit, in bytes */
     bench_history_add("cachemem", params, res);

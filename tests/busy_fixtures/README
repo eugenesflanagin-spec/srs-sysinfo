@@ -35,5 +35,9 @@ history made-up Benchmark History files (bench-history.tsv, ten tab columns) for
         (latency), a result with no RAM part, a broken 3-column line and a 5-column line from before 4.3. Also three
         4800 MT/s lines (medians 41000 / 51000) and three MiB lines (mb_bytes 1048576, medians 57220 / 78200 MiB/s).
         two.tsv: only two good lines (too few for a usual).
+        settings.tsv (fix round 1): four 6000 MT/s lines with the default bandwidth settings (one only longer:
+        seconds=2.0), write 60000-63000 and copy 80000-83000 MB/s, so the even-count median is 61.5 / 81.5 GB/s; three
+        mw=stream lines (medians 31 / 41); and lines that must never count, each moving the median if counted: threads=8,
+        code=SSE2, mem=4096MiB, RAM-NOT-VALID, and damaged values inf, nan and 1e300.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

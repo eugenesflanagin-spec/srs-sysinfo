@@ -1185,6 +1185,33 @@ static int hist_int(const char *s, long *v)
     return e != s && *e == 0;
 }
 
+/* the value of one "key=value" word of a settings field ("" when the word is not there) */
+static void set_word(const char *s, const char *key, char *out, size_t n)
+{
+    size_t kl = strlen(key);
+    const char *p;
+    out[0] = 0;
+    for (p = s; p && *p; p = strchr(p, ' ')) {
+        while (*p == ' ') p++;
+        if (!strncmp(p, key, kl)) { snprintf(out, n, "%.*s", (int)strcspn(p + kl, " "), p + kl); return; }
+    }
+}
+
+/* two Cache & Memory settings fields measured alike: the same threads, vector code, RAM write method and RAM block
+   size (mw= / mem= only appear when not the default); the run length (seconds=) does not change the bandwidth */
+static int same_bw_settings(const char *a, const char *b)
+{
+    static const char *const keys[] = { "threads=", "code=", "mw=", "mem=" };
+    char va[64], vb[64];
+    size_t i;
+    for (i = 0; i < sizeof keys / sizeof *keys; i++) {
+        set_word(a, keys[i], va, sizeof va);
+        set_word(b, keys[i], vb, sizeof vb);
+        if (strcmp(va, vb)) return 0;
+    }
+    return 1;
+}
+
 static int dbl_cmp(const void *a, const void *b)
 {
     double x = *(const double *)a, y = *(const double *)b;
@@ -1197,14 +1224,14 @@ static double median_of(double *v, int n)   /* sorts v; n odd: the middle one, n
     return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
 }
 
-int bench_mem_usual(const char *hist_path, int mts, int mb_unit, double *write_gbs, double *copy_gbs)
+int bench_mem_usual(const char *hist_path, const char *settings, int mts, int mb_unit, double *write_gbs, double *copy_gbs)
 {
     double w[5], c[5];
     int n = 0;
     char *l = NULL;
     size_t cap = 0;
     FILE *f;
-    if (!hist_path || mts <= 0 || (mb_unit != 1000000 && mb_unit != 1048576) || !(f = fopen(hist_path, "r"))) return 0;
+    if (!hist_path || !settings || mts <= 0 || (mb_unit != 1000000 && mb_unit != 1048576) || !(f = fopen(hist_path, "r"))) return 0;
     while (getline(&l, &cap, f) > 0) {
         /* time test settings result build other_cpu_pct busiest busiest_core_pct mem_mts mb_bytes: split on the tabs
            (bench_history_add never writes an empty field; strtok would hide one in a broken line) */
@@ -1217,13 +1244,17 @@ int bench_mem_usual(const char *hist_path, int mts, int mb_unit, double *write_g
         while (k < 9 && (t = strchr(t, '\t'))) { *t++ = 0; col[++k] = t; }
         if (k < 9) continue;   /* a line before 4.3 (5 columns), the header's old form, or a broken line */
         col[9][strcspn(col[9], "\t")] = 0;   /* a later version's extra columns */
-        if (strcmp(col[1], "cachemem") || strstr(col[2], "partial") || strstr(col[3], "STOPPED")) continue;
+        if (strcmp(col[1], "cachemem") || strstr(col[2], "partial") || strstr(col[3], "STOPPED") || strstr(col[3], "NOT-VALID")) continue;
+        if (!same_bw_settings(col[2], settings)) continue;
         if (!hist_int(col[8], &v) || v != mts || !hist_int(col[9], &v) || v != mb_unit) continue;
         /* busy (ruling R4: the result line's own rule, busy.h); "-" = not measured = not busy */
         if (strcmp(col[5], "-") && atof(col[5]) >= BUSY_TOTAL_WARN_PCT) continue;
         if (strcmp(col[7], "-") && atof(col[7]) >= BUSY_CORE_WARN_PCT) continue;
         /* the RAM part of the result: "mem <read> <write> <copy> <latency>ns | L1 ...", in MB/s of mb_bytes; 0 = not measured */
-        if (strncmp(col[3], "mem ", 4) || sscanf(col[3] + 4, "%lf %lf %lf", &r, &wv, &cv) != 3 || !(wv > 0) || !(cv > 0)) continue;
+        if (strncmp(col[3], "mem ", 4) || sscanf(col[3] + 4, "%lf %lf %lf", &r, &wv, &cv) != 3) continue;
+        /* measured, and a real number: a damaged line ("inf", "nan", 1e300) never makes "your usual inf GB/s" */
+        if (!(wv > 0) || !(cv > 0) || !isfinite(wv) || !isfinite(cv) || wv * mb_unit / 1e9 >= 1e7 || cv * mb_unit / 1e9 >= 1e7)
+            continue;
         if (n == 5) { memmove(w, w + 1, 4 * sizeof *w); memmove(c, c + 1, 4 * sizeof *c); n = 4; }   /* the newest 5 */
         w[n] = wv; c[n] = cv; n++;
     }
@@ -1235,13 +1266,14 @@ int bench_mem_usual(const char *hist_path, int mts, int mb_unit, double *write_g
     return 1;
 }
 
-int bench_mem_low(int busy_now, int mts, double usual_w, double usual_c, double now_w, double now_c,
+int bench_mem_low(int busy_now, int not_valid, int mts, double usual_w, double usual_c, double now_w, double now_c,
                   char out[2][BENCH_MEM_LOW_LEN])
 {
     const char *what[2] = { "write speed", "copy speed" };
     double u[2] = { usual_w, usual_c }, v[2] = { now_w, now_c };
     int i, n = 0;
-    if (busy_now || mts <= 0) return 0;   /* a busy run is slow for another reason; without the speed there is no "usual" */
+    /* a busy run is slow for another reason, a "not valid" one is no measurement; without the speed there is no "usual" */
+    if (busy_now || not_valid || mts <= 0) return 0;
     for (i = 0; i < 2; i++)
         /* more than 30 % lower: v < 0.7 u, written as 10 v < 7 u so exactly 30 % is never a line by rounding */
         if (u[i] > 0 && v[i] > 0 && v[i] * 10 < u[i] * 7)
