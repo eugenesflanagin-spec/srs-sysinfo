@@ -9198,7 +9198,8 @@ static void bcl_nap(double s)
     while (nanosleep(&t, &t) && errno == EINTR) {}
 }
 
-/* the late watch (a child of the login step; it holds the login lock through the inherited descriptor): every 30 s, for up
+/* the late watch (a detached grandchild of the login step, stdio on /dev/null so its errors are dropped; it holds the login
+   lock through the inherited descriptor): every 30 s, for up
    to BC_LATE_MAX_S, look for srs-root's boot data of this start-up; when it comes, store it and hand over only the boot
    items (and the ending) that are due. Idle priority; no terminal. Test (SRS_TESTING=1): SRS_TEST_BOOTCHECK_LATE_S (the
    limit), SRS_TEST_BOOTCHECK_LATE_STEP_S (the time between looks), SRS_TEST_BOOTCHECK_LATE_PIDFILE (its PID, so a test

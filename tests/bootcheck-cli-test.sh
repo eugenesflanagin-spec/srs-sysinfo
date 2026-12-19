@@ -301,14 +301,14 @@ wait_late "srs-gui missing"
 wait_late "next login"
 
 echo "== srs-root's boot data comes late: the desktop items now, the boot items once it comes"
-export SRS_TEST_BOOTCHECK_BOOT_ID=$ID5 SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_LATE_S=8 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.5
+export SRS_TEST_BOOTCHECK_BOOT_ID=$ID5 SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_LATE_S=14 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.5
 cap 250   # a desktop item that differs (good: 304 W)
 # the root cache is still the previous start-up's ($ID4): not this start-up's. Its output is read through a pipe (2>&1 | cat),
 # as a caller that captures it would: the late watch must not keep the pipe open
 t0=$SECONDS
 rm -f "$TMP/npid"
 { GUI_STAY=4 sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$TMP/npid" "$SRS" boot-check --notify 2>&1; echo $? >"$TMP/rc.late"; } | cat >"$TMP/out" & NPID=$!
-sleep 4   # settle 1 s: the login step is long done; the root data comes only now
+sleep 4   # settle 1 s: the login step is long done (its srs-gui stays up 4 s)
 lp=$(cat "$LATEPID" 2>/dev/null); np=$(cat "$TMP/npid" 2>/dev/null)
 [ -n "$np" ] && [ -r "/proc/$np/status" ] && ok "late: the login step's srs-gui is still up (GUI_STAY)" || bad "late: the stand-in srs-gui is gone already"
 if [ -n "$lp" ] && [ -r "/proc/$lp/status" ]; then
@@ -316,10 +316,11 @@ if [ -n "$lp" ] && [ -r "/proc/$lp/status" ]; then
     [ "$pp" != "$np" ] && ok "late: the watch is not the login step's child (double fork: no zombie under srs-gui)" || bad "late: the watch's parent is the login step ($pp)"
     [ "$(readlink "/proc/$lp/fd/2")" = /dev/null ] && ok "late: the watch's stderr is /dev/null" || bad "late: the watch's stderr: $(readlink "/proc/$lp/fd/2")"
 else bad "late: no late watch running (pid file: '$lp')"; fi
-sleep 3   # the stand-in has ended (about 1 s + 4 s)
-kill -0 $NPID 2>/dev/null && bad "late: the login step's output pipe was still open after 7 s (the late watch holds it)" || ok "late: the output pipe closed with the login step's srs-gui (the watch has no stdout or stderr of ours)"
+# the root data comes now, at about 4 s (the watch looks for up to 14 s, every 0.5 s)
 sed -i "s/^\tVersion: 1820$/\tVersion: 1821/" "$R/dmidecode.txt"
 printf 'boot_id=%s\ncollected=1797670900\n' "$ID5" >"$R/boot-check/boot.txt.new" && mv "$R/boot-check/boot.txt.new" "$R/boot-check/boot.txt"
+sleep 3   # the stand-in has ended (about 1 s + 4 s)
+kill -0 $NPID 2>/dev/null && bad "late: the login step's output pipe was still open after 7 s (the late watch holds it)" || ok "late: the output pipe closed with the login step's srs-gui (the watch has no stdout or stderr of ours)"
 wait $NPID; rc=$(cat "$TMP/rc.late" 2>/dev/null); : >"$TMP/err"
 [ "$rc" = 0 ] && [ ! -s "$TMP/out" ] && ok "the login step: exit 0, nothing printed" || bad "late: exit $rc: $(cat "$TMP/out")"
 wait_late "late root data"

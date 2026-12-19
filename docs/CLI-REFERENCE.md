@@ -3501,7 +3501,7 @@ out (it then exits 0 at once). It waits until the desktop has settled (at most 2
 start-up, and when something is due writes `notify-pending.txt` and hands it to `srs-gui --boot-check-notify`. When
 srs-root's boot data is not there yet (the boot unit is still running), a small helper stays behind at idle priority: it
 looks every 30 seconds for up to 15 minutes, and when the data arrives it stores it and tells only what that adds (the BIOS
-and memory items, and the ending). `sysreport-search boot-check --accept` while the login step runs marks only the
+and memory items, and the ending). It runs in the background and prints nothing (its errors are dropped). `sysreport-search boot-check --accept` while the login step runs marks only the
 start-up settings and says so.
 
 On the made-up PC of `tests/bootcheck-cli-test.sh`, after `--accept` and a BIOS update that also lowered the GPU's power
@@ -3562,7 +3562,8 @@ Exit status: 0 nothing to report: no change since your good settings (software c
 on), no good settings yet (the first run), and no ending worth telling; 1 changes since your good settings or an ending
 worth telling (also after `--accept` or `--keep` when something still differs, such as desktop settings the login step had
 not stored yet, or changes you did not keep); 2 a bad option, a key that is not a Boot Check item, `--keep` with no good
-settings yet, no state folder, this start-up's ID not readable, or `--accept` with no settings read. With `--notify`: 0
+settings yet, no state folder, this start-up's ID not readable, `--accept` with no settings read, or (`--notify`) the
+login lock could not be taken. With `--notify`: 0
 nothing to tell, another login step already at work, or told (srs-gui's own status: 0 shown, 3 not shown); 3 the
 notification could not be shown (no `srs-gui`, no session bus or no notification service: the text is printed, nothing
 is recorded as told, and the next login tries again).
