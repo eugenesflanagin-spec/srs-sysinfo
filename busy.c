@@ -1,30 +1,39 @@
 /* busy.c - another program was busy during a benchmark or check (SRS 4.3). See busy.h. Read only (/proc, as the user).
  *
  * How a run is measured:
- *  - busy_begin: ONE scan of every /proc/<pid>/stat (the other programs' ticks; SRS's own processes found once, here), one
- *    /proc/stat read (the baseline and the CPU count: its cpuN lines) and /proc/uptime (the run's start, in ticks since boot).
- *  - CPU runs: a sampler thread reads /proc/stat at most once per BUSY_SAMPLE_MS, plus <root>/self/stat and the SRS pids
- *    found at the start (cheap per-pid files, never a new scan of /proc). Each reading is the others' share of all CPUs:
- *    busy time minus this process's ticks minus SRS's own processes' ticks (as cpk_other_share). total_pct = the highest
- *    rolling median of 5 readings (busy_median5), so one short spike never warns. busy_end adds one closing reading when
- *    the last one is older than half an interval (so a run shorter than one sample still gets a reading).
- *  - IO runs (storage, net, GPU): no thread; total_pct = the other programs' one-core % added up / the CPU count.
+ *  - busy_begin: ONE scan of every /proc/<pid>/stat (the other programs' ticks; SRS's own programs found once, here), one
+ *    /proc/stat read (the baseline and the CPU count: its cpuN lines), /proc/uptime (the run's start, in ticks since boot)
+ *    and this process's family (below).
+ *  - CPU runs: a sampler thread reads /proc/stat at most once per BUSY_SAMPLE_MS. With it, and never a new scan of /proc,
+ *    it reads only per-process files it already knows: this process's family - /proc/self/stat (utime + stime, and
+ *    cutime + cstime: the children it has reaped) and every live descendant found through the task/<tid>/children
+ *    listings (each a per-process file; up to BUSY_FAM_MAX processes) - and the SRS programs found at the start. A child
+ *    started during the run is in a children listing while it lives and in its parent's cutime once reaped, so the
+ *    family's sum only grows and a reaped child is never counted twice. Each reading is the others' share of all CPUs:
+ *    busy time minus the family's ticks minus SRS's other programs' ticks - the CPU checks' method (cpk_other_share,
+ *    spec 8 "same method and threshold"), so kernel time (kernel threads, interrupts) IS part of a CPU run's total, as
+ *    in the CPU checks. total_pct = the highest rolling median of 5 readings (busy_median5), so one short spike never
+ *    warns. busy_end adds one closing reading when the run had no sample yet or the last is older than half an interval.
+ *  - IO runs (storage, net, GPU): no thread; total_pct = the other programs' one-core % added up / the CPU count (the
+ *    one /proc/stat read at the start only gives the CPU count).
  *  - busy_end: ONE scan again; busy_top names the busiest other program (top-style, per process) and its one-core %.
- *  Kernel threads (PF_KTHREAD, ppid 2, pid 2), this process and its children (any depth), and SRS's own programs (srs-gui,
- *  sysreport-search, srs-burnerd, srs-root, srs-memtest*) are never "another program".
+ *  Naming (busy_scan, prog, prog_core_pct): kernel threads (PF_KTHREAD, ppid 2, pid 2), this process and its descendants,
+ *  and SRS's own programs (srs-gui, sysreport-search, srs-burnerd, srs-root, srs-memtest*) are never "another program".
  *
  * Test hook (SRS_TESTING=1 and an absolute SRS_TEST_BUSY_PROC=<dir>): <dir> replaces /proc and the real /proc is never read.
  *  - If <dir>/begin and <dir>/end both exist, everything busy_begin reads (the start scan, the first /proc/stat, uptime,
- *    self/stat) comes from <dir>/begin, and everything later (the sampler's and the closing /proc/stat reads, self/stat,
- *    the SRS pids, the end scan) from <dir>/end. Otherwise <dir> is used for both.
+ *    the family) comes from <dir>/begin, and everything later (the sampler's and the closing /proc/stat reads, the
+ *    family, the SRS pids, the end scan) from <dir>/end. Otherwise <dir> is used for both.
  *  - <dir>/wall_s (a decimal, seconds), when present and > 0, is the run's length used for the one-core % instead of the
  *    real clock, so a made-up 10 s run gives the same figures however long the real run took.
- *  - This process is <root>/self/stat's pid (its ticks too; no self/stat = pid getpid(), 0 ticks). The CPU count is the
- *    cpuN lines of <root>/stat. Ticks are sysconf(_SC_CLK_TCK) a second (100 on Linux).
+ *  - This process is <root>/self/stat's pid (no self/stat = getpid(), no family ticks); its children are listed in
+ *    <root>/self/task/<tid>/children, theirs in <root>/<pid>/task/<tid>/children. The CPU count is the cpuN lines of
+ *    <root>/stat. Ticks are sysconf(_SC_CLK_TCK) a second (100 on Linux).
  *  - A sampler reading whose stat total did not move (the end tree read again) is dropped, so with begin/ and end/ a CPU
  *    run has exactly one reading: end/stat against begin/stat.
  * busy_test_stat_reads / busy_test_scans count the /proc/stat reads and the /proc scans, busy_test_age_ms is added to
- * the clock busy_last compares with (tests/busy_unit.c only; not in busy.h).
+ * the clock busy_last compares with, busy_test_family / busy_test_root expose the family's ticks and the chosen root
+ * (tests/busy_unit.c only; not in busy.h).
  *
  * Link-clean: calls no bench.c, so_* or plat_* function (it is linked into tests through T43LIB).
  *
@@ -45,20 +54,28 @@
 /* test-only (tests/busy_unit.c): /proc/stat reads, /proc scans, and an age added to busy_last's clock */
 extern int busy_test_stat_reads, busy_test_scans;
 extern long long busy_test_age_ms;
+unsigned long long busy_test_family(const char *root);
+int busy_test_root(char *out, size_t n);
 int busy_test_stat_reads, busy_test_scans;
 long long busy_test_age_ms;
 
 #define PF_KTHREAD_FLAG 0x00200000u
-#define BUSY_OWN_MAX 64        /* SRS's own processes (and this process's children) followed during a run */
+#define BUSY_OWN_MAX 64        /* SRS's other programs followed during a run */
+#define BUSY_FAM_MAX 64        /* this process's live descendants followed in each reading */
 #define BUSY_KEEP_MS 60000     /* busy_last: a result older than this is never used */
 
-typedef struct { busy_proc p; int ppid; unsigned flags; int mark; } ent;   /* mark: 0 not known yet, 1 own, 2 other, 3 kthread */
+typedef struct {
+    busy_proc p;
+    unsigned long long cticks;   /* cutime + cstime: the children it has reaped */
+    int ppid, mark, desc;        /* mark: 0 not known yet, 1 own, 2 other, 3 kthread; desc: this process or a descendant */
+    unsigned flags;
+} ent;
 typedef struct { int pid; unsigned long long start, ticks; } own_proc;
 
 static struct {
     pthread_mutex_t api, mu;   /* api: one busy_* call at a time; mu: the sampler's stop flag and wake-up */
     pthread_cond_t cv;
-    int active, kind, stop, have_thread, hooked, ncpu, self_pid;
+    int active, kind, stop, have_thread, hooked, ncpu, self_pid, mono;   /* mono: the timed wait is on CLOCK_MONOTONIC */
     pthread_t th;
     char root_b[512], root_e[512];
     double hook_wall;          /* the hook's wall_s, 0 = the real clock */
@@ -67,20 +84,21 @@ static struct {
     long long t0_ms, last_read_ms;
     busy_proc *a; int na;      /* the other programs at the start */
     own_proc own[BUSY_OWN_MAX]; int nown;
-    unsigned long long busy0, tot0, self0; int have0;   /* the last /proc/stat reading */
+    unsigned long long busy0, tot0, fam0; int have0;    /* the last reading: /proc/stat, the family's ticks */
     double last5[5], peak; int nread, nsamp;             /* the readings: the last 5, their running peak median; reads */
     busy_result last;
 } g = { .api = PTHREAD_MUTEX_INITIALIZER, .mu = PTHREAD_MUTEX_INITIALIZER };
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
-static void init_cv(void)   /* the sampler's timed waits run on CLOCK_MONOTONIC (a clock change never wakes it early) */
+/* the sampler's timed waits run on CLOCK_MONOTONIC (a clock change never wakes it early). If that clock can't be set,
+ * no sampler runs: a CPU run then has the one closing reading over the whole run */
+static void init_cv(void)
 {
     pthread_condattr_t at;
-    pthread_condattr_init(&at);
-    pthread_condattr_setclock(&at, CLOCK_MONOTONIC);
-    pthread_cond_init(&g.cv, &at);
+    g.mono = !pthread_condattr_init(&at) && !pthread_condattr_setclock(&at, CLOCK_MONOTONIC) && !pthread_cond_init(&g.cv, &at);
     pthread_condattr_destroy(&at);
+    if (!g.mono) pthread_cond_init(&g.cv, NULL);
 }
 
 static long long now_ms(void)
@@ -118,14 +136,15 @@ static int read_pid_stat(const char *root, const char *name, ent *e)
 {
     char path[600], line[2048], *a, *z;
     unsigned long long ut, st, sv;
+    long long cut, cst;
     unsigned flags;
     int pid, ppid;
     size_t n, i;
     snprintf(path, sizeof path, "%s/%s/stat", root, name);
     if (read_file(path, line, sizeof line)) return -1;   /* the whole line: a name may even hold a newline */
     if (sscanf(line, "%d", &pid) != 1 || !(a = strchr(line, '(')) || !(z = strrchr(line, ')')) || z < a) return -1;
-    if (sscanf(z + 1, " %*c %d %*s %*s %*s %*s %u %*s %*s %*s %*s %llu %llu %*s %*s %*s %*s %*s %*s %llu",
-               &ppid, &flags, &ut, &st, &sv) != 5) return -1;
+    if (sscanf(z + 1, " %*c %d %*s %*s %*s %*s %u %*s %*s %*s %*s %llu %llu %lld %lld %*s %*s %*s %*s %llu",
+               &ppid, &flags, &ut, &st, &cut, &cst, &sv) != 7) return -1;
     memset(e, 0, sizeof *e);
     n = (size_t)(z - a - 1);
     if (n >= sizeof e->p.comm) n = sizeof e->p.comm - 1;
@@ -133,6 +152,7 @@ static int read_pid_stat(const char *root, const char *name, ent *e)
     for (i = 0; i < n; i++)   /* a name is any bytes a program chose: no control characters in SRS's lines */
         if ((unsigned char)e->p.comm[i] < 0x20 || e->p.comm[i] == 0x7f) e->p.comm[i] = '?';
     e->p.pid = pid; e->p.start = sv; e->p.ticks = ut + st; e->ppid = ppid; e->flags = flags;
+    e->cticks = (unsigned long long)(cut > 0 ? cut : 0) + (unsigned long long)(cst > 0 ? cst : 0);
     return 0;
 }
 
@@ -156,7 +176,7 @@ static ent *find_pid(ent *e, int n, int pid)
 }
 
 /* ONE scan of <root>: every process, sorted by pid (so busy_scan's list is too), each marked kthread (3), own (1: self, its
- * children at any depth, an SRS program) or other (2). Returns the list (free it) and its length in *n; NULL = none */
+ * descendants (desc 1), an SRS program) or other (2). Returns the list (free it) and its length in *n; NULL = none */
 static ent *scan_all(const char *root, int self_pid, int *n)
 {
     DIR *dir;
@@ -182,15 +202,12 @@ static ent *scan_all(const char *root, int self_pid, int *n)
     if (!ne) { free(e); return NULL; }
     qsort(e, (size_t)ne, sizeof *e, cmp_pid);
     for (i = 0; i < ne; i++) {
-        if ((e[i].flags & PF_KTHREAD_FLAG) || e[i].ppid == 2 || e[i].p.pid == 2) e[i].mark = 3;
-        else if (e[i].p.pid == self_pid || srs_prog(e[i].p.comm)) e[i].mark = 1;
-    }
-    for (i = 0; i < ne; i++) {   /* the rest: own when this process is an ancestor (at most 64 levels up), else other */
         ent *q = &e[i];
-        if (q->mark) continue;
-        for (k = 0; k < 64 && q && q->p.pid != self_pid; k++)
+        if ((q->flags & PF_KTHREAD_FLAG) || q->ppid == 2 || q->p.pid == 2) { e[i].mark = 3; continue; }
+        for (k = 0; k < 64 && q && q->p.pid != self_pid; k++)   /* is this process an ancestor (at most 64 levels up)? */
             q = q->ppid > 0 && q->ppid != q->p.pid ? find_pid(e, ne, q->ppid) : NULL;
-        e[i].mark = q && q->p.pid == self_pid ? 1 : 2;
+        e[i].desc = q && q->p.pid == self_pid;
+        e[i].mark = e[i].desc || srs_prog(e[i].p.comm) ? 1 : 2;
     }
     *n = ne;
     return e;
@@ -231,15 +248,59 @@ static int read_stat(const char *root, unsigned long long *busy, unsigned long l
     return 0;
 }
 
-static unsigned long long self_ticks(const char *root, int *pid)   /* this process's utime + stime (0 = not known) */
+/* add the children <root>/<who>/task/<tid>/children list (one small file per thread) to q, no pid twice; the new length */
+static int add_children(const char *root, const char *who, int *q, int nq)
 {
+    char path[600], buf[2048], *p, *end;
+    struct dirent *t;
+    DIR *d;
+    int j;
+    snprintf(path, sizeof path, "%s/%s/task", root, who);
+    if (!(d = opendir(path))) return nq;
+    while (nq < BUSY_FAM_MAX && (t = readdir(d))) {
+        if (t->d_name[0] < '0' || t->d_name[0] > '9') continue;
+        snprintf(path, sizeof path, "%s/%s/task/%s/children", root, who, t->d_name);
+        if (read_file(path, buf, sizeof buf)) continue;
+        for (p = buf; nq < BUSY_FAM_MAX; p = end) {
+            long v = strtol(p, &end, 10);
+            if (end == p) break;
+            for (j = 0; j < nq && q[j] != (int)v; j++) { }
+            if (v > 0 && j == nq) q[nq++] = (int)v;
+        }
+    }
+    closedir(d);
+    return nq;
+}
+
+/* this process's family: its utime + stime + cutime + cstime and the same of every live descendant (at most BUSY_FAM_MAX),
+ * found through the children listings - no /proc scan. A process that ends moves its ticks (and its reaped children's)
+ * into its parent's cutime / cstime, so the sum only grows: a reaped child is never counted twice. *pid = self's pid */
+static unsigned long long family_ticks(const char *root, int *pid)
+{
+    int q[BUSY_FAM_MAX], nq, i;
+    unsigned long long sum;
+    char name[16];
     ent e;
     if (read_pid_stat(root, "self", &e)) return 0;
     if (pid) *pid = e.p.pid;
-    return e.p.ticks;
+    sum = e.p.ticks + e.cticks;
+    nq = add_children(root, "self", q, 0);
+    for (i = 0; i < nq; i++) {   /* the list grows while it is walked: children, then theirs */
+        snprintf(name, sizeof name, "%d", q[i]);
+        if (read_pid_stat(root, name, &e)) continue;   /* ended since the listing: its ticks are in its parent's cutime */
+        sum += e.p.ticks + e.cticks;
+        nq = add_children(root, name, q, nq);
+    }
+    return sum;
 }
 
-/* ticks SRS's own processes (found at the start) gained since the last call: each re-read by pid, same start time only */
+unsigned long long busy_test_family(const char *root)   /* test-only */
+{
+    return root ? family_ticks(root, NULL) : 0;
+}
+
+/* ticks SRS's other programs (found at the start; not this process's family) gained since the last call: each re-read
+ * by pid, same start time only */
 static unsigned long long own_gain(const char *root)
 {
     unsigned long long sum = 0;
@@ -317,22 +378,23 @@ static void push(double pct)
     }
 }
 
-/* one reading: /proc/stat, this process and the SRS pids known from the start (the thread, or busy_end after the join) */
+/* one reading: /proc/stat, this process's family and the SRS pids known from the start (the thread, or busy_end after the
+ * join) */
 static void sample(const char *root)
 {
-    unsigned long long b, t, s, o;
+    unsigned long long b, t, f, o;
     g.last_read_ms = now_ms();
     g.nsamp++;
     if (read_stat(root, &b, &t, NULL)) return;
     if (g.have0 && t <= g.tot0) return;   /* the total did not move (a test tree read again): no reading, same baselines */
-    s = self_ticks(root, NULL);
+    f = family_ticks(root, NULL);
     o = own_gain(root);
-    if (g.have0) {
-        double ds = s >= g.self0 ? (double)(s - g.self0) : 0, db = b >= g.busy0 ? (double)(b - g.busy0) : 0;
-        double pct = (db - ds - (double)o) / (double)(t - g.tot0) * 100.0;
+    if (g.have0) {   /* a family member that left (re-parented away) makes the family shrink: that counts as 0, not less */
+        double df = f >= g.fam0 ? (double)(f - g.fam0) : 0, db = b >= g.busy0 ? (double)(b - g.busy0) : 0;
+        double pct = (db - df - (double)o) / (double)(t - g.tot0) * 100.0;
         push(pct > 0 ? pct : 0);
     }
-    g.busy0 = b; g.tot0 = t; g.self0 = s; g.have0 = 1;
+    g.busy0 = b; g.tot0 = t; g.fam0 = f; g.have0 = 1;
 }
 
 static void *sampler(void *arg)
@@ -399,7 +461,8 @@ static void end_locked(void)
         g.have_thread = 0;
     }
     t1 = now_ms();
-    /* the closing reading: when the run had no sample yet (shorter than one interval), or the last is older than half one */
+    /* the closing reading: when the run had no sample yet (shorter than one interval), or the last is older than half one -
+     * so it can come less than BUSY_SAMPLE_MS after the sampler's last read (never less than half of it) */
     if (g.kind == BUSY_CPU_RUN && (!g.nsamp || t1 - g.last_read_ms >= BUSY_SAMPLE_MS / 2)) sample(g.root_e);
     e = scan_all(g.root_e, g.self_pid, &ne);
     if (ne && (bp = malloc((size_t)ne * sizeof *bp)))
@@ -446,13 +509,13 @@ void busy_begin(int kind)
                       + (unsigned long long)up.tv_nsec / (1000000000ULL / (unsigned long long)g.hz);
     else g.run_start = ~0ULL;   /* not known: a process seen only at the end counts 0 */
     pid = (int)getpid();
-    g.self0 = self_ticks(g.root_b, &pid);
+    g.fam0 = family_ticks(g.root_b, &pid);
     g.self_pid = pid;
     e = scan_all(g.root_b, g.self_pid, &ne);
     g.a = ne ? malloc((size_t)ne * sizeof *g.a) : NULL;
     for (i = g.na = 0; i < ne; i++) {
         if (e[i].mark == 2 && g.a) g.a[g.na++] = e[i].p;
-        else if (e[i].mark == 1 && e[i].p.pid != g.self_pid && g.nown < BUSY_OWN_MAX) {
+        else if (e[i].mark == 1 && !e[i].desc && g.nown < BUSY_OWN_MAX) {   /* the family is read on its own */
             g.own[g.nown].pid = e[i].p.pid; g.own[g.nown].start = e[i].p.start; g.own[g.nown].ticks = e[i].p.ticks;
             g.nown++;
         }
@@ -462,13 +525,26 @@ void busy_begin(int kind)
     if (!g.ncpu && !g.hooked) { long c = sysconf(_SC_NPROCESSORS_ONLN); g.ncpu = c > 0 ? (int)c : 0; }
     g.t0_ms = g.last_read_ms = now_ms();
     g.active = 1;
-    if (g.kind == BUSY_CPU_RUN) {   /* the sampler blocks every signal: a benchmark's signals stay with the benchmark */
+    if (g.kind == BUSY_CPU_RUN && g.mono) {   /* the sampler blocks every signal: a benchmark's signals stay with it */
         sigfillset(&all);
         pthread_sigmask(SIG_SETMASK, &all, &old);
         g.have_thread = !pthread_create(&g.th, NULL, sampler, NULL);
         pthread_sigmask(SIG_SETMASK, &old, NULL);
     }
     pthread_mutex_unlock(&g.api);
+}
+
+int busy_test_root(char *out, size_t n)   /* test-only: the root busy_begin would read first (-1 = a run is going on) */
+{
+    int rc = -1;
+    pthread_mutex_lock(&g.api);
+    if (!g.active) {
+        roots();
+        if (out && n) snprintf(out, n, "%s", g.root_b);
+        rc = g.hooked;
+    }
+    pthread_mutex_unlock(&g.api);
+    return rc;
 }
 
 void busy_end(busy_result *r)

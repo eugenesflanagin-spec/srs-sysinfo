@@ -1,5 +1,5 @@
 /* tests/busy_unit.c - SRS 4.3: unit tests of the busy-PC sampler (busy.h) against the made-up /proc trees in
- * tests/busy_fixtures (see its README), plus one read-only look at the real /proc (busy_scan only). Build and run: make test-busy
+ * tests/busy_fixtures (see its README); the real /proc is never read. Build and run: make test-busy
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../busy.h"
@@ -12,9 +12,11 @@
 #include <time.h>
 #include <unistd.h>
 
-/* busy.c's test-only counters and clock offset (not in busy.h: nothing but this test uses them) */
+/* busy.c's test-only counters, clock offset and accessors (not in busy.h: nothing but this test uses them) */
 extern int busy_test_stat_reads, busy_test_scans;
 extern long long busy_test_age_ms;
+unsigned long long busy_test_family(const char *root);
+int busy_test_root(char *out, size_t n);
 
 static int g_fail, g_n;
 #define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -49,7 +51,7 @@ static void t_scan_excludes_kthreads_self_srs_children(void)
     char root[PATH_MAX + 32];
     busy_proc p[64];
     static const int want_a[] = { 1, 400, 700, 710, 711, 720, 730 }, want_b[] = { 1, 400, 700, 710, 711, 720, 740, 750 };
-    static const int never[] = { 2, 15, 16, 88, 500, 501, 502, 600, 601, 602, 603, 604 };
+    static const int never[] = { 2, 15, 16, 88, 500, 501, 502, 503, 600, 601, 602, 603, 604 };   /* 15: a busy kworker */
     int n, i;
     fix(root, sizeof root, "proc-a");
     n = busy_scan(root, 500, p, 64);
@@ -77,15 +79,6 @@ static void t_scan_excludes_kthreads_self_srs_children(void)
     CHECK(busy_scan(NULL, 500, p, 64) == 0, "NULL root");
 }
 
-static void t_scan_real_proc(void)   /* read only: the real /proc parses, never lists this test or kthreadd */
-{
-    busy_proc *p = malloc(8192 * sizeof *p);
-    int n = p ? busy_scan("/proc", (int)getpid(), p, 8192) : 0;
-    CHECK(n > 0, "real /proc: %d programs", n);
-    CHECK(!has_pid(p, n, (int)getpid()) && !has_pid(p, n, 2), "real /proc: lists self or kthreadd");
-    free(p);
-}
-
 static void t_top_one_core(void)
 {
     char ra[PATH_MAX + 32], rb[PATH_MAX + 32], prog[16];
@@ -97,10 +90,13 @@ static void t_top_one_core(void)
     na = busy_scan(ra, 500, a, 64);
     nb = busy_scan(rb, 500, b, 64);
     core = busy_top(a, na, b, nb, 10.0, 100, 100000, prog, sizeof prog, &sum);
-    CHECK(!strcmp(prog, "amiberry"), "busiest \"%s\", want amiberry", prog);
+    CHECK(!strcmp(prog, "amiberry"), "busiest \"%s\", want amiberry (the kworker's 30 %% is never a program)", prog);
     CHECK(NEAR(core, 58), "amiberry %.3f %% of one core, want 58", core);
-    CHECK(NEAR(sum, 58), "all others %.3f %% of one core, want 58 (missed-begin and gone-soon count 0)", sum);
-    CHECK(NEAR(sum / 16, 3.625), "total %.3f %% of 16 CPUs, want 3.6", sum / 16);
+    CHECK(NEAR(core / 16, 3.625), "amiberry %.3f %% of 16 CPUs, want 3.6", core / 16);
+    CHECK(NEAR(sum, 68), "all others %.3f %% of one core, want 68: amiberry 58 + late-start 10 (started at 100500, after "
+          "the run's start 100000); missed-begin and gone-soon count 0", sum);
+    busy_top(a, na, b, nb, 10.0, 100, 100600, prog, sizeof prog, &sum);
+    CHECK(NEAR(sum, 58), "run start 100600 (after late-start): %.3f, want 58 (late-start was missed at the start: 0)", sum);
     core = busy_top(a, na, b, nb, 0, 100, 100000, prog, sizeof prog, &sum);
     CHECK(core == 0 && !prog[0] && sum == 0, "wall 0: core %.1f prog \"%s\" sum %.1f, want 0 \"\" 0", core, prog, sum);
 }
@@ -121,6 +117,21 @@ static void t_top_started_midrun(void)
     CHECK(!strcmp(prog, "old") && NEAR(core, 10), "small prog buffer / NULL sum: \"%s\" %.2f", prog, core);
     core = busy_top(NULL, 0, NULL, 0, 10.0, 100, 1000, prog, sizeof prog, &sum);
     CHECK(core == 0 && !prog[0] && sum == 0, "nothing at all: 0");
+}
+
+static void t_family_ticks(void)   /* this process's family: self + its reaped children + live descendants */
+{
+    char r[PATH_MAX + 32];
+    unsigned long long fa, fb, fc;
+    fix(r, sizeof r, "proc-a"); fa = busy_test_family(r);
+    fix(r, sizeof r, "proc-b"); fb = busy_test_family(r);
+    fix(r, sizeof r, "proc-c"); fc = busy_test_family(r);
+    CHECK(fa == 1130, "proc-a family %llu, want 1130 (self 1000, child 501 120, grandchild 502 10)", fa);
+    CHECK(fb == 2320, "proc-b family %llu, want 2320 (+ self cutime/cstime 200: a child reaped during the run; + 503 150: "
+          "a child started during the run, listed by thread 505)", fb);
+    CHECK(fc == 2340, "proc-c family %llu, want 2340: 503 ended and was reaped (its 170 ticks moved to self's cutime/cstime); "
+          "counted once, so only its last 20 ticks are new", fc);
+    CHECK(busy_test_family("/nonexistent-busy-root") == 0, "no self/stat: 0");
 }
 
 static void t_median5_peak(void)
@@ -180,7 +191,8 @@ static void t_hook_io_run(void)   /* R3: begin/ and end/ snapshots, wall_s: the 
     CHECK(r.valid && r.warn == 2, "IO run: valid %d warn %d, want 1 2", r.valid, r.warn);
     CHECK(!strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58) && NEAR(r.prog_total_pct, 3.625),
           "IO run: \"%s\" %.3f %% (%.3f %%)", r.prog, r.prog_core_pct, r.prog_total_pct);
-    CHECK(NEAR(r.total_pct, 3.625), "IO run total %.3f, want 3.625 (58 / 16)", r.total_pct);
+    CHECK(NEAR(r.total_pct, 4.25), "IO run total %.3f, want 4.25 ((58 amiberry + 10 late-start) / 16; late-start counts only "
+          "with run_start from begin/uptime)", r.total_pct);
     CHECK(busy_warning(&r, out, sizeof out) && !strcmp(out, "another program was busy during this run: amiberry used 58 % of one "
           "core (4 % of the whole CPU): results will be lower"), "IO run text \"%s\"", out);
     CHECK(busy_last(&l) == 1 && !memcmp(&l, &r, sizeof r), "busy_last right after the run");
@@ -197,7 +209,10 @@ static void t_hook_cpu_run(void)
         busy_end(&r);
         CHECK(r.valid && r.warn == 2 && !strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58),
               "CPU run %d: valid %d warn %d \"%s\" %.2f", k, r.valid, r.warn, r.prog, r.prog_core_pct);
-        CHECK(NEAR(r.total_pct, 3.625), "CPU run %d: total %.3f, want 3.625 (stat: (1520 - 800 self - 140 own) / 16000)", k, r.total_pct);
+        /* stat: busy grew 2270 of 16000; minus the family 1190 (self 800, its reaped child 200, 501 40, 503 started in the
+         * run 150) and srs-gui 100 = 980: amiberry 580 + late-start 100 + the kworker's 300 (kernel time counts in a CPU
+         * run's total, as in the CPU checks) = 6.125 % (below 10: warn stays 2) */
+        CHECK(NEAR(r.total_pct, 6.125), "CPU run %d: total %.3f, want 6.125", k, r.total_pct);
     }
     hook(NULL);
 }
@@ -258,18 +273,19 @@ static void t_last_expires(void)
 
 static void t_hook_needs_testing(void)   /* SRS_TEST_BUSY_PROC is a test hook: off unless SRS_TESTING=1 and absolute */
 {
-    busy_result r;
-    unsetenv("SRS_TESTING");
+    char root[PATH_MAX + 64];
+    size_t n;
     hook("run");
-    busy_test_stat_reads = busy_test_scans = 0;
-    busy_begin(BUSY_IO_RUN);
-    busy_end(&r);
-    CHECK(!(!strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58) && NEAR(r.total_pct, 3.625)), "the hook was used without SRS_TESTING=1");
+    unsetenv("SRS_TESTING");
+    CHECK(busy_test_root(root, sizeof root) == 0 && !strcmp(root, "/proc"), "no SRS_TESTING=1: root \"%s\"", root);
     setenv("SRS_TESTING", "1", 1);
+    CHECK(busy_test_root(root, sizeof root) == 1 && (n = strlen(root)) > 10 && !strcmp(root + n - 10, "/run/begin"),
+          "the hook: root \"%s\", want .../run/begin", root);
     setenv("SRS_TEST_BUSY_PROC", "tests/busy_fixtures/run", 1);
-    busy_begin(BUSY_IO_RUN);
-    busy_end(&r);
-    CHECK(!(!strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58) && NEAR(r.total_pct, 3.625)), "a relative hook path was used");
+    CHECK(busy_test_root(root, sizeof root) == 0 && !strcmp(root, "/proc"), "a relative hook path: root \"%s\"", root);
+    hook("proc-a");
+    CHECK(busy_test_root(root, sizeof root) == 1 && (n = strlen(root)) > 7 && !strcmp(root + n - 7, "/proc-a"),
+          "no begin/ and end/: the dir itself, got \"%s\"", root);
     hook(NULL);
 }
 
@@ -278,9 +294,9 @@ int main(void)
     if (!realpath("tests/busy_fixtures", g_fix)) { printf("busy-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
     setenv("SRS_TESTING", "1", 1);
     t_scan_excludes_kthreads_self_srs_children();
-    t_scan_real_proc();
     t_top_one_core();
     t_top_started_midrun();
+    t_family_ticks();
     t_median5_peak();
     t_warning_texts();
     t_end_before_any_begin();
