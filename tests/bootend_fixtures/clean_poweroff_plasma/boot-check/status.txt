@@ -1,0 +1,9 @@
+list.txt ok
+prev-markers.json ok
+prev-kernel.json ok
+prev-tail.json ok
+prev-logind.json ok
+prev-ras.json ok
+pstore.txt ok
+habit.txt ok
+df.txt skipped not-read yet
