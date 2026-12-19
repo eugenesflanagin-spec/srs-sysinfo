@@ -14,6 +14,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bootcheck.h"
+#include "bootcheck_gui.h"   /* the words shared with the command line and the page */
 #include "sec.h"
 #include "srs.h"
 
@@ -27,7 +28,7 @@
 
 /* ---- words for one item ---------------------------------------------------------------------------------------------- */
 /* the label, with the unread groups' own words ("cpu.co" has no row: it stands for every core's CO) */
-static void label_of(const char *key, char *out, size_t n)
+void bc_item_label(const char *key, char *out, size_t n)
 {
     if (!strcmp(key, "cpu.co")) { snprintf(out, n, "Curve Optimizer"); return; }
     if (!strncmp(key, "gpu", 3) && key[3] && strspn(key + 3, "0123456789") == strlen(key + 3)) { snprintf(out, n, "GPU %s", key + 3); return; }
@@ -37,7 +38,7 @@ static void label_of(const char *key, char *out, size_t n)
 /* the label inside a sentence: "memory interleaving", but "Curve Optimizer", "BIOS version", "FCLK (fabric clock)" */
 static void label_in_text(const char *key, char *out, size_t n)
 {
-    label_of(key, out, n);
+    bc_item_label(key, out, n);
     if (!strncmp(out, "Curve Optimizer", 15) || !strncmp(out, "Mesa", 4)) return;
     if (isupper((unsigned char)out[0]) && islower((unsigned char)out[1])) out[0] = (char)tolower((unsigned char)out[0]);
 }
@@ -96,7 +97,7 @@ static void phrase(const bc_snap *now, const bc_diffs *all, const bc_diff *d, ch
 
 /* the notification's order: settings and measured, identity, software; within a group, the order given. A bios.date
    change next to a bios.version change is the same flash: said once */
-static int group_of(const bc_diff *d)
+int bc_diff_group(const bc_diff *d)
 {
     int k = bc_kind_of(d->key);
     if (k < 0) k = d->kind;
@@ -126,7 +127,7 @@ void bc_notify_text(const bc_snap *now, const bc_diffs *due, int end, char *titl
         int first = 1;
         for (int i = 0; i < nd; i++) {
             const bc_diff *d = &due->d[i];
-            if (group_of(d) != g) continue;
+            if (bc_diff_group(d) != g) continue;
             if (!strcmp(d->key, "bios.date") && has_key(due, "bios.version")) continue;   /* the same flash */
             if (named >= BCR_SHOW_MAX) { more++; continue; }
             phrase(now, due, d, ph, sizeof ph);
@@ -165,6 +166,40 @@ static void why_words(const bc_item *it, char *out, size_t n)
     else snprintf(out, n, "not readable here (%s)", it->val[0] ? it->val : "no reason given");
 }
 
+void bc_item_words(const bc_item *it, char *out, size_t n)
+{
+    if (!out || !n) return;
+    if (!it) { snprintf(out, n, "(none)"); return; }
+    if (it->ok) shown(it->key, it->val, out, n);
+    else why_words(it, out, n);
+}
+
+int bc_item_kind(const bc_item *it)
+{
+    if (!strcmp(it->key, "cpu.co")) return BC_SETTING;   /* the unread Curve Optimizer group */
+    int k = bc_kind_of(it->key);
+    return k < 0 ? it->kind : k;
+}
+
+const char *bc_kind_head(int kind)
+{
+    return kind == BC_SETTING ? "Settings" : kind == BC_MEASURED ? "Measured" : kind == BC_IDENTITY ? "Identity" : "Software";
+}
+
+void bc_diff_words(const bc_diffs *all, const bc_diff *d, char *lab, size_t ln, char *was, size_t wn, char *now, size_t nn,
+                   char *note, size_t notn)
+{
+    bc_item_label(d->key, lab, ln);
+    shown(d->key, d->was, was, wn);
+    if (d->state == BC_D_REMOVED) snprintf(now, nn, "gone");
+    else shown(d->key, d->now, now, nn);
+    if (note && notn) {
+        note[0] = 0;
+        if (!strcmp(d->key, "bios.date") && d->state == BC_D_CHANGED && !(all && has_key(all, "bios.version")))
+            snprintf(note, notn, "same BIOS version: re-flashed");
+    }
+}
+
 static const int tabs3[] = { 238, 476 };
 
 static int any_read(const bc_snap *s, int part)   /* an item of that part was read (stored or not) */
@@ -173,31 +208,27 @@ static int any_read(const bc_snap *s, int part)   /* an item of that part was re
     return 0;
 }
 
-static void diff_rows(srs_out *o, const bc_snap *now, const bc_diffs *d)
+static void diff_rows(srs_out *o, const bc_diffs *d)
 {
-    char lab[96], a[BC_VAL + 8], b[BC_VAL + 16], c[BC_VAL + 8];
+    char lab[96], a[BC_VAL + 8], b[BC_VAL + 64], c[BC_VAL + 8], note[64];
     so_tabs(o, tabs3, 2);
     for (int g = 0; g < 3; g++)
         for (int i = 0; i < d->n; i++) {
             const bc_diff *x = &d->d[i];
-            if (group_of(x) != g) continue;
-            label_of(x->key, lab, sizeof lab);
-            shown(x->key, x->now, a, sizeof a);
-            shown(x->key, x->was, c, sizeof c);
+            if (bc_diff_group(x) != g) continue;
+            bc_diff_words(d, x, lab, sizeof lab, c, sizeof c, a, sizeof a, note, sizeof note);
             if (x->state == BC_D_ADDED) snprintf(b, sizeof b, "new (%s)", kind_word(x->kind));
-            else if (x->state == BC_D_REMOVED) { snprintf(b, sizeof b, "was %s (%s)", c, kind_word(x->kind)); snprintf(a, sizeof a, "gone"); }
             else snprintf(b, sizeof b, "was %s (%s)", c, kind_word(x->kind));
-            if (!strcmp(x->key, "bios.date") && x->state == BC_D_CHANGED && !has_key(d, "bios.version"))
-                snprintf(b + strlen(b), sizeof b - strlen(b), "; same BIOS version: re-flashed");
+            if (note[0]) snprintf(b + strlen(b), sizeof b - strlen(b), "; %s", note);
             const char *cells[3] = { lab, a, b };
             so_row(o, 3, cells, (const int[]){ C_LABEL, g == 2 ? C_VALUE : C_ORANGE, C_GRAY });
         }
-    (void)now;
 }
 
-static int counts(const bc_diffs *d, const bc_opts *op)   /* the diffs that are worth telling (software only when wanted) */
+int bc_worth(const bc_diffs *d, const bc_opts *op)   /* the diffs that are worth telling (software only when wanted) */
 {
     int n = 0;
+    if (!d) return 0;
     for (int i = 0; i < d->n; i++) {
         int k = bc_kind_of(d->d[i].key);
         if (k < 0) continue;
@@ -207,9 +238,57 @@ static int counts(const bc_diffs *d, const bc_opts *op)   /* the diffs that are 
     return n;
 }
 
+int bc_state_words(const bc_snap *now, const bc_snap *good, int which, char *out, size_t n)
+{
+    char t1[40];
+    if (!out || !n) return 0;
+    out[0] = 0;
+    if (which == 2) {
+        if (!good) { snprintf(out, n, "none yet"); return 0; }
+        when(good->t_user > good->t_root ? good->t_user : good->t_root, t1, sizeof t1);
+        snprintf(out, n, "marked %s", t1);
+        return 1;
+    }
+    if (!now) return 0;
+    if (which == 0) {
+        when(now->t_root, t1, sizeof t1);
+        if (now->parts & BC_PART_ROOT) snprintf(out, n, "read at start-up by srs-root (%s)", t1);
+        else if (any_read(now, BC_PART_ROOT)) snprintf(out, n, "read now from srs-root's data, not stored yet");
+        else snprintf(out, n, "not read yet for this start-up (srs-root's boot data is not there yet)");
+        return (now->parts & BC_PART_ROOT) != 0;
+    }
+    when(now->t_user, t1, sizeof t1);
+    if (now->parts & BC_PART_USER) snprintf(out, n, "read after login (%s)", t1);
+    else if (any_read(now, BC_PART_USER)) snprintf(out, n, "read now, not stored yet (the login step stores them once the desktop has settled)");
+    else snprintf(out, n, "not read yet");
+    return (now->parts & BC_PART_USER) != 0;
+}
+
+const char *bc_end_source(const be_result *e)
+{
+    if (!e || (e->cls == BE_NOT_KNOWN && !e->why[0])) return NULL;
+    return e->from_root ? "(from srs-root's boot data)" : "(from the system journal, read as you)";
+}
+
+void bc_not_compared_words(int n, char *out, size_t on)
+{
+    if (!out || !on) return;
+    out[0] = 0;
+    if (n > 0) snprintf(out, on, "%d item%s not compared: not readable here, or not read yet for this start-up.", n, n == 1 ? " was" : "s were");
+}
+
+void bc_redact(char *s, size_t n)
+{
+    char *r;
+    if (!srs_redact || !s || !*s) return;
+    errno = 0;
+    if ((r = srs_redact_text(s))) { snprintf(s, n, "%s", r); free(r); }
+    else if (errno == ENOMEM) snprintf(s, n, "%s", "[hidden: out of memory while hiding identifiers]");
+}
+
 void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const bc_snap *prev, const bc_opts *op)
 {
-    char b[1200], t1[40], t2[40];
+    char b[1200];
     bc_diffs *d;
     if (!o) return;
     so_head(o, "Boot Check - what changed since your good settings");
@@ -218,21 +297,12 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
     {
         static const int tabs[] = { 238 };
         so_tabs(o, tabs, 1);
-        when(now->t_root, t1, sizeof t1);
-        when(now->t_user, t2, sizeof t2);
-        if (now->parts & BC_PART_ROOT) snprintf(b, sizeof b, "read at start-up by srs-root (%s)", t1);
-        else if (any_read(now, BC_PART_ROOT)) snprintf(b, sizeof b, "read now from srs-root's data, not stored yet");
-        else snprintf(b, sizeof b, "not read yet for this start-up (srs-root's boot data is not there yet)");
-        so_kv(o, "Boot settings", now->parts & BC_PART_ROOT ? C_VALUE : C_GRAY, b);
-        if (now->parts & BC_PART_USER) snprintf(b, sizeof b, "read after login (%s)", t2);
-        else if (any_read(now, BC_PART_USER)) snprintf(b, sizeof b, "read now, not stored yet (the login step stores them once the desktop has settled)");
-        else snprintf(b, sizeof b, "not read yet");
-        so_kv(o, "Login settings", now->parts & BC_PART_USER ? C_VALUE : C_GRAY, b);
-        if (good) {
-            when(good->t_user > good->t_root ? good->t_user : good->t_root, t1, sizeof t1);
-            snprintf(b, sizeof b, "marked %s", t1);
-            so_kv(o, "Good settings", C_VALUE, b);
-        } else so_kv(o, "Good settings", C_GRAY, "none yet");
+        int st = bc_state_words(now, good, 0, b, sizeof b);
+        so_kv(o, "Boot settings", st ? C_VALUE : C_GRAY, b);
+        st = bc_state_words(now, good, 1, b, sizeof b);
+        so_kv(o, "Login settings", st ? C_VALUE : C_GRAY, b);
+        st = bc_state_words(now, good, 2, b, sizeof b);
+        so_kv(o, "Good settings", st ? C_VALUE : C_GRAY, b);
     }
     so_par(o);
 
@@ -245,8 +315,7 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
         so_t(o, c, b);
         so_par(o);
     }
-    if (now->end.cls != BE_NOT_KNOWN || now->end.why[0])
-        so_note(o, now->end.from_root ? "(from srs-root's boot data)" : "(from the system journal, read as you)");
+    if (bc_end_source(&now->end)) so_note(o, bc_end_source(&now->end));
     if (now->end.ntail > 0) {
         so_t(o, C_LABEL, "The last warnings it logged:");
         so_par(o);
@@ -259,22 +328,20 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
     so_b(o, C_DEF, "Changed since your good settings");
     so_par(o);
     if (!good) {
-        so_t(o, C_VALUE, "No good settings yet, so nothing is reported as changed.");
+        so_t(o, C_VALUE, BCW_NO_GOOD);
         so_par(o);
-        so_t(o, C_VALUE, "Mark as my good settings?  sysreport-search boot-check --accept");
+        so_t(o, C_VALUE, BCW_ASK_GOOD "  sysreport-search boot-check --accept");
         so_par(o);
     } else {
         bc_compare(good, now, d);
-        if (!d->n) { so_t(o, C_GREEN, "Nothing changed since your good settings."); so_par(o); }
+        if (!d->n) { so_t(o, C_GREEN, BCW_SAME_GOOD); so_par(o); }
         else {
-            diff_rows(o, now, d);
-            int sw = d->n - counts(d, NULL);
-            if (sw && !(op && op->notify_software))
-                so_note(o, "Software updates (kernel, command line, microcode, scheduler, firmware) are listed but never notify on their own.");
+            diff_rows(o, d);
+            int sw = d->n - bc_worth(d, NULL);
+            if (sw && !(op && op->notify_software)) so_note(o, BCW_SOFTWARE);
         }
         if (d->unreadable) {
-            snprintf(b, sizeof b, "%d item%s not compared: not readable here, or not read yet for this start-up.", d->unreadable,
-                     d->unreadable == 1 ? " was" : "s were");
+            bc_not_compared_words(d->unreadable, b, sizeof b);
             so_note(o, b);
         }
     }
@@ -283,11 +350,11 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
     /* the changes since the previous start-up */
     so_b(o, C_DEF, "Changed since the previous start-up");
     so_par(o);
-    if (!prev) { so_t(o, C_GRAY, "No earlier start-up is stored yet."); so_par(o); }
+    if (!prev) { so_t(o, C_GRAY, BCW_NO_PREV); so_par(o); }
     else {
         bc_compare(prev, now, d);
-        if (!d->n) { so_t(o, C_VALUE, "Nothing changed since the previous start-up."); so_par(o); }
-        else diff_rows(o, now, d);
+        if (!d->n) { so_t(o, C_VALUE, BCW_SAME_PREV); so_par(o); }
+        else diff_rows(o, d);
     }
     so_par(o);
 
@@ -297,21 +364,16 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
     {
         static const int tabs[] = { 238 };
         static const int order[] = { BC_SETTING, BC_MEASURED, BC_IDENTITY, BC_SOFTWARE };
-        static const char *const head[] = { "Settings", "Measured", "Identity", "Software" };
         so_tabs(o, tabs, 1);
         for (int g = 0; g < 4; g++) {
             int first = 1;
             for (int i = 0; i < now->n; i++) {
                 const bc_item *it = &now->it[i];
-                int k = bc_kind_of(it->key);
-                if (k < 0) k = it->kind;
-                if (!strcmp(it->key, "cpu.co")) k = BC_SETTING;
-                if (k != order[g]) continue;
-                if (first) { so_t(o, C_GRAY, head[g]); so_par(o); first = 0; }
+                if (bc_item_kind(it) != order[g]) continue;
+                if (first) { so_t(o, C_GRAY, bc_kind_head(order[g])); so_par(o); first = 0; }
                 char lab[96], v[BC_VAL + 64];
-                label_of(it->key, lab, sizeof lab);
-                if (it->ok) shown(it->key, it->val, v, sizeof v);
-                else why_words(it, v, sizeof v);
+                bc_item_label(it->key, lab, sizeof lab);
+                bc_item_words(it, v, sizeof v);
                 so_kv(o, lab, it->ok ? C_VALUE : C_GRAY, v);
             }
         }
@@ -338,7 +400,7 @@ static void jdiffs(FILE *f, const bc_diffs *d)
     fputs("{\"changes\":[", f);
     for (int i = 0; i < d->n; i++) {
         const bc_diff *x = &d->d[i];
-        label_of(x->key, lab, sizeof lab);
+        bc_item_label(x->key, lab, sizeof lab);
         fprintf(f, "%s{\"key\":", i ? "," : "");
         jstr(f, x->key);
         fputs(",\"label\":", f); jstr(f, lab);
@@ -390,7 +452,7 @@ void bc_json(FILE *f, const bc_snap *now, const bc_snap *good, const bc_snap *pr
     for (int i = 0; i < now->n; i++) {
         const bc_item *it = &now->it[i];
         int k = bc_kind_of(it->key);
-        label_of(it->key, lab, sizeof lab);
+        bc_item_label(it->key, lab, sizeof lab);
         fprintf(f, "%s{\"key\":", i ? "," : "");
         jstr(f, it->key);
         fputs(",\"label\":", f); jstr(f, lab);

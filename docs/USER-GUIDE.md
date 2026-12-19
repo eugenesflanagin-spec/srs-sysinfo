@@ -2047,16 +2047,50 @@ remembers the settings you mark as good and, after each start-up, tells you what
 ended (a clean restart, or a shutdown that did not finish). It only reads: it never changes a setting.
 
 **Where to find it.** Operating system page -> **All N items** -> **Boot Check**, or type "boot check" into the search
-box (Ctrl+F). From a terminal: `sysreport-search boot-check`
-([CLI reference](CLI-REFERENCE.md#boot-check---boot-check-43)).
+box (Ctrl+F). The notification's **Open Boot Check** button opens the same tab (`srs-gui --gui-open=bootcheck`). The tab
+opens on its **Boot Check** page; its **Report** page is the item as text (what Copy and Save Report give). From a
+terminal: `sysreport-search boot-check` ([CLI reference](CLI-REFERENCE.md#boot-check---boot-check-43)).
 
 **How to start.**
 
 1. Set up your PC the way you like it (BIOS, CO, GPU tuning) and check it is stable.
-2. Run `sysreport-search boot-check --accept`. This marks this start-up's settings as your good settings.
-3. From then on, `sysreport-search boot-check` (or the item) lists what changed. With the Options switch *Check each
+2. Open the Boot Check page and press **Mark as my good settings?** (from a terminal: `sysreport-search boot-check
+   --accept`). This marks this start-up's settings as your good settings.
+3. From then on, the page (or `sysreport-search boot-check`) lists what changed. With the Options switch *Check each
    boot and tell me what changed* on, the check runs at each login and shows one desktop notification when something
    changed.
+
+<!-- Task 23: a screenshot of the Boot Check page goes here (docs/images/bootcheck-page.png, made-up start-ups, OCR-checked
+     for the host name before it is committed). -->
+
+**The page.** From the top:
+
+- A line in orange when **Refresh root data at boot** is off: "Refresh root data at boot is off: BIOS, memory timings
+  and the last start-up's ending need it". Turn it on in Options (one password prompt), or use Menu -> Run as root after
+  each start-up.
+- **Boot settings**, **Login settings** and **Good settings**: when each was read or marked, or "not read yet".
+- **How the last start-up ended**: one sentence, green for a normal end and red for one that was not. **The last
+  warnings it logged** opens to show that start-up's last warning lines.
+- **Changed since your good settings**: a table with the columns *Setting*, *Good settings*, *This start-up* and *Keep*.
+  **Keep** on a row adds just that change to your good settings (the other rows stay). "Nothing changed since your good
+  settings." when there is nothing to show.
+- **These are my good settings** marks everything this start-up has as good (with no good settings yet the button reads
+  **Mark as my good settings?**). If nothing of this start-up has been read yet, it says so and marks nothing; try again
+  in a minute.
+- **Show older boots...** lists the stored start-ups by number and date (up to 30); pick one to see what changed against
+  the start-up before it, and how that one ended.
+- **Read again** reads this start-up again now. Opening the page or reading again stores nothing and never counts as
+  being told: only the two buttons that mark settings as good store this start-up first, as `--accept` does.
+- Two options for the login notification: **Also tell me after a normal shutdown** and **Also tell me about kernel and
+  boot-option changes** (both off by default; saved in `~/.config/srs/boot-check.conf` when you click them).
+- **Changed since the previous start-up** and, folded away, **This start-up's settings** (everything read).
+
+Reading can take up to a minute when srs-root's boot data is not there (SRS then reads the system journal itself); the
+buttons are greyed until it is done.
+
+**On the Overview.** *Is my PC OK?* gets a **Boot Check** line once this start-up is stored: "No changes", "N settings
+changed since your good settings" or "No good settings marked yet", followed by "the last start-up ended normally" or
+"the last start-up did not end normally". It uses only what is stored, so it adds no work to the Overview's refresh.
 
 For the BIOS, memory and ending items Boot Check needs srs-root's data from this start-up: Options -> *Refresh root data at
 boot* (the boot unit), or Menu -> Run as root once after each start-up. Without it those rows say "not read yet for this
@@ -2084,8 +2118,9 @@ that on. If the notification cannot be shown (no notification service), nothing 
 again. When srs-root's boot data arrives after the login check (the boot unit is still busy), a small helper waits for it
 at idle priority, for up to 15 minutes, and tells only what that adds.
 
-**Keeping a change.** If a change is on purpose (a new BIOS, a new GPU limit), keep it: `sysreport-search boot-check
---keep bios.version,bios.date` keeps just those, `--accept` keeps everything. The keys are listed in the CLI reference.
+**Keeping a change.** If a change is on purpose (a new BIOS, a new GPU limit), keep it: **Keep** on its row, or
+`sysreport-search boot-check --keep bios.version,bios.date` keeps just those; **These are my good settings** (`--accept`)
+keeps everything. The keys are listed in the CLI reference.
 
 **Privacy.** The page masks identifiers (such as the disk UUID in the kernel command line) like a saved report; boot IDs
 are never shown. Everything stays on your PC: `~/.cache/srs/boot-check` (the last 30 start-ups) and

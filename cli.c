@@ -9022,6 +9022,7 @@ static int cmd_resets(int argc, char **argv)
 int bcl_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
 #define bc_dirs bcl_state_dirs
 #include "bootcheck.h"
+#include "bootcheck_gui.h"   /* the reading, the sentences and the words shared with the report item and srs-gui's page */
 #undef bc_dirs
 #include <sys/file.h>
 #include <sys/resource.h>
@@ -9042,88 +9043,13 @@ static const char *const bcl_use =
 
 static int bcl_testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
 
-/* srs-root's hand-over folder (as so_root_file and bc_settle): ~/.cache/srs/root */
-static void bcl_root_cache(char *out, size_t n)
-{
-    const char *h = getenv("HOME");
-    if (h && h[0] == '/') snprintf(out, n, "%s/.cache/srs/root", h);
-    else snprintf(out, n, "%s", "");
-}
-
-/* another process holds <data>/login.lock (a login step settling or watching for late data). Read only: /proc/locks,
-   matched by the inode (on btrfs the device numbers there and in stat differ); never takes the lock, so a login step
-   that starts at the same moment is never turned away. Not readable: 0 */
-static int bcl_login_running(const char *data)
-{
-    char p[4200], line[300];
-    struct stat st;
-    FILE *f;
-    int hit = 0;
-    snprintf(p, sizeof p, "%s/login.lock", data);
-    if (stat(p, &st) || !(f = fopen("/proc/locks", "re"))) return 0;
-    while (!hit && fgets(line, sizeof line, f)) {
-        char type[16];
-        unsigned long ino;
-        unsigned ma, mi;
-        if (strstr(line, "->")) continue;   /* a waiter */
-        if (sscanf(line, "%*d: %15s %*s %*s %*d %x:%x:%lu", type, &ma, &mi, &ino) == 4 && !strcmp(type, "FLOCK") && ino == (unsigned long)st.st_ino)
-            hit = 1;
-    }
-    fclose(f);
-    return hit;
-}
-
-/* how the last start-up ended: srs-root's boot data; without it (missing, from another start-up) the journal as the user.
-   The journal's "not known" is never stored (bc_update), so srs-root's data can still give it later */
-static void bcl_end(const char *root_cache, be_result *e)
-{
-    if (be_from_root(root_cache, e) < 0) be_from_live(e);
-}
-
-/* this start-up's snapshot: what is stored for it, and what is read now. user: the user part may be stored. Returns
-   bc_update's parts (now = the stored snapshot plus what was read now and not stored), -1 = error (why) */
+/* this start-up's snapshot: what is stored for it, and what is read now (bc_read_now, shared with srs-gui's page). user:
+   the user part may be stored. Returns bc_update's parts (now = the stored snapshot plus what was read now and not
+   stored), -1 = error (why). (An ending not stored stays in now->end, so "not known (why)" is still shown) */
 static int bcl_gather(bc_snap *now, const char *id, const char *root_cache, int user, char *why, size_t wn)
 {
-    bc_snap *st = calloc(1, sizeof *st);
-    be_result *e = calloc(1, sizeof *e);
-    int have, r;
-    if (!st || !e) { free(st); free(e); snprintf(why, wn, "out of memory"); return -1; }
-    have = bc_snap_for_boot(id, st) == 0;
-    memset(now, 0, sizeof *now);
-    now->format = BC_FORMAT;
-    snprintf(now->boot_id, sizeof now->boot_id, "%s", id);
-    bc_collect_root(root_cache, now);
-    if (!have || !(st->parts & BC_PART_USER)) bc_collect_user(now);   /* (a stored part is never replaced: not read again) */
-    if (!have || !(st->parts & BC_PART_END)) {
-        bcl_end(root_cache, e);
-        now->end = *e;
-        now->parts |= BC_PART_END;
-    }
-    r = bc_update(now, BC_PART_ROOT | BC_PART_END | (user ? BC_PART_USER : 0), why, wn);
-    free(st);
-    free(e);
-    return r;   /* (an ending not stored stays in now->end, so "not known (why)" is still shown) */
-}
-
-/* the changes worth telling: settings, identity, measured; software only when the user asked for it */
-static int bcl_worth(const bc_diffs *d, const bc_opts *op)
-{
-    int n = 0;
-    for (int i = 0; i < d->n; i++) {
-        int k = bc_kind_of(d->d[i].key);
-        if (k < 0 || (k == BC_SOFTWARE && !op->notify_software)) continue;
-        n++;
-    }
-    return n;
-}
-
-/* the text hidden like the rest of the command's output (fail closed: not checked = replaced) */
-static void bcl_red(char *s, size_t n)
-{
-    char *r;
-    if (!srs_redact || !s || !*s) return;
-    if ((r = srs_redact_text(s))) { snprintf(s, n, "%s", r); free(r); }
-    else if (errno == ENOMEM) snprintf(s, n, "%s", "[hidden: out of memory while hiding identifiers]");
+    bc_read_now(now, id, root_cache, 1, 1);
+    return bc_update(now, BC_PART_ROOT | BC_PART_END | (user ? BC_PART_USER : 0), why, wn);
 }
 
 /* the pending file of srs-gui --boot-check-notify (bootcheck_notify_gui.c): boot_id, title, body (one line: "\n" and
@@ -9159,8 +9085,8 @@ static int bcl_hand(const char *cache, const char *name, const bc_snap *now, con
 {
     char title[256], body[2048], p[4200];
     bc_notify_text(now, due, end, title, sizeof title, body, sizeof body);
-    bcl_red(title, sizeof title);
-    bcl_red(body, sizeof body);
+    bc_redact(title, sizeof title);
+    bc_redact(body, sizeof body);
     snprintf(p, sizeof p, "%s/%s", cache, name);
     if (bcl_pending(p, now, due, end, title, body)) {
         printf("%s\n%s\n", title, body);
@@ -9320,12 +9246,11 @@ out:
 
 /* --keep KEY,...: keep just those changes in the good settings. A key that is not a Boot Check item: exit 2; a key with
    nothing to keep (not different, not readable now, a part the good settings do not have): a plain sentence */
-static int bcl_keep(FILE *msg, const char *list, const bc_snap *now, const bc_snap *good, int have_good)
+static int bcl_keep(FILE *out, const char *list, const bc_snap *now, const bc_snap *good, int have_good)
 {
-    char buf[2048], *save = NULL, lab[96];
+    char buf[2048], *save = NULL;
     const char *keys[64];
     int nk = 0;
-    bc_diffs *d;
     snprintf(buf, sizeof buf, "%s", list);
     for (char *k = strtok_r(buf, ",", &save); k; k = strtok_r(NULL, ",", &save)) {
         while (*k == ' ') k++;
@@ -9340,35 +9265,13 @@ static int bcl_keep(FILE *msg, const char *list, const bc_snap *now, const bc_sn
     }
     if (!nk) { fprintf(stderr, "boot-check: --keep needs at least one key\n%s\n", bcl_use); return 2; }
     if (!have_good) { fprintf(stderr, "boot-check: there are no good settings yet to keep a change in: mark them first (--accept)\n"); return 2; }
-    if (!(d = calloc(1, sizeof *d))) { fprintf(stderr, "boot-check: out of memory\n"); return 2; }
-    bc_compare(good, now, d);
-    const char *take[64];
-    int nt = 0;
-    for (int i = 0; i < nk; i++) {
-        const bc_item *it = bc_snap_get(now, keys[i]), *g = bc_snap_get(good, keys[i]);
-        int differs = 0;
-        for (int j = 0; j < d->n; j++) if (!strcmp(d->d[j].key, keys[i])) differs = 1;
-        bc_label(keys[i], lab, sizeof lab);
-        if (!differs) {
-            const bc_item *grp = NULL;
-            for (int j = 0; j < now->n && !it; j++) {   /* an unread group over it ("cpu.co" for "cpu.co.3") */
-                size_t l = strlen(now->it[j].key);
-                if (!now->it[j].ok && !strncmp(keys[i], now->it[j].key, l) && keys[i][l] == '.') grp = &now->it[j];
-            }
-            if (it && !it->ok) fprintf(msg, "%s: not readable now (%s); nothing kept.\n", lab, it->val);
-            else if (grp) fprintf(msg, "%s: not readable now (%s); nothing kept.\n", lab, grp->val);
-            else if (it || g) fprintf(msg, "%s: not different from your good settings; nothing kept.\n", lab);
-            else fprintf(msg, "%s: not in this start-up's settings; nothing kept.\n", lab);
-            continue;
-        }
-        int part = it ? it->part : g ? g->part : 0;
-        if (!(good->parts & part)) { fprintf(msg, "%s: your good settings do not have that part yet; nothing kept (--accept marks everything).\n", lab); continue; }
-        if (!(now->parts & part)) { fprintf(msg, "%s: not stored for this start-up yet; nothing kept.\n", lab); continue; }
-        take[nt++] = keys[i];
-    }
-    free(d);
-    if (nt && bc_keep(now, take, nt)) { fprintf(stderr, "boot-check: the good settings could not be saved\n"); return 2; }
-    for (int i = 0; i < nt; i++) { bc_label(take[i], lab, sizeof lab); fprintf(msg, "%s: kept in your good settings.\n", lab); }
+    char *msg = malloc(8192);
+    if (!msg) { fprintf(stderr, "boot-check: out of memory\n"); return 2; }
+    int r = bc_keep_say(now, good, keys, nk, msg, 8192);   /* the sentences shared with srs-gui's Keep */
+    fputs(msg, out);
+    free(msg);
+    if (r == -2) { fprintf(stderr, "boot-check: out of memory\n"); return 2; }
+    if (r) { fprintf(stderr, "boot-check: the good settings could not be saved\n"); return 2; }
     return 0;
 }
 
@@ -9397,22 +9300,19 @@ static int cmd_bootcheck(int argc, char **argv)
         return 2;
     }
     if (bc_boot_id(id)) { fprintf(stderr, "boot-check: this start-up's ID could not be read\n"); return 2; }
-    bcl_root_cache(rcache, sizeof rcache);
+    bc_root_cache(rcache, sizeof rcache);
     if (notify) return bcl_notify(cache, data, id, rcache);
 
     now = calloc(1, sizeof *now); good = calloc(1, sizeof *good); prev = calloc(1, sizeof *prev); d = calloc(1, sizeof *d);
     if (!now || !good || !prev || !d) { fprintf(stderr, "boot-check: out of memory\n"); goto out; }
-    user = !bcl_login_running(data);
+    user = !bc_login_running();
     if ((parts = bcl_gather(now, id, rcache, user, why, sizeof why)) < 0) { fprintf(stderr, "boot-check: %s\n", why); goto out; }
     bc_opts_load(&op);
     int have_good = bc_good(good) == 0;
     if (accept) {
-        if (!(now->parts & (BC_PART_ROOT | BC_PART_USER))) {   /* an ending alone is no settings to mark as good */
-            fprintf(stderr, "boot-check: nothing of this start-up has been read yet, so there is nothing to mark as good; try again in a minute\n");
-            goto out;
-        }
-        if (bc_accept_all(now)) { fprintf(stderr, "boot-check: the good settings could not be saved\n"); goto out; }
-        fprintf(json ? stderr : stdout, "Marked this start-up's settings as your good settings.\n");
+        char msg[300];
+        if (bc_accept_say(now, msg, sizeof msg)) { fprintf(stderr, "boot-check: %s\n", msg); goto out; }   /* (refused: an ending alone) */
+        fprintf(json ? stderr : stdout, "%s\n", msg);
         have_good = bc_good(good) == 0;
     }
     if (keep) {
@@ -9420,14 +9320,11 @@ static int cmd_bootcheck(int argc, char **argv)
         if (k) { rc = k; goto out; }
         have_good = bc_good(good) == 0;
     }
-    if (!(parts & BC_PART_USER)) {
-        const char *n = !user ? "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): they are shown as read now and stored by it."
-                              : "This start-up's desktop settings are shown as read now.";
-        if (accept && !user) n = "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): only the start-up settings were marked as good. Run --accept again in a few minutes.";
-        fprintf(json ? stderr : stdout, "%s\n", n);
+    {
+        char notes[1200];
+        bc_parts_notes(now, user, accept, "Run --accept again", notes, sizeof notes);
+        fputs(notes, json ? stderr : stdout);
     }
-    if (accept && !(parts & BC_PART_ROOT))
-        fprintf(json ? stderr : stdout, "srs-root's data for this start-up is not there yet (BIOS, memory): only the desktop settings were marked as good. Run --accept again once it is there (Run as root, or Refresh root data at boot).\n");
     int havep = bc_prev(now, prev) == 0;
     if (json) bc_json(stdout, now, have_good ? good : NULL, havep ? prev : NULL);
     else {
@@ -9436,7 +9333,7 @@ static int cmd_bootcheck(int argc, char **argv)
         bc_render(&o, now, have_good ? good : NULL, havep ? prev : NULL, &op);
     }
     if (have_good) bc_compare(good, now, d);
-    rc = (have_good && bcl_worth(d, &op)) || be_notifies(&now->end, op.notify_clean) ? 1 : 0;
+    rc = (have_good && bc_worth(d, &op)) || be_notifies(&now->end, op.notify_clean) ? 1 : 0;
 out:
     free(now); free(good); free(prev); free(d);
     return rc;

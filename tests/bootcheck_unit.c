@@ -5,6 +5,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../bootcheck.h"
+#include "../bootcheck_gui.h"   /* 4.3 Task 9: the helpers shared by the CLI, the report item and the page */
 
 #include <errno.h>
 #include <stdio.h>
@@ -1563,6 +1564,46 @@ static void t_readers_make_no_folders(void)
     free(a); free(b);
 }
 
+/* Task 9: the helpers the command line, the report item and srs-gui's page share. bc_view stores nothing and makes no
+   folder; bc_login_running makes none either; bc_accept_say refuses an ending alone with the CLI's sentence; bc_keep_say's
+   sentences; bc_parts_notes words the "again" its caller gives */
+static void t_shared_helpers(void)
+{
+    char home[600], c[700], d[700], msg[2000];
+    snprintf(home, sizeof home, "%s/home-shared", scratch()); mkp(home);
+    setenv("HOME", home, 1);
+    snprintf(c, sizeof c, "%s/xc", home); setenv("XDG_CACHE_HOME", c, 1);
+    snprintf(d, sizeof d, "%s/xd", home); setenv("XDG_DATA_HOME", d, 1);
+    bc_snap *a = newsnap(), *g = newsnap();
+    snprintf(a->boot_id, sizeof a->boot_id, "%s", "0123456789abcdef0123456789abcdef");
+    bc_snap_set(a, "mem.interleave", BC_PART_ROOT, 1, "off");
+    a->parts = BC_PART_ROOT | BC_PART_END;
+    a->end.cls = BE_CLEAN;
+    CHECK(bc_view(a) == 0, "bc_view: nothing stored, so no part is stored");
+    CHECK(bc_snap_get(a, "mem.interleave") && !strcmp(bc_snap_get(a, "mem.interleave")->val, "off"), "bc_view keeps the item read now (shown)");
+    CHECK(a->end.cls == BE_CLEAN, "bc_view keeps the ending read now");
+    CHECK(!bc_login_running(), "no login step");
+    struct stat st;
+    CHECK(stat(c, &st) == -1 && stat(d, &st) == -1, "bc_view and bc_login_running made no folder");
+    a->parts = BC_PART_END;
+    CHECK(bc_accept_say(a, msg, sizeof msg) == 2 && !strcmp(msg, BCW_ACCEPT_NONE), "an ending alone: refused with the CLI's sentence");
+    CHECK(stat(d, &st) == -1, "the refusal wrote nothing");
+    bc_parts_notes(a, 0, 1, "Press it again", msg, sizeof msg);
+    CHECK(strstr(msg, "only the start-up settings were marked as good. Press it again in a few minutes.") != NULL, "notes: the caller's \"again\" (%s)", msg);
+    /* keep: good has interleaving on (root part), now off and stored */
+    bc_snap_set(g, "mem.interleave", BC_PART_ROOT, 1, "on");
+    bc_snap_set(g, "cpu.co.3", BC_PART_USER, 1, "-15");
+    g->parts = BC_PART_ROOT;
+    a->parts = BC_PART_ROOT;
+    bc_snap_set(a, "cpu.co.3", BC_PART_USER, 1, "+5");
+    const char *k2[2] = { "cpu.co.3", "bios.version" };
+    CHECK(bc_keep_say(a, g, k2, 2, msg, sizeof msg) == 0, "bc_keep_say: done");
+    CHECK(strstr(msg, "Curve Optimizer core 3: your good settings do not have that part yet") != NULL, "keep: a part the good settings lack (%s)", msg);
+    CHECK(strstr(msg, "not in this start-up's settings; nothing kept.") != NULL, "keep: an item in neither");
+    CHECK(stat(d, &st) == -1, "nothing kept: nothing written");
+    free(a); free(g);
+}
+
 /* the folders: XDG first, ~/.cache and ~/.local/share when unset or not absolute; made 0700 */
 static void t_dirs(void)
 {
@@ -1607,6 +1648,7 @@ int main(void)
     t_notify_text_more();
     t_render();
     t_readers_make_no_folders();
+    t_shared_helpers();
     /* Task 5: made-up data only, every state folder in the scratch folder (never the real ~/.cache/srs and friends) */
     setenv("SRS_TESTING", "1", 1);
     setenv("SRS_BASE_CLOCK_MHZ", "104", 1);   /* cpu_clock measures once per process: never the real TSC here */

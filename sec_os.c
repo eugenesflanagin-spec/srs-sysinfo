@@ -15,6 +15,7 @@
 #include "explain.h"
 #include "reset_hist.h"   /* 4.2.1: Reset history */
 #include "bootcheck.h"    /* 4.3: Boot Check */
+#include "bootcheck_gui.h"   /* 4.3: its reading shared with the command line and srs-gui's page */
 
 #include <ctype.h>
 #include <gnu/libc-version.h>
@@ -3489,32 +3490,32 @@ static void s_resets(srs_out *o)
 static void s_bootcheck(srs_out *o)
 {
     char id[33], rc[1100];
-    const char *h = getenv("HOME");
-    bc_snap *now = calloc(1, sizeof *now), *tmp = calloc(1, sizeof *tmp), *good = calloc(1, sizeof *good), *prev = calloc(1, sizeof *prev);
+    bc_snap *now = calloc(1, sizeof *now), *good = calloc(1, sizeof *good), *prev = calloc(1, sizeof *prev);
     bc_opts op;
-    if (!now || !tmp || !good || !prev) { so_err(o, "Boot Check: out of memory"); goto out; }
+    int busy = 0;
+    if (!now || !good || !prev) { so_err(o, "Boot Check: out of memory"); goto out; }
     if (bc_boot_id(id)) { so_head(o, "Boot Check - what changed since your good settings"); so_err(o, "This start-up's ID could not be read."); goto out; }
-    snprintf(rc, sizeof rc, "%s/.cache/srs/root", h && h[0] == '/' ? h : "/nonexistent");   /* srs-root's hand-over folder */
+    bc_root_cache(rc, sizeof rc);   /* srs-root's hand-over folder */
+    if (!rc[0]) snprintf(rc, sizeof rc, "/nonexistent");
     bc_opts_load(&op);
-    if (bc_snap_for_boot(id, now)) { memset(now, 0, sizeof *now); now->format = BC_FORMAT; snprintf(now->boot_id, sizeof now->boot_id, "%s", id); }
-    for (int part = BC_PART_ROOT; part <= BC_PART_USER; part <<= 1) {
-        if (now->parts & part) continue;
-        memset(tmp, 0, sizeof *tmp);
-        snprintf(tmp->boot_id, sizeof tmp->boot_id, "%s", id);
-        if (part == BC_PART_ROOT) bc_collect_root(rc, tmp);
-        else bc_collect_user(tmp);
-        for (int i = 0; i < tmp->n; i++)   /* shown, not stored: the parts bits stay as stored */
-            if (!bc_snap_get(now, tmp->it[i].key)) bc_snap_set(now, tmp->it[i].key, tmp->it[i].part, tmp->it[i].ok, tmp->it[i].val);
+    /* never the journal here (live_end 0: srs-root's boot data only), and never waiting: srs-gui's Boot Check page may be
+       reading in its worker at this moment; then only what is stored is shown */
+    if (bc_read_now(now, id, rc, 0, 0)) {
+        busy = 1;
+        memset(now, 0, sizeof *now);
+        now->format = BC_FORMAT;
+        snprintf(now->boot_id, sizeof now->boot_id, "%s", id);
     }
-    if (!(now->parts & BC_PART_END)) be_from_root(rc, &now->end);   /* (not there: "not known" with why) */
+    bc_view(now);   /* shown, not stored: the parts bits stay as stored */
     {
         int hg = bc_good(good) == 0, hp = bc_prev(now, prev) == 0;
         bc_render(o, now, hg ? good : NULL, hp ? prev : NULL, &op);
     }
-    if (!(now->parts & BC_PART_USER) || !(now->parts & BC_PART_END))
+    if (busy) so_note(o, "The Boot Check page is reading this start-up just now: only what is stored is shown here. Refresh in a moment.");
+    else if (!(now->parts & BC_PART_USER) || !(now->parts & BC_PART_END))
         so_note(o, "Not everything of this start-up is stored yet: sysreport-search boot-check reads and stores it (and reads the journal when srs-root's boot data is not there).");
 out:
-    free(now); free(tmp); free(good); free(prev);
+    free(now); free(good); free(prev);
 }
 
 const srs_item sec_os[] = {

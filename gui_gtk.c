@@ -59,7 +59,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include "cuda_toolkit.h"
 #include "runenv.h"
 #include "sensor_log_gui.h"   /* 4.2.1: the Sensors tab's CSV sensor log */
-#include "bootcheck_gui.h"   /* 4.3: Boot Check (the no-window notification mode) */
+#include "bootcheck_gui.h"   /* 4.3: Boot Check (its page, its Overview row, the no-window notification mode) */
 
 #include <dlfcn.h>
 #include <signal.h>
@@ -6921,7 +6921,7 @@ static const catdef g_cats[CAT_N] = {
 };
 
 enum { LV_UNK = -1, LV_OK, LV_WARN, LV_BAD };
-#define NCHECK 9
+#define NCHECK 10
 #define NFACT 8
 static const int g_card_cats[] = { CAT_CPU, CAT_GPU, CAT_MEM, CAT_STORAGE, CAT_OS, CAT_BOARD };
 #define NCARD ((int)(sizeof g_card_cats / sizeof g_card_cats[0]))
@@ -7660,6 +7660,15 @@ static void checks_collect(check *c)
         else snprintf(c[8].text, sizeof c[8].text, "Never slowed down by heat since start-up");
     }
     snprintf(c[8].tip, sizeof c[8].tip, "Thermal throttling events counted by the CPU (thermal_throttle/core_throttle_count).");
+
+    c[9].name = "Boot Check"; c[9].item = "bootcheck";   /* 4.3: what is stored for this start-up only (no reading here) */
+    {
+        int lv = bootcheck_overview_row(c[9].text, sizeof c[9].text);
+        if (lv == -2) c[9].show = 0;   /* nothing stored for this start-up */
+        else c[9].level = lv == 0 ? LV_OK : lv == 1 ? LV_WARN : lv == 2 ? LV_BAD : LV_UNK;
+    }
+    snprintf(c[9].tip, sizeof c[9].tip, "This start-up's stored Boot Check snapshot compared with your good settings, and how the last start-up "
+             "ended. Details opens the Boot Check page.");
 }
 
 /* ---- widgets ---- */
@@ -8449,6 +8458,18 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_widget_set_tooltip_text(ss, "Problems (where the tab opens): the PC's warnings and errors with filters, each explained in plain words, "
                                             "and a box to explain any line. Report: the Problems and errors item as text, read-only (what Copy and "
                                             "Save Report give; a saved report removes identifiers).");
+            gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
+            gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
+            gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
+        } else if (!strcmp(id, "bootcheck")) {   /* 4.3: Boot Check - the page (shown first; --gui-open=bootcheck) and the report */
+            GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
+            gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
+            gtk_stack_add_titled(GTK_STACK(st), bootcheck_page_new(), "bootcheck", "Boot Check");
+            gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
+            gtk_widget_set_tooltip_text(ss, "Boot Check (where the tab opens): how the last start-up ended, what changed since your good settings "
+                                            "and since the previous start-up, These are my good settings, Keep, Show older boots and the "
+                                            "notification options. Report: the Boot Check item as text, read-only (what Copy and Save Report give).");
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
@@ -9990,6 +10011,7 @@ int main(int argc, char **argv)
     srs_problems_async = pr_async;   /* 3.1: Problems and errors' report reads its logs in a worker thread */
     srs_mce_async = mc_async;        /* 4.0.1: the Machine Checks item reads the journal in a worker thread */
     srs_resets_async = rh_async;     /* 4.2.1: the Reset history item reads the journal in a worker thread */
+    bootcheck_bootroot_on = bootroot_on;   /* 4.3: the Boot Check page's status line (asked in its worker) */
     /* GTK_THEME (e.g. adw-gtk3-dark) would override the in-app theme choice: remember it for
        "Follow desktop", then let the Theme option drive Adwaita light / dark for this process */
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));

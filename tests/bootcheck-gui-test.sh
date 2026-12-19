@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# tests/bootcheck-gui-test.sh - SRS 4.3 Boot Check: srs-gui's Boot Check page (bootcheck_gui.c) and its Overview row, under
+# xvfb-run, on made-up start-ups. Run by make test-bootcheck as
+#
+#   tests/bootcheck-gui-test.sh SYSREPORT-SEARCH SRS-GUI      (absolute paths; only SRS-GUI is used)
+#
+# The window opens with --gui-open=bootcheck (what the notification's "Open Boot Check" starts). With SRS_TESTING=1 the
+# page writes its state to SRS_TEST_BOOTCHECK_DUMP once its reading (and the click SRS_TEST_BOOTCHECK_CLICK asks for) is
+# done, then srs-gui ends. Cases: the changed rows (Setting | Good | This start-up | Keep; the same words as the CLI: ON /
+# OFF, a CO value with its sign); "These are my good settings" (good.snap written; a second opening says nothing
+# changed); the same button refused for a start-up with only an ending stored (the CLI's sentence, no good.snap); Keep on
+# one row (only that item kept); the boot unit's status line (off: shown; on: not shown); no good settings ("Mark as my good
+# settings?"); nothing stored (opening the page makes no folder and writes no options); Show older boots (the list, any
+# boot against the one before it); a checkbox (boot-check.conf written only when it is clicked); the Overview row's
+# words; identifiers hidden (the command line's UUID), never a boot ID.
+#
+# SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
+# folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
+# folders per case; SRS_TESTING=1 with a made-up /proc (tests/bootcheck_fixtures/proc-amd), an empty made-up /sys and PM
+# table folder, a made-up boot ID and srs-root data (tests/bootcheck_fixtures/root-amd); SRS's GPU service socket points at
+# nothing; the journal is never read (SRS_TESTING=1 without a stand-in journalctl). No notification is sent, nothing is
+# marked as told. No load.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+. "$(dirname "$0")/private-bus.sh"
+GUI=${2:-}
+[ -x "$GUI" ] || { echo "usage: $0 SYSREPORT-SEARCH SRS-GUI"; exit 2; }
+command -v xvfb-run >/dev/null || { echo "  skip  no xvfb-run"; exit 0; }
+GUI=$(cd "$(dirname "$GUI")" && pwd)/$(basename "$GUI")
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+FIX=$SRC/tests/bootcheck_fixtures
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srs-bc-gui.XXXXXX") || exit 2
+chmod 700 "$TMP"
+LFD=
+cleanup() { for p in $(jobs -p); do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+. "$SRC/tests/private-runtime.sh" "$TMP"
+nok=0 nbad=0
+ok()  { printf '  ok    %s\n' "$*"; nok=$((nok + 1)); }
+bad() { printf '  FAIL  %s\n' "$*"; nbad=$((nbad + 1)); }
+HOSTN=$(cat /proc/sys/kernel/hostname 2>/dev/null)   # kept in the scratch folder only, never printed
+
+export LC_ALL=C.UTF-8 TZ=UTC SRS_TESTING=1 SRS_TEST_BOOTEND_NOW=1797670800 GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY DISPLAY SRS_TEST_RESETS_JOURNALCTL SRS_TEST_BOOTCHECK_BOOTROOT
+export SRS_BURNERD_SOCKET=/nonexistent/srs-test-no-srs-burnerd.sock
+export SRS_TEST_BOOTCHECK_PROC=$FIX/proc-amd SRS_TEST_SYSFS_ROOT=$TMP/sys SRS_RSMU_DIR=$TMP/rsmu SRS_SPD_DIR=$TMP/no-spd
+export SRS_BASE_CLOCK_MHZ=104 SRS_TEST_PM_LIMIT_DIR=$TMP/pm-limit
+mkdir -p "$TMP/sys" "$TMP/rsmu" "$SRS_TEST_PM_LIMIT_DIR"
+
+ID=0123456789abcdef0123456789abcdef      # this start-up (root-amd's boot.txt names it)
+ID0=fedcba9876543210fedcba9876543210     # the one before
+IDG=00112233445566778899aabbccddeeff     # the start-up the good settings came from
+ALLIDS="$ID $ID0 $IDG"
+export SRS_TEST_BOOTCHECK_BOOT_ID=$ID
+
+# fresh NAME: a new scratch home; srs-root's data for this start-up in ~/.cache/srs/root; nothing of Boot Check stored
+fresh() {
+    H=$TMP/case-$1; rm -rf "$H"; mkdir -p "$H/.config/srs" "$H/.cache/srs" "$H/.local/share" "$H/.local/state"
+    export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$H/.local/share XDG_STATE_HOME=$H/.local/state
+    printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    cp -r "$FIX/root-amd" "$H/.cache/srs/root"
+    C=$XDG_CACHE_HOME/srs/boot-check D=$XDG_DATA_HOME/srs/boot-check
+}
+# snap FILE SEQ BOOTID PARTS [ITEM-LINES...]: a stored start-up (format 1)
+snap() {
+    local f=$1 seq=$2 id=$3 parts=$4; shift 4
+    mkdir -p "$(dirname "$f")"; chmod 700 "$(dirname "$f")"
+    { printf 'srs-boot-check 1\nseq %s\nboot_id %s\nt_root 1797600000\nt_user 1797600060\nparts %s\n' "$seq" "$id" "$parts"
+      for l in "$@"; do printf '%s\n' "$l"; done; } >"$f"
+}
+END_CLEAN='end clean 1 2 1797590000000000 1797590000000000 plasmashell'
+END_LOST='end no-shutdown 1 0 1797590000000000 0 -'
+# stored: this start-up (seq 2: CO core 3 +5, interleaving OFF), the one before (seq 1) and the good settings (CO core 3
+# -15, interleaving ON)
+stored() {   # stored [END-LINE]
+    local e=${1:-$END_CLEAN}
+    mkdir -p "$C/boots" "$D"; chmod 700 "$C" "$D"
+    snap "$C/boots/000001-$ID0.snap" 1 $ID0 7 'item root 1 bios.version 1817' 'item root 1 mem.interleave on' 'item user 1 cpu.co.3 -15' \
+        'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet' "$END_CLEAN"
+    snap "$C/boots/000002-$ID.snap" 2 $ID 7 'item root 1 bios.version 1817' 'item root 1 mem.interleave off' 'item user 1 cpu.co.3 +5' \
+        'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet' "$e"
+}
+good() {
+    mkdir -p "$D"; chmod 700 "$D"
+    snap "$D/good.snap" 0 $IDG 3 'item root 1 bios.version 1817' 'item root 1 mem.interleave on' 'item user 1 cpu.co.3 -15' \
+        'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet'
+}
+# gui TAG [VAR=VALUE ...]: srs-gui on the Boot Check page under xvfb-run; its dump in $TMP/dump-TAG (DUMP=)
+gui() {
+    local tag=$1; shift
+    DUMP=$TMP/dump-$tag
+    rm -f "$DUMP"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_BOOTCHECK_DUMP="$DUMP" "$@" \
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new --gui-open=bootcheck >"$TMP/gui-$tag.out" 2>&1
+    GRC=$?
+    [ "$GRC" = 0 ] || bad "$tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-$tag.out")"
+    [ -s "$DUMP" ] || { bad "$tag: no dump"; : >"$DUMP"; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+    private "$tag"
+}
+private() {   # no boot ID, no host name, the command line's UUID hidden
+    local i
+    for i in $ALLIDS; do grep -qF "$i" "$DUMP" && { bad "$1: a boot ID is shown"; return; }; done
+    [ ${#HOSTN} -ge 3 ] && grep -qiF -- "$HOSTN" "$DUMP" && { bad "$1: the host name is shown"; return; }
+    grep -q '00000000-1111-2222-3333-444444444444' "$DUMP" && { bad "$1: the command line's UUID is shown"; return; }
+    ok "$1: no boot ID, no host name, the UUID hidden"
+}
+has() { grep -qxF -- "$1" "$DUMP"; }
+rows() { grep -c '^row ' "$DUMP"; }
+
+echo "== the changed rows (stored start-up vs good settings)"
+fresh changed; stored; good
+gui changed
+has 'row cpu.co.3|Curve Optimizer core 3|-15|+5|keep' && ok "row: Curve Optimizer core 3, good -15, now +5, Keep" || bad "CO row: $(grep '^row' "$DUMP")"
+has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && ok "row: Memory interleaving ON -> OFF (the CLI's words)" || bad "interleave row: $(grep '^row' "$DUMP")"
+[ "$(rows)" = 2 ] && ok "two changed rows, nothing else" || bad "$(rows) rows"
+has 'button-accept These are my good settings' && ok "the button: These are my good settings" || bad "accept button: $(grep '^button-accept' "$DUMP")"
+has 'button-older Show older boots...' && ok "the button: Show older boots..." || bad "older button: $(grep '^button-older' "$DUMP")"
+has 'ending The last start-up ended normally: a program (plasmashell) at Fri 10:33.' && ok "the ending: the stored clean shutdown, in the CLI's sentence" || bad "ending: $(grep '^ending' "$DUMP")"
+has 'prev-row cpu.co.3|Curve Optimizer core 3|-15|+5' && has 'prev-row mem.interleave|Memory interleaving|ON|OFF' && ok "changed since the previous start-up: the same two" || bad "prev rows: $(grep '^prev-' "$DUMP")"
+grep -q '^item os.cmdline|' "$DUMP" && ok "the full list has the command line (its UUID checked hidden below)" || bad "no command line item"
+has 'status Refresh root data at boot is off: BIOS, memory timings and the last start-up'"'"'s ending need it' && ok "boot unit off: the status line" || bad "status: $(grep '^status' "$DUMP")"
+has 'check-clean 0' && has 'check-software 0' && ok "both checkboxes off (no boot-check.conf)" || bad "checks: $(grep '^check-' "$DUMP")"
+has 'overview 1 2 settings changed since your good settings; the last start-up ended normally' && ok "Overview row: 2 settings changed; ended normally" || bad "overview: $(grep '^overview' "$DUMP")"
+[ ! -e "$XDG_CONFIG_HOME/srs/boot-check.conf" ] && ok "opening the page wrote no options" || bad "boot-check.conf written by opening the page"
+[ ! -e "$D/notified.txt" ] && ok "nothing marked as told (viewing is not telling)" || bad "notified.txt written: $(cat "$D/notified.txt")"
+
+echo "== the boot unit on: no status line"
+gui bootunit SRS_TEST_BOOTCHECK_BOOTROOT=1
+grep -q '^status Refresh' "$DUMP" && bad "boot unit on: the status line is still there" || ok "boot unit on: no status line"
+
+echo "== These are my good settings"
+fresh accept; stored; good
+GOOD0=$(cat "$D/good.snap")
+gui accept SRS_TEST_BOOTCHECK_CLICK=accept
+grep -q '^item user 1 cpu.co.3 +5$' "$D/good.snap" && grep -q '^item root 1 mem.interleave off$' "$D/good.snap" \
+    && ok "good.snap written: CO core 3 +5, interleaving off" || bad "good.snap: $(cat "$D/good.snap")"
+has "message Marked this start-up's settings as your good settings." && ok "the CLI's sentence: Marked ..." || bad "message: $(grep '^message' "$DUMP")"
+has 'none Nothing changed since your good settings.' && [ "$(rows)" = 0 ] && ok "after the click: nothing changed" || bad "after accept: $(grep -E '^(row|none)' "$DUMP")"
+gui accept2
+has 'none Nothing changed since your good settings.' && [ "$(rows)" = 0 ] && ok "a second opening: no changes" || bad "second dump: $(grep -E '^(row|none)' "$DUMP")"
+has 'overview 0 No changes; the last start-up ended normally' && ok "Overview row: No changes; ended normally" || bad "overview: $(grep '^overview' "$DUMP")"
+grep -qE '^(v|end) ' "$D/notified.txt" 2>/dev/null && bad "something marked as told: $(cat "$D/notified.txt")" || ok "still nothing marked as told (notified.txt holds no item and no ending)"
+
+echo "== These are my good settings with only an ending stored: refused"
+fresh endonly
+mkdir -p "$C/boots" "$D"; chmod 700 "$C" "$D"
+snap "$C/boots/000001-$ID.snap" 1 $ID 4 "$END_CLEAN"
+printf 'boot_id=%s\ncollected=1797670800\n' $ID0 >"$HOME/.cache/srs/root/boot-check/boot.txt"   # srs-root's data from another start-up
+exec {LFD}>"$D/login.lock"; flock -n $LFD   # a login step at work (still settling): the desktop part is not stored
+gui endonly SRS_TEST_BOOTCHECK_CLICK=accept
+exec {LFD}>&-
+[ ! -e "$D/good.snap" ] && ok "refused: no good.snap" || bad "good.snap written: $(cat "$D/good.snap")"
+has 'message Nothing of this start-up has been read yet, so there is nothing to mark as good; try again in a minute.' \
+    && ok "the CLI's refusal sentence" || bad "refusal: $(grep '^message' "$DUMP")"
+has 'button-accept Mark as my good settings?' && ok "no good settings: the button reads Mark as my good settings?" || bad "button: $(grep '^button-accept' "$DUMP")"
+
+echo "== Keep on one row"
+fresh keep; stored; good
+gui keep SRS_TEST_BOOTCHECK_CLICK=keep:cpu.co.3
+grep -q '^item user 1 cpu.co.3 +5$' "$D/good.snap" && grep -q '^item root 1 mem.interleave on$' "$D/good.snap" \
+    && ok "good.snap: CO core 3 kept (+5), interleaving still ON" || bad "good.snap: $(cat "$D/good.snap")"
+has 'message Curve Optimizer core 3: kept in your good settings.' && ok "the CLI's sentence: kept in your good settings" || bad "message: $(grep '^message' "$DUMP")"
+has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && [ "$(rows)" = 1 ] && ok "one row left: interleaving" || bad "rows: $(grep '^row' "$DUMP")"
+
+echo "== no good settings"
+fresh nogood; stored "$END_LOST"
+gui nogood
+has 'button-accept Mark as my good settings?' && ok "the button reads Mark as my good settings?" || bad "button: $(grep '^button-accept' "$DUMP")"
+has 'none No good settings yet, so nothing is reported as changed.' && [ "$(rows)" = 0 ] && ok "nothing reported as changed" || bad "nogood: $(grep -E '^(row|none)' "$DUMP")"
+grep -q '^overview 2 No good settings marked yet; the last start-up did not end normally' "$DUMP" && ok "Overview row: a problem (the ending), no good settings yet" || bad "overview: $(grep '^overview' "$DUMP")"
+[ ! -e "$D/good.snap" ] && ok "no good.snap written by opening the page" || bad "good.snap written"
+
+echo "== nothing stored: opening the page makes no folder"
+fresh empty
+gui empty
+[ ! -e "$C" ] && [ ! -e "$D" ] && ok "no ~/.cache/srs/boot-check, no ~/.local/share/srs/boot-check" || bad "folders made: $(ls -d "$C" "$D" 2>/dev/null)"
+[ ! -e "$XDG_CONFIG_HOME/srs/boot-check.conf" ] && ok "no boot-check.conf" || bad "boot-check.conf written"
+grep -q '^parts-boot read now from srs-root' "$DUMP" && ok "the boot settings: read now from srs-root's data, not stored yet" || bad "parts: $(grep '^parts' "$DUMP")"
+has 'overview -2 hidden' && ok "Overview row hidden (nothing stored for this start-up)" || bad "overview: $(grep '^overview' "$DUMP")"
+
+echo "== Show older boots"
+fresh older; stored; good
+gui older SRS_TEST_BOOTCHECK_CLICK=older
+[ "$(grep -c '^older-boot ' "$DUMP")" = 2 ] && grep -q '^older-boot 2|Start-up 2 ' "$DUMP" && grep -q '^older-boot 1|Start-up 1 ' "$DUMP" \
+    && ok "the list: start-ups 2 and 1 (by number, never a boot ID)" || bad "older list: $(grep '^older' "$DUMP")"
+has 'older-row cpu.co.3|Curve Optimizer core 3|-15|+5' && has 'older-row mem.interleave|Memory interleaving|ON|OFF' \
+    && ok "start-up 2 against the one before it" || bad "older rows: $(grep '^older-row' "$DUMP")"
+
+echo "== a checkbox writes the options only when clicked"
+fresh check; stored; good
+gui check SRS_TEST_BOOTCHECK_CLICK=clean
+grep -qx 'notify_clean=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null && grep -qx 'notify_software=0' "$XDG_CONFIG_HOME/srs/boot-check.conf" \
+    && ok "Also tell me after a normal shutdown: notify_clean=1 saved" || bad "boot-check.conf: $(cat "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null)"
+has 'check-clean 1' && ok "the checkbox shows it" || bad "check: $(grep '^check-' "$DUMP")"
+
+srs_rt_check && nok=$((nok + 1)) || { bad "the real runtime folder changed"; }
+echo "bootcheck-gui-test: $nok ok, $nbad FAIL"
+[ $nbad = 0 ]

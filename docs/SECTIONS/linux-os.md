@@ -1167,6 +1167,8 @@ nothing and tells nothing. See [User Guide 6.19](../USER-GUIDE.md#619-boot-check
   says why: "not readable here (no srs-burnerd)", "not readable here (not an AMD CPU)", "card asleep" (a GPU that is not
   woken), "not read yet for this start-up".
 - A note when part of this start-up is not stored yet: `sysreport-search boot-check` reads and stores it.
+- In srs-gui, while the Boot Check page is reading this start-up at that moment, the item shows only what is stored, with
+  a note to refresh in a moment (one reading at a time).
 
 **Healthy / typical values.** "Nothing changed since your good settings." and an ending that is a clean restart or power
 off. A new BIOS shows as changed BIOS version and date; memory and CO rows that are back to factory after a flash are the
@@ -1194,7 +1196,10 @@ matching and never shown.
 
 **Background.** `sysreport-search boot-check` prints the same page and stores this start-up; `--accept`, `--keep` and
 `--notify` (the login step) are in the [CLI reference](../CLI-REFERENCE.md#boot-check---boot-check-43). The login step's
-desktop notification is shown by `srs-gui --boot-check-notify`.
+desktop notification is shown by `srs-gui --boot-check-notify`. In srs-gui the tab opens on the **Boot Check** page
+(`--gui-open=bootcheck`): the same facts as a table with **Keep** per row, **These are my good settings**, **Show older
+boots...** and the two notification options ([User Guide 6.19](../USER-GUIDE.md#619-boot-check-what-changed-since-my-good-settings-43));
+this item is its **Report** page. The Overview's *Is my PC OK?* list has a **Boot Check** line from what is stored.
 
 ---
 ## Intel RST service  

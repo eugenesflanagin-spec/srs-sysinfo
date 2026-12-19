@@ -10,6 +10,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bootcheck.h"
+#include "bootcheck_gui.h"   /* the helpers shared by the command line, the report item and the page (below) */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -17,7 +18,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <pthread.h>
 #include <pwd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -324,6 +327,20 @@ static int complete_parts(const bc_snap *now, int want)
     return p;
 }
 
+/* now = what is stored (st), plus the caller's own items of the parts not stored (shown as they are, never compared);
+   m = scratch the size of a snapshot */
+static void merge_view(const bc_snap *st, bc_snap *now, bc_snap *m)
+{
+    memcpy(m, st, sizeof *m);
+    for (int i = 0; i < now->n; i++)
+        if (!(st->parts & now->it[i].part) && !bc_snap_get(m, now->it[i].key))
+            bc_snap_set(m, now->it[i].key, now->it[i].part, now->it[i].ok, now->it[i].val);
+    if (!(st->parts & BC_PART_END)) m->end = now->end;
+    if (!(st->parts & BC_PART_ROOT)) m->t_root = 0;
+    if (!(st->parts & BC_PART_USER)) m->t_user = 0;
+    memcpy(now, m, sizeof *now);
+}
+
 /* ---- bc_update ----------------------------------------------------------------------------------------------------- */
 static void say(char *why, size_t wn, const char *s) { if (why && wn) snprintf(why, wn, "%s", s); }
 
@@ -408,15 +425,7 @@ int bc_update(bc_snap *now, int want, char *why, size_t wn)
     unlock_state(lk);
     if (!stored_ok) { free(st); free(m); say(why, wn, "the boot's file could not be written"); return -1; }
 
-    /* now = what is stored, plus the caller's own items of the parts not stored (shown as they are, never compared) */
-    memcpy(m, st, sizeof *m);
-    for (int i = 0; i < now->n; i++)
-        if (!(st->parts & now->it[i].part) && !bc_snap_get(m, now->it[i].key))
-            bc_snap_set(m, now->it[i].key, now->it[i].part, now->it[i].ok, now->it[i].val);
-    if (!(st->parts & BC_PART_END)) m->end = now->end;
-    if (!(st->parts & BC_PART_ROOT)) m->t_root = 0;
-    if (!(st->parts & BC_PART_USER)) m->t_user = 0;
-    memcpy(now, m, sizeof *now);
+    merge_view(st, now, m);
     free(st);
     free(m);
     if ((want & BC_PART_ROOT) && !(now->parts & BC_PART_ROOT)) say(why, wn, "the root data for this start-up is not there yet");
@@ -849,4 +858,163 @@ int bc_opts_save(const bc_opts *o)
              "# notify_clean: also tell me after a normal shutdown; notify_software: also tell me about kernel and boot-option changes\n"
              "notify_clean=%d\nnotify_software=%d\n", o->notify_clean ? 1 : 0, o->notify_software ? 1 : 0);
     return write_atomic(p, text);
+}
+
+/* ---- shared by cmd_bootcheck (cli.c), the [bootcheck] item (sec_os.c) and the Boot Check page (bootcheck_gui.c) ---------
+   One copy of the reading and of the sentences, so the three say the same thing. See bootcheck_gui.h. */
+void bc_root_cache(char *out, size_t n)
+{
+    const char *h = getenv("HOME");
+    if (h && h[0] == '/') snprintf(out, n, "%s/.cache/srs/root", h);
+    else snprintf(out, n, "%s", "");
+}
+
+/* matched by the inode (on btrfs the device numbers in /proc/locks and in stat differ); never takes the lock, so a login
+   step that starts at the same moment is never turned away */
+int bc_login_running(void)
+{
+    char cache[PATH_MAX], data[PATH_MAX], p[PATH_MAX], line[300];
+    struct stat st;
+    FILE *f;
+    int hit = 0;
+    if (dirs_ro(cache, sizeof cache, data, sizeof data) || path_in(p, sizeof p, data, "login.lock")) return 0;
+    if (stat(p, &st) || !(f = fopen("/proc/locks", "re"))) return 0;
+    while (!hit && fgets(line, sizeof line, f)) {
+        char type[16];
+        unsigned long ino;
+        unsigned ma, mi;
+        if (strstr(line, "->")) continue;   /* a waiter */
+        if (sscanf(line, "%*d: %15s %*s %*s %*d %x:%x:%lu", type, &ma, &mi, &ino) == 4 && !strcmp(type, "FLOCK") && ino == (unsigned long)st.st_ino)
+            hit = 1;
+    }
+    fclose(f);
+    return hit;
+}
+
+static pthread_mutex_t read_mx = PTHREAD_MUTEX_INITIALIZER;   /* one reading at a time (the readers are not re-entrant) */
+
+int bc_read_now(bc_snap *now, const char *id, const char *root_cache, int live_end, int wait)
+{
+    if (!now || !id) return -1;
+    if (wait) pthread_mutex_lock(&read_mx);
+    else if (pthread_mutex_trylock(&read_mx)) return -1;
+    bc_snap *st = calloc(1, sizeof *st);
+    int have = st && bc_snap_for_boot(id, st) == 0;
+    memset(now, 0, sizeof *now);
+    now->format = BC_FORMAT;
+    snprintf(now->boot_id, sizeof now->boot_id, "%s", id);
+    bc_collect_root(root_cache ? root_cache : "", now);
+    if (!have || !(st->parts & BC_PART_USER)) bc_collect_user(now);   /* (a stored part is never replaced: not read again) */
+    if (!have || !(st->parts & BC_PART_END)) {
+        be_result *e = calloc(1, sizeof *e);
+        if (e) {
+            if (be_from_root(root_cache ? root_cache : "", e) < 0 && live_end) be_from_live(e);
+            now->end = *e;   /* (be_from_root's "not known" with why when it is not there and the journal is not read) */
+            now->parts |= BC_PART_END;
+            free(e);
+        }
+    }
+    free(st);
+    pthread_mutex_unlock(&read_mx);
+    return 0;
+}
+
+int bc_view(bc_snap *now)
+{
+    if (!now) return -1;
+    bc_snap *st = calloc(1, sizeof *st), *m = calloc(1, sizeof *m);
+    if (!st || !m) { free(st); free(m); return -1; }
+    if (bc_snap_for_boot(now->boot_id, st)) {   /* nothing stored for it: a snapshot with no parts */
+        memset(st, 0, sizeof *st);
+        st->format = BC_FORMAT;
+        snprintf(st->boot_id, sizeof st->boot_id, "%s", now->boot_id);
+    }
+    merge_view(st, now, m);
+    free(st);
+    free(m);
+    return now->parts;
+}
+
+int bc_accept_say(const bc_snap *now, char *msg, size_t mn)
+{
+    if (msg && mn) msg[0] = 0;
+    if (!now || !(now->parts & (BC_PART_ROOT | BC_PART_USER))) {   /* an ending alone is no settings to mark as good */
+        if (msg && mn) snprintf(msg, mn, "%s", BCW_ACCEPT_NONE);
+        return 2;
+    }
+    if (bc_accept_all(now)) {
+        if (msg && mn) snprintf(msg, mn, "the good settings could not be saved");
+        return -1;
+    }
+    if (msg && mn) snprintf(msg, mn, "%s", BCW_MARKED);
+    return 0;
+}
+
+void bc_parts_notes(const bc_snap *now, int user, int accept, const char *again, char *out, size_t n)
+{
+    size_t l;
+    if (!out || !n) return;
+    out[0] = 0;
+    if (!now) return;
+    if (!again) again = "Mark them again";
+    if (!(now->parts & BC_PART_USER)) {
+        if (accept && !user)
+            snprintf(out, n, "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): only the start-up settings "
+                             "were marked as good. %s in a few minutes.\n", again);
+        else if (!user)
+            snprintf(out, n, "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): they are shown as read now "
+                             "and stored by it.\n");
+        else snprintf(out, n, "This start-up's desktop settings are shown as read now.\n");
+    }
+    l = strlen(out);
+    if (accept && !(now->parts & BC_PART_ROOT) && l < n)
+        snprintf(out + l, n - l, "srs-root's data for this start-up is not there yet (BIOS, memory): only the desktop settings were marked as good. "
+                                 "%s once it is there (Run as root, or Refresh root data at boot).\n", again);
+}
+
+static void say_add(char *msg, size_t mn, const char *lab, const char *what)
+{
+    size_t l = strlen(msg);
+    if (l < mn) snprintf(msg + l, mn - l, "%s: %s\n", lab, what);
+}
+
+int bc_keep_say(const bc_snap *now, const bc_snap *good, const char *const *keys, int nkeys, char *msg, size_t mn)
+{
+    char lab[96], b[BC_VAL + 96];
+    const char *take[64];
+    int nt = 0;
+    bc_diffs *d;
+    if (!msg || !mn) return -2;
+    msg[0] = 0;
+    if (!now || !good || (nkeys > 0 && !keys)) return -2;
+    if (!(d = calloc(1, sizeof *d))) return -2;
+    bc_compare(good, now, d);
+    for (int i = 0; i < nkeys && nt < 64; i++) {
+        const char *k = keys[i];
+        if (!k) continue;
+        const bc_item *it = bc_snap_get(now, k), *g = bc_snap_get(good, k);
+        int differs = 0;
+        for (int j = 0; j < d->n; j++) if (!strcmp(d->d[j].key, k)) differs = 1;
+        bc_item_label(k, lab, sizeof lab);
+        if (!differs) {
+            const bc_item *grp = NULL;
+            for (int j = 0; j < now->n && !it; j++) {   /* an unread group over it ("cpu.co" for "cpu.co.3") */
+                size_t l = strlen(now->it[j].key);
+                if (!now->it[j].ok && !strncmp(k, now->it[j].key, l) && k[l] == '.') grp = &now->it[j];
+            }
+            if (it && !it->ok) { snprintf(b, sizeof b, "not readable now (%s); nothing kept.", it->val); say_add(msg, mn, lab, b); }
+            else if (grp) { snprintf(b, sizeof b, "not readable now (%s); nothing kept.", grp->val); say_add(msg, mn, lab, b); }
+            else if (it || g) say_add(msg, mn, lab, "not different from your good settings; nothing kept.");
+            else say_add(msg, mn, lab, "not in this start-up's settings; nothing kept.");
+            continue;
+        }
+        int part = it ? it->part : g ? g->part : 0;
+        if (!(good->parts & part)) { say_add(msg, mn, lab, "your good settings do not have that part yet; nothing kept (marking all of this start-up's settings as good takes it)."); continue; }
+        if (!(now->parts & part)) { say_add(msg, mn, lab, "not stored for this start-up yet; nothing kept."); continue; }
+        take[nt++] = k;
+    }
+    free(d);
+    if (nt && bc_keep(now, take, nt)) return -1;
+    for (int i = 0; i < nt; i++) { bc_item_label(take[i], lab, sizeof lab); say_add(msg, mn, lab, "kept in your good settings."); }
+    return 0;
 }
