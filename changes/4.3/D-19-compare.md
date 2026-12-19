@@ -118,4 +118,14 @@ does not line up with its older runs. Names are at most 47 characters, with no t
 Older lines that hold `STOPPED` or `SELFTEST-FAILED` anywhere in the result are skipped whole. A `,` decimal (written
 by the GUI in a locale that uses one) is read as a `.`.
 
+**A run on one CCD is compared only with runs on the same CCD (Task 32).** `ccd=` stays in the options key, so `threads=16
+ccd=0`, `threads=16 ccd=1` and `threads=16` never match each other. On top of that, when this run's options hold a `ccd=`
+token (at the start of the options or after a space; `xccd=1` is not one), no old `bench-history.tsv` line is ever a
+candidate: CCD runs are new in 4.3, and an old line with no settings (matched on test + row only) would otherwise be
+compared with it. The comparison starts with the second run on that CCD.
+
+### Docs to fold
+"A benchmark run limited to one CCD is compared only with earlier runs on the same CCD. Runs from before 4.3 are never
+used for it, so its first comparison appears with the second run on that CCD."
+
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

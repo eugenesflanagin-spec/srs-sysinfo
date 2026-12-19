@@ -429,6 +429,53 @@ static void t_options_differ_no_match(void)
     }
 }
 
+/* Task 32: a run on one CCD is compared only with runs on the same CCD (ccd= is part of the options key) */
+static void t_options_ccd_differs(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    fresh("options_ccd_differs");
+    bcmp_save("crypto", "threads=16 ccd=0", &r, 1);
+    nap_ms(5);
+    r.v = 110;
+    CHECK(bcmp_compare("crypto", "threads=16 ccd=1", &r, &c) == 0);   /* other CCD */
+    CHECK(!c.have_last && !c.have_best && !c.legacy);
+    CHECK(bcmp_compare("crypto", "threads=16", &r, &c) == 0);          /* no CCD at all */
+    CHECK(!c.have_last && !c.have_best && !c.legacy);
+    r.v = 120;
+    CHECK(bcmp_compare("crypto", "threads=16 ccd=0", &r, &c) == 1);    /* same CCD */
+    CHECK(c.have_last && !c.legacy && NEAR(c.vs_last_pct, (120.0 - 105) / 105 * 100, 1e-9));
+}
+
+/* old bench-history.tsv lines can never be CCD runs, even those whose settings column is "-" */
+static void t_ccd_run_skips_legacy(void)
+{
+    const char *P = "digits=1000000 method=chudnovsky threads=32";
+    bcmp_row r = mkrow("time", 3.0, BCMP_LOWER_BETTER);
+    bcmp_cmp c;
+    char o[200];
+    fresh("ccd_run_skips_legacy");
+    put_fixture("history-match.tsv", "bench-history.tsv");   /* includes a line with settings "-" (matches any options) */
+    CHECK(bcmp_compare("pi", P, &r, &c) == 1 && c.legacy);    /* control: the same options without ccd= do match */
+    snprintf(o, sizeof o, "%s ccd=1", P);
+    CHECK(bcmp_compare("pi", o, &r, &c) == 0);
+    CHECK(!c.legacy && !c.have_last && !c.have_best);
+    snprintf(o, sizeof o, "ccd=0 %s", P);                     /* ccd= first in the string */
+    CHECK(bcmp_compare("pi", o, &r, &c) == 0);
+    CHECK(!c.legacy && !c.have_last && !c.have_best);
+    /* ccd= is a whole token: a longer key that ends in "ccd=" is not a CCD run */
+    snprintf(o, sizeof o, "%s xccd=1", P);
+    CHECK(bcmp_compare("pi", o, &r, &c) == 1);
+    CHECK(c.legacy && c.have_last);                           /* only the line with no settings can match it */
+    /* the next CCD run of the same options does compare with this one (new-format lines) */
+    snprintf(o, sizeof o, "%s ccd=1", P);
+    bcmp_save("pi", o, &r, 1);
+    nap_ms(5);
+    r.v = 3.3;
+    CHECK(bcmp_compare("pi", o, &r, &c) == 1);
+    CHECK(c.have_last && !c.legacy && NEAR(c.vs_last_pct, 10.0, 1e-9));
+}
+
 static void t_flavour_differs_no_match(void)
 {
     bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
@@ -869,6 +916,8 @@ int main(void)
     t_noise_from_spread();
     t_options_key_drops_full();
     t_options_differ_no_match();
+    t_options_ccd_differs();
+    t_ccd_run_skips_legacy();
     t_flavour_differs_no_match();
     t_flavour_token();
     t_legacy_crypto();

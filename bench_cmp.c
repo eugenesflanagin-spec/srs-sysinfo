@@ -17,6 +17,8 @@
  *  - legacy = 1: the comparison is with old bench-history.tsv lines (from before 4.3). They match on the test, the row,
  *    the options key of their settings column and the flavour of their build column (each when the line has it), so the
  *    options bcmp_save gets must be the same params string the engine gives bench_history_add.
+ *  - A run whose options hold a ccd= token (a whole token) is compared only with new-format lines of the same options:
+ *    legacy lines are never candidates for it (CCD runs are new in 4.3).
  *  - Row names: one fixed name and unit per row of each test (the table in D-19-compare.md); legacy rows use the same names
  *    and units, so they only line up when the engines save rows exactly like that.
  *
@@ -185,6 +187,17 @@ void bcmp_options_key(const char *test, const char *params, char *out, size_t n)
         }
         out[len] = 0;
     }
+}
+
+/* 1 when the options hold a ccd= token (at the start or after a space; "xccd=1" is not one) */
+static int has_ccd_token(const char *opts)
+{
+    const char *p = opts;
+    while (p && (p = strstr(p, "ccd="))) {
+        if (p == opts || p[-1] == ' ') return 1;
+        p += 4;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------------ saving */
@@ -414,7 +427,9 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
     } else {
         /* no new-format line: the old Benchmark History lines of the test, dated before the first rows line */
         snprintf(path, sizeof path, "%s/bench-history.tsv", dir);
-        read_legacy(path, ft, fo, fr, first, &a);
+        /* a run on one CCD (ccd= in the options) is new in 4.3: no old line is ever a candidate, not even one with
+           no settings column (it would match on test + row only) */
+        if (!has_ccd_token(key)) read_legacy(path, ft, fo, fr, first, &a);
         if (a.n) {
             c->legacy = 1;
             skip = calloc((size_t)a.n, 1);
