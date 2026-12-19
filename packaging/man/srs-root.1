@@ -191,12 +191,13 @@ the collected data (mode 700), put in place by a process running as the user.
 .I prev\-logind.json
 and
 .I prev\-ras.json
-(the previous start-up's shutdown-initiated, journal-stopped and unit start / stop / failure lines, kernel lines, warnings, logind and rasdaemon lines, each a fixed
-\fBjournalctl \-b \-1 \-o json\fR query with a 20-second limit and a line cap),
+(the previous start-up's shutdown-initiated, journal-stopped and unit start / stop / failure lines (the newest 2000), kernel lines, warnings, logind and rasdaemon lines, each a fixed
+\fBjournalctl \-b \-1 \-o json\fR query with a 20-second limit and a line cap; the whole step stops starting queries after 60 seconds,
+and each one left out says "skipped time budget" in status.txt),
 .I pstore.txt
 (the name, size and time of each crash record in /sys/fs/pstore; never their contents),
 .I habit.txt
-(for start-ups \-2 to \-6: whether a shutdown was asked for and finished),
+(for start-ups \-2 to \-6: whether a shutdown was asked for, and whether it finished: the journal-stopped line, or an unmount as the last stop job),
 .I df.txt
 (the memory interleaving setting; not read yet) and
 .I status.txt

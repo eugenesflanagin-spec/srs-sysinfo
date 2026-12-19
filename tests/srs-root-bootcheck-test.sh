@@ -56,9 +56,14 @@ printf '%s\n' "$CODE" | grep -qE '(^|[^a-z_])eval([^a-z_]|$)|--follow|--since|--
 seam=$(awk '/^if \[ "\$me" != 0 \]; then$/ { inb = 1; next } inb && /^else$/ { inb = 0 } inb && /SRS_ROOT_TEST_JOURNALCTL/ { print }' "$SCRIPT")
 [ "$seam" = '  test_jc=${SRS_ROOT_TEST_JOURNALCTL:-}' ] && [ "$(grep -c SRS_ROOT_TEST_JOURNALCTL "$SCRIPT")" = 2 ] \
     && ok "SRS_ROOT_TEST_JOURNALCTL is read only in the not-root branch (and named once more in its comment)" || bad "the journalctl seam is not read only when not root: [$seam]"
-grep -q '^test_home="" dry="" test_root="" test_jc=""$' "$SCRIPT" && ok "the seams start empty (root: never set)" || bad "test_jc does not start empty"
-printf '%s\n' "$CODE" | grep -qx 'if \[ "\$me" != 0 \]; then bc_jc=\$test_jc bc_pre=\$test_root; fi' \
-    && [ "$(printf '%s\n' "$CODE" | grep -c 'test_jc\|test_root')" = 1 ] && ok "the block takes the stand-in and the made-up root only when not root" || bad "the block's seam line changed"
+grep -q '^test_home="" dry="" test_root="" test_jc="" test_bcb=""$' "$SCRIPT" && ok "the seams start empty (root: never set)" || bad "test_jc / test_bcb do not start empty"
+seam=$(awk '/^if \[ "\$me" != 0 \]; then$/ { inb = 1; next } inb && /^else$/ { inb = 0 } inb && /SRS_ROOT_TEST_BC_BUDGET_S/ { print }' "$SCRIPT")
+[ "$seam" = '  test_bcb=${SRS_ROOT_TEST_BC_BUDGET_S:-}' ] && [ "$(grep -c SRS_ROOT_TEST_BC_BUDGET_S "$SCRIPT")" = 2 ] \
+    && ok "fix 3: SRS_ROOT_TEST_BC_BUDGET_S is read only in the not-root branch" || bad "the budget seam is not read only when not root: [$seam]"
+printf '%s\n' "$CODE" | grep -qx 'bc_budget=60' && printf '%s\n' "$CODE" | grep -qx 'case \$bc_budget in ""|\*\[!0-9\]\*) bc_budget=60 ;; esac' \
+    && ok "fix 3: the block's time budget is 60 s (a test value must be digits)" || bad "fix 3: no 60 s budget in the block"
+printf '%s\n' "$CODE" | grep -qx 'if \[ "\$me" != 0 \]; then bc_jc=\$test_jc bc_pre=\$test_root bc_budget=\${test_bcb:-60}; fi' \
+    && [ "$(printf '%s\n' "$CODE" | grep -c 'test_jc\|test_root\|test_bcb')" = 1 ] && ok "the block takes the stand-in and the made-up root only when not root" || bad "the block's seam line changed"
 
 # ------------------------------------------------------------------ the harness
 FN=$(sed -n '/^install_cache() {$/,/^}$/p' "$SCRIPT")
@@ -94,15 +99,22 @@ case $b in
       *" -p warning "*) echo '{"MESSAGE":"FIXTURE-TAIL a warning","SYSLOG_IDENTIFIER":"kernel","PRIORITY":"4"}' ;;
       *"SYSLOG_IDENTIFIER=systemd-logind"*) echo '{"MESSAGE":"FIXTURE-LOGIND The system will power off now!"}' ;;
       *"SYSLOG_IDENTIFIER=rasdaemon"*) [ "$mode" = hang ] && exec sleep 30 ;;
-      *MESSAGE_ID=*) echo '{"MESSAGE":"FIXTURE-MARKER System is powering down.","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40"}'
+      *MESSAGE_ID=*) [ "$mode" = budget ] && sleep 4
+                     echo '{"MESSAGE":"FIXTURE-MARKER System is powering down.","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40"}'
                      echo '{"MESSAGE":"FIXTURE-MARKER Stopped x.service.","MESSAGE_ID":"9d1aaa27d60140bd96365438aad20286"}' ;;
       *) echo "stand-in: unexpected call" >&2; exit 9 ;;
     esac
     exit 0 ;;
   -2|-3|-4|-5|-6)
     case $a in
-      *MESSAGE_ID=9d1aaa27d60140bd96365438aad20286*) case $b in -2|-3|-5) echo '{"MESSAGE_ID":"9d1aaa27d60140bd96365438aad20286"}' ;;
+      *MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b*) case $b in -2) echo '{"MESSAGE":"Journal stopped","MESSAGE_ID":"d93fb3c9c24d451a97cea615ce59c00b"}' ;;
                                                        *) [ "$mode" = noentries ] && echo '-- No entries --' ;; esac ;;
+      *MESSAGE_ID=9d1aaa27d60140bd96365438aad20286*)
+        case $b in -2) echo '{"UNIT":"sddm.service","JOB_TYPE":"stop"}' ;;        # (not asked: -2 has the journal-stopped line)
+                   -3) echo '{"UNIT":"home.mount","JOB_TYPE":"stop"}' ;;          # "Failed unmounting /home." counts as completion
+                   -4) echo '{"UNIT":"sddm.service","JOB_TYPE":"stop"}' ;;        # the last stop job is a service: not completion
+                   -5) echo '{"UNIT":"x$(id).mount","JOB_TYPE":"stop"}' ;;       # garbage unit name: 0
+                   *) [ "$mode" = noentries ] && echo '-- No entries --' ;; esac ;;
       *MESSAGE_ID=98268866d1d54a499c4e98921d93bc40*) case $b in -2|-4) echo '{"MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40"}' ;;
                                                        *) [ "$mode" = noentries ] && echo '-- No entries --' ;; esac ;;
       *) echo "stand-in: unexpected call" >&2; exit 9 ;;
@@ -128,7 +140,7 @@ run_case() {
     NEW=$(mktemp -d "$C/run/srs-root.XXXXXX")
     { echo 'set -u'
       echo 'me=$(id -u)'
-      echo 'test_root=${SRS_ROOT_TEST_ROOT:-} test_jc=${SRS_ROOT_TEST_JOURNALCTL:-}'
+      echo 'test_root=${SRS_ROOT_TEST_ROOT:-} test_jc=${SRS_ROOT_TEST_JOURNALCTL:-} test_bcb=${SRS_ROOT_TEST_BC_BUDGET_S:-}'
       echo 'log() { echo "srs-root: $*"; }'
       echo 'cd "$1" || exit 2'
       printf '%s\n' "$BLK"
@@ -138,7 +150,7 @@ run_case() {
     if [ -n "$noseam" ]; then
         (cd "$C" && env -u SRS_ROOT_TEST_ROOT -u SRS_ROOT_TEST_JOURNALCTL TMPDIR="$C/tmp" bash "$C/harness.sh" "$NEW") >"$C/jc/out.txt" 2>&1; rc=$?
     else
-        (cd "$C" && env SRS_ROOT_TEST_HOME="$C/home" SRS_ROOT_TEST_ROOT="$C/root" SRS_ROOT_TEST_JOURNALCTL="$C/jc/journalctl" TMPDIR="$C/tmp" \
+        (cd "$C" && env "${XENV[@]}" SRS_ROOT_TEST_HOME="$C/home" SRS_ROOT_TEST_ROOT="$C/root" SRS_ROOT_TEST_JOURNALCTL="$C/jc/journalctl" TMPDIR="$C/tmp" \
             bash "$C/harness.sh" "$NEW") >"$C/jc/out.txt" 2>&1; rc=$?
     fi
     SECS=$(( $(date +%s) - t0 ))
@@ -151,6 +163,7 @@ run_case() {
     BC=$C/home/.cache/srs/root/boot-check
 }
 has_line() { grep -qxF -- "$2" "$1"; }
+XENV=()   # extra environment for run_case (the budget case)
 
 echo "== a normal run: every file, the boot ID, the journal queries and their environment"
 run_case normal normal
@@ -181,23 +194,26 @@ head -c 9 "$BC/df.txt" 2>/dev/null | grep -qx 'not-read ' && ok "df.txt: not-rea
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
 boot -3 completion 1 request 0
 boot -4 completion 0 request 1
-boot -5 completion 1 request 0
-boot -6 completion 0 request 0' ] && ok "habit.txt: five boot lines (-2 to -6) with the stand-in's answers" || { bad "habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+boot -5 completion 0 request 0
+boot -6 completion 0 request 0' ] && ok "habit.txt: five boot lines (-2 to -6): -2 journal stopped = 1, -3 last stop job home.mount = 1, -4 last stop job a service = 0, -5 garbage unit = 0, -6 nothing = 0" || { bad "habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
 [ ! -e "$BC/habit.q" ] && ok "the habit query's scratch file is gone" || bad "habit.q left behind"
 ARGV=$C/jc/argv.log
 [ -s "$ARGV" ] && ok "the stand-in journalctl was called ($(wc -l <"$ARGV") times)" || bad "the stand-in was never called"
 exp="ARGV --no-pager --list-boots
-ARGV --no-pager -b -1 -o json --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP MESSAGE_ID=$MARK1 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK5
+ARGV --no-pager -b -1 -o json -n 2000 --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP MESSAGE_ID=$MARK1 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK5
 ARGV --no-pager -b -1 -k -o json -n 20000 --output-fields=MESSAGE,PRIORITY,_SOURCE_MONOTONIC_TIMESTAMP
 ARGV --no-pager -b -1 -o json -n 300 -p warning --output-fields=MESSAGE,SYSLOG_IDENTIFIER,PRIORITY
 ARGV --no-pager -b -1 -o json -n 50 SYSLOG_IDENTIFIER=systemd-logind --output-fields=MESSAGE
 ARGV --no-pager -b -1 -o json -n 200 SYSLOG_IDENTIFIER=rasdaemon --output-fields=MESSAGE"
 for i in 2 3 4 5 6; do
     exp="$exp
-ARGV --no-pager -b -$i -o json -n 1 MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK3
+ARGV --no-pager -b -$i -o json -n 1 MESSAGE_ID=$MARK3"
+    [ $i = 2 ] || exp="$exp
+ARGV --no-pager -b -$i -n 1 -o json --output-fields=UNIT,JOB_TYPE MESSAGE_ID=$MARK4"
+    exp="$exp
 ARGV --no-pager -b -$i -o json -n 1 MESSAGE_ID=$MARK1"
 done
-[ "$(cat "$ARGV" 2>/dev/null)" = "$exp" ] && ok "every journalctl argv is exactly the brief's (16 calls, in order)" || { bad "the argv differ:"; diff <(printf '%s\n' "$exp") "$ARGV" 2>&1 | head -8 | sed 's/^/        /'; }
+[ "$(cat "$ARGV" 2>/dev/null)" = "$exp" ] && ok "every journalctl argv is exactly the brief's and the rulings' (20 calls, in order; markers with -n 2000)" || { bad "the argv differ:"; diff <(printf '%s\n' "$exp") "$ARGV" 2>&1 | head -8 | sed 's/^/        /'; }
 # the general rules on every recorded call: --no-pager first; no follow; -b -1 for the previous start-up's files, -b -2..-6
 # only for habit.txt's one-line queries, no -b only for --list-boots (the brief's "-b -1 except --list-boots" covers the prev-*
 # files; habit.txt's queries are its own -b -2..-6)
@@ -260,8 +276,24 @@ run_case noentries noentries
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
 boot -3 completion 1 request 0
 boot -4 completion 0 request 1
-boot -5 completion 1 request 0
+boot -5 completion 0 request 0
 boot -6 completion 0 request 0' ] && ok "noentries: habit.txt the same as with empty misses" || { bad "noentries: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+
+echo "== fix 3: the 60 s time budget (a test budget of 2 s; the markers query takes 4 s)"
+XENV=(SRS_ROOT_TEST_BC_BUDGET_S=2); run_case budget budget; XENV=()
+[ "$(cat "$BC/status.txt" 2>/dev/null)" = 'list.txt ok
+prev-markers.json ok
+prev-kernel.json skipped time budget
+prev-tail.json skipped time budget
+prev-logind.json skipped time budget
+prev-ras.json skipped time budget
+pstore.txt ok
+habit.txt skipped time budget
+df.txt skipped not read yet
+boot.txt ok' ] && ok "budget: once spent, every later journal step says 'skipped time budget'; pstore, df and boot.txt still done" || { bad "budget: status.txt:"; sed 's/^/        /' "$BC/status.txt" 2>&1; }
+[ "$(wc -l <"$C/jc/argv.log")" = 2 ] && ok "budget: only the two queries before the budget ran" || bad "budget: $(wc -l <"$C/jc/argv.log") queries ran"
+[ -s "$BC/boot.txt" ] && [ -z "$(find "$BC" -type f -newer "$BC/boot.txt")" ] && ok "budget: boot.txt present and still last" || bad "budget: boot.txt"
+[ "$SECS" -le 8 ] && ok "budget: the run took ${SECS} s" || bad "budget: the run took ${SECS} s"
 
 echo "== not root and no seams: nothing real is read (fails closed)"
 run_case noseam normal noseam

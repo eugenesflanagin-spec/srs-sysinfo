@@ -51,12 +51,13 @@ me=$(id -u)
 # reads only there and says what it would do.
 # 4.3: SRS_ROOT_TEST_JOURNALCTL names a stand-in journalctl for the boot-check step, and SRS_ROOT_TEST_ROOT stands in for / where
 # that step reads the boot ID and /sys/fs/pstore (tests/srs-root-bootcheck-test.sh runs the step's block on its own; as a user
-# srs-root itself still stops at the dry run before collecting).
-test_home="" dry="" test_root="" test_jc=""
+# srs-root itself still stops at the dry run before collecting). SRS_ROOT_TEST_BC_BUDGET_S replaces that step's 60 s time budget.
+test_home="" dry="" test_root="" test_jc="" test_bcb=""
 if [ "$me" != 0 ]; then
   test_home=${SRS_ROOT_TEST_HOME:-}
   test_root=${SRS_ROOT_TEST_ROOT:-}
   test_jc=${SRS_ROOT_TEST_JOURNALCTL:-}
+  test_bcb=${SRS_ROOT_TEST_BC_BUDGET_S:-}
   [ -n "$test_home" ] && [ -d "$test_home" ] && [ -n "${SRS_ROOT_TEST_DRYRUN:-}" ] && dry=1
   [ -n "$dry" ] || { echo "srs-root: needs root (use: pkexec srs-root). Nothing was changed." >&2; exit 2; }
   uid=$me
@@ -529,11 +530,17 @@ rm -f gpio.txt
 # this start-up's ID, the previous start-up's journal lines that matter (never its full log), the name, size and time of each
 # crash record in /sys/fs/pstore (never their contents) and, for start-ups -2 to -6, whether a shutdown was asked for and
 # finished (this PC's own habit). Every journal query has a fixed argument list, a clean environment, a 20 s time limit and a
-# line cap; one that fails writes its line in status.txt and the rest go on. Nothing is written outside the collecting folder.
-# boot.txt is written last. In every collecting mode (the boot unit and Run as root). BEGIN boot-check
+# line cap; one that fails writes its line in status.txt and the rest go on. The whole step has a 60 s budget: once it is spent,
+# every journal query not yet run is skipped ("skipped time budget"; a query already running may still take its 20 s).
+# Nothing is written outside the collecting folder. boot.txt is written last. In every collecting mode (the boot unit and Run as root). BEGIN boot-check
 mkdir -p boot-check
 bc_jc=journalctl bc_pre=""
-if [ "$me" != 0 ]; then bc_jc=$test_jc bc_pre=$test_root; fi   # tests only (never as root): a stand-in and a made-up root, or nothing
+bc_budget=60
+# tests only (never as root): a stand-in and a made-up root (or nothing), and a shorter budget
+if [ "$me" != 0 ]; then bc_jc=$test_jc bc_pre=$test_root bc_budget=${test_bcb:-60}; fi
+case $bc_budget in ""|*[!0-9]*) bc_budget=60 ;; esac
+bc_t0=$SECONDS
+bc_late() { [ $((SECONDS - bc_t0)) -ge "$bc_budget" ]; }   # the time budget is spent
 bc_st() { printf '%s\n' "$*" >> boot-check/status.txt; }
 # bc_q FILE CAP ARG...: one journal query into boot-check/FILE, at most CAP lines. bc_rc = its exit status; 0 also when the cap
 # cut it short (the reader then dies of SIGPIPE, or exits non-zero where SIGPIPE is ignored, as under systemd), never on timeout
@@ -544,7 +551,10 @@ bc_q() {
   [ "$bc_rc" != 0 ] && [ "$bc_rc" != 124 ] && [ "$(wc -l < "$f")" -ge "$cap" ] && bc_rc=0
   [ "$bc_rc" = 0 ]
 }
-bc_step() { if bc_q "$@"; then bc_st "$1 ok"; else bc_st "$1 failed $bc_rc"; return 1; fi; }
+bc_step() {
+  if bc_late; then : > "boot-check/$1"; bc_st "$1 skipped time budget"; return 1; fi
+  if bc_q "$@"; then bc_st "$1 ok"; else bc_st "$1 failed $bc_rc"; return 1; fi
+}
 bc_has() { awk -v i="$1" '$1 == i { f = 1 } END { exit !f }' boot-check/list.txt; }   # start-up index I is in list.txt
 bc_why=""   # why the previous start-up's files are skipped
 bc_list=0
@@ -556,7 +566,7 @@ elif bc_step list.txt 10000 --list-boots; then
   bc_has -1 || bc_why="no previous start-up in the journal"
 fi
 bc_prev() { if [ -n "$bc_why" ]; then : > "boot-check/$1"; bc_st "$1 skipped $bc_why"; else bc_step "$@"; fi; }
-bc_prev prev-markers.json 2000 -b -1 -o json \
+bc_prev prev-markers.json 2000 -b -1 -o json -n 2000 \
   --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP \
   MESSAGE_ID=98268866d1d54a499c4e98921d93bc40 + MESSAGE_ID=39f53479d3a045ac8e11786248231fbf + \
   MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b + MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c
@@ -576,24 +586,35 @@ elif [ -d "$bc_ps" ]; then
   done >> boot-check/pstore.txt
   bc_st "pstore.txt ok"
 else bc_st "pstore.txt skipped /sys/fs/pstore is not there"; fi
-# habit: for start-ups -2 to -6 that list.txt has, "boot -N completion 0|1 request 0|1": whether systemd's stop-job-finished or
-# journal-stopped line (MESSAGE_ID 9d1aaa27..., d93fb3c9...) and the shutdown-initiated line (98268866...) are there, from two
-# one-line queries each. A hit is a JSON line ("{"), so a "-- No entries --" from an older journalctl counts as none
+# habit: for start-ups -2 to -6 that list.txt has, "boot -N completion 0|1 request 0|1". completion 1: the journal-stopped line
+# (MESSAGE_ID d93fb3c9...) is there, or else the LAST stop-job-finished line (9d1aaa27...) is a .mount unit (an unmount at the
+# end of a shutdown, "Failed unmounting /home." included); its UNIT is matched with a fixed pattern, anything else is 0.
+# request 1: the shutdown-initiated line (98268866...). A hit is a JSON line ("{"), so an older journalctl's "-- No entries --"
+# is none. Two or three one-line queries per start-up
 : > boot-check/habit.txt
-if [ "$bc_list" != 1 ]; then bc_st "habit.txt skipped ${bc_why:-the list of start-ups could not be read}"
+if bc_late; then bc_st "habit.txt skipped time budget"
+elif [ "$bc_list" != 1 ]; then bc_st "habit.txt skipped ${bc_why:-the list of start-ups could not be read}"
 else
-  bc_hrc=0
+  bc_hrc=0 bc_hlate=0
   for bc_i in 2 3 4 5 6; do
     bc_has "-$bc_i" || continue
-    bc_q habit.q 1 -b "-$bc_i" -o json -n 1 MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b ||
-      { bc_hrc=$bc_rc; continue; }
+    bc_late && { bc_hlate=1; break; }
+    bc_q habit.q 1 -b "-$bc_i" -o json -n 1 MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b || { bc_hrc=$bc_rc; continue; }
     bc_c=0; grep -q '^{' boot-check/habit.q && bc_c=1
+    if [ "$bc_c" = 0 ]; then
+      bc_late && { bc_hlate=1; break; }
+      bc_q habit.q 1 -b "-$bc_i" -n 1 -o json --output-fields=UNIT,JOB_TYPE MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 ||
+        { bc_hrc=$bc_rc; continue; }
+      grep -qE '^\{.*"UNIT":"[A-Za-z0-9@._:\\-]+\.mount"' boot-check/habit.q && bc_c=1
+    fi
+    bc_late && { bc_hlate=1; break; }
     bc_q habit.q 1 -b "-$bc_i" -o json -n 1 MESSAGE_ID=98268866d1d54a499c4e98921d93bc40 || { bc_hrc=$bc_rc; continue; }
     bc_r=0; grep -q '^{' boot-check/habit.q && bc_r=1
     printf 'boot -%d completion %d request %d\n' "$bc_i" "$bc_c" "$bc_r" >> boot-check/habit.txt
   done
   rm -f boot-check/habit.q
-  if [ "$bc_hrc" = 0 ]; then bc_st "habit.txt ok"; else bc_st "habit.txt failed $bc_hrc"; fi
+  if [ "$bc_hlate" = 1 ]; then : > boot-check/habit.txt; bc_st "habit.txt skipped time budget"
+  elif [ "$bc_hrc" = 0 ]; then bc_st "habit.txt ok"; else bc_st "habit.txt failed $bc_hrc"; fi
 fi
 # df.txt: the memory interleaving register (Task 4 replaces these two lines)
 echo "not-read the memory interleaving register is not read by this version" > boot-check/df.txt
