@@ -1,8 +1,299 @@
-/* tests/busy_unit.c - SRS 4.3: unit tests of the busy-PC sampler (busy.h).
- * Task 1 (the shared scaffold): a placeholder that passes;
- * stream C (Task 15 on) writes the tests. Build and run: make test-busy
+/* tests/busy_unit.c - SRS 4.3: unit tests of the busy-PC sampler (busy.h) against the made-up /proc trees in
+ * tests/busy_fixtures (see its README), plus one read-only look at the real /proc (busy_scan only). Build and run: make test-busy
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
-#include <stdio.h>
+#include "../busy.h"
 
-int main(void){puts("placeholder ok");return 0;}
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+/* busy.c's test-only counters and clock offset (not in busy.h: nothing but this test uses them) */
+extern int busy_test_stat_reads, busy_test_scans;
+extern long long busy_test_age_ms;
+
+static int g_fail, g_n;
+#define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define NEAR(a, b) (fabs((a) - (b)) < 0.01)
+
+static char g_fix[PATH_MAX];   /* the absolute path of tests/busy_fixtures */
+
+static void fix(char *out, size_t n, const char *sub) { snprintf(out, n, "%s/%s", g_fix, sub); }
+
+static void nap(double s)
+{
+    struct timespec ts = { (time_t)s, (long)((s - (double)(time_t)s) * 1e9) };
+    while (nanosleep(&ts, &ts)) { }
+}
+
+static void hook(const char *sub)   /* SRS_TEST_BUSY_PROC = tests/busy_fixtures/<sub> (absolute), or off */
+{
+    char p[PATH_MAX + 32];
+    if (!sub) { unsetenv("SRS_TEST_BUSY_PROC"); return; }
+    fix(p, sizeof p, sub);
+    setenv("SRS_TEST_BUSY_PROC", p, 1);
+}
+
+static int has_pid(const busy_proc *p, int n, int pid)
+{
+    for (int i = 0; i < n; i++) if (p[i].pid == pid) return i + 1;
+    return 0;
+}
+
+static void t_scan_excludes_kthreads_self_srs_children(void)
+{
+    char root[PATH_MAX + 32];
+    busy_proc p[64];
+    static const int want_a[] = { 1, 400, 700, 710, 711, 720, 730 }, want_b[] = { 1, 400, 700, 710, 711, 720, 740, 750 };
+    static const int never[] = { 2, 15, 16, 88, 500, 501, 502, 600, 601, 602, 603, 604 };
+    int n, i;
+    fix(root, sizeof root, "proc-a");
+    n = busy_scan(root, 500, p, 64);
+    CHECK(n == 7, "proc-a: %d other programs, want 7", n);
+    for (i = 0; i < 7; i++) CHECK(has_pid(p, n, want_a[i]), "proc-a: pid %d missing", want_a[i]);
+    for (i = 0; i < (int)(sizeof never / sizeof *never); i++) CHECK(!has_pid(p, n, never[i]), "proc-a: pid %d must not count", never[i]);
+    if ((i = has_pid(p, n, 710))) CHECK(!strcmp(p[i - 1].comm, "a) b (c"), "710's name \"%s\", want \"a) b (c\" (last ')')", p[i - 1].comm);
+    if ((i = has_pid(p, n, 711))) CHECK(!strcmp(p[i - 1].comm, "x?y"), "711's name \"%s\", want \"x?y\" (a newline in a name)", p[i - 1].comm);
+    if ((i = has_pid(p, n, 700))) {
+        CHECK(!strcmp(p[i - 1].comm, "amiberry"), "700's name \"%s\"", p[i - 1].comm);
+        CHECK(p[i - 1].ticks == 1000 && p[i - 1].start == 60000, "700: ticks %llu start %llu, want 1000 60000", p[i - 1].ticks, p[i - 1].start);
+    }
+    fix(root, sizeof root, "proc-b");
+    n = busy_scan(root, 500, p, 64);
+    CHECK(n == 8, "proc-b: %d other programs, want 8", n);
+    for (i = 0; i < 8; i++) CHECK(has_pid(p, n, want_b[i]), "proc-b: pid %d missing", want_b[i]);
+    for (i = 0; i < (int)(sizeof never / sizeof *never); i++) CHECK(!has_pid(p, n, never[i]), "proc-b: pid %d must not count", never[i]);
+    /* a different self: 500 and its children are then ordinary programs (sysreport-searc stays SRS's own by name) */
+    fix(root, sizeof root, "proc-a");
+    n = busy_scan(root, 999999, p, 64);
+    CHECK(has_pid(p, n, 501) && has_pid(p, n, 502) && !has_pid(p, n, 500), "self 999999: 501/502 count, 500 (by name) never");
+    CHECK(busy_scan(root, 500, p, 3) == 3, "max 3 keeps 3");
+    CHECK(busy_scan(root, 500, p, 0) == 0, "max 0");
+    CHECK(busy_scan("/nonexistent-busy-root", 500, p, 64) == 0, "a missing root reads as none");
+    CHECK(busy_scan(NULL, 500, p, 64) == 0, "NULL root");
+}
+
+static void t_scan_real_proc(void)   /* read only: the real /proc parses, never lists this test or kthreadd */
+{
+    busy_proc *p = malloc(8192 * sizeof *p);
+    int n = p ? busy_scan("/proc", (int)getpid(), p, 8192) : 0;
+    CHECK(n > 0, "real /proc: %d programs", n);
+    CHECK(!has_pid(p, n, (int)getpid()) && !has_pid(p, n, 2), "real /proc: lists self or kthreadd");
+    free(p);
+}
+
+static void t_top_one_core(void)
+{
+    char ra[PATH_MAX + 32], rb[PATH_MAX + 32], prog[16];
+    busy_proc a[64], b[64];
+    double sum = -1, core;
+    int na, nb;
+    fix(ra, sizeof ra, "proc-a");
+    fix(rb, sizeof rb, "proc-b");
+    na = busy_scan(ra, 500, a, 64);
+    nb = busy_scan(rb, 500, b, 64);
+    core = busy_top(a, na, b, nb, 10.0, 100, 100000, prog, sizeof prog, &sum);
+    CHECK(!strcmp(prog, "amiberry"), "busiest \"%s\", want amiberry", prog);
+    CHECK(NEAR(core, 58), "amiberry %.3f %% of one core, want 58", core);
+    CHECK(NEAR(sum, 58), "all others %.3f %% of one core, want 58 (missed-begin and gone-soon count 0)", sum);
+    CHECK(NEAR(sum / 16, 3.625), "total %.3f %% of 16 CPUs, want 3.6", sum / 16);
+    core = busy_top(a, na, b, nb, 0, 100, 100000, prog, sizeof prog, &sum);
+    CHECK(core == 0 && !prog[0] && sum == 0, "wall 0: core %.1f prog \"%s\" sum %.1f, want 0 \"\" 0", core, prog, sum);
+}
+
+static void t_top_started_midrun(void)
+{
+    busy_proc a[] = { { 10, 100, 500, "old" }, { 40, 100, 9000, "reused" }, { 50, 100, 700, "backwards" }, { 60, 100, 10, "gone" } };
+    busy_proc b[] = { { 10, 100, 600, "old" },            /* +100 ticks: 10 % */
+                      { 20, 2000, 300, "new" },           /* started in the run: all 300 ticks = 30 % */
+                      { 30, 50, 5000, "missed" },         /* older than the run, not seen at the start: 0 */
+                      { 40, 1500, 50, "reborn" },         /* pid 40 reused by a new process: 50 ticks = 5 % */
+                      { 50, 100, 600, "backwards" } };    /* ticks went down: 0 */
+    char prog[16];
+    double sum = -1, core = busy_top(a, 4, b, 5, 10.0, 100, 1000, prog, sizeof prog, &sum);
+    CHECK(!strcmp(prog, "new") && NEAR(core, 30), "busiest \"%s\" %.2f %%, want new 30", prog, core);
+    CHECK(NEAR(sum, 45), "sum %.2f, want 45 (10 + 30 + 5)", sum);
+    core = busy_top(a, 4, b, 1, 10.0, 100, 1000, prog, 4, NULL);
+    CHECK(!strcmp(prog, "old") && NEAR(core, 10), "small prog buffer / NULL sum: \"%s\" %.2f", prog, core);
+    core = busy_top(NULL, 0, NULL, 0, 10.0, 100, 1000, prog, sizeof prog, &sum);
+    CHECK(core == 0 && !prog[0] && sum == 0, "nothing at all: 0");
+}
+
+static void t_median5_peak(void)
+{
+    const double spike[] = { 0, 0, 40, 0, 0 }, three[] = { 10, 20, 30 }, held[] = { 0, 50, 50, 50, 0, 0, 0 },
+                 late[] = { 0, 0, 0, 0, 0, 0, 30, 30, 30 };
+    CHECK(busy_median5(spike, 5) == 0, "0 0 40 0 0 -> %.1f, want 0 (one spike never warns)", busy_median5(spike, 5));
+    CHECK(NEAR(busy_median5(three, 3), 20), "3 readings -> the mean 20, got %.2f", busy_median5(three, 3));
+    CHECK(NEAR(busy_median5(held, 7), 50), "held 50 for 3 readings -> peak median 50, got %.2f", busy_median5(held, 7));
+    CHECK(NEAR(busy_median5(late, 9), 30), "a busy end -> 30, got %.2f", busy_median5(late, 9));
+    CHECK(busy_median5(spike, 0) == 0 && busy_median5(NULL, 5) == 0, "no readings -> 0");
+}
+
+static void t_warning_texts(void)
+{
+    busy_result r = { .valid = 1, .warn = 1, .total_pct = 12.3 };
+    char out[300];
+    CHECK(busy_warning(&r, out, sizeof out) == 1, "warn 1: no line");
+    CHECK(!strcmp(out, "another program is using 12 % CPU: results will be lower"), "t_warning_text_total: \"%s\"", out);
+    snprintf(r.prog, sizeof r.prog, "amiberry");
+    r.prog_core_pct = 58; r.prog_total_pct = 3.625;
+    CHECK(busy_warning(&r, out, sizeof out) == 1, "warn 1 named: no line");
+    CHECK(!strcmp(out, "another program is using 12 % CPU (amiberry 58 % of one core): results will be lower"),
+          "warn 1 named: \"%s\"", out);
+    r.warn = 2; r.total_pct = 3.625;
+    CHECK(busy_warning(&r, out, sizeof out) == 1, "warn 2: no line");
+    CHECK(!strcmp(out, "another program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): "
+                       "results will be lower"), "t_warning_text_core: \"%s\"", out);
+    r.warn = 0;
+    CHECK(busy_warning(&r, out, sizeof out) == 0 && !out[0], "warn 0: no line");
+    r.warn = 1; r.valid = 0;
+    CHECK(busy_warning(&r, out, sizeof out) == 0 && !out[0], "not valid: no line");
+    CHECK(busy_warning(NULL, out, sizeof out) == 0 && !out[0], "NULL result: no line");
+}
+
+static void t_end_before_any_begin(void)
+{
+    busy_result r;
+    memset(&r, 0x5a, sizeof r);
+    busy_end(&r);
+    CHECK(!r.valid && !r.warn && !r.prog[0], "busy_end with no run: valid %d warn %d", r.valid, r.warn);
+    CHECK(busy_last(&r) == 0, "busy_last with no run");
+    busy_end(NULL);
+}
+
+static void t_hook_io_run(void)   /* R3: begin/ and end/ snapshots, wall_s: the same figures however long the run took */
+{
+    busy_result r, l;
+    char out[300];
+    hook("run");
+    busy_test_stat_reads = busy_test_scans = 0;
+    busy_begin(BUSY_IO_RUN);
+    nap(0.6);
+    busy_end(&r);
+    CHECK(busy_test_scans == 2, "IO run: %d /proc scans, want 2 (start and end)", busy_test_scans);
+    CHECK(busy_test_stat_reads == 1, "IO run: %d /proc/stat reads, want 1 (the CPU count; no sampler)", busy_test_stat_reads);
+    CHECK(r.valid && r.warn == 2, "IO run: valid %d warn %d, want 1 2", r.valid, r.warn);
+    CHECK(!strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58) && NEAR(r.prog_total_pct, 3.625),
+          "IO run: \"%s\" %.3f %% (%.3f %%)", r.prog, r.prog_core_pct, r.prog_total_pct);
+    CHECK(NEAR(r.total_pct, 3.625), "IO run total %.3f, want 3.625 (58 / 16)", r.total_pct);
+    CHECK(busy_warning(&r, out, sizeof out) && !strcmp(out, "another program was busy during this run: amiberry used 58 % of one "
+          "core (4 % of the whole CPU): results will be lower"), "IO run text \"%s\"", out);
+    CHECK(busy_last(&l) == 1 && !memcmp(&l, &r, sizeof r), "busy_last right after the run");
+    hook(NULL);
+}
+
+static void t_hook_cpu_run(void)
+{
+    busy_result r;
+    for (int k = 0; k < 2; k++) {   /* k 0: the sampler's own reading; k 1: a run shorter than one sample (the closing read) */
+        hook("run");
+        busy_begin(BUSY_CPU_RUN);
+        if (!k) nap(0.7);
+        busy_end(&r);
+        CHECK(r.valid && r.warn == 2 && !strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58),
+              "CPU run %d: valid %d warn %d \"%s\" %.2f", k, r.valid, r.warn, r.prog, r.prog_core_pct);
+        CHECK(NEAR(r.total_pct, 3.625), "CPU run %d: total %.3f, want 3.625 (stat: (1520 - 800 self - 140 own) / 16000)", k, r.total_pct);
+    }
+    hook(NULL);
+}
+
+static void t_sampler_reads_per_second(void)
+{
+    busy_result r;
+    hook("proc-a");   /* one tree for begin and end: nothing changes, only the reads are counted */
+    busy_test_stat_reads = busy_test_scans = 0;
+    busy_begin(BUSY_CPU_RUN);
+    nap(2.0);
+    busy_end(&r);
+    CHECK(busy_test_stat_reads <= 5 && busy_test_stat_reads >= 3, "2 s CPU run: %d /proc/stat reads, want 3..5", busy_test_stat_reads);
+    CHECK(busy_test_scans == 2, "2 s CPU run: %d /proc scans, want 2 (never a rescan during the run)", busy_test_scans);
+    CHECK(r.valid && r.warn == 0 && r.total_pct == 0, "nothing changed: valid %d warn %d total %.2f", r.valid, r.warn, r.total_pct);
+    hook(NULL);
+}
+
+static void t_end_idempotent(void)
+{
+    busy_result r1, r2;
+    hook("run");
+    busy_begin(BUSY_IO_RUN);
+    busy_end(&r1);
+    busy_end(&r2);
+    CHECK(r1.valid && !memcmp(&r1, &r2, sizeof r1), "a second busy_end returns the same result");
+    hook(NULL);
+}
+
+static void t_begin_twice(void)   /* an engine that returned early never called busy_end: the next begin ends that run first */
+{
+    busy_result r;
+    hook("run");
+    busy_test_scans = 0;
+    busy_begin(BUSY_CPU_RUN);
+    busy_begin(BUSY_IO_RUN);
+    busy_end(&r);
+    CHECK(busy_test_scans == 4, "begin, begin, end: %d scans, want 4", busy_test_scans);
+    CHECK(r.valid && r.warn == 2, "the second run's result: valid %d warn %d", r.valid, r.warn);
+    hook(NULL);
+}
+
+static void t_last_expires(void)
+{
+    busy_result r, l;
+    hook("run");
+    busy_begin(BUSY_IO_RUN);
+    busy_end(&r);
+    busy_test_age_ms = 59000;
+    CHECK(busy_last(&l) == 1 && !memcmp(&l, &r, sizeof r), "59 s after the run: still the result");
+    busy_test_age_ms = 61000;
+    memset(&l, 0x5a, sizeof l);
+    CHECK(busy_last(&l) == 0 && !l.valid, "61 s after the run: none");
+    busy_test_age_ms = 0;
+    CHECK(busy_last(&l) == 1, "back to now");
+    hook(NULL);
+}
+
+static void t_hook_needs_testing(void)   /* SRS_TEST_BUSY_PROC is a test hook: off unless SRS_TESTING=1 and absolute */
+{
+    busy_result r;
+    unsetenv("SRS_TESTING");
+    hook("run");
+    busy_test_stat_reads = busy_test_scans = 0;
+    busy_begin(BUSY_IO_RUN);
+    busy_end(&r);
+    CHECK(!(!strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58) && NEAR(r.total_pct, 3.625)), "the hook was used without SRS_TESTING=1");
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_BUSY_PROC", "tests/busy_fixtures/run", 1);
+    busy_begin(BUSY_IO_RUN);
+    busy_end(&r);
+    CHECK(!(!strcmp(r.prog, "amiberry") && NEAR(r.prog_core_pct, 58) && NEAR(r.total_pct, 3.625)), "a relative hook path was used");
+    hook(NULL);
+}
+
+int main(void)
+{
+    if (!realpath("tests/busy_fixtures", g_fix)) { printf("busy-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
+    setenv("SRS_TESTING", "1", 1);
+    t_scan_excludes_kthreads_self_srs_children();
+    t_scan_real_proc();
+    t_top_one_core();
+    t_top_started_midrun();
+    t_median5_peak();
+    t_warning_texts();
+    t_end_before_any_begin();
+    if (sysconf(_SC_CLK_TCK) != 100) printf("skip: the fixtures assume 100 ticks a second, this system has %ld\n", sysconf(_SC_CLK_TCK));
+    else {
+        t_hook_io_run();
+        t_hook_cpu_run();
+        t_end_idempotent();
+        t_begin_twice();
+        t_last_expires();
+        t_hook_needs_testing();
+    }
+    t_sampler_reads_per_second();
+    printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
+    return g_fail != 0;
+}

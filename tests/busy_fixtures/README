@@ -1,0 +1,17 @@
+Made-up /proc trees for tests/busy_unit.c (the busy-PC sampler, busy.c). Nothing here comes from a real PC.
+
+proc-a  the start of a run: 16 CPUs in stat, uptime 1000 s (run start = 100000 ticks at 100 ticks a second).
+proc-b  the end of the same run, 10 s later. Between them:
+        amiberry (pid 700) gains 580 ticks = 58 % of one core over 10 s (3.625 % of the 16 CPUs);
+        SRS itself (self = pid 500 "sysreport-searc") gains 800, its child 501 gains 40, srs-gui (600) gains 100;
+        stat's busy time grows by exactly those 1520 ticks of 16000, so the others' share from stat is also 3.625 %;
+        a kernel thread (kworker, 15) gains 900 ticks that must never count; gone-soon (730) has ended;
+        late-start (740) started during the run; missed-begin (750) is older than the run but was not in proc-a,
+        so it must count as 0 (its lifetime ticks are not this run's).
+        Every pid 2 / ppid 2 / PF_KTHREAD process, self, self's children and grandchildren and the SRS programs
+        (srs-gui, srs-burnerd, srs-root, srs-memtest*, another sysreport-search) are never "another program";
+        srs-guix (720) only looks like one and does count. 710's name "a) b (c" tests the last-")" rule, 711's
+        name holds a newline.
+run     the SRS_TEST_BUSY_PROC test hook layout: begin -> proc-a, end -> proc-b, wall_s = 10 (seconds).
+
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
