@@ -10,6 +10,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 static int g_fail, g_n;
 #define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -184,7 +188,7 @@ static void t_be_unfinished_85s(void)
     CLS(r, BE_UNFINISHED);
     CHECK(r->kind == RH_RESTART, "85 s: kind restart, got %d", r->kind);
     CHECK(!strcmp(r->waiting, "bootvine-kmscon.service"), "85 s: waiting \"bootvine-kmscon.service\", got \"%s\"", r->waiting);
-    CHECK(r->event_us == E_US - 1000000, "85 s: event_us = the timeout line, got %lld", r->event_us);
+    CHECK(r->event_us == E_US - 88000000, "85 s: event_us = the shutdown line (Task 13: the sentence says when it started), got %lld", r->event_us);
     CHECK(!strcmp(r->client, "plasma-shutdown"), "85 s: client, got \"%s\"", r->client);
     CHECK(be_notifies(r, 0) == 1, "85 s: notifies");
 }
@@ -577,8 +581,459 @@ static void t_be_notifies(void)
     CHECK(be_notifies(NULL, 1) == 0, "be_notifies(NULL) = 0");
 }
 
+/* ---- Task 13: be_from_root (srs-root's files), be_from_live (the stand-in journalctl), be_sentence ---- */
+
+#define CUR_ID   "9a8b7c6d5e4f30211203f4e5d6c7b8a9"   /* the fixtures' this start-up (boot.txt; made up) */
+#define DAY0     1797638400LL                        /* Sat 2026-12-19 00:00:00 UTC (the fixtures' day) */
+#define AT(h, m, s) ((DAY0 + (h) * 3600LL + (m) * 60LL + (s)) * 1000000LL)
+
+static const char *const fx_cases[] = { "clean_poweroff_plasma", "clean_notice_level", "clean_after_gpu_reset", "unfinished_85s",
+    "unfinished_frozen_pid1", "panic_pstore", "hwerr_mce", "hwerr_fch_sync_flood", "gpu_reset_end", "watchdog_fch",
+    "no_shutdown", "no_previous_boot", "journal_unreadable", "fch_noise_clean" };
+
+static void set_now(long long s)   /* be_sentence's "today" (SRS_TESTING only) */
+{
+    char b[32];
+    snprintf(b, sizeof b, "%lld", s);
+    setenv("SRS_TEST_BOOTEND_NOW", b, 1);
+}
+
+static void sentence_is(const be_result *r, const char *want, const char *what)
+{
+    char s[600];
+    memset(s, 'x', sizeof s);
+    be_sentence(r, s, sizeof s);
+    CHECK(!strcmp(s, want), "%s: sentence\n    got  \"%s\"\n    want \"%s\"", what, s, want);
+}
+
+/* a be_result for a sentence: class, kind, client, times as given, the rest empty */
+static be_result mk(int cls, int certain, int kind, const char *client, long long event_us, long long last_us)
+{
+    be_result r;
+    memset(&r, 0, sizeof r);
+    r.cls = cls; r.certain = certain; r.kind = kind; r.event_us = event_us; r.last_us = last_us;
+    snprintf(r.client, sizeof r.client, "%s", client ? client : "");
+    return r;
+}
+
+static void t_sentence_each_class(void)
+{
+    be_result r;
+    set_now(DAY0 + 12 * 3600);   /* noon the same day: "%H:%M" */
+    r = mk(BE_CLEAN, 1, RH_POWEROFF, "plasma-shutdown", AT(8, 37, 56), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: Plasma's Shut Down at 08:37.", "clean, Plasma power off (the plan's)");
+    r = mk(BE_CLEAN, 0, RH_POWEROFF, "", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally at 08:37 (no 'finished' line was logged).", "clean, less certain");
+    r = mk(BE_UNFINISHED, 0, RH_RESTART, "plasma-shutdown", AT(8, 37, 10), AT(8, 39, 2));
+    snprintf(r.waiting, sizeof r.waiting, "bootvine-kmscon.service");
+    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: it was waiting for bootvine-kmscon.service (last entry 08:39:02).", "unfinished, a unit (R2)");
+    r = mk(BE_UNFINISHED, 0, RH_RESTART, "", AT(8, 37, 10), AT(8, 39, 2));
+    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: the PC froze while shutting down (last entry 08:39:02).", "unfinished, no unit (R2)");
+    r = mk(BE_PANIC, 0, 0, "", AT(8, 37, 40), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended with a kernel panic at 08:37.", "panic");
+    r = mk(BE_HWERR, 0, 0, "", AT(8, 37, 46), AT(8, 37, 58));
+    snprintf(r.detail, sizeof r.detail, "uncorrected machine check, bank 5, core 3");
+    sentence_is(&r, "The last start-up ended with a hardware error: uncorrected machine check, bank 5, core 3.", "hardware error");
+    r = mk(BE_GPU_RESET, 0, 0, "", AT(9, 31, 5), AT(9, 33, 0));
+    snprintf(r.detail, sizeof r.detail, "0000:03:00.0");
+    sentence_is(&r, "The graphics card reset at 09:31; settings on the card may be back to defaults.", "GPU reset");
+    r = mk(BE_WATCHDOG, 0, 0, "", 0, AT(8, 37, 58));
+    sentence_is(&r, "The last start-up was reset by a watchdog.", "watchdog");
+    set_now(DAY0 + 23 * 3600);   /* (the last entry 14:49:08, later than noon) */
+    r = mk(BE_NO_SHUTDOWN, 0, 0, "", 0, AT(14, 49, 8));
+    sentence_is(&r, "The PC lost power or froze: no shutdown was recorded (last entry 14:49:08). A power cut, a tripped breaker, a freeze "
+                    "or a hard reset look the same from here.", "no shutdown (spec 6: never says which)");
+    set_now(DAY0 + 12 * 3600);
+    r = mk(BE_NOT_KNOWN, 0, 0, "", 0, 0);
+    snprintf(r.why, sizeof r.why, "your account cannot read the system journal");
+    sentence_is(&r, "How the last start-up ended is not known: your account cannot read the system journal.", "not known");
+}
+
+static void t_sentence_clients(void)   /* R4: the client's words follow the kind */
+{
+    be_result r;
+    set_now(DAY0 + 12 * 3600);
+    r = mk(BE_CLEAN, 1, RH_RESTART, "plasma-shutdown", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: Plasma's Restart at 08:37.", "Plasma restart");
+    r.kind = RH_KEXEC;
+    sentence_is(&r, "The last start-up ended normally: Plasma's Restart at 08:37.", "Plasma kexec = a restart");
+    r.kind = RH_HALT;
+    sentence_is(&r, "The last start-up ended normally: Plasma's Shut Down at 08:37.", "Plasma halt = Shut Down");
+    r.kind = RH_CLEAN;
+    sentence_is(&r, "The last start-up ended normally: Plasma's Shut Down at 08:37.", "Plasma, plain shutdown = Shut Down");
+    r = mk(BE_CLEAN, 1, RH_POWEROFF, "gnome-session-b", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: GNOME's Power Off at 08:37.", "GNOME power off");
+    r.kind = RH_RESTART;
+    sentence_is(&r, "The last start-up ended normally: GNOME's Restart at 08:37.", "GNOME restart");
+    r = mk(BE_CLEAN, 1, RH_RESTART, "systemctl", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: systemctl at 08:37.", "systemctl");
+    r = mk(BE_CLEAN, 1, RH_POWEROFF, "shutdown", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: a program (shutdown) at 08:37.", "another program");
+    r = mk(BE_CLEAN, 1, RH_POWEROFF, "", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally at 08:37.", "no client: the 'ended normally at' form");
+    /* less certain: the client is not named (the plan's sentence), the timed-out unit is (R3) */
+    r = mk(BE_CLEAN, 0, RH_POWEROFF, "plasma-shutdown", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally at 08:37 (no 'finished' line was logged).", "less certain with a client");
+    snprintf(r.detail, sizeof r.detail, "scx_loader.service");
+    sentence_is(&r, "The last start-up ended normally at 08:37 (no 'finished' line was logged; a stop job timed out: scx_loader.service).", "less certain, a timed-out unit (R3)");
+}
+
+static void t_sentence_edges(void)
+{
+    be_result r;
+    char s[600], tiny[4];
+    /* another day: "%a %H:%M", and the last entry "%a %H:%M:%S" */
+    set_now(DAY0 + 3 * 86400 + 12 * 3600);
+    r = mk(BE_CLEAN, 1, RH_POWEROFF, "plasma-shutdown", AT(8, 37, 56), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: Plasma's Shut Down at Sat 08:37.", "another day: the weekday");
+    r = mk(BE_NO_SHUTDOWN, 0, 0, "", 0, AT(14, 49, 8));
+    sentence_is(&r, "The PC lost power or froze: no shutdown was recorded (last entry Sat 14:49:08). A power cut, a tripped breaker, a "
+                    "freeze or a hard reset look the same from here.", "no shutdown, another day");
+    r = mk(BE_UNFINISHED, 0, RH_RESTART, "", AT(8, 37, 10), AT(8, 39, 2));
+    sentence_is(&r, "The last shutdown started at Sat 08:37 but did not finish: the PC froze while shutting down (last entry Sat 08:39:02).", "unfinished, another day");
+    set_now(DAY0 + 12 * 3600);
+    /* no time known: never 1970 */
+    r = mk(BE_PANIC, 0, 0, "", 0, 0);
+    sentence_is(&r, "The last start-up ended with a kernel panic.", "panic, no time");
+    r = mk(BE_PANIC, 0, 0, "", 0, AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended with a kernel panic at 08:37.", "panic, a pstore record with no time: the last entry");
+    r = mk(BE_GPU_RESET, 0, 0, "", 0, 0);
+    sentence_is(&r, "The graphics card reset; settings on the card may be back to defaults.", "GPU, no time");
+    r = mk(BE_NO_SHUTDOWN, 0, 0, "", 0, 0);
+    sentence_is(&r, "The PC lost power or froze: no shutdown was recorded. A power cut, a tripped breaker, a freeze or a hard reset "
+                    "look the same from here.", "no shutdown, no last entry");
+    r = mk(BE_UNFINISHED, 0, RH_RESTART, "", 0, 0);
+    snprintf(r.waiting, sizeof r.waiting, "x.service");
+    sentence_is(&r, "The last shutdown did not finish: it was waiting for x.service.", "unfinished, no times");
+    r = mk(BE_HWERR, 0, 0, "", 0, 0);
+    sentence_is(&r, "The last start-up ended with a hardware error.", "hardware error, no detail");
+    snprintf(r.detail, sizeof r.detail, "data fabric sync flood event.");
+    sentence_is(&r, "The last start-up ended with a hardware error: data fabric sync flood event.", "hardware error: one full stop");
+    /* journal text is untrusted: control characters become spaces */
+    snprintf(r.detail, sizeof r.detail, "bad\nline\tend\x1b[31m");
+    sentence_is(&r, "The last start-up ended with a hardware error: bad line end [31m.", "control characters in detail");
+    r = mk(BE_UNFINISHED, 0, RH_RESTART, "", AT(8, 37, 10), AT(8, 39, 2));
+    snprintf(r.waiting, sizeof r.waiting, "x\r.service");
+    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: it was waiting for x .service (last entry 08:39:02).", "control characters in waiting");
+    r = mk(BE_CLEAN, 1, RH_POWEROFF, "a\x01" "b", AT(8, 37, 0), AT(8, 37, 58));
+    sentence_is(&r, "The last start-up ended normally: a program (a b) at 08:37.", "control characters in the client");
+    r = mk(BE_NOT_KNOWN, 0, 0, "", 0, 0);
+    sentence_is(&r, "How the last start-up ended is not known.", "not known, no why");
+    r.cls = BE_N;
+    sentence_is(&r, "How the last start-up ended is not known.", "a class out of range");
+    sentence_is(NULL, "How the last start-up ended is not known.", "NULL result");
+    be_sentence(&r, NULL, 10);   /* (no crash) */
+    memset(tiny, 'x', sizeof tiny);
+    be_sentence(&r, tiny, 1);
+    CHECK(tiny[0] == 0 && tiny[1] == 'x', "n = 1: an empty string, nothing written past it");
+    be_sentence(&r, tiny, sizeof tiny);
+    CHECK(strlen(tiny) == 3 && !strncmp(tiny, "How", 3), "a short buffer: cut, NUL-terminated (got \"%s\")", tiny);
+    memset(s, 0, sizeof s);
+    be_sentence(&r, s, 0);
+    CHECK(s[0] == 0, "n = 0: nothing written");
+}
+
+/* ---- be_from_root ---- */
+
+static void t_from_root_fixture(void)
+{
+    be_result want, got;
+    char path[600];
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "9A8B7C6D-5E4F-3021-1203-F4E5D6C7B8A9", 1);   /* /proc's shape: dashes; upper case too */
+    for (size_t i = 0; i < sizeof fx_cases / sizeof *fx_cases; i++) {
+        fx x;
+        int rc;
+        fx_load(&x, fx_cases[i]);
+        fx_run(&x, &want);
+        fx_free(&x);
+        want.from_root = 1;
+        snprintf(path, sizeof path, "%s/%s", FX_DIR, fx_cases[i]);
+        memset(&got, 0x5a, sizeof got);
+        rc = be_from_root(path, &got);
+        CHECK(rc == 0, "be_from_root(%s) = %d, want 0", fx_cases[i], rc);
+        CHECK(got.from_root == 1, "be_from_root(%s): from_root 1, got %d", fx_cases[i], got.from_root);
+        CHECK(!memcmp(&got, &want, sizeof got), "be_from_root(%s) = be_classify on the same files (class %s, want %s; why \"%s\")",
+              fx_cases[i], be_class_key(got.cls), be_class_key(want.cls), got.why);
+    }
+    set_now(DAY0 + 12 * 3600);
+    snprintf(path, sizeof path, "%s/clean_poweroff_plasma", FX_DIR);
+    CHECK(be_from_root(path, &got) == 0, "plasma from root");
+    sentence_is(&got, "The last start-up ended normally: Plasma's Shut Down at 08:37.", "plasma from root");
+    snprintf(path, sizeof path, "%s/unfinished_85s", FX_DIR);
+    CHECK(be_from_root(path, &got) == 0, "85 s from root");
+    sentence_is(&got, "The last shutdown started at 08:36 but did not finish: it was waiting for bootvine-kmscon.service (last entry 08:37:58).", "85 s from root (started = the shutdown line)");
+    snprintf(path, sizeof path, "%s/no_shutdown", FX_DIR);
+    CHECK(be_from_root(path, &got) == 0, "no shutdown from root");
+    sentence_is(&got, "The PC lost power or froze: no shutdown was recorded (last entry 08:37:58). A power cut, a tripped breaker, a freeze "
+                      "or a hard reset look the same from here.", "no shutdown from root");
+    unsetenv("SRS_TEST_BOOTCHECK_BOOT_ID");
+}
+
+static char g_tmp[400];
+
+static void mk_tmp(void)
+{
+    const char *td = getenv("TMPDIR");
+    snprintf(g_tmp, sizeof g_tmp, "%s/bootend.XXXXXX", td && td[0] == '/' ? td : "/tmp");
+    if (!mkdtemp(g_tmp)) { g_tmp[0] = 0; CHECK(0, "mkdtemp"); }
+}
+
+static void put(const char *rel, const char *text)
+{
+    char p[700];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/%s", g_tmp, rel);
+    if (!(f = fopen(p, "w"))) { CHECK(0, "write %s", p); return; }
+    fputs(text, f);
+    fclose(f);
+}
+
+static void rm_tree(const char *dir)   /* the scratch folder (two levels, made here) */
+{
+    char cmd[900];
+    if (!dir[0] || strncmp(dir, "/", 1) || !strstr(dir, "/bootend")) return;
+    snprintf(cmd, sizeof cmd, "rm -rf -- '%s'", dir);
+    if (system(cmd)) CHECK(0, "rm %s", dir);
+}
+
+static void t_from_root_other_boot(void)
+{
+    be_result r;
+    char path[600], p[700];
+    setenv("SRS_TESTING", "1", 1);
+    snprintf(path, sizeof path, "%s/clean_poweroff_plasma", FX_DIR);
+    /* the files are about an earlier start-up (boot.txt has another ID): not used */
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10", 1);
+    memset(&r, 0x5a, sizeof r);
+    CHECK(be_from_root(path, &r) == -1, "another start-up's boot.txt: -1");
+    CHECK(r.cls == BE_NOT_KNOWN && !strcmp(r.why, "srs-root's boot data is from an earlier start-up") && !strstr(r.why, "6d1f"),
+          "another start-up: not known, why (no boot ID), got %s \"%s\"", be_class_key(r.cls), r.why);
+    CHECK(r.from_root == 1 && r.ntail == 0 && r.event_us == 0, "another start-up: the rest is empty, from_root 1");
+    /* this start-up's ID not known: never /proc in a test */
+    unsetenv("SRS_TEST_BOOTCHECK_BOOT_ID");
+    CHECK(be_from_root(path, &r) == -1 && r.cls == BE_NOT_KNOWN && !strcmp(r.why, "this start-up's ID could not be read"),
+          "test mode without SRS_TEST_BOOTCHECK_BOOT_ID: -1, got \"%s\"", r.why);
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "not-an-id", 1);
+    CHECK(be_from_root(path, &r) == -1 && !strcmp(r.why, "this start-up's ID could not be read"), "a broken test ID: -1, got \"%s\"", r.why);
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", CUR_ID, 1);
+    /* no folder, NULL */
+    CHECK(be_from_root(FX_DIR "/no-such-case", &r) == -1 && !strcmp(r.why, "srs-root's boot data was not collected"),
+          "no folder: -1, got \"%s\"", r.why);
+    CHECK(be_from_root(NULL, &r) == -1 && r.cls == BE_NOT_KNOWN, "NULL folder: -1");
+    CHECK(be_from_root(path, NULL) == -1, "NULL result: -1");
+    /* boot.txt: missing, unreadable ID, a folder in its place */
+    mk_tmp();
+    if (!g_tmp[0]) return;
+    snprintf(p, sizeof p, "%s/boot-check", g_tmp);
+    mkdir(p, 0700);
+    CHECK(be_from_root(g_tmp, &r) == -1 && !strcmp(r.why, "srs-root's boot data was not collected"), "no boot.txt: -1, got \"%s\"", r.why);
+    put("boot-check/boot.txt", "collected=1797670140\nboot_id=9a8b7c6d5e4f3021\n");
+    CHECK(be_from_root(g_tmp, &r) == -1 && !strcmp(r.why, "srs-root's boot data has no readable start-up ID"), "a short boot_id: -1, got \"%s\"", r.why);
+    put("boot-check/boot.txt", "boot_id=9a8b7c6d5e4f30211203f4e5d6c7b8a9zz\n");
+    CHECK(be_from_root(g_tmp, &r) == -1 && !strcmp(r.why, "srs-root's boot data has no readable start-up ID"), "boot_id with more after it: -1");
+    put("boot-check/boot.txt", "boot_id=9a8b7c6d-5e4f-3021-1203-f4e5d6c7b8a9\n");
+    CHECK(be_from_root(g_tmp, &r) == -1, "boot_id with dashes (not the contract's form): -1");
+    /* this start-up's boot.txt (CRLF too) and nothing else: read, not known (status.txt missing) */
+    put("boot-check/boot.txt", "boot_id=" CUR_ID "\r\ncollected=1797670140\r\n");
+    memset(&r, 0x5a, sizeof r);
+    CHECK(be_from_root(g_tmp, &r) == 0 && r.cls == BE_NOT_KNOWN && !strcmp(r.why, "boot data not collected") && r.from_root == 1,
+          "only boot.txt: 0, not known \"boot data not collected\", got %s \"%s\"", be_class_key(r.cls), r.why);
+    /* a FIFO where a file should be is never opened for reading (it would wait for a writer): left out */
+    {
+        char src[700], dst[700];
+        static const char *const files[] = { "list.txt", "prev-markers.json", "prev-tail.json", "prev-logind.json", "prev-ras.json",
+                                             "pstore.txt", "habit.txt", "status.txt" };
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+            char *t;
+            snprintf(src, sizeof src, "%s/clean_poweroff_plasma/boot-check/%s", FX_DIR, files[i]);
+            snprintf(dst, sizeof dst, "boot-check/%s", files[i]);
+            t = slurp(src);
+            put(dst, t ? t : "");
+            free(t);
+        }
+        snprintf(dst, sizeof dst, "%s/boot-check/prev-kernel.json", g_tmp);
+        CHECK(mkfifo(dst, 0600) == 0, "mkfifo");
+        snprintf(dst, sizeof dst, "%s/dmesg.txt", g_tmp);
+        CHECK(mkdir(dst, 0700) == 0, "a folder named dmesg.txt");
+        memset(&r, 0x5a, sizeof r);
+        CHECK(be_from_root(g_tmp, &r) == 0 && r.cls == BE_CLEAN && r.certain == 1 && r.fch_have == 0,
+              "a FIFO and a folder in place of files: left out, still clean (got %s, fch_have %d)", be_class_key(r.cls), r.fch_have);
+    }
+    rm_tree(g_tmp);
+}
+
+/* ---- be_from_live, through the stand-in journalctl ---- */
+
+static char g_live[400];
+
+/* a scratch folder: journalctl -> the stand-in, case -> a fixture, live -> a live_* folder (or none) */
+static int live_setup(const char *cs, const char *live)
+{
+    char p[700], t[700], abs[4096];
+    const char *td = getenv("TMPDIR");
+    snprintf(g_live, sizeof g_live, "%s/bootend-live.XXXXXX", td && td[0] == '/' ? td : "/tmp");
+    if (!mkdtemp(g_live)) { CHECK(0, "mkdtemp"); g_live[0] = 0; return -1; }
+    if (!realpath(FX_DIR "/journalctl-standin.sh", abs)) { CHECK(0, "the stand-in is there (run from the repository root)"); return -1; }
+    snprintf(p, sizeof p, "%s/journalctl", g_live);
+    CHECK(symlink(abs, p) == 0, "link the stand-in");
+    snprintf(t, sizeof t, "%s/%s", FX_DIR, cs);
+    if (!realpath(t, abs)) { CHECK(0, "case %s is there", cs); return -1; }
+    snprintf(p, sizeof p, "%s/case", g_live);
+    CHECK(symlink(abs, p) == 0, "link the case");
+    if (live) {
+        snprintf(t, sizeof t, "%s/%s", FX_DIR, live);
+        if (!realpath(t, abs)) { CHECK(0, "live folder %s is there", live); return -1; }
+        snprintf(p, sizeof p, "%s/live", g_live);
+        CHECK(symlink(abs, p) == 0, "link the live folder");
+    }
+    /* the case's pstore.txt as made-up files in a scratch /sys/fs/pstore (the user lists it: names and dates only) */
+    {
+        char *ps, *line, *save = NULL;
+        snprintf(t, sizeof t, "%s/%s/boot-check/pstore.txt", FX_DIR, cs);
+        unsetenv("SRS_TEST_RESETS_PSTORE");
+        if ((ps = slurp(t)) && ps[0]) {
+            snprintf(p, sizeof p, "%s/pstore", g_live); mkdir(p, 0700);
+            snprintf(p, sizeof p, "%s/pstore/sys", g_live); mkdir(p, 0700);
+            for (line = strtok_r(ps, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+                char name[160], f[900];
+                long long size, mt;
+                FILE *o;
+                if (sscanf(line, "%159s %lld %lld", name, &size, &mt) != 3) continue;
+                snprintf(f, sizeof f, "%s/pstore/sys/%s", g_live, name);
+                if ((o = fopen(f, "w"))) { fputs("made-up\n", o); fclose(o); }
+                struct timespec ts[2] = { { (time_t)mt, 0 }, { (time_t)mt, 0 } };
+                CHECK(utimensat(AT_FDCWD, f, ts, 0) == 0, "date the made-up pstore file");
+            }
+            snprintf(p, sizeof p, "%s/pstore", g_live);
+            setenv("SRS_TEST_RESETS_PSTORE", p, 1);
+        }
+        free(ps);
+    }
+    snprintf(p, sizeof p, "%s/journalctl", g_live);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_RESETS_JOURNALCTL", p, 1);
+    return 0;
+}
+
+static char *live_args(void)
+{
+    char p[700];
+    snprintf(p, sizeof p, "%s/args.log", g_live);
+    return slurp(p);
+}
+
+static void live_done(void)
+{
+    unsetenv("SRS_TEST_RESETS_JOURNALCTL");
+    unsetenv("SRS_TEST_RESETS_PSTORE");
+    rm_tree(g_live);
+    g_live[0] = 0;
+}
+
+/* every query bounded: -n N (the newest N) on the previous start-up's, "-n +N" (the oldest) on this one's kernel lines */
+static void check_args(const char *log, const char *what)
+{
+    const char *p = log;
+    int lines = 0, list = 0, cur = 0, prev = 0, older = 0;
+    CHECK(log != NULL, "%s: the stand-in ran", what);
+    while (p && *p) {
+        const char *nl = strchr(p, '\n');
+        char line[2000];
+        size_t l = nl ? (size_t)(nl - p) : strlen(p);
+        snprintf(line, sizeof line, " %.*s ", (int)(l < sizeof line - 3 ? l : sizeof line - 3), p);
+        lines++;
+        CHECK(strstr(line, " --no-pager ") && strstr(line, " -q "), "%s: --no-pager -q: %s", what, line);
+        if (strstr(line, " --list-boots ")) list++;
+        else if (strstr(line, " -b 0 ")) { cur++; CHECK(strstr(line, " -k ") && strstr(line, " -n +"), "%s: this start-up's kernel lines, the oldest: %s", what, line); }
+        else if (strstr(line, " -b -1 ")) {
+            prev++;
+            CHECK(strstr(line, " -o json ") && strstr(line, " -n ") && !strstr(line, " -n +"), "%s: -b -1 bounded to the newest: %s", what, line);
+        } else if (strstr(line, " -b -")) {
+            older++;
+            CHECK(strstr(line, " -n ") && strstr(line, "MESSAGE_ID=98268866d1d54a499c4e98921d93bc40"), "%s: an older start-up's shutdown lines: %s", what, line);
+        } else CHECK(0, "%s: a query that is none of the set: %s", what, line);
+        p = nl ? nl + 1 : p + l;
+    }
+    CHECK(list == 1 && cur == 1, "%s: one list, one query for this start-up's kernel lines (got %d %d)", what, list, cur);
+    (void)prev; (void)older; (void)lines;
+}
+
+static void t_from_live_standin(void)
+{
+    be_result want, got;
+    char *log;
+    int rc;
+    setenv("SRS_TESTING", "1", 1);
+    set_now(DAY0 + 12 * 3600);
+    /* the cases whose habit.txt says "no completions" (their lists keep no older start-up, so the live habit is 0 too): the
+       same result as srs-root's files, from_root 0 */
+    static const char *const same[] = { "clean_poweroff_plasma", "clean_notice_level", "panic_pstore" /* (its pstore files made up) */, "hwerr_mce",
+        "hwerr_fch_sync_flood", "gpu_reset_end", "watchdog_fch", "no_shutdown", "no_previous_boot", "fch_noise_clean" };
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++) {
+        fx x;
+        if (live_setup(same[i], NULL)) { live_done(); continue; }
+        fx_load(&x, same[i]);
+        fx_run(&x, &want);
+        fx_free(&x);
+        memset(&got, 0x5a, sizeof got);
+        rc = be_from_live(&got);
+        CHECK(rc == 0 && got.from_root == 0, "be_from_live(%s) = %d, from_root %d", same[i], rc, got.from_root);
+        got.from_root = want.from_root;
+        CHECK(!memcmp(&got, &want, sizeof got), "be_from_live(%s) = be_classify on the same lines (class %s, want %s; why \"%s\")",
+              same[i], be_class_key(got.cls), be_class_key(want.cls), got.why);
+        log = live_args();
+        check_args(log, same[i]);
+        free(log);
+        live_done();
+    }
+    /* this PC's habit from its own earlier start-ups: -2's unmount after its shutdown line -> the hang did not finish */
+    if (!live_setup("unfinished_85s", "live_habit_done")) {
+        memset(&got, 0x5a, sizeof got);
+        CHECK(be_from_live(&got) == 0, "live habit done: 0");
+        CHECK(got.cls == BE_UNFINISHED && !strcmp(got.waiting, "bootvine-kmscon.service") && got.from_root == 0,
+              "live habit done: unfinished, waiting bootvine-kmscon.service, got %s \"%s\"", be_class_key(got.cls), got.waiting);
+        sentence_is(&got, "The last shutdown started at 08:36 but did not finish: it was waiting for bootvine-kmscon.service (last entry 08:37:58).", "live habit done");
+        log = live_args();
+        check_args(log, "live habit done");
+        CHECK(log && strstr(log, " -b -2 ") && strstr(log, " -b -3 ") && !strstr(log, " -b -4 "),
+              "live habit done: the older start-ups the list has (-2, -3), no more");
+        free(log);
+    }
+    live_done();
+    /* -2's only unmount came before its shutdown line (a USB stick): no habit -> clean, less certain, the unit in detail */
+    if (!live_setup("unfinished_85s", "live_habit_early")) {
+        memset(&got, 0x5a, sizeof got);
+        CHECK(be_from_live(&got) == 0, "live habit early: 0");
+        CHECK(got.cls == BE_CLEAN && got.certain == 0 && !strcmp(got.detail, "bootvine-kmscon.service"),
+              "live habit early: clean, less certain, detail the unit, got %s %d \"%s\"", be_class_key(got.cls), got.certain, got.detail);
+        sentence_is(&got, "The last start-up ended normally at 08:36 (no 'finished' line was logged; a stop job timed out: bootvine-kmscon.service).", "live habit early");
+    }
+    live_done();
+    /* the user's own journal only: no kernel lines for either start-up, no system lines -> not known, never "no shutdown" */
+    if (!live_setup("journal_unreadable", "live_no_access")) {
+        memset(&got, 0x5a, sizeof got);
+        CHECK(be_from_live(&got) == 0, "no access: 0");
+        CHECK(got.cls == BE_NOT_KNOWN && !strcmp(got.why, "your account cannot read the system journal") && got.from_root == 0,
+              "no access: not known \"your account cannot read the system journal\", got %s \"%s\"", be_class_key(got.cls), got.why);
+        CHECK(be_notifies(&got, 1) == 0, "no access: no notification");
+        sentence_is(&got, "How the last start-up ended is not known: your account cannot read the system journal.", "no access");
+    }
+    live_done();
+    /* test mode without the stand-in: nothing is run, not known */
+    unsetenv("SRS_TEST_RESETS_JOURNALCTL");
+    memset(&got, 0x5a, sizeof got);
+    CHECK(be_from_live(&got) == 0 && got.cls == BE_NOT_KNOWN && !strcmp(got.why, "journal not readable") && got.from_root == 0,
+          "no stand-in: not known \"journal not readable\", got %s \"%s\"", be_class_key(got.cls), got.why);
+    CHECK(be_from_live(NULL) == -1, "be_from_live(NULL) = -1");
+}
+
 int main(void)
 {
+    /* every test: test mode (the real journal and /proc are never read), times in UTC */
+    setenv("SRS_TESTING", "1", 1);
+    setenv("TZ", "UTC", 1);
+    tzset();
     t_class_keys();
     t_class_out_of_range();
     t_be_clean_poweroff_plasma();
@@ -608,6 +1063,12 @@ int main(void)
     t_be_short_crash();
     t_be_began();
     t_be_notifies();
+    t_sentence_each_class();
+    t_sentence_clients();
+    t_sentence_edges();
+    t_from_root_fixture();
+    t_from_root_other_boot();
+    t_from_live_standin();
     printf("bootend-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
 }
