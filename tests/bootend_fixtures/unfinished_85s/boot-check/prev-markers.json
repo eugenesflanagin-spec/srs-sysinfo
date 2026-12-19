@@ -1,0 +1,2 @@
+{"__REALTIME_TIMESTAMP":"1797669390000000","__MONOTONIC_TIMESTAMP":"62194000000","_BOOT_ID":"6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40","SYSLOG_IDENTIFIER":"systemd-logind","MESSAGE":"System is rebooting."}
+{"__REALTIME_TIMESTAMP":"1797669477000000","__MONOTONIC_TIMESTAMP":"62281000000","_BOOT_ID":"6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10","MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","SYSLOG_IDENTIFIER":"systemd","UNIT":"bootvine-kmscon.service","UNIT_RESULT":"timeout","MESSAGE":"bootvine-kmscon.service: Failed with result 'timeout'."}
