@@ -1,6 +1,8 @@
 /* tests/x3d_unit.c - SRS 4.3 stream F: unit tests of the X3D V-Cache panel, the interrupt map and AOD detection
  * (x3d_cache.h, irq_map.h, aod.h) on made-up /sys and /proc trees. Task 25: the X3D V-Cache panel, one test per fixture
- * under tests/x3d_fixtures/ (made by tests/x3d_fixtures/make-fixtures.sh, committed). Tasks 26 - 27 add theirs.
+ * under tests/x3d_fixtures/ (made by tests/x3d_fixtures/make-fixtures.sh, committed). Task 26: where interrupts land, on
+ * the made-up /proc trees and samples under tests/irq_fixtures/ (made by its make-fixtures.sh) with the stand-in
+ * tests/irq_fixtures/fake-systemctl. Task 27 adds its own.
  * Nothing of this PC is read: every reader gets a made-up root. Build and run: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -8,10 +10,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "sec.h"
 #include "x3d_cache.h"
+#include "irq_map.h"
 
 static int npass, nfail;
 
@@ -381,6 +385,487 @@ static void t_x3d_mode_value(void)   /* Boot Check's reader: honours SRS_TEST_SY
     CHECK_INT(x3d_mode_value(NULL, 0), 0);
 }
 
+/* ---- Task 26: where interrupts land (irq_map.h) on made-up /proc trees under tests/irq_fixtures/ ---- */
+
+static char irqdir[PATH_MAX];
+static const char *irqfix(const char *name)
+{
+    static char p[PATH_MAX + 64];
+    snprintf(p, sizeof p, "%s/%s", irqdir, name);
+    return p;
+}
+
+static char *slurp(const char *name)   /* malloc'd text of a fixture file */
+{
+    FILE *f = fopen(irqfix(name), "r");
+    char *s;
+    long l;
+    if (!f) { printf("x3d-unit: fixture %s missing\n", name); exit(1); }
+    fseek(f, 0, SEEK_END);
+    l = ftell(f);
+    rewind(f);
+    s = calloc(1, (size_t)l + 1);
+    if (!s || fread(s, 1, (size_t)l, f) != (size_t)l) { puts("x3d-unit: cannot read a fixture"); exit(1); }
+    fclose(f);
+    return s;
+}
+
+static void irq_root(const char *name, const char *systemctl_state)   /* NULL state = no stand-in */
+{
+    static char sc[PATH_MAX + 64];
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_PROC_ROOT", irqfix(name), 1);
+    if (systemctl_state) {
+        snprintf(sc, sizeof sc, "%s/fake-systemctl", irqdir);
+        setenv("SRS_TEST_SYSTEMCTL", sc, 1);
+        setenv("SRS_FAKE_IRQBALANCE", systemctl_state, 1);
+    } else unsetenv("SRS_TEST_SYSTEMCTL");
+}
+
+static irq_map *irq_new(void)
+{
+    irq_map *m = malloc(sizeof *m);   /* about 256 KB: never on the stack */
+    if (!m) { puts("x3d-unit: out of memory"); exit(1); }
+    memset(m, 0x5a, sizeof *m);       /* irq_read / irq_parse must set every field they report */
+    return m;
+}
+
+static const irq_row *row_of(const irq_map *m, const char *dev)
+{
+    int i;
+    for (i = 0; i < m->n; i++) if (!strcmp(m->r[i].dev, dev)) return &m->r[i];
+    return NULL;
+}
+
+static int rows_named(const irq_map *m, const char *dev)
+{
+    int i, k = 0;
+    for (i = 0; i < m->n; i++) if (!strcmp(m->r[i].dev, dev)) k++;
+    return k;
+}
+
+static char *render_irq(const irq_map *m, int all)
+{
+    cap_buf b = { 0 };
+    srs_out o;
+    memset(&o, 0, sizeof o);
+    o.text = cap_text; o.tab = cap_tab; o.par = cap_par; o.tabs = cap_tabs; o.ctx = &b;
+    cap_add(&o, "");
+    irq_render(&o, m, all);
+    return b.s;
+}
+
+static int count_lines(const char *t)
+{
+    int k = 0;
+    for (; *t; t++) if (*t == '\n') k++;
+    return k;
+}
+
+static void t_irq_parse_16cpu(void)
+{
+    irq_map *m = irq_new(), *p = irq_new();
+    const irq_row *r;
+    char *text = slurp("16cpu/proc/interrupts");
+    irq_root("16cpu", "inactive");
+    CHECK_INT(irq_read(m), 32);                       /* numbered lines only: NMI LOC CAL TLB ERR MIS never */
+    CHECK_INT(m->n, 32);
+    CHECK_INT(m->ncpu, 16);
+    CHECK(row_of(m, "Local timer interrupts") == NULL);
+    CHECK(row_of(m, "Non-maskable interrupts") == NULL);
+    CHECK((r = row_of(m, "amdgpu")) != NULL);
+    if (r) {
+        CHECK_INT(r->irq, 28);
+        CHECK_STR(r->kind, "GPU");
+        CHECK_STR(r->chip, "PCI-MSI-0000:03:00.0");   /* the "IR-" (interrupt remapping) prefix is left out */
+        CHECK_STR(r->allowed, "0-15");
+        CHECK_STR(r->effective, "5");
+        CHECK_INT((long long)r->total, 1000000);
+        CHECK_INT(r->top_cpu, 5);
+        CHECK(r->top_share > 0.989 && r->top_share < 0.991);
+    }
+    CHECK((r = row_of(m, "nvme0q4")) != NULL);
+    if (r) {
+        CHECK_INT(r->irq, 34);
+        CHECK_STR(r->kind, "NVMe");
+        CHECK_STR(r->chip, "PCI-MSIX-0000:01:00.0");   /* 21 characters: fits chip[24] */
+        CHECK_STR(r->allowed, "3");
+        CHECK_STR(r->effective, "3");
+        CHECK_INT((long long)r->total, 400000);
+        CHECK_INT(r->top_cpu, 3);
+        CHECK(r->top_share == 1.0);
+    }
+    CHECK((r = row_of(m, "PCIe PME")) != NULL);       /* a name with a space */
+    if (r) { CHECK_STR(r->kind, "other"); CHECK_STR(r->chip, "PCI-MSI-0000:00:01.1"); }
+    CHECK((r = row_of(m, "timer")) != NULL);
+    if (r) { CHECK_INT(r->irq, 0); CHECK_STR(r->chip, "IO-APIC"); CHECK_STR(r->kind, "other"); }
+    CHECK((r = row_of(m, "rtc0")) != NULL);           /* no interrupts at all: no busiest core */
+    if (r) { CHECK_INT((long long)r->total, 0); CHECK_INT(r->top_cpu, -1); CHECK(r->top_share == 0.0); }
+    CHECK((r = row_of(m, "snd_hda_intel:card0")) != NULL);
+    if (r) CHECK_STR(r->kind, "audio");
+
+    /* irq_parse is pure: the same rows, no affinity files read, irqbalance unknown */
+    CHECK_INT(irq_parse(text, p), 32);
+    CHECK_INT(p->ncpu, 16);
+    CHECK((r = row_of(p, "amdgpu")) != NULL);
+    if (r) { CHECK_STR(r->allowed, ""); CHECK_STR(r->effective, ""); CHECK_INT((long long)r->total, 1000000); }
+    CHECK_INT(p->irqbalance_running, 0);
+    CHECK_STR(p->irqbalance_unit, "");
+    CHECK_INT(irq_parse(NULL, p), 0);
+    CHECK_INT(p->n, 0);
+    CHECK_INT(irq_parse("", p), 0);
+    CHECK_INT(irq_parse("no header here\n 5: 1 2\n", p), 0);
+    free(text); free(m); free(p);
+}
+
+static void t_irq_parse_offline_cpus(void)   /* 4 of 8 CPUs online: the columns follow the header line */
+{
+    irq_map *m = irq_new();
+    irq_snap *s = calloc(1, sizeof *s);
+    const irq_row *r;
+    char *text = slurp("4cpu-offline/proc/interrupts");
+    if (!s) { puts("x3d-unit: out of memory"); exit(1); }
+    irq_root("4cpu-offline", "inactive");
+    CHECK_INT(irq_read(m), 5);
+    CHECK_INT(m->ncpu, 4);
+    CHECK((r = row_of(m, "nvme0q1")) != NULL);
+    if (r) { CHECK_INT(r->top_cpu, 4); CHECK_STR(r->effective, "4"); CHECK_INT((long long)r->total, 7000); }   /* column 2 = CPU 4 */
+    CHECK((r = row_of(m, "nvme0q2")) != NULL);
+    if (r) CHECK_INT(r->top_cpu, 5);
+    CHECK((r = row_of(m, "amdgpu")) != NULL);
+    if (r) { CHECK_INT(r->top_cpu, 1); CHECK_STR(r->allowed, "0-1,4-5"); }
+
+    CHECK_INT(irq_snap_parse(text, 4, 500, s), 4);   /* 5 numbered lines minus the timer line */
+    CHECK_INT(s->ok, 1);
+    CHECK_INT(s->cpu, 4);
+    CHECK_INT(s->t_ms, 500);
+    {
+        int i, found = 0;
+        for (i = 0; i < s->n; i++)
+            if (s->irq[i] == 31) { found = 1; CHECK_INT((long long)s->on_cpu[i], 7000); CHECK_STR(s->dev[i], "nvme0q1"); }
+            else if (s->irq[i] == 32) { CHECK_INT((long long)s->on_cpu[i], 0); CHECK_INT((long long)s->total[i], 3000); }
+        CHECK(found);
+    }
+    CHECK_INT(irq_snap_parse(text, 2, 500, s), 0);   /* CPU 2 is offline: no column, no snapshot */
+    CHECK_INT(s->ok, 0);
+    CHECK_INT(irq_snap_parse(text, 6, 500, s), 0);
+    CHECK_INT(s->ok, 0);
+    CHECK_INT(irq_snap_parse(text, -1, 500, s), 0);
+    CHECK_INT(s->ok, 0);
+    free(text); free(m); free(s);
+}
+
+static void t_irq_group_nvme_queues(void)
+{
+    irq_map *m = irq_new();
+    const irq_row *r;
+    int i;
+    irq_root("16cpu", "inactive");
+    CHECK_INT(irq_read(m), 32);
+    CHECK_INT(irq_group(m), 12);
+    CHECK_INT(m->n, 12);
+    CHECK_INT(rows_named(m, "nvme0"), 1);
+    for (i = 0; i < m->n; i++) CHECK(strncmp(m->r[i].dev, "nvme0q", 6));   /* every queue folded */
+    CHECK((r = row_of(m, "nvme0")) != NULL);
+    if (r) {
+        CHECK_INT(r->irq, 30);
+        CHECK_STR(r->kind, "NVMe");
+        CHECK_STR(r->chip, "PCI-MSIX-0000:01:00.0");
+        CHECK_STR(r->allowed, "0-15");                 /* nvme0q0 0-15 + one core per queue: joined */
+        CHECK_STR(r->effective, "0-15");
+        CHECK_INT((long long)r->total, 430060);
+        CHECK_INT(r->top_cpu, 3);
+        CHECK(r->top_share > 0.9300 && r->top_share < 0.9302);   /* 400,000 / 430,060 */
+    }
+    CHECK_INT(rows_named(m, "enp5s0"), 1);             /* 4 TxRx queues and the card's own vector */
+    CHECK((r = row_of(m, "enp5s0")) != NULL);
+    if (r) {
+        CHECK_INT(r->irq, 47);
+        CHECK_STR(r->kind, "network");
+        CHECK_STR(r->effective, "8-11");
+        CHECK_INT((long long)r->total, 65012);
+        CHECK_INT(r->top_cpu, 8);
+    }
+    CHECK_INT(rows_named(m, "xhci_hcd"), 2);           /* two USB controllers: never folded together */
+    CHECK_INT(irq_group(m), 12);                       /* a second pass changes nothing */
+    CHECK_INT(irq_group(NULL), 0);
+    free(m);
+}
+
+static void t_irq_kinds(void)
+{
+    static const char text[] =
+        "           CPU0       CPU1\n"
+        "  10:          1          0  IR-PCI-MSI-0000:03:00.0    0-edge      amdgpu\n"
+        "  11:          1          0  PCI-MSI 1-edge      nouveau\n"
+        "  12:          1          0  PCI-MSI 2-edge      nvidia\n"
+        "  13:          1          0  PCI-MSIX-0000:02:00.0    0-edge      nvme1q1\n"
+        "  14:          1          0  IR-PCI-MSI-0000:0e:00.3    0-edge      xhci_hcd\n"
+        "  15:          1          0  PCI-MSIX-0000:04:00.0    0-edge      enp4s0-TxRx-0\n"
+        "  16:          1          0  PCI-MSI 3-edge      eth0\n"
+        "  17:          1          0  PCI-MSI 4-edge      wlp6s0\n"
+        "  18:          1          0  PCI-MSIX-0000:06:00.0    1-edge      iwlwifi:queue_1\n"
+        "  19:          1          0  PCI-MSI 5-edge      mt7921e\n"
+        "  20:          1          0  PCI-MSI 6-edge      r8169-0-500\n"
+        "  21:          1          0  PCI-MSIX-0000:07:00.0    0-edge      igc\n"
+        "  22:          1          0  PCI-MSI 7-edge      snd_hda_intel:card1\n"
+        "  23:          1          0  IR-IO-APIC    1-edge      i8042\n"
+        "  24:          1          0  IR-IO-APIC   16-fasteoi   i801_smbus, snd_hda_intel:card0\n"
+        "  25:          1          0  IR-IO-APIC   17-fasteoi   xhci_hcd, i801_smbus\n"
+        "  26:          0          0  IR-PCI-MSI-0000:00:01.1    0-edge\n"
+        "  27:          3          5  GICv3  27 Level     arch_timer\n"            /* arm64: hwirq and type apart */
+        " IPI0:        9          9  Rescheduling interrupts\n";
+    static const struct { const char *dev, *kind; } want[] = {
+        { "amdgpu", "GPU" }, { "nouveau", "GPU" }, { "nvidia", "GPU" }, { "nvme1q1", "NVMe" }, { "xhci_hcd", "USB" },
+        { "enp4s0-TxRx-0", "network" }, { "eth0", "network" }, { "wlp6s0", "network" }, { "iwlwifi:queue_1", "network" },
+        { "mt7921e", "network" }, { "r8169-0-500", "network" }, { "igc", "network" }, { "snd_hda_intel:card1", "audio" },
+        { "i8042", "other" }, { "i801_smbus, snd_hda_intel:card0", "audio" }, { "xhci_hcd, i801_smbus", "USB" },
+    };
+    irq_map *m = irq_new();
+    const irq_row *r;
+    size_t i;
+    CHECK_INT(irq_parse(text, m), 18);
+    for (i = 0; i < sizeof want / sizeof *want; i++) {
+        r = row_of(m, want[i].dev);
+        if (!r) { nfail++; printf("FAIL %s: no row \"%s\"\n", __func__, want[i].dev); continue; }
+        CHECK_STR(r->kind, want[i].kind);
+    }
+    CHECK((r = row_of(m, "")) != NULL);                /* a vector without a driver */
+    if (r) { CHECK_INT(r->irq, 26); CHECK_STR(r->kind, "other"); }
+    CHECK((r = row_of(m, "arch_timer")) != NULL);
+    if (r) { CHECK_STR(r->chip, "GICv3"); CHECK_INT((long long)r->total, 8); CHECK_INT(r->top_cpu, 1); }
+    CHECK((r = row_of(m, "amdgpu")) != NULL);
+    if (r) CHECK_STR(r->chip, "PCI-MSI-0000:03:00.0");
+    free(m);
+}
+
+static void t_irq_top10_then_all(void)
+{
+    irq_map *m = irq_new();
+    char *t, *a, *g, *x;
+    irq_root("16cpu", "active");
+    irq_read(m);
+    irq_group(m);
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "IRQ\tDevice\tType\tAllowed cores\tCurrent cores\tCount\tBusiest core\n");
+    CHECK_HAS(t, "28\tamdgpu\tGPU\t0-15\t5\t1,000,000\tcore 5 (99%)\n");
+    CHECK_HAS(t, "30\tnvme0\tNVMe\t0-15\t0-15\t430,060\tcore 3 (93%)\n");
+    CHECK_HAS(t, "47\tenp5s0\tnetwork\t0-15\t8-11\t65,012\tcore 8 (46%)\n");
+    CHECK_HAS(t, "0\ttimer\tother\t0-15\t0\t44\tcore 0 (100%)\n");   /* 10th busiest */
+    CHECK_LACKS(t, "PCIe PME");                        /* 11th and 12th: only with all */
+    CHECK_LACKS(t, "rtc0");
+    CHECK_HAS(t, "Showing the 10 busiest of 12 device interrupts.");
+    g = strstr(t, "amdgpu"); x = strstr(t, "nvme0");   /* busiest first */
+    CHECK(g && x && g < x);
+    CHECK_INT(count_lines(t), 1 + 1 + 10 + 1 + 1);     /* irqbalance, header, 10 rows, "Showing ...", read only */
+    a = render_irq(m, 1);
+    CHECK_HAS(a, "24\tPCIe PME\tother\t0-15\t0\t2\tcore 0 (100%)\n");
+    CHECK_HAS(a, "8\trtc0\tother\t0-15\t0\t0\t-\n");
+    CHECK_LACKS(a, "Showing the");
+    CHECK_INT(count_lines(a), 1 + 1 + 12 + 1);
+    CHECK_HAS(a, "Read only: SRS never moves an interrupt or changes irqbalance.");
+    free(t); free(a);
+    t = render_irq(NULL, 0);
+    CHECK_HAS(t, "No device interrupts could be read from /proc/interrupts.");
+    free(t);
+    free(m);
+}
+
+static void t_irq_no_effective_file(void)   /* an old kernel without effective_affinity_list */
+{
+    irq_map *m = irq_new();
+    const irq_row *r;
+    char *t;
+    irq_root("no-effective", "inactive");
+    CHECK_INT(irq_read(m), 4);
+    CHECK((r = row_of(m, "ehci_hcd:usb1")) != NULL);
+    if (r) {
+        CHECK_STR(r->allowed, "0-7");
+        CHECK_STR(r->effective, "not shown by this kernel");
+        CHECK_STR(r->chip, "IO-APIC");
+        CHECK_STR(r->kind, "other");
+    }
+    CHECK((r = row_of(m, "nvme0q0")) != NULL);
+    if (r) { CHECK_STR(r->chip, "PCI-MSI"); CHECK_STR(r->effective, "not shown by this kernel"); }
+    CHECK((r = row_of(m, "nvme0q1")) != NULL);         /* no /proc/irq/41 at all: nothing to show, nothing claimed */
+    if (r) { CHECK_STR(r->allowed, ""); CHECK_STR(r->effective, ""); }
+    CHECK_INT(irq_group(m), 3);
+    CHECK((r = row_of(m, "nvme0")) != NULL);
+    if (r) { CHECK_STR(r->allowed, "0-7"); CHECK_STR(r->effective, "not shown by this kernel"); CHECK_INT((long long)r->total, 905); }
+    t = render_irq(m, 1);
+    CHECK_HAS(t, "16\tehci_hcd:usb1\tother\t0-7\tnot shown by this kernel\t300\tcore 1 (100%)\n");
+    free(t);
+    free(m);
+}
+
+static void t_irqbalance_running(void)
+{
+    irq_map *m = irq_new();
+    char *t;
+    irq_root("16cpu", "active");
+    irq_read(m);
+    CHECK_INT(m->irqbalance_running, 1);
+    CHECK_STR(m->irqbalance_unit, "active");
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "irqbalance is running (process found; service active).\n");
+    free(t);
+
+    irq_root("16cpu", "inactive");                     /* started by hand, not by systemd */
+    irq_read(m);
+    CHECK_INT(m->irqbalance_running, 1);
+    CHECK_STR(m->irqbalance_unit, "inactive");
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "irqbalance is running (process found; service inactive).\n");
+    free(t);
+
+    irq_root("4cpu-offline", "active");                /* the process hidden (hidepid): the service still says so */
+    irq_read(m);
+    CHECK_INT(m->irqbalance_running, 0);
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "irqbalance is running (service active).\n");
+    free(t);
+    free(m);
+}
+
+static void t_irqbalance_absent(void)
+{
+    irq_map *m = irq_new();
+    char *t;
+    struct timespec t0, t1;
+    long long ms;
+    irq_root("4cpu-offline", "inactive");              /* "irqbalancer" is not irqbalance */
+    irq_read(m);
+    CHECK_INT(m->irqbalance_running, 0);
+    CHECK_STR(m->irqbalance_unit, "inactive");
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "irqbalance is not running (service inactive).\n");
+    free(t);
+
+    irq_root("4cpu-offline", "failed");
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "failed");
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "irqbalance is not running (service failed).\n");
+    free(t);
+
+    irq_root("4cpu-offline", NULL);                    /* a test root and no stand-in: this PC's systemctl never runs */
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "irqbalance is not running.\n");
+    free(t);
+
+    irq_root("4cpu-offline", "active");
+    setenv("SRS_TEST_SYSTEMCTL", "tests/irq_fixtures/fake-systemctl", 1);   /* relative: ignored */
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+
+    irq_root("4cpu-offline", "hang");                  /* the 2-second limit, then killed */
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    irq_read(m);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    ms = (t1.tv_sec - t0.tv_sec) * 1000LL + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+    CHECK_STR(m->irqbalance_unit, "");
+    CHECK(ms >= 1500 && ms < 4000);
+    if (!(ms >= 1500 && ms < 4000)) printf("  (took %lld ms)\n", ms);
+
+    irq_root("no-such-root", "active");                /* nothing readable: no rows, the service still asked */
+    CHECK_INT(irq_read(m), 0);
+    CHECK_INT(m->n, 0);
+    CHECK_INT(m->irqbalance_running, 0);
+    CHECK_STR(m->irqbalance_unit, "active");
+    free(m);
+}
+
+/* the note for <cpu> between note/before (t = 0) and note/<after> (t = 10 s); 1 = a note */
+static int note_for(const char *after, int cpu, char *out, size_t n)
+{
+    irq_snap *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
+    char *ta = slurp("note/before"), *tb = slurp(after);
+    int r;
+    if (!a || !b) { puts("x3d-unit: out of memory"); exit(1); }
+    irq_snap_parse(ta, cpu, 0, a);
+    irq_snap_parse(tb, cpu, 10000, b);
+    strcpy(out, "junk");
+    r = irq_core_note(a, b, cpu, out, n);
+    free(a); free(b); free(ta); free(tb);
+    return r;
+}
+
+static void t_core_note_rate_and_share(void)
+{
+    char note[200];
+    irq_snap *a, *b;
+    char *ta, *tb;
+    CHECK_INT(note_for("note/after-41000", 3, note, sizeof note), 1);
+    CHECK_STR(note, "core 3 also handled most of the NVMe interrupts during this test (41,000) - results on this core can "
+                    "be a little lower");
+    CHECK_INT(note_for("note/after-5000", 3, note, sizeof note), 0);       /* 500 per second: too few */
+    CHECK_STR(note, "");
+    CHECK_INT(note_for("note/after-spread8", 3, note, sizeof note), 0);    /* 41,000 over 8 cores */
+    CHECK_STR(note, "");
+    CHECK_INT(note_for("note/after-share45", 3, note, sizeof note), 0);    /* 4,100 per second, but 45 % of the drive's */
+    CHECK_STR(note, "");
+    CHECK_INT(note_for("note/after-half", 3, note, sizeof note), 1);       /* exactly 1,000 per second and exactly half */
+    CHECK_STR(note, "core 3 also handled most of the NVMe interrupts during this test (10,000) - results on this core can "
+                    "be a little lower");
+    CHECK_INT(note_for("note/after-below-half", 3, note, sizeof note), 0); /* 10,000 of 20,001 */
+    CHECK_INT(note_for("note/after-rate9999", 3, note, sizeof note), 0);   /* 999.9 per second */
+    CHECK_INT(note_for("note/after-41000", 4, note, sizeof note), 0);      /* another core: 100 */
+    CHECK_INT(note_for("note/after-gpu", 5, note, sizeof note), 1);
+    CHECK_STR(note, "core 5 also handled most of the GPU interrupts during this test (30,000) - results on this core can "
+                    "be a little lower");
+    CHECK_INT(note_for("note/after-gpu", 3, note, sizeof note), 0);
+    CHECK_INT(note_for("note/after-41000", 3, note, 12), 1);               /* cut to the buffer */
+    CHECK_STR(note, "core 3 also");
+
+    /* not comparable: other core, no time between, a snapshot that failed */
+    a = calloc(1, sizeof *a); b = calloc(1, sizeof *b);
+    ta = slurp("note/before"); tb = slurp("note/after-41000");
+    if (!a || !b) { puts("x3d-unit: out of memory"); exit(1); }
+    irq_snap_parse(ta, 3, 0, a);
+    irq_snap_parse(tb, 3, 10000, b);
+    CHECK_INT(irq_core_note(a, b, 4, note, sizeof note), 0);
+    CHECK_INT(irq_core_note(b, a, 3, note, sizeof note), 0);               /* backwards in time */
+    irq_snap_parse(tb, 3, 0, b);
+    CHECK_INT(irq_core_note(a, b, 3, note, sizeof note), 0);               /* no time between */
+    irq_snap_parse(tb, 3, 10000, b);
+    irq_snap_parse(ta, 99, 0, a);                                         /* CPU 99 has no column */
+    CHECK_INT(irq_core_note(a, b, 3, note, sizeof note), 0);
+    CHECK_INT(irq_core_note(NULL, b, 3, note, sizeof note), 0);
+    CHECK_STR(note, "");
+    irq_snap_parse(ta, 3, 0, a);
+    CHECK_INT(irq_core_note(a, b, 3, NULL, 0), 0);                         /* nowhere to write */
+
+    /* irq_snap_take reads <root>/proc/interrupts and stamps the time */
+    irq_root("16cpu", NULL);
+    CHECK_INT(irq_snap_take(3, a), 31);               /* 32 numbered lines minus the timer line */
+    CHECK_INT(a->ok, 1);
+    CHECK_INT(a->cpu, 3);
+    CHECK(a->t_ms > 0);
+    irq_root("no-such-root", NULL);
+    CHECK_INT(irq_snap_take(3, a), 0);
+    CHECK_INT(a->ok, 0);
+    free(a); free(b); free(ta); free(tb);
+}
+
+static void t_core_note_ignores_LOC(void)   /* the timer and per-CPU lines never count */
+{
+    char note[200];
+    irq_snap *s = calloc(1, sizeof *s);
+    char *t = slurp("note/after-loc");
+    int i;
+    if (!s) { puts("x3d-unit: out of memory"); exit(1); }
+    CHECK_INT(note_for("note/after-loc", 3, note, sizeof note), 0);
+    CHECK_STR(note, "");
+    irq_snap_parse(t, 3, 0, s);
+    for (i = 0; i < s->n; i++) {
+        CHECK(strcmp(s->dev[i], "timer"));
+        CHECK(!strstr(s->dev[i], "Local timer"));
+    }
+    free(s); free(t);
+}
+
 int main(void)
 {
     if (!realpath("tests/x3d_fixtures", fixdir)) { puts("x3d-unit: run from the source folder (tests/x3d_fixtures not found)"); return 1; }
@@ -401,6 +886,22 @@ int main(void)
     t_x3d_arm_no_model_name();
     t_x3d_no_root();
     t_x3d_mode_value();
+
+    if (!realpath("tests/irq_fixtures", irqdir)) { puts("x3d-unit: run from the source folder (tests/irq_fixtures not found)"); return 1; }
+    if (strlen(irqdir) + sizeof "/4cpu-offline" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */
+        printf("x3d-unit: the source folder's path is too long for SRS_TEST_PROC_ROOT (under 200 characters): %s\n", irqdir);
+        return 1;
+    }
+    t_irq_parse_16cpu();
+    t_irq_parse_offline_cpus();
+    t_irq_group_nvme_queues();
+    t_irq_kinds();
+    t_irq_top10_then_all();
+    t_irq_no_effective_file();
+    t_irqbalance_running();
+    t_irqbalance_absent();
+    t_core_note_rate_and_share();
+    t_core_note_ignores_LOC();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);
     return nfail ? 1 : 0;
 }

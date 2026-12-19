@@ -1,0 +1,8 @@
+           CPU0       CPU1       CPU4       CPU5
+   0:         20          0          0          0  IR-IO-APIC               2-edge     timer
+  28:          0        500          0          0  IR-PCI-MSI-0000:03:00.0  0-edge     amdgpu
+  30:         10          0          0          0  IR-PCI-MSIX-0000:01:00.0 0-edge     nvme0q0
+  31:          0          0       7000          0  IR-PCI-MSIX-0000:01:00.0 1-edge     nvme0q1
+  32:          0          0          0       3000  IR-PCI-MSIX-0000:01:00.0 2-edge     nvme0q2
+ NMI:          0          0          0          0   Non-maskable interrupts
+ LOC:     800000     800000     800000     800000   Local timer interrupts

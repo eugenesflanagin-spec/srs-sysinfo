@@ -8,21 +8,29 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
+#include "sec.h"
 #include "x3d_cache.h"
 #include "irq_map.h"
 #include "aod.h"
 
+static void p_text(srs_out *o, int c, int bold, int mono, const char *s) { (void)o; (void)c; (void)bold; (void)mono; (void)s; }
+static void p_tab(srs_out *o) { (void)o; }
+static void p_tabs(srs_out *o, const int *px, int n) { (void)o; (void)px; (void)n; }
+
 int main(void)
 {
-    char cwd[PATH_MAX], root[PATH_MAX + 64];
+    char cwd[PATH_MAX], root[PATH_MAX + 64], proot[PATH_MAX + 64];
     setenv("SRS_TESTING", "1", 1);
     /* absolute, as the test-root rule wants (a relative root counts as none and would read this PC's /sys) */
     if (!getcwd(cwd, sizeof cwd)) { puts("x3d-t43-probe: no working folder"); return 1; }
     snprintf(root, sizeof root, "%s/tests/x3d_fixtures/no-such-root", cwd);
     setenv("SRS_TEST_SYSFS_ROOT", root, 1);
-    setenv("SRS_TEST_PROC_ROOT", "tests/irq_fixtures/no-such-root", 1);
+    snprintf(proot, sizeof proot, "%s/tests/irq_fixtures/no-such-root", cwd);
+    setenv("SRS_TEST_PROC_ROOT", proot, 1);      /* absolute too; and with a test root and no stand-in systemctl, none runs */
+    unsetenv("SRS_TEST_SYSTEMCTL");
 
     x3d_info x;
     char mode[16], note[160];
@@ -30,17 +38,26 @@ int main(void)
     (void)x3d_mode_value(mode, sizeof mode);
 
     irq_snap *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
-    if (!a || !b) { free(a); free(b); puts("x3d-t43-probe: out of memory"); return 1; }
+    irq_map *m = calloc(1, sizeof *m);
+    if (!a || !b || !m) { free(a); free(b); free(m); puts("x3d-t43-probe: out of memory"); return 1; }
     (void)irq_snap_take(0, a);
     (void)irq_snap_parse("", 0, 1000, b);
     (void)irq_core_note(a, b, 0, note, sizeof note);
-    free(a); free(b);
+    (void)irq_read(m);
+    (void)irq_group(m);
+    {   /* irq_render writes through the srs_out callbacks only (no so_*): a do-nothing srs_out */
+        srs_out o;
+        memset(&o, 0, sizeof o);
+        o.text = p_text; o.tab = p_tab; o.par = p_tab; o.tabs = p_tabs;
+        irq_render(&o, m, 1);
+    }
+    free(a); free(b); free(m);
 
     aod_info d;
     char line[200];
     (void)aod_read(&d);
     aod_line(&d, line, sizeof line);
 
-    puts("x3d-t43-probe ok: x3d_read x3d_mode_value irq_snap_take irq_snap_parse irq_core_note aod_read aod_line link against T43LIB alone");
+    puts("x3d-t43-probe ok: x3d_read x3d_mode_value irq_snap_take irq_snap_parse irq_core_note irq_read irq_group irq_render aod_read aod_line link against T43LIB alone");
     return 0;
 }
