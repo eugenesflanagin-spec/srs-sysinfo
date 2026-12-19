@@ -1,0 +1,8 @@
+#!/bin/sh
+# tests/irq_fixtures/marker-systemctl - a stand-in that leaves a mark: writes "ran" into $SRS_IRQ_MARKER and prints
+# "active". tests/x3d_unit.c (t_irq_never_real_systemctl) names it in ways irq_map.c must ignore (a relative path, an
+# absolute path of 200 characters or more) and checks that the mark is not there; once with a valid path as the control.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+[ -n "${SRS_IRQ_MARKER:-}" ] && echo ran > "$SRS_IRQ_MARKER"
+echo active

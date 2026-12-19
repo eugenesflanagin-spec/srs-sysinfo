@@ -777,6 +777,56 @@ static void t_irqbalance_absent(void)
     free(m);
 }
 
+/* under SRS_TESTING=1 the real systemctl never runs: only an absolute SRS_TEST_SYSTEMCTL under 200 characters, whatever
+   the proc root (none, relative or too long all count as none; /proc is then this PC's, read only). A stand-in that
+   leaves a mark proves an ignored path is never executed */
+static void t_irq_never_real_systemctl(void)
+{
+    irq_map *m = irq_new();
+    char tmpl[] = "/tmp/srs-x3d-unit-XXXXXX", marker[64], longp[PATH_MAX + 300];
+    const char *tmp = mkdtemp(tmpl);
+    size_t l;
+    if (!tmp) { puts("x3d-unit: mkdtemp failed"); exit(1); }
+    snprintf(marker, sizeof marker, "%s/ran", tmp);
+    setenv("SRS_IRQ_MARKER", marker, 1);
+    setenv("SRS_TESTING", "1", 1);
+
+    unsetenv("SRS_TEST_PROC_ROOT");                    /* no proc root, no stand-in */
+    unsetenv("SRS_TEST_SYSTEMCTL");
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+
+    setenv("SRS_TEST_PROC_ROOT", "tests/irq_fixtures/16cpu", 1);   /* relative root, relative stand-in */
+    setenv("SRS_TEST_SYSTEMCTL", "tests/irq_fixtures/marker-systemctl", 1);
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+    CHECK(access(marker, F_OK) != 0);
+
+    snprintf(longp, sizeof longp, "%s", irqdir);       /* absolute but 200 characters or more: ignored */
+    while ((l = strlen(longp)) < 210) snprintf(longp + l, sizeof longp - l, "/.");
+    snprintf(longp + strlen(longp), sizeof longp - strlen(longp), "/marker-systemctl");
+    CHECK(access(longp, X_OK) == 0);                   /* the path itself works */
+    setenv("SRS_TEST_SYSTEMCTL", longp, 1);
+    unsetenv("SRS_TEST_PROC_ROOT");
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+    CHECK(access(marker, F_OK) != 0);
+
+    snprintf(longp, sizeof longp, "%s/marker-systemctl", irqdir);   /* the control: a valid stand-in runs */
+    setenv("SRS_TEST_SYSTEMCTL", longp, 1);
+    setenv("SRS_TEST_PROC_ROOT", irqfix("4cpu-offline"), 1);
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "active");
+    CHECK(access(marker, F_OK) == 0);
+
+    unlink(marker);
+    rmdir(tmp);
+    unsetenv("SRS_IRQ_MARKER");
+    unsetenv("SRS_TEST_SYSTEMCTL");
+    setenv("SRS_TEST_PROC_ROOT", irqfix("no-such-root"), 1);
+    free(m);
+}
+
 /* the note for <cpu> between note/before (t = 0) and note/<after> (t = 10 s); 1 = a note */
 static int note_for(const char *after, int cpu, char *out, size_t n)
 {
@@ -900,6 +950,7 @@ int main(void)
     t_irq_no_effective_file();
     t_irqbalance_running();
     t_irqbalance_absent();
+    t_irq_never_real_systemctl();
     t_core_note_rate_and_share();
     t_core_note_ignores_LOC();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);

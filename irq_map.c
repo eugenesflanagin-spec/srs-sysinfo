@@ -3,7 +3,8 @@
  * Reads, never writes: /proc/interrupts (the CPU columns come from its header line - an offline CPU has no column; only
  * the numbered lines are device interrupts, never NMI/LOC/RES/CAL/TLB/...), /proc/irq/N/smp_affinity_list and
  * effective_affinity_list, /proc/<pid>/comm (is irqbalance running) and "systemctl is-active irqbalance.service" (a
- * fixed argv, no shell, at most 2 seconds). Never moves an interrupt and never touches irqbalance.
+ * fixed argv, no shell, at most 2 seconds; under SRS_TESTING=1 only the stand-in SRS_TEST_SYSTEMCTL - absolute, under
+ * 200 characters - ever runs, never this PC's systemctl). Never moves an interrupt and never touches irqbalance.
  *
  * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): src/irq.c's
  * irq_status() groups the interrupts by driver name (amdgpu/nouveau, nvme, xhci_hcd, eth/enp, snd_hda). Pattern only: the
@@ -404,12 +405,15 @@ static void run_is_active(const char *prog, char *out, size_t n)
     if (i < got && buf[i] != '\n') out[0] = 0;   /* anything else on the line: not a state */
 }
 
-static void irqbalance_unit(const char *root, char *out, size_t n)
+static void irqbalance_unit(char *out, size_t n)
 {
     const char *t = getenv("SRS_TESTING"), *fake = getenv("SRS_TEST_SYSTEMCTL"), *prog;
     if (n) out[0] = 0;
-    if (t && !strcmp(t, "1") && fake && fake[0] == '/') prog = fake;
-    else if (root[0]) return;                 /* a test root without a stand-in: this PC's systemctl never runs */
+    if (t && !strcmp(t, "1")) {               /* testing: only an absolute stand-in under 200 characters, whatever the
+                                                 proc root - this PC's systemctl never runs in a test */
+        if (!fake || fake[0] != '/' || strlen(fake) >= 200) return;
+        prog = fake;
+    }
     else if (!access("/usr/bin/systemctl", X_OK)) prog = "/usr/bin/systemctl";
     else if (!access("/bin/systemctl", X_OK)) prog = "/bin/systemctl";
     else return;
@@ -441,7 +445,7 @@ int irq_read(irq_map *m)
     }
     /* irqbalance_running = an irqbalance process was found; irqbalance_unit = what systemd says ("" = not asked) */
     m->irqbalance_running = irqbalance_process(root);
-    irqbalance_unit(root, m->irqbalance_unit, sizeof m->irqbalance_unit);
+    irqbalance_unit(m->irqbalance_unit, sizeof m->irqbalance_unit);
     return m->n;
 }
 

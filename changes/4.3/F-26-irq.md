@@ -33,10 +33,11 @@ Read-only: SRS never moves an interrupt and never changes irqbalance.
 
 - `tests/x3d_unit.c` (`make test-x3d`) on the made-up trees in `tests/irq_fixtures/` (written by
   `tests/irq_fixtures/make-fixtures.sh`, committed) and the stand-in `tests/irq_fixtures/fake-systemctl`
-  (`SRS_TEST_SYSTEMCTL`, honoured only with `SRS_TESTING=1` and an absolute path; with a test root and no stand-in, no
-  systemctl runs): `t_irq_parse_16cpu`, `t_irq_parse_offline_cpus` (CPUs 2, 3, 6, 7 offline), `t_irq_group_nvme_queues`,
+  (`SRS_TEST_SYSTEMCTL`, honoured only with `SRS_TESTING=1` and an absolute path under 200 characters; under
+  `SRS_TESTING=1` nothing else ever runs, so no test runs this PC's systemctl): `t_irq_parse_16cpu`, `t_irq_parse_offline_cpus` (CPUs 2, 3, 6, 7 offline), `t_irq_group_nvme_queues`,
   `t_irq_kinds` (incl. an arm64 `GICv3 27 Level arch_timer` line), `t_irq_top10_then_all`, `t_irq_no_effective_file`,
-  `t_irqbalance_running` / `t_irqbalance_absent` (incl. the 2-second limit), `t_core_note_rate_and_share` (41,000 NVMe
+  `t_irqbalance_running` / `t_irqbalance_absent` (incl. the 2-second limit), `t_irq_never_real_systemctl` (no, relative
+  or too-long roots and stand-ins: nothing runs - a stand-in that leaves a mark proves it - and a valid stand-in does), `t_core_note_rate_and_share` (41,000 NVMe
   interrupts on core 3 in 10 s -> the note; 5,000 -> none; 41,000 over 8 cores -> none; 4,100 per second but 45 % ->
   none; exactly 1,000 per second and exactly half -> the note; GPU on core 5), `t_core_note_ignores_LOC`.
 - The link probe (`tests/x3d_probe.c`) now also calls `irq_read`, `irq_group` and `irq_render`, and its
@@ -127,8 +128,10 @@ and the per-core note are SRS's own.
   device with the most on that core is named (by type, or by its name for "other").
 - `cpu` in the snapshot and the note is the logical CPU number of the `CPUn` column; an SMT core is two of them, so the
   caller picks which thread(s) to sample.
-- Whole-report tests that set only SRS_TEST_SYSFS_ROOT will, once the item is wired in, read the real /proc/interrupts
-  and run the real systemctl: such tests should also set an absolute SRS_TEST_PROC_ROOT (with SRS_TESTING=1), which
-  stops systemctl unless SRS_TEST_SYSTEMCTL names a stand-in.
+- Under SRS_TESTING=1 the real systemctl never runs, whatever the proc root: only SRS_TEST_SYSTEMCTL, when it is
+  absolute and under 200 characters; otherwise irqbalance_unit stays "". Whole-report tests that set only
+  SRS_TEST_SYSFS_ROOT still read this PC's /proc/interrupts, /proc/irq and /proc/*/comm (read only) once the item is
+  wired in; set an absolute SRS_TEST_PROC_ROOT (e.g. tests/irq_fixtures/16cpu) where the output must not depend on
+  this PC.
 - `irq_render` writes through the srs_out callbacks directly, so it bypasses the so_* redaction; its text holds driver
   names, PCI addresses and CPU lists only (no serials or MAC addresses).
