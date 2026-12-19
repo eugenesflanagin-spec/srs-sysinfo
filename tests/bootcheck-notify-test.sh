@@ -177,7 +177,7 @@ fresh ending; daemon none
 printf 'boot_id %s\ntitle The last start-up did not end normally (A&B <x>)\nbody The PC froze while shutting down.\nend 1\n' "$ID" >"$P"
 run 1
 [ $rc -eq 0 ] && ok "exit 0" || bad "exit $rc"
-has "$LOG" "title The last start-up did not end normally (A&amp;B &lt;x&gt;)" && ok "the title escaped too" || bad "title: $(grep '^title' "$LOG")"
+has "$LOG" "title The last start-up did not end normally (A&B <x>)" && ok "the title is sent as plain text (not escaped: the spec has no markup in the summary)" || bad "title: $(grep '^title' "$LOG")"
 has "$LOG" "action open Open Boot Check" && ! grep -q '^action keep' "$LOG" && ok "Open only, no Keep for an ending alone" \
     || bad "actions: $(grep '^action' "$LOG")"
 has "$D/notified.txt" "end $ID" && ok "the ending is marked (end <boot id>)" || bad "the ending is not marked: $(cat "$D/notified.txt" 2>/dev/null)"

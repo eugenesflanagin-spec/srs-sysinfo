@@ -23,8 +23,9 @@
  * Keep: bc_keep for the due keys, leaving out any key of a part (root / user) the good settings do not have (never widened).
  * Open: "srs-gui --gui-open=bootcheck" from PATH, or, in the AppImage, "$APPIMAGE --gui-open=bootcheck" (the AppImage's
  * AppRun hands its arguments to srs-gui); argv, no shell.
- * Title and body are sent markup-escaped (g_markup_escape_text: & < > ' "), for daemons that read the body as markup; the
- * text printed for exit 3 is not escaped. The notification's expire timeout is the wait (1800 s), so the desktop removes
+ * The body is sent markup-escaped (g_markup_escape_text: & < > ' "), for daemons that read the body as markup; the title
+ * is plain text in the notification spec and is sent as it is; the text printed for exit 3 is not escaped. GLib 2.72 is
+ * the oldest build (the AppImage, Ubuntu 22.04): G_SPAWN_STDIN_FROM_DEV_NULL (2.74) is guarded. The notification's expire timeout is the wait (1800 s), so the desktop removes
  * it when its buttons stop working (a desktop that keeps a history may keep it there). Test hook (SRS_TESTING=1 only): SRS_TEST_BOOTCHECK_NOTIFY_WAIT_S
  * (digits, at most 1800) stands in for the 1800 s.
  *
@@ -141,7 +142,13 @@ static void open_page(void)
     char *argv[3] = { (char *)"srs-gui", (char *)"--gui-open=bootcheck", NULL };
     GError *e = NULL;
     if (ai && ai[0] == '/' && g_file_test(ai, G_FILE_TEST_IS_EXECUTABLE)) argv[0] = (char *)ai;
-    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDIN_FROM_DEV_NULL, NULL, NULL, NULL, &e)) {
+    gboolean ok;
+#if GLIB_CHECK_VERSION(2, 74, 0)
+    ok = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDIN_FROM_DEV_NULL, NULL, NULL, NULL, &e);
+#else   /* GLib < 2.74 (the AppImage builds on Ubuntu 22.04): the child gets /dev/null as stdin by default there */
+    ok = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &e);
+#endif
+    if (!ok) {
         fprintf(stderr, "srs-gui --boot-check-notify: could not start SRS: %s\n", e ? e->message : "?");
         g_clear_error(&e);
     }
@@ -198,11 +205,10 @@ int bootcheck_notify_main(const char *pending_path)
             if (wait_s > BCN_WAIT_S) wait_s = BCN_WAIT_S;
         }
     }
-    {   /* the daemon may read the body as markup (body-markup): & < > escaped; the title too. It lasts as long as its buttons
-           work (the wait); the text printed when it cannot be shown stays as it is */
-        char *et = g_markup_escape_text(p->title, -1), *eb = g_markup_escape_text(p->body, -1);
-        id = srs_notify_send(et, eb, acts, (wait_s > 0 ? wait_s : 1) * 1000, &err);   /* never 0 (= forever) */
-        g_free(et);
+    {   /* the daemon may read the body as markup (body-markup): & < > escaped; the title is plain text in the spec, sent as
+           it is. It lasts as long as its buttons work (the wait); the text printed when it cannot be shown stays as it is */
+        char *eb = g_markup_escape_text(p->body, -1);
+        id = srs_notify_send(p->title, eb, acts, (wait_s > 0 ? wait_s : 1) * 1000, &err);   /* never 0 (= forever) */
         g_free(eb);
     }
     if (!id) {
