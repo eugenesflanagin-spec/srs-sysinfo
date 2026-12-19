@@ -1138,6 +1138,13 @@ incomplete. All as the user, a fixed argument list, no shell; nothing is written
 start-ups drop out over time. Crash capture (pstore, a watchdog that resets a hung PC) is off on most PCs; SRS does not turn it on.
 
 ---
+## Boot Check
+`bootcheck` - Linux data
+
+**In plain words.** After a BIOS flash or an unexpected restart: which settings changed since your good settings (memory
+clocks and timings, Curve Optimizer, BIOS version and more) and how the last start-up ended; read only (SRS 4.3).
+
+---
 ## Intel RST service  
 `rst-srv` - Not present on most PCs
 

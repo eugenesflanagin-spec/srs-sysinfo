@@ -76,6 +76,7 @@
 { "boinc", "sections-tools--boinc-status" },
 { "boinc-rpc", "sections-tools--boinc-rpc-info" },
 { "boot-mode", "sections-linux-os--boot-mode-options" },
+{ "bootcheck", "sections-linux-os--boot-check" },
 { "browsers", "sections-network--network-browse-masters" },
 { "bsi", "sections-srs-items--bsb-info-batteryhid-sensor-buffer" },
 { "burnin", "sections-tools--stress--burnin-cpu-and-gpu" },

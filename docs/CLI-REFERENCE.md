@@ -426,7 +426,7 @@ SRS sends nothing itself: only what you type or paste into the form leaves this 
 
 ### `--list`
 
-Lists every item SRS knows (570 lines), one per line:
+Lists every item SRS knows (571 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS

@@ -425,7 +425,8 @@ fresh `ubuntu-24.04` runner:
 
 - **Build and headless tests:**
   - `make -B native CFLAGS="-O2 -Werror"`: no compiler warning is allowed.
-  - `make check-licence check-items check-guide test-power test-packaging test-reports cpu-cli test-cpu-see test-search`.
+  - `make check-licence check-items check-guide test-power test-packaging test-reports cpu-cli test-cpu-see test-search
+    test-bootcheck test-bootend test-busy test-bench-cmp`.
   - `appstreamcli validate --no-net` on the metainfo.
 - **AddressSanitizer + UBSan:** `make test-asan`.
 

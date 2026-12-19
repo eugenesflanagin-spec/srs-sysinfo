@@ -3479,6 +3479,10 @@ static void s_resets(srs_out *o)
     free(r);
 }
 
+/* 4.3: Boot Check - what changed since the good settings, and how the last start-up ended. Task 1 (the shared scaffold): a
+   placeholder; stream A's Task 8 writes the item */
+static void s_bootcheck(srs_out *o) { so_t(o, C_GRAY, "Boot Check is being built."); so_par(o); }
+
 const srs_item sec_os[] = {
     { "acs-srv", "windows", "ASUS control service", B_ABSENT, 0, "systemctl list-units (no such service)", s_acs_srv, 0, "os" },
     { "boot-mode", "windows", "Boot mode options", B_LINUX, 0, "/proc/cmdline; systemctl get-default; /sys/firmware/efi", s_boot_mode, 0, "os" },
@@ -3534,6 +3538,7 @@ const srs_item sec_os[] = {
     { "reg-srv", "windows", "Remote registry service", B_WINONLY, 0, "none; nearest systemctl status sshd", s_reg_srv, 0, "os" },
     { "render-format", "windows", "Text converter render format", B_WINONLY, 0, "none", NULL, 0, "os" },
     { "resets", "windows", "Reset history", B_LINUX, 0, "journalctl --list-boots; journalctl -o json (the shutdown lines); journalctl -k -b ID -o cat (the AMD reset reason, machine checks); /sys/fs/pstore, /var/lib/systemd/pstore (listed only); all read only", s_resets, 0, "os" },
+    { "bootcheck", "windows", "Boot Check", B_LINUX, 0, "srs-root's boot-check folder (boot ID, previous start-up's journal lines); /sys/class/dmi/id; /proc/cpuinfo; the PM table (ryzen_smu); srs-burnerd's cpu_co_read; amdgpu sysfs; all read only", s_bootcheck, 0, "os" },
     { "rst-srv", "windows", "Intel RST service", B_ABSENT, 0, "n/a (Intel RST)", s_rst_srv, 0, "os" },
     { "scheduling", "windows", "Scheduling", B_LINUX, 0, "/proc/sys/kernel/sched_autogroup_enabled; /sys/kernel/sched_ext; chrt", s_scheduling, 0, "os" },
     { "services-drv", "windows", "Driver services", B_LINUX, 0, "/proc/modules; /sys/module", s_services_drv, 0, "os" },

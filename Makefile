@@ -42,6 +42,10 @@ SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_
 HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
 SECHDRS   += gpu_coopmat.h   # 4.2 part B: gpu_vk.h includes it (cooperative-matrix shape and block layout)
 SECHDRS   += gpu_energy.h sensor_log.h
+# 4.3: Boot Check (bootcheck_*.c), how the last start-up ended (bootend.c), the busy-PC sampler (busy.c), vs last / vs best
+# (bench_cmp.c). Task 1 made them stubs with the shared headers; streams A - D fill them in without editing this file
+SECS      += bootcheck_snap.c bootcheck_state.c bootcheck_collect.c bootcheck_il.c bootcheck_render.c bootend.c busy.c bench_cmp.c
+SECHDRS   += bootcheck.h bootend.h busy.h bench_cmp.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -117,12 +121,14 @@ POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rat
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
 GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c co_search_gui.c agree_dialog.c memtest_gui.c cpu_tuning_gui.c cpu_tuning_mon_gui.c cpu_tuning_checks_gui.c
 GUIX     += sensor_log_gui.c   # 4.2.1 F2: the Sensors tab's CSV sensor log
+GUIX     += bootcheck_gui.c bootcheck_notify_gui.c srs_notify.c   # 4.3: the Boot Check page, its notification (no window), the sender
 # chain D's CPU Tuning pages (4.0 Task 13). NOT in GUIX: cpw_gui.c defines ctw_install_pages, which C's header declares weak, so a build that
 # also links tests/ctw_hook_probe.c (C's probe) would silently keep D's definition and lose the probe's. GUIXD goes only into the real srs-gui
 # links below (the release build and the native one); C's own test builds stay C-only
 GUIXD    := cpw_gui.c cpw_limits_gui.c cpw_co_gui.c cpw_profiles_gui.c
 GUIXDHDRS := cpw_gui.h
 GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h load_terms_gui.h sensor_log_gui.h
+GUIXHDRS += bootcheck_gui.h srs_notify.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
@@ -292,6 +298,7 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
 ASANTESTS := tests/msrs-nonewline-test.sh tests/msr-setup-power-test.sh tests/reset-history-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh tests/memtest-cli-test.sh tests/thp-info-test.sh tests/slc-test.sh tests/sensor-log-test.sh
+ASANTESTS += tests/bootcheck-cli-test.sh   # 4.3 (Task 1 placeholder; stream A's Task 8 fills it in)
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-profile-unit
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
@@ -934,3 +941,48 @@ test-report-problem: native
 test-slc-gui: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/slc-gui-test.sh $(NATIVE)/srs-gui
 .PHONY: test-slc-gui
+
+# ==== 4.3: Boot Check (A), how the last start-up ended (B), the busy-PC warning (C), vs last / vs best (D).
+# Task 1 (the shared scaffold) set these targets up so no stream needs to edit this file: each unit links the WHOLE report
+# engine ($(CORE) plat_posix.c $(SECS), cli.c's main left out with SRS_NO_MAIN) under ASan + UBSan, so a stream may call any
+# function of SECS without changing a link line. The units run from the repository root with SRS_BURNERD_SOCKET pointing at
+# nothing (never the real GPU / CPU service) and FAKE_SYSFS_SO naming the made-up sysfs shim.
+# The test scripts run only once they exist; each is called as
+#   SCRIPT SYSREPORT-SEARCH SRS-GUI   (tests/busy-bench-test.sh: SCRIPT SYSREPORT-SEARCH)
+# with SRS_BURNERD_SOCKET, FAKE_SYSFS_SO and FAKE_NOTIFYD (tests/fake_notifyd.c, a stand-in notification daemon) in the
+# environment, all paths absolute. make test-asan also runs tests/bootcheck-cli-test.sh with the ASan build of
+# sysreport-search as its only argument. No GPU, no service, no load beyond the scripts' own.
+T43ENV   = SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) FAKE_SYSFS_SO=$(abspath $(DIST)/test/fake-sysfs.so) FAKE_NOTIFYD=$(abspath $(DIST)/test/fake-notifyd)
+T43UNIT  = ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(T43ENV)
+T43DEPS  = $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS)
+T43LINK  = $(CC) $(WFLAGS) $(TESTSAN) $(LINUX) $(CPPFLAGS) -I. -DSRS_NO_MAIN -ffunction-sections -fdata-sections -Wl,--gc-sections \
+           -o $@ $< $(CORE) plat_posix.c $(SECS) -lm -ldl -pthread
+T43BOOTCHECK := tests/bootcheck-cli-test.sh tests/srs-root-bootcheck-test.sh tests/bootcheck-notify-test.sh tests/bootcheck-gui-test.sh
+test-bootcheck: native $(DIST)/test/bootcheck-unit $(DIST)/test/fake-notifyd $(DIST)/test/fake-sysfs.so
+	$(T43UNIT) $(DIST)/test/bootcheck-unit
+	@for t in $(T43BOOTCHECK); do [ -f $$t ] || { echo "== $$t (not written yet)"; continue; }; echo "== $$t"; \
+	    $(T43ENV) ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 $$t $(abspath $(NATIVE)/sysreport-search) $(abspath $(NATIVE)/srs-gui) || exit 1; done
+test-bootend: $(DIST)/test/bootend-unit $(DIST)/test/fake-sysfs.so
+	$(T43UNIT) $(DIST)/test/bootend-unit
+test-busy: $(DIST)/test/busy-unit $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
+	$(T43UNIT) $(DIST)/test/busy-unit
+	@t=tests/busy-bench-test.sh; [ -f $$t ] || { echo "== $$t (not written yet)"; exit 0; }; echo "== $$t"; \
+	    $(T43ENV) ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 $$t $(abspath $(NATIVE)/sysreport-search)
+test-bench-cmp: $(DIST)/test/bench-cmp-unit $(DIST)/test/fake-sysfs.so
+	$(T43UNIT) $(DIST)/test/bench-cmp-unit
+.PHONY: test-bootcheck test-bootend test-busy test-bench-cmp
+$(DIST)/test/bootcheck-unit: tests/bootcheck_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
+$(DIST)/test/bootend-unit: tests/bootend_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
+$(DIST)/test/busy-unit: tests/busy_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
+$(DIST)/test/bench-cmp-unit: tests/bench_cmp_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
+$(DIST)/test/fake-notifyd: tests/fake_notifyd.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) -O1 -g -o $@ tests/fake_notifyd.c $$(pkg-config --cflags --libs gio-2.0)
