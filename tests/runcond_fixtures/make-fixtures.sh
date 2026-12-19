@@ -11,7 +11,9 @@
 #               426189-5053000 kHz (the highest rounded 377 kHz below cpuinfo_max_freq 5053377: within the 1 % margin),
 #               tuned cachyos-gaming (and /run/tuned/tuned.pid: tuned runs), sched_ext lavd, THP always
 #   boost-off   normal with boost 0: cpuinfo_max_freq and scaling_max_freq fall to the nominal 4200000
-#   min-locked  normal with scaling_min_freq 5053000: the lowest clock locked to the highest
+#   min-locked  normal with scaling_min_freq 5053000: the lowest clock raised to the highest (pinned at full speed: no
+#               warning, the author's cachyos-gaming shape)
+#   pinned-low  normal with scaling_min_freq = scaling_max_freq = 3000000 (pinned, and capped below 5053377)
 #   max-capped  normal with scaling_max_freq 3000000 (the CPU can reach 5053377)
 #   powersave   amd-pstate passive (driver "amd-pstate", no EPP file), governor powersave
 #   no-tuned    normal with an empty /etc/tuned/active_profile (tuned off)
@@ -54,7 +56,7 @@ tuned() { w "$1/etc/tuned/active_profile" "$2"; w "$1/run/tuned/tuned.pid" 4242;
 scx() { w "$1/sys/kernel/sched_ext/state" "$2"; [ -z "${3:-}" ] || w "$1/sys/kernel/sched_ext/root/ops" "$3"; }
 thp() { w "$1/sys/kernel/mm/transparent_hugepage/enabled" "$2"; }
 
-for f in normal boost-off min-locked max-capped powersave no-tuned tuned-stopped no-scx storage; do rm -rf "./$f"; done
+for f in normal boost-off min-locked pinned-low max-capped powersave no-tuned tuned-stopped no-scx storage; do rm -rf "./$f"; done
 
 # normal <root> [boost] [smin] [smax] [cinfo_max]
 normal() {
@@ -67,6 +69,7 @@ normal() {
 normal normal
 normal boost-off 0 426189 4200000 4200000
 normal min-locked 1 5053000 5053377
+normal pinned-low 1 3000000 3000000
 normal max-capped 1 426189 3000000
 normal no-tuned
 : > no-tuned/etc/tuned/active_profile

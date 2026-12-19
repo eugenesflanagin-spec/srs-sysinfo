@@ -295,9 +295,12 @@ void rc_line(const rc_info *c, char *out, size_t n)
     if (b.len) snprintf(out, n, "Run conditions: %s", t);
 }
 
-/* One line, or none. When several apply, the first of: boost off, governor powersave (only where no EPP is in use: with an
- * EPP, powersave is the stock governor and the EPP decides), the highest clock capped below the CPU's top, the lowest clock
- * locked to the highest (not on a CPU whose own range is one clock). */
+/* One line, or none: only a condition that can LOWER a result (spec §14 G1; top ruling). When several apply, the first of:
+ * boost off, governor powersave (only where no EPP is in use: with an EPP, powersave is the stock governor and the EPP
+ * decides), the highest clock capped below the CPU's top (scaling_max more than 1 % below cpuinfo_max, so a driver's
+ * rounding - 5053000 against 5053377 kHz - is never "capped"). The lowest clock raised to the highest is never a warning:
+ * pinned at full speed it does not lower a result, and pinned low the cap sentence covers it. It stays in the line, the
+ * token and rc_diff. */
 int rc_warning(const rc_info *c, char *out, size_t n)
 {
     if (n) out[0] = 0;
@@ -310,11 +313,6 @@ int rc_warning(const rc_info *c, char *out, size_t n)
     if (c->max_khz > 0 && c->hw_max_khz > 0 && below(c->max_khz, c->hw_max_khz)) {
         snprintf(out, n, "The highest CPU clock was capped at %ld of %ld MHz during this run - results are lower than this CPU can do.",
                  mhz(c->max_khz), mhz(c->hw_max_khz));
-        return 1;
-    }
-    if (c->min_khz > 0 && c->max_khz > 0 && !below(c->min_khz, c->max_khz) &&
-        !(c->hw_min_khz > 0 && c->hw_max_khz > 0 && !below(c->hw_min_khz, c->hw_max_khz))) {
-        snprintf(out, n, "The lowest CPU clock was locked to the highest during this run - results can differ from this CPU's usual setting.");
         return 1;
     }
     return 0;
