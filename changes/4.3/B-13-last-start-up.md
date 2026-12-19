@@ -3,8 +3,8 @@ How the last start-up ended: where SRS reads it and the one sentence it shows (4
 ### CHANGELOG (for `## 4.3.0`)
 
 - **Boot Check says how the last start-up ended, in one plain sentence.** For example: "The last start-up ended
-  normally: Plasma's Shut Down at 08:37.", "The last shutdown started at 08:37 but did not finish: it was waiting for
-  X.service (last entry 08:39:02).", or "The PC lost power or froze: no shutdown was recorded (last entry 14:49:08). A
+  normally: Plasma's Shut Down at 08:37.", "The last shutdown started at 08:37 but did not finish: the last thing it was
+  waiting for was X.service (last entry 08:39:02).", or "The PC lost power or froze: no shutdown was recorded (last entry 14:49:08). A
   power cut, a tripped breaker, a freeze or a hard reset look the same from here." SRS reads srs-root's boot data when it
   belongs to this start-up. Without it, SRS reads the journal as you, which needs an account that may read the system
   journal (the systemd-journal, adm or wheel group). If yours may not, the sentence says so and no notification is sent.
@@ -29,7 +29,7 @@ Table (one row per class):
 |---|---|---|
 | *The last start-up ended normally: Plasma's Shut Down at 08:37.* (or *Plasma's Restart*, *GNOME's Power Off*, *GNOME's Restart*, *systemctl*, *a program (name)*; or just *ended normally at 08:37*) | You (or a program) shut down or restarted the PC, and the log shows the shutdown finished. The name is the program that asked for it, when the log names one. | Only if you turned on notifications for normal endings |
 | *The last start-up ended normally at 08:37 (no 'finished' line was logged).* (may add *; a stop job timed out: X.service*) | A shutdown was asked for, but no line says it finished. This PC's earlier shutdowns never logged one either: many PCs log at a level that leaves those lines out. Counted as normal, only less certain. A named service timed out while stopping; worth a look, but not proof of a hang. | Only if you turned on notifications for normal endings |
-| *The last shutdown started at 08:37 but did not finish: it was waiting for X.service (last entry 08:39:02).* | The PC began to shut down and waited on that service until its stop timed out; nothing finished after that. Something else ended it, often the power or reset button. The service is the place to look. Shown only on a PC whose earlier shutdowns logged their finishing lines. | Yes |
+| *The last shutdown started at 08:37 but did not finish: the last thing it was waiting for was X.service (last entry 08:39:02).* | The PC began to shut down and the last thing it was waiting for was that service, whose stop timed out (the service may already have been killed when the PC stopped); nothing finished after that. Something else ended it, often the power or reset button. The service is the place to look. Shown only on a PC whose earlier shutdowns logged their finishing lines. | Yes |
 | *The last shutdown started at 08:37 but did not finish: the PC froze while shutting down (last entry 08:39:02).* | The same, but with no service named: the shutdown was logged and then nothing more. | Yes |
 | *The last start-up ended with a kernel panic at 08:37.* | The Linux kernel stopped itself after a serious error (a panic, an Oops or a BUG line near the end), or it left a crash record in pstore. | Yes |
 | *The last start-up ended with a hardware error: ...* | The CPU or chipset reported an uncorrected error near the end (a machine check, a rasdaemon record), or the chipset's reset reason names a fault such as a sync flood. The words after the colon are what the log said. | Yes |

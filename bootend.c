@@ -979,7 +979,7 @@ void be_sentence(const be_result *r, char *out, size_t n)
         if (r->event_us > 0) { be_when(r->event_us, 0, t, sizeof t); snprintf(started, sizeof started, " started at %s", t); }
         if (last[0]) snprintf(lastp, sizeof lastp, " (last entry %s)", last);
         plain(r->waiting, d, sizeof d);
-        if (d[0]) snprintf(out, n, "The last shutdown%s %sdid not finish: it was waiting for %s%s.", started, started[0] ? "but " : "", d, lastp);
+        if (d[0]) snprintf(out, n, "The last shutdown%s %sdid not finish: the last thing it was waiting for was %s%s.", started, started[0] ? "but " : "", d, lastp);
         else snprintf(out, n, "The last shutdown%s %sdid not finish: the PC froze while shutting down%s.", started, started[0] ? "but " : "", lastp);
         break;
     }

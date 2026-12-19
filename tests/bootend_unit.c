@@ -193,6 +193,31 @@ static void t_be_unfinished_85s(void)
     CHECK(be_notifies(r, 0) == 1, "85 s: notifies");
 }
 
+/* a reboot whose first unmounts failed at the shutdown line, then another unit's stop timed out 45 s later and the log ends there
+   (the real shape found by Task 14; the unit may already have been killed when the PC stopped) */
+static void t_be_unfinished_after_unmount(void)
+{
+    const be_result *r = run_case("unfinished_after_unmount");
+    CLS(r, BE_UNFINISHED);
+    CHECK(r->kind == RH_RESTART, "after unmount: kind restart, got %d", r->kind);
+    CHECK(!strcmp(r->waiting, "scx_loader.service"), "after unmount: waiting \"scx_loader.service\", got \"%s\"", r->waiting);
+    CHECK(!strcmp(r->client, "systemctl"), "after unmount: client \"systemctl\", got \"%s\"", r->client);
+    CHECK(r->last_us == 1797669390000000LL + 45000000LL, "after unmount: last_us = shutdown line + 45 s, got %lld", r->last_us);
+}
+
+/* the same journal on a PC whose shutdowns never logged completion lines: clean, less certain, the unit kept in detail */
+static void t_be_unfinished_after_unmount_habit0(void)
+{
+    fx x;
+    be_result r;
+    fx_load(&x, "unfinished_after_unmount");
+    fx_set(&x.habit, "boot -2 completion 0 request 1\nboot -3 completion 0 request 1\n");
+    fx_run(&x, &r);
+    CHECK(r.cls == BE_CLEAN && r.certain == 0, "after unmount, habit 0: clean, less certain (got %s, %d)", be_class_key(r.cls), r.certain);
+    CHECK(!strcmp(r.detail, "scx_loader.service") && !r.waiting[0], "after unmount, habit 0: the unit in detail \"%s\", waiting \"%s\"", r.detail, r.waiting);
+    fx_free(&x);
+}
+
 static void t_be_unfinished_frozen_pid1(void)
 {
     const be_result *r = run_case("unfinished_frozen_pid1");
@@ -588,7 +613,7 @@ static void t_be_notifies(void)
 #define AT(h, m, s) ((DAY0 + (h) * 3600LL + (m) * 60LL + (s)) * 1000000LL)
 
 static const char *const fx_cases[] = { "clean_poweroff_plasma", "clean_notice_level", "clean_after_gpu_reset", "unfinished_85s",
-    "unfinished_frozen_pid1", "panic_pstore", "hwerr_mce", "hwerr_fch_sync_flood", "gpu_reset_end", "watchdog_fch",
+    "unfinished_after_unmount", "unfinished_frozen_pid1", "panic_pstore", "hwerr_mce", "hwerr_fch_sync_flood", "gpu_reset_end", "watchdog_fch",
     "no_shutdown", "no_previous_boot", "journal_unreadable", "fch_noise_clean" };
 
 static void set_now(long long s)   /* be_sentence's "today" (SRS_TESTING only) */
@@ -626,7 +651,7 @@ static void t_sentence_each_class(void)
     sentence_is(&r, "The last start-up ended normally at 08:37 (no 'finished' line was logged).", "clean, less certain");
     r = mk(BE_UNFINISHED, 0, RH_RESTART, "plasma-shutdown", AT(8, 37, 10), AT(8, 39, 2));
     snprintf(r.waiting, sizeof r.waiting, "bootvine-kmscon.service");
-    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: it was waiting for bootvine-kmscon.service (last entry 08:39:02).", "unfinished, a unit (R2)");
+    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: the last thing it was waiting for was bootvine-kmscon.service (last entry 08:39:02).", "unfinished, a unit (R2)");
     r = mk(BE_UNFINISHED, 0, RH_RESTART, "", AT(8, 37, 10), AT(8, 39, 2));
     sentence_is(&r, "The last shutdown started at 08:37 but did not finish: the PC froze while shutting down (last entry 08:39:02).", "unfinished, no unit (R2)");
     r = mk(BE_PANIC, 0, 0, "", AT(8, 37, 40), AT(8, 37, 58));
@@ -704,7 +729,7 @@ static void t_sentence_edges(void)
                     "look the same from here.", "no shutdown, no last entry");
     r = mk(BE_UNFINISHED, 0, RH_RESTART, "", 0, 0);
     snprintf(r.waiting, sizeof r.waiting, "x.service");
-    sentence_is(&r, "The last shutdown did not finish: it was waiting for x.service.", "unfinished, no times");
+    sentence_is(&r, "The last shutdown did not finish: the last thing it was waiting for was x.service.", "unfinished, no times");
     r = mk(BE_HWERR, 0, 0, "", 0, 0);
     sentence_is(&r, "The last start-up ended with a hardware error.", "hardware error, no detail");
     snprintf(r.detail, sizeof r.detail, "data fabric sync flood event.");
@@ -714,7 +739,7 @@ static void t_sentence_edges(void)
     sentence_is(&r, "The last start-up ended with a hardware error: bad line end [31m.", "control characters in detail");
     r = mk(BE_UNFINISHED, 0, RH_RESTART, "", AT(8, 37, 10), AT(8, 39, 2));
     snprintf(r.waiting, sizeof r.waiting, "x\r.service");
-    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: it was waiting for x .service (last entry 08:39:02).", "control characters in waiting");
+    sentence_is(&r, "The last shutdown started at 08:37 but did not finish: the last thing it was waiting for was x .service (last entry 08:39:02).", "control characters in waiting");
     r = mk(BE_CLEAN, 1, RH_POWEROFF, "a\x01" "b", AT(8, 37, 0), AT(8, 37, 58));
     sentence_is(&r, "The last start-up ended normally: a program (a b) at 08:37.", "control characters in the client");
     r = mk(BE_NOT_KNOWN, 0, 0, "", 0, 0);
@@ -762,7 +787,7 @@ static void t_from_root_fixture(void)
     sentence_is(&got, "The last start-up ended normally: Plasma's Shut Down at 08:37.", "plasma from root");
     snprintf(path, sizeof path, "%s/unfinished_85s", FX_DIR);
     CHECK(be_from_root(path, &got) == 0, "85 s from root");
-    sentence_is(&got, "The last shutdown started at 08:36 but did not finish: it was waiting for bootvine-kmscon.service (last entry 08:37:58).", "85 s from root (started = the shutdown line)");
+    sentence_is(&got, "The last shutdown started at 08:36 but did not finish: the last thing it was waiting for was bootvine-kmscon.service (last entry 08:37:58).", "85 s from root (started = the shutdown line)");
     snprintf(path, sizeof path, "%s/no_shutdown", FX_DIR);
     CHECK(be_from_root(path, &got) == 0, "no shutdown from root");
     sentence_is(&got, "The PC lost power or froze: no shutdown was recorded (last entry 08:37:58). A power cut, a tripped breaker, a freeze "
@@ -994,7 +1019,7 @@ static void t_from_live_standin(void)
         CHECK(be_from_live(&got) == 0, "live habit done: 0");
         CHECK(got.cls == BE_UNFINISHED && !strcmp(got.waiting, "bootvine-kmscon.service") && got.from_root == 0,
               "live habit done: unfinished, waiting bootvine-kmscon.service, got %s \"%s\"", be_class_key(got.cls), got.waiting);
-        sentence_is(&got, "The last shutdown started at 08:36 but did not finish: it was waiting for bootvine-kmscon.service (last entry 08:37:58).", "live habit done");
+        sentence_is(&got, "The last shutdown started at 08:36 but did not finish: the last thing it was waiting for was bootvine-kmscon.service (last entry 08:37:58).", "live habit done");
         log = live_args();
         check_args(log, "live habit done");
         CHECK(log && strstr(log, " -b -2 ") && strstr(log, " -b -3 ") && !strstr(log, " -b -4 "),
@@ -1041,6 +1066,8 @@ int main(void)
     t_be_clean_notice_level();
     t_be_clean_after_gpu_reset();
     t_be_unfinished_85s();
+    t_be_unfinished_after_unmount();
+    t_be_unfinished_after_unmount_habit0();
     t_be_unfinished_frozen_pid1();
     t_be_panic_pstore();
     t_be_hwerr_mce();
