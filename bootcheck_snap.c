@@ -2,7 +2,8 @@
  *
  * The item table (kind, tolerance, label per key), the text snapshot file (one line per item, written through a temp file
  * and renamed, read back defensively: bounded copies, '#' comments, unknown keys kept) and the tolerance-aware compare.
- * An item that could not be read (ok 0), or whose part (root/user) the other snapshot does not have, is never a change.
+ * An item that could not be read (ok 0), or whose part (root/user) the other snapshot does not have, or that is missing on one
+ * side while that side holds an unread group over it (an ok=0 "cpu.co" for "cpu.co.3"), is never a change.
  * File lines: header, seq, boot_id, t_root, t_user, parts, item, end, end.why/waiting/detail/fch/tail, and end.counts
  * ("end.counts <mce_corr> <mce_other> <pstore> <gpu_resets> <from_root>", written only when one is nonzero). Pure: no hardware, only the snapshot file it is given.
  *
@@ -368,6 +369,18 @@ static void add_diff(bc_diffs *o, const bc_item *it, int state, const char *was,
     cpy(d->now, sizeof d->now, now);
 }
 
+/* s holds an unread group over key: an ok=0 item whose key is a dot-prefix parent of key ("cpu.co" for "cpu.co.3", "gpu0"
+   for "gpu0.od.voltage_mv"; a full dot boundary, so "cpu.co" is no parent of "cpu.core.x") */
+static int unread_group(const bc_snap *s, const char *key)
+{
+    for (int i = 0; i < s->n; i++) {
+        const bc_item *p = &s->it[i];
+        size_t l = strlen(p->key);
+        if (!p->ok && !strncmp(key, p->key, l) && key[l] == '.') return 1;
+    }
+    return 0;
+}
+
 int bc_compare(const bc_snap *base, const bc_snap *now, bc_diffs *out)
 {
     if (!out) return 0;
@@ -376,7 +389,7 @@ int bc_compare(const bc_snap *base, const bc_snap *now, bc_diffs *out)
     for (int i = 0; i < base->n; i++) {
         const bc_item *a = &base->it[i], *b = bc_snap_get(now, a->key);
         if (!b) {
-            if (a->ok && (now->parts & a->part)) add_diff(out, a, BC_D_REMOVED, a->val, "");
+            if (a->ok && (now->parts & a->part) && !unread_group(now, a->key)) add_diff(out, a, BC_D_REMOVED, a->val, "");
             else out->unreadable++;
         } else if (!a->ok || !b->ok) out->unreadable++;
         else if (!bc_same(a, b)) add_diff(out, a, BC_D_CHANGED, a->val, b->val);
@@ -384,7 +397,7 @@ int bc_compare(const bc_snap *base, const bc_snap *now, bc_diffs *out)
     for (int i = 0; i < now->n; i++) {
         const bc_item *b = &now->it[i];
         if (bc_snap_get(base, b->key)) continue;
-        if (b->ok && (base->parts & b->part)) add_diff(out, b, BC_D_ADDED, "", b->val);
+        if (b->ok && (base->parts & b->part) && !unread_group(base, b->key)) add_diff(out, b, BC_D_ADDED, "", b->val);
         else out->unreadable++;
     }
     return out->n;

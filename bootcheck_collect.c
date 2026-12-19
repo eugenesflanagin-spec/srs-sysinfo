@@ -17,14 +17,27 @@
  * is never woken; its items say "card asleep") plus the amdgpu firmware versions. Mesa's version needs a GPU context (or
  * a package query), which the login step never makes: "not readable here".
  *
+ * Decisions where the plan's item list met the code (controller-accepted, 4.3 Task 5):
+ *   - the root part is 17 items: 11 fixed ones and the 6 "Primary" timings of mt_defs (tCL tRCDRD tRCDWR tRP tRAS tRC);
+ *   - mem.ratio is a USER item: SRS's only UCLK:MCLK rule is the PM table's (umc.txt has no UCLK), like FCLK/UCLK/MCLK;
+ *   - os.kernel, os.cmdline and cpu.microcode come from dmesg.txt only (srs-root's MSR list has no 0x8B), so the root part
+ *     depends on its folder alone; a wrapped kernel log makes them "not in the kernel's start-up messages";
+ *   - mem.expo is a ROOT item (it compares umc.txt's live speed and timings) whose profiles come from the modules' SPD
+ *     images, read as the user like the Memory Timings page (spd5118's world-readable eeprom files, opened read-only);
+ *   - os.mesa is always "not readable here": its sources need a GPU context or a package query;
+ *   - "cpu.co" (ok 0) stands for the whole Curve Optimizer group when it cannot be read; bc_compare treats such an unread
+ *     group as covering its members (cpu.co.N), so a missing service is never "CO removed";
+ *   - GPU items are numbered by PCI address among AMD cards (DRM card numbers can swap between start-ups).
+ *
  * Tests (each only with SRS_TESTING=1): SRS_TEST_BOOTCHECK_PROC = a folder standing in for /proc (cpuinfo);
- * SRS_TEST_SYSFS_ROOT = a made-up root in front of /sys (as gpu_tune.c); SRS_TEST_BOOTCHECK_SETTLE_S = bc_settle's cap.
+ * SRS_TEST_SYSFS_ROOT = a made-up root in front of /sys (as gpu_tune.c); SRS_TEST_BOOTCHECK_SETTLE_S = bc_settle's cap;
+ * SRS_TEST_BOOTCHECK_SETTLE_STEP_S = the time between bc_settle's tuning reads (0.05 .. 5, default 5).
  * SRS_SPD_DIR (as sec_machine.c), SRS_RSMU_DIR (cpu_pm.c) and SRS_BASE_CLOCK_MHZ (cpu_clock.c) are the readers' own. In any
  * test mode a reader whose stand-in is not set reads nothing real: the item says "test mode".
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
-/* burner_card.h (through gpu_tune.h) names a TYPE bc_dirs; bootcheck.h names a FUNCTION bc_dirs. Only the type is renamed,
+/* The bc_dirs clash: burner_card.h (through gpu_tune.h) names a TYPE bc_dirs; bootcheck.h names a FUNCTION bc_dirs. Only the type is renamed,
    in this file only: a C type has no link name, so gpu_tune.c / burner_card.c and this file still agree on every call */
 #define bc_dirs burner_card_dirs
 #include "gpu_tune.h"
@@ -807,7 +820,11 @@ int bc_settle(int max_s, char *why, size_t wn)
     double t0 = now_s(), el;
     char id[33];
     const char *e = testing() ? getenv("SRS_TEST_BOOTCHECK_SETTLE_S") : NULL;
+    const char *st = testing() ? getenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S") : NULL;
+    double step = 5;
+    int same = 1;   /* reads in a row with the same values */
     tune_now *a, *b;
+    if (st && *st) { step = atof(st); if (!(step >= 0.05)) step = 0.05; if (step > 5) step = 5; }
     if (why && wn) why[0] = 0;
     if (e && *e) max_s = atoi(e);
     if (max_s < 0) max_s = 0;
@@ -826,7 +843,8 @@ int bc_settle(int max_s, char *why, size_t wn)
         }
         nap(max_s - el < 1 ? max_s - el : 1);
     }
-    /* 2. the card's and the CPU's tuning (5 s apart) until two reads agree and LACT has applied its values */
+    /* 2. the card's and the CPU's tuning (5 s apart) until two reads agree and LACT has applied its values - or, when LACT's
+       values never arrive (a stale settings file, LACT not running), until three reads in a row agree */
     a = calloc(1, sizeof *a);
     b = calloc(1, sizeof *b);
     if (!a || !b) { free(a); free(b); if (why && wn) snprintf(why, wn, "out of memory"); return (int)(now_s() - t0 + 0.5); }
@@ -837,9 +855,10 @@ int bc_settle(int max_s, char *why, size_t wn)
             if (why && wn) snprintf(why, wn, "the settings were still changing");
             break;
         }
-        nap(max_s - el < 5 ? max_s - el : 5);
+        nap(max_s - el < step ? max_s - el : step);
         tune_read(b);
-        if (!memcmp(a, b, sizeof *a) && lact_done(b)) break;
+        same = memcmp(a, b, sizeof *a) ? 1 : same + 1;
+        if (same >= 2 && (lact_done(b) || same >= 3)) break;
         memcpy(a, b, sizeof *a);
     }
     free(a);

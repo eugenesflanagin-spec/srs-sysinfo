@@ -259,6 +259,33 @@ static void t_cmp_parts(void)
     free(g); free(n); free(d);
 }
 
+/* an unread group (an ok=0 item whose key is a dot-prefix parent: "cpu.co" for "cpu.co.3") hides its members on the other
+   side: neither REMOVED nor ADDED, counted unreadable. Only on a full dot boundary ("cpu.co" is no parent of "cpu.core.x") */
+static void t_cmp_unread_group(void)
+{
+    bc_snap *g = newsnap(), *n = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    g->parts = n->parts = BC_PART_ROOT | BC_PART_USER;
+    for (int i = 0; i < 4; i++) { char k[16]; snprintf(k, sizeof k, "cpu.co.%d", i); bc_snap_set(g, k, BC_PART_USER, 1, "-20"); }
+    bc_snap_set(n, "cpu.co", BC_PART_USER, 0, "no srs-burnerd");
+    CHECK(bc_compare(g, n, d) == 0 && d->unreadable >= 4, "good CO vs unread cpu.co: no diffs (n=%d unreadable=%d)", d->n, d->unreadable);
+    CHECK(bc_compare(n, g, d) == 0 && d->unreadable >= 4, "reverse: no ADDED (n=%d unreadable=%d)", d->n, d->unreadable);
+    /* a card really taken out (no parent item on the other side) is still REMOVED */
+    bc_snap_set(g, "gpu1.vbios", BC_PART_USER, 1, "113-V1");
+    CHECK(bc_compare(g, n, d) == 1 && d->d[0].state == BC_D_REMOVED && !strcmp(d->d[0].key, "gpu1.vbios"), "card removed: REMOVED");
+    /* "gpu1" as an unread group hides it */
+    bc_snap_set(n, "gpu1", BC_PART_USER, 0, "card asleep");
+    CHECK(bc_compare(g, n, d) == 0, "unread gpu1 group hides gpu1.vbios (n=%d)", d->n);
+    /* "cpu.co" is not a parent of "cpu.core.x" */
+    bc_snap_set(g, "cpu.core.x", BC_PART_USER, 1, "1");
+    CHECK(bc_compare(g, n, d) == 1 && d->d[0].state == BC_D_REMOVED && !strcmp(d->d[0].key, "cpu.core.x"), "cpu.co does not hide cpu.core.x");
+    CHECK(bc_compare(n, g, d) == 1 && d->d[0].state == BC_D_ADDED && !strcmp(d->d[0].key, "cpu.core.x"), "nor the reverse");
+    /* an ok parent hides nothing */
+    bc_snap *m = newsnap(); m->parts = n->parts;
+    bc_snap_set(m, "cpu.co", BC_PART_USER, 1, "x");
+    CHECK(bc_compare(g, m, d) >= 4, "an ok cpu.co item is no unread group (n=%d)", d->n);
+    free(g); free(n); free(m); free(d);
+}
+
 static void t_snap_read_nul(void)
 {
     char p[512]; path_of(p, sizeof p, "nul.txt");
@@ -642,6 +669,31 @@ static void t_settle_cap(void)
     setenv("HOME", scratch(), 1);
 }
 
+/* LACT has values for the card that it never applies (a stale settings file, LACT not running): once the values stay the
+   same for three reads in a row the wait ends, well before the cap */
+static void t_settle_stale_lact(void)
+{
+    env_amd("proc-amd");
+    char home[400]; snprintf(home, sizeof home, "%s/home-lact", scratch());
+    putf(home, ".cache/srs/root/boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670800\n");
+    setenv("HOME", home, 1);
+    putf(sysroot(), "etc/lact/config.yaml",
+         "version: 5\ndaemon:\n  log_level: info\napply_settings_timer: 5\ngpus:\n  1002:7550-1EAE:8811-0000:03:00.0:\n"
+         "    performance_level: manual\n    power_cap: 304.0\n    voltage_offset: -130\n");
+    /* the seam is taken: the card's LACT values are there and do not match it */
+    { bc_snap *s = newsnap(); bc_collect_user(s); val_is(s, "gpu1.od.voltage_mv", 1, BC_PART_USER, "-95 mV"); free(s); }
+    setenv("SRS_TEST_BOOTCHECK_SETTLE_S", "6", 1);
+    setenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S", "0.2", 1);
+    char why[160] = "x";
+    double t0 = mono_s();
+    int w = bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
+    double el = mono_s() - t0;
+    CHECK(el < 3 && w <= 3 && !why[0], "stale LACT values: settled on three equal reads (returned %d, took %.2f s, why \"%s\")", w, el, why);
+    char p[500]; snprintf(p, sizeof p, "%s/etc/lact/config.yaml", sysroot()); unlink(p);
+    unsetenv("SRS_TEST_BOOTCHECK_SETTLE_S"); unsetenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S");
+    setenv("HOME", scratch(), 1);
+}
+
 static void t_boot_id(void)
 {
     char id[33];
@@ -667,6 +719,7 @@ int main(void)
     t_cmp_software_kind();
     t_label();
     t_cmp_parts();
+    t_cmp_unread_group();
     t_snap_read_nul();
     t_il_decode();
     /* Task 5: made-up data only, every state folder in the scratch folder (never the real ~/.cache/srs and friends) */
@@ -687,6 +740,7 @@ int main(void)
     t_collect_user_no_service();
     t_collect_user_intel();
     t_settle_cap();
+    t_settle_stale_lact();
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
