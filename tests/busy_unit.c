@@ -3,6 +3,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../busy.h"
+#include "../cpu_checks.h"   /* busy_win_begin / busy_win_end (Task 17) */
 
 #include <limits.h>
 #include <math.h>
@@ -282,10 +283,59 @@ static void t_hook_needs_testing(void)   /* SRS_TEST_BUSY_PROC is a test hook: o
     CHECK(busy_test_root(root, sizeof root) == 1 && (n = strlen(root)) > 10 && !strcmp(root + n - 10, "/run/begin"),
           "the hook: root \"%s\", want .../run/begin", root);
     setenv("SRS_TEST_BUSY_PROC", "tests/busy_fixtures/run", 1);
-    CHECK(busy_test_root(root, sizeof root) == 0 && !strcmp(root, "/proc"), "a relative hook path: root \"%s\"", root);
+    CHECK(busy_test_root(root, sizeof root) == 2 && !root[0], "a relative hook path under SRS_TESTING=1: nothing is read, root \"%s\"", root);
     hook("proc-a");
     CHECK(busy_test_root(root, sizeof root) == 1 && (n = strlen(root)) > 7 && !strcmp(root + n - 7, "/proc-a"),
           "no begin/ and end/: the dir itself, got \"%s\"", root);
+    hook(NULL);
+}
+
+/* Task 17 fix round 1 (I2): SRS_TESTING=1 without a usable hook reads nothing at all - no scan, no /proc/stat - and a run is
+   "not measured" (valid 0); no busy window. Without SRS_TESTING=1 the hook is ignored (root /proc, above) */
+static void t_testing_without_hook_reads_nothing(void)
+{
+    char root[PATH_MAX + 64];
+    busy_result r;
+    hook(NULL);
+    CHECK(busy_test_root(root, sizeof root) == 2 && !root[0], "SRS_TESTING=1, no hook: nothing to read (got %d \"%s\")",
+          busy_test_root(root, sizeof root), root);
+    busy_test_stat_reads = busy_test_scans = 0;
+    busy_begin(BUSY_CPU_RUN);
+    nap(0.6);
+    busy_end(&r);
+    CHECK(busy_test_scans == 0 && busy_test_stat_reads == 0, "no hook: %d scans, %d /proc/stat reads, want 0 0", busy_test_scans,
+          busy_test_stat_reads);
+    CHECK(!r.valid && !r.warn && !r.prog[0], "no hook: not measured (valid %d warn %d)", r.valid, r.warn);
+    CHECK(busy_last(&r) == 0, "no hook: busy_last has no result (the history writes -)");
+    CHECK(busy_win_begin() == NULL, "no hook: no busy window");
+    CHECK(busy_test_scans == 0, "no hook: the window scanned nothing either");
+}
+
+/* Task 17 fix round 1 (m2): a CPU check's window opened and closed during a benchmark's run never touches that run: its result
+   and busy_last stay the run's own */
+static void t_window_leaves_run_alone(void)
+{
+    busy_result r, l, w, ref;
+    busy_win *bw;
+    hook("run");
+    busy_begin(BUSY_IO_RUN);
+    busy_end(&ref);   /* the reference: a run with no window */
+    busy_test_scans = 0;
+    busy_begin(BUSY_IO_RUN);
+    bw = busy_win_begin();
+    CHECK(bw != NULL, "a window opens during a run");
+    CHECK(busy_win_end(bw, &w) == 1 && w.warn == 2 && !strcmp(w.prog, "amiberry") && NEAR(w.prog_core_pct, 58)
+          && NEAR(w.prog_total_pct, 3.625) && w.total_pct == 0, "the window's own result: valid %d warn %d \"%s\" %.2f (%.3f) total %.2f",
+          w.valid, w.warn, w.prog, w.prog_core_pct, w.prog_total_pct, w.total_pct);
+    busy_end(&r);
+    CHECK(busy_test_scans == 4, "run + window: %d scans, want 4 (two each)", busy_test_scans);
+    r.ended_ms = ref.ended_ms;
+    CHECK(!memcmp(&r, &ref, sizeof r), "the run's result is the same as without the window (valid %d warn %d total %.3f)", r.valid, r.warn,
+          r.total_pct);
+    CHECK(busy_last(&l) == 1 && (l.ended_ms = ref.ended_ms, !memcmp(&l, &ref, sizeof l)), "busy_last is still the run's");
+    bw = busy_win_begin();   /* after the run: a window leaves busy_last alone too */
+    busy_win_end(bw, &w);
+    CHECK(busy_last(&l) == 1 && (l.ended_ms = ref.ended_ms, !memcmp(&l, &ref, sizeof l)), "a window after the run: busy_last unchanged");
     hook(NULL);
 }
 
@@ -308,8 +358,11 @@ int main(void)
         t_begin_twice();
         t_last_expires();
         t_hook_needs_testing();
+        t_window_leaves_run_alone();
     }
+    t_testing_without_hook_reads_nothing();
     t_sampler_reads_per_second();
+    hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
 }

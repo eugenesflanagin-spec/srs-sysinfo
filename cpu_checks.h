@@ -33,7 +33,7 @@
  *
  * Test hooks (SRS_TESTING=1 only): SRS_TEST_CPUSEE_SECS=k (k seconds per step, a decimal), SRS_TEST_CPUSEE_OTHER_PCT=n
  * (another program's CPU use, instead of /proc/stat), SRS_TEST_BUSY_PROC=<abs dir> (busy.c's made-up /proc for the one busy
- * program, 4.3), and A's ctest hooks (SRS_TEST_CYCLER_FAULT=int, ...). The topology
+ * program, 4.3; with SRS_TESTING=1 and no such hook busy.c reads nothing and a check has no busy window), and A's ctest hooks (SRS_TEST_CYCLER_FAULT=int, ...). The topology
  * comes from SRS_TEST_SYSFS_ROOT (as cpu_topo.c), the PM table from SRS_RSMU_DIR (cpm_report_dir), the kernel log from
  * SRS_TEST_CPUSEE_KMSG (mce_monitor.c).
  *

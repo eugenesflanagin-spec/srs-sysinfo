@@ -608,6 +608,27 @@ static void t_cpk_one_core_busy(void)
         if (!strstr(st.warn, ONE_CORE_WORDS)) printf("        warn: \"%s\"\n", st.warn);
     }
     unsetenv("SRS_TEST_CPUSEE_KMSG_EPERM");
+    /* fix round 1 (m1): a window under 1 s (busy_fixtures/short: the same trees, wall_s 0.5) is no result: no line, although
+       its ticks would read as 1160 % of a core */
+    busy_hook("short");
+    s0 = busy_test_scans;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: a 0.5 s window: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: a 0.5 s window: ends");
+        CHECK(!strstr(st.warn, "another program") && !st.busy_prog[0], "t_cpk_one_core_busy: a 0.5 s window: no one-program line (under BUSY_WIN_MIN_S)");
+        CHECK(busy_test_scans - s0 == 2, "t_cpk_one_core_busy: a 0.5 s window: still its two scans");
+    }
+    /* fix round 1 (I2): SRS_TESTING=1 without the hook: no window, nothing read (no scan at all), no line */
+    unsetenv("SRS_TEST_BUSY_PROC");
+    s0 = busy_test_scans;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: no hook: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: no hook: ends");
+        CHECK(busy_test_scans == s0, "t_cpk_one_core_busy: no hook under SRS_TESTING=1: no /proc scan at all (the real /proc is never read)");
+        CHECK(!strstr(st.warn, "another program") && !st.busy_prog[0], "t_cpk_one_core_busy: no hook: no line");
+    }
     /* a quiet PC: no warning at all */
     busy_hook("quiet");
     setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);
@@ -618,6 +639,22 @@ static void t_cpk_one_core_busy(void)
         CHECK(!strstr(st.warn, "another program"), "t_cpk_one_core_busy: quiet: no warning about another program");
     }
     setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
+}
+
+/* fix round 1 (m4): a program named "not watched" inside the one-program sentence never makes cpk_result say machine checks
+   were not watched; the machine-check words themselves still do */
+static void t_cpk_result_name_not_watched(void)
+{
+    cpk_status st;
+    char msg[2000];
+    memset(&st, 0, sizeof st);
+    st.kind = CPK_EFF; st.eff_rc = 0; st.eff.per_joule = 1;   /* a clean score: nothing else is "not complete" */
+    snprintf(st.warn, sizeof st.warn, "another program was busy during this run: not watched used 58 %% of one core (4 %% of the whole CPU): results will be lower");
+    CHECK(cpk_result(&st, msg, sizeof msg, "\n", NULL) == 0, "t_cpk_result_name_not_watched: a program named \"not watched\": not \"not complete\" (0)");
+    snprintf(st.warn, sizeof st.warn, "machine checks are not watched: x; another program was busy during this run: not watched used 58 %% of one core (4 %% of the whole CPU): results will be lower");
+    CHECK(cpk_result(&st, msg, sizeof msg, "\n", NULL) == 3, "t_cpk_result_name_not_watched: the machine-check words still make it not complete (3)");
+    snprintf(st.warn, sizeof st.warn, "another program was busy during this run: amiberry used 58 %% of one core (4 %% of the whole CPU): results will be lower; machine checks may be not watched");
+    CHECK(cpk_result(&st, msg, sizeof msg, "\n", NULL) == 3, "t_cpk_result_name_not_watched: \"not watched\" after the sentence still counts (3)");
 }
 
 static void t_cpk_mce(void)
@@ -2524,6 +2561,7 @@ int main(void)
     t_cpk_race();
     t_cpk_live_session();
     t_cpk_one_core_busy();
+    t_cpk_result_name_not_watched();
     t_cpk_mce();
     t_cpk_mce_lost();
     t_cpk_did_not_run();

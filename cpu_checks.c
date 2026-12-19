@@ -2159,6 +2159,19 @@ double cpk_spin_mhz(volatile int *run, double secs)
 
 
 /* ---- the one result rule (see cpu_checks.h) ---- */
+/* warn says machine checks were not watched - outside the one-program sentence (4.3 Task 17): a program's name (up to 15
+   characters of the kernel's comm, any bytes) could be "not watched" itself. That sentence is busy_warning's: it starts
+   BUSY_LEAD and ends at the first BUSY_TAIL (both longer than any name, so a name holds neither) */
+#define BUSY_LEAD "another program was busy during this run: "
+#define BUSY_TAIL ": results will be lower"
+static int warn_unwatched(const char *w)
+{
+    const char *b = strstr(w, BUSY_LEAD), *e = b ? strstr(b + sizeof BUSY_LEAD - 1, BUSY_TAIL) : NULL, *p;
+    for (p = strstr(w, "not watched"); p; p = strstr(p + 1, "not watched"))
+        if (!b || !e || p < b || p >= e) return 1;
+    return 0;
+}
+
 int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void (*adjust)(cpk_stretch_row *, int))
 {
     int found = 0, notposs = 0, i, n;
@@ -2216,7 +2229,7 @@ int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void
             if (st->eff.basis_open) ADD(notposs, "the clock shown is on a basis not confirmed for this PM table (and the eCLK is not 100 MHz)");
         } else if (!st->stopped && !st->wrong) ADD(notposs, "no score: %s", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     }
-    if (st->warn[0] && strstr(st->warn, "not watched") && !notposs && !st->stopped) ADD(notposs, "%s", st->warn);
+    if (st->warn[0] && warn_unwatched(st->warn) && !notposs && !st->stopped) ADD(notposs, "%s", st->warn);
 #undef ADD
     if (found) return 1;
     if (st->stopped) return 130;

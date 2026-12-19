@@ -21,6 +21,10 @@
  *  and SRS's own programs (srs-gui, sysreport-search, srs-burnerd, srs-root, srs-memtest*) are never "another program".
  *
  * Test hook (SRS_TESTING=1 and an absolute SRS_TEST_BUSY_PROC=<dir>): <dir> replaces /proc and the real /proc is never read.
+ *  - SRS_TESTING=1 WITHOUT a usable hook (unset, empty or not absolute): nothing is read at all, real or made up (4.3 Task 17
+ *    fix round 1: a test never depends on, or reads, the real /proc). busy_begin starts a run that samples nothing and
+ *    busy_end gives a "not measured" result (valid 0: no warning line, the history writes "-"); busy_win_begin gives no
+ *    window (NULL). Without SRS_TESTING=1 the hook is ignored and /proc is read.
  *  - If <dir>/begin and <dir>/end both exist, everything busy_begin reads (the start scan, the first /proc/stat, uptime,
  *    the family) comes from <dir>/begin, and everything later (the sampler's and the closing /proc/stat reads, the
  *    family, the SRS pids, the end scan) from <dir>/end. Otherwise <dir> is used for both.
@@ -32,7 +36,8 @@
  *  - A sampler reading whose stat total did not move (the end tree read again) is dropped, so with begin/ and end/ a CPU
  *    run has exactly one reading: end/stat against begin/stat.
  *
- * A window of one's own (busy_win_begin / busy_win_end, the CPU checks: 4.3 Task 17; declared in cpu_checks.h, not in busy.h):
+ * A window of one's own (busy_win_begin / busy_win_end, the CPU checks: 4.3 Task 17; declared in cpu_checks.h, which this file
+ * includes for the check, not in busy.h):
  * ONE scan at its start and ONE at its end, nothing in between (no sampler, no /proc/stat reading after the start, which
  * reads <root>/stat once for the CPU count). It names the busiest other program and its one-core % (busy_top) over the
  * window, with the same roots, test hook (begin/ + end/, wall_s), run start (uptime), self pid (<root>/self/stat) and CPU
@@ -49,6 +54,8 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "busy.h"
+#include "cpu_checks.h"   /* declares busy_win_begin / busy_win_end (the CPU checks' window; not busy.h), so the compiler checks
+                            them against this file. Headers only: busy.c still calls nothing of cpu_checks.c (link-clean) */
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -66,10 +73,6 @@ extern int busy_test_stat_reads, busy_test_scans;
 extern long long busy_test_age_ms;
 unsigned long long busy_test_family(const char *root);
 int busy_test_root(char *out, size_t n);
-/* a window of the caller's own (cpu_checks.c, 4.3 Task 17; declared in cpu_checks.h too - keep the two in step) */
-typedef struct busy_win busy_win;
-busy_win *busy_win_begin(void);
-int busy_win_end(busy_win *w, busy_result *r);
 int busy_test_stat_reads, busy_test_scans;
 long long busy_test_age_ms;
 
@@ -91,6 +94,7 @@ static struct {
     pthread_mutex_t api, mu;   /* api: one busy_* call at a time; mu: the sampler's stop flag and wake-up */
     pthread_cond_t cv;
     int active, kind, stop, have_thread, hooked, ncpu, self_pid, mono;   /* mono: the timed wait is on CLOCK_MONOTONIC */
+    int off;                   /* SRS_TESTING=1 without a usable hook: this run reads nothing (see the top of this file) */
     pthread_t th;
     char root_b[512], root_e[512];
     double hook_wall;          /* the hook's wall_s, 0 = the real clock */
@@ -431,7 +435,9 @@ static void *sampler(void *arg)
 }
 
 /* the roots a run reads: /proc for both, or the test hook's trees (see the top of this file); *wall = the hook's wall_s (0 = the
- * real clock). 1 = the hook is on. Writes only its arguments (busy_begin's run and a busy_win each keep their own) */
+ * real clock). 0 = /proc, 1 = the hook is on, HOOK_OFF = SRS_TESTING=1 without a usable hook: read nothing (both roots "").
+ * Writes only its arguments (busy_begin's run and a busy_win each keep their own) */
+#define HOOK_OFF 2
 static int hook_roots(char *rb, char *re, size_t n, double *wall)
 {
     const char *h = getenv("SRS_TEST_BUSY_PROC"), *t = getenv("SRS_TESTING");
@@ -440,7 +446,8 @@ static int hook_roots(char *rb, char *re, size_t n, double *wall)
     *wall = 0;
     snprintf(rb, n, "/proc");
     snprintf(re, n, "/proc");
-    if (!t || strcmp(t, "1") || !h || h[0] != '/' || !h[1] || strlen(h) >= 400) return 0;
+    if (!t || strcmp(t, "1")) return 0;
+    if (!h || h[0] != '/' || !h[1] || strlen(h) >= 400) { rb[0] = re[0] = 0; return HOOK_OFF; }
     snprintf(b, sizeof b, "%s/begin", h);
     snprintf(e, sizeof e, "%s/end", h);
     if (!stat(b, &sb) && S_ISDIR(sb.st_mode) && !stat(e, &se) && S_ISDIR(se.st_mode)) {
@@ -461,7 +468,9 @@ static int hook_roots(char *rb, char *re, size_t n, double *wall)
 
 static void roots(void)   /* busy_begin's run: /proc, or the test hook's trees */
 {
-    g.hooked = hook_roots(g.root_b, g.root_e, sizeof g.root_b, &g.hook_wall);
+    int rc = hook_roots(g.root_b, g.root_e, sizeof g.root_b, &g.hook_wall);
+    g.hooked = rc == 1;
+    g.off = rc == HOOK_OFF;
 }
 
 /* a run's start in ticks since boot: <root>/uptime, else (no hook) CLOCK_BOOTTIME; not known = ~0 (a process seen only at
@@ -487,6 +496,12 @@ static void end_locked(void)
     double wall, sum = 0;
     int ne, nb = 0, i;
     if (!g.active) return;
+    if (g.off) {   /* a test without the hook: nothing was read, nothing is measured */
+        memset(&g.last, 0, sizeof g.last);
+        g.last.ended_ms = now_ms();
+        g.active = 0;
+        return;
+    }
     if (g.have_thread) {
         pthread_mutex_lock(&g.mu);
         g.stop = 1;
@@ -534,6 +549,12 @@ void busy_begin(int kind)
     g.hz = sysconf(_SC_CLK_TCK);
     if (g.hz <= 0) g.hz = 100;
     g.nread = g.nsamp = 0; g.peak = 0; g.have0 = 0; g.nown = 0; g.ncpu = 0; g.stop = 0;
+    if (g.off) {   /* a test without the hook: a run that reads nothing (busy_end: not measured) */
+        g.t0_ms = g.last_read_ms = now_ms();
+        g.active = 1;
+        pthread_mutex_unlock(&g.api);
+        return;
+    }
     g.run_start = run_start_ticks(g.root_b, g.hooked, g.hz);   /* before the scan */
     pid = (int)getpid();
     g.fam0 = family_ticks(g.root_b, &pid);
@@ -578,13 +599,15 @@ busy_win *busy_win_begin(void)
     busy_win *w = calloc(1, sizeof *w);
     unsigned long long b, t;
     ent *e, s;
-    int ne, i;
+    int ne, i, rc;
     if (!w) return NULL;
-    w->hooked = hook_roots(w->root_b, w->root_e, sizeof w->root_b, &w->hook_wall);
+    if ((rc = hook_roots(w->root_b, w->root_e, sizeof w->root_b, &w->hook_wall)) == HOOK_OFF) { free(w); return NULL; }   /* a test without the hook */
+    w->hooked = rc;
     w->hz = sysconf(_SC_CLK_TCK);
     if (w->hz <= 0) w->hz = 100;
     w->run_start = run_start_ticks(w->root_b, w->hooked, w->hz);   /* before the scan */
     w->self_pid = read_pid_stat(w->root_b, "self", &s) ? (int)getpid() : s.p.pid;
+    w->t0_ms = now_ms();   /* before the start scan, as t1 is before the end scan: the same offset at both ends */
     e = scan_all(w->root_b, w->self_pid, &ne);
     w->a = ne ? malloc((size_t)ne * sizeof *w->a) : NULL;
     for (i = 0; i < ne && w->a; i++)
@@ -592,7 +615,6 @@ busy_win *busy_win_begin(void)
     free(e);
     if (read_stat(w->root_b, &b, &t, &w->ncpu)) w->ncpu = 0;
     if (!w->ncpu && !w->hooked) { long c = sysconf(_SC_NPROCESSORS_ONLN); w->ncpu = c > 0 ? (int)c : 0; }
-    w->t0_ms = now_ms();
     return w;
 }
 
@@ -625,14 +647,15 @@ int busy_win_end(busy_win *w, busy_result *r)
     return r->valid;
 }
 
-int busy_test_root(char *out, size_t n)   /* test-only: the root busy_begin would read first (-1 = a run is going on) */
+int busy_test_root(char *out, size_t n)   /* test-only: the root busy_begin would read first; 0 /proc, 1 the hook, 2 nothing
+                                             (SRS_TESTING=1 without a usable hook: out ""), -1 = a run is going on */
 {
     int rc = -1;
     pthread_mutex_lock(&g.api);
     if (!g.active) {
         roots();
         if (out && n) snprintf(out, n, "%s", g.root_b);
-        rc = g.hooked;
+        rc = g.off ? HOOK_OFF : g.hooked;
     }
     pthread_mutex_unlock(&g.api);
     return rc;
