@@ -19,6 +19,9 @@
 #   xeon-big-l3         the model-name check: an Intel Xeon with one 105 MB L3 (8 threads) - not V-Cache
 #   xeon-2socket        two 105 MB L3 caches of an Intel two-socket server (4 threads each) - not V-Cache
 #   no-cpuinfo          one 96 MB L3 (8 threads) and no /proc/cpuinfo: the L3 rule alone - V-Cache
+#   arm-no-model-name   an arm64 CPU (Grace-like): one 114 MB L3 (8 threads), /proc/cpuinfo without "model name" or
+#                       "vendor_id" lines (arm64 kernels print "CPU implementer" ...) - not V-Cache
+#   arm-2l3-no-model-name  the same with two equal 114 MB L3 caches (Grace-Grace-like, 4 threads each) - not V-Cache
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -eu
@@ -52,6 +55,17 @@ cpuinfo() {
     done
 }
 
+# cpuinfo_arm <root> <threads>: the arm64 kernel's format (no "model name", no "vendor_id")
+cpuinfo_arm() {
+    mkdir -p "$1/proc"
+    : > "$1/proc/cpuinfo"
+    i=0
+    while [ "$i" -lt "$2" ]; do
+        printf 'processor\t: %d\nBogoMIPS\t: 2000.00\nFeatures\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU variant\t: 0x0\nCPU part\t: 0xd4f\nCPU revision\t: 0\n\n' "$i" >> "$1/proc/cpuinfo"
+        i=$((i + 1))
+    done
+}
+
 prefcore() { mkdir -p "$1/sys/devices/system/cpu/amd_pstate"; printf '%s\n' "$2" > "$1/sys/devices/system/cpu/amd_pstate/prefcore"; }
 
 # switch_drv <root> <value>: the switch under the driver's folder (the device link is a folder here)
@@ -75,7 +89,8 @@ two_ccd() {
     done
 }
 
-for f in 1ccd-7800x3d 2ccd-9950x3d 2ccd-vcache-second 2ccd-9950x3d2 2ccd-9950 intel no-driver xeon-big-l3 xeon-2socket no-cpuinfo; do rm -rf "./$f"; done
+for f in 1ccd-7800x3d 2ccd-9950x3d 2ccd-vcache-second 2ccd-9950x3d2 2ccd-9950 intel no-driver xeon-big-l3 xeon-2socket no-cpuinfo \
+         arm-no-model-name arm-2l3-no-model-name; do rm -rf "./$f"; done
 
 r=1ccd-7800x3d
 i=0
@@ -142,5 +157,19 @@ cpuinfo "$r" 8 GenuineIntel "Intel(R) Xeon(R) Platinum 8480+"
 r=no-cpuinfo
 i=0
 while [ "$i" -lt 8 ]; do cpu "$r" "$i" 0 98304K 0-7 $((i % 4)); i=$((i + 1)); done
+
+r=arm-no-model-name
+i=0
+while [ "$i" -lt 8 ]; do cpu "$r" "$i" 0 116736K 0-7 "$i"; i=$((i + 1)); done
+cpuinfo_arm "$r" 8
+
+r=arm-2l3-no-model-name
+i=0
+while [ "$i" -lt 8 ]; do
+    if [ "$i" -lt 4 ]; then id=0; list=0-3; else id=1; list=4-7; fi
+    cpu "$r" "$i" "$id" 116736K "$list" "$i"
+    i=$((i + 1))
+done
+cpuinfo_arm "$r" 8
 
 echo "x3d fixtures written in $here"

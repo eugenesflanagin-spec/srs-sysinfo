@@ -75,25 +75,29 @@ static long long size_kb(const char *s)
     }
 }
 
-/* the CPU's model name from <root>/proc/cpuinfo ("" when not there) */
-static void read_model(const char *root, char *out, size_t n)
+/* the first "model name" and "vendor_id" values of <root>/proc/cpuinfo ("" when a line is not there; arm64 kernels
+   print neither). Returns 1 when the file opened, 0 when not (then the L3 rule alone decides) */
+static int read_model(const char *root, char *model, size_t mn, char *vendor, size_t vn)
 {
     char path[512], line[512];
     FILE *f;
-    out[0] = 0;
+    model[0] = vendor[0] = 0;
     snprintf(path, sizeof path, "%s/proc/cpuinfo", root);
-    if (!(f = fopen(path, "r"))) return;
-    while (fgets(line, sizeof line, f)) {
-        char *c, *v;
-        size_t l;
-        if (strncmp(line, "model name", 10) || !(c = strchr(line, ':'))) continue;
+    if (!(f = fopen(path, "r"))) return 0;
+    while ((!model[0] || !vendor[0]) && fgets(line, sizeof line, f)) {
+        char *c, *v, *out;
+        size_t l, n;
+        if (!strncmp(line, "model name", 10)) { out = model; n = mn; }
+        else if (!strncmp(line, "vendor_id", 9)) { out = vendor; n = vn; }
+        else continue;
+        if (out[0] || !(c = strchr(line, ':'))) continue;
         for (v = c + 1; *v == ' ' || *v == '\t'; v++) {}
         l = strlen(v);
         while (l && isspace((unsigned char)v[l - 1])) v[--l] = 0;
         snprintf(out, n, "%s", v);
-        break;
     }
     fclose(f);
+    return 1;
 }
 
 static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -206,9 +210,9 @@ static int read_cpus(const char *root, x3d_cpu **out)
 int x3d_read_at(const char *root, x3d_info *x)
 {
     x3d_cpu *c = NULL;
-    int nc, i, j, k, nv = 0, model_ok;
+    int nc, i, j, k, nv = 0, model_ok, have_cpuinfo;
     long long maxkb = 0;
-    char model[256], path[640], v[64];
+    char model[256], vendor[64], path[640], v[64];
 
     if (!x) return -1;
     memset(x, 0, sizeof *x);
@@ -239,11 +243,14 @@ int x3d_read_at(const char *root, x3d_info *x)
     }
 
     /* which CCDs carry V-Cache (x3d-toggle's ccd.sh rule, with the model name as a second check) */
-    read_model(root, model, sizeof model);
+    have_cpuinfo = read_model(root, model, sizeof model, vendor, sizeof vendor);
     for (i = 0; i < x->nccd; i++) if (x->ccd[i].l3_kb > maxkb) maxkb = x->ccd[i].l3_kb;
-    /* the model name, when readable, must say "X3D" - or, on more than one CCD, "AMD" (EPYC "X" parts carry no "X3D");
-       so an Intel or other big single L3 is never called V-Cache. Not readable: the L3 rule alone */
-    model_ok = !model[0] || strstr(model, "X3D") || (x->nccd > 1 && strstr(model, "AMD"));
+    /* when /proc/cpuinfo opens, the model name must say "X3D" - or, on more than one CCD, the CPU must be AMD's (model name
+       "AMD ..." or vendor_id AuthenticAMD: EPYC "X" parts carry no "X3D"). A missing model name line (arm64 kernels: NVIDIA
+       Grace's single 114 MB L3) counts as "not X3D", so a big Intel or Arm L3 is never called V-Cache. Only when the file
+       does not open does the L3 rule decide alone */
+    model_ok = !have_cpuinfo || strstr(model, "X3D")
+               || (x->nccd > 1 && (strstr(model, "AMD") || !strcmp(vendor, "AuthenticAMD")));
     if (x->nccd && model_ok && maxkb >= X3D_VCACHE_MIN_KB)
         for (i = 0; i < x->nccd; i++)
             if (x->ccd[i].l3_kb == maxkb) { x->ccd[i].vcache = 1; nv++; }   /* all equal: every CCD */

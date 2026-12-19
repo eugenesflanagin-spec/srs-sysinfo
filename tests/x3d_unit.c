@@ -301,6 +301,33 @@ static void t_x3d_no_cpuinfo(void)   /* model name not readable: the L3 rule alo
     free(t);
 }
 
+static void t_x3d_arm_no_model_name(void)   /* arm64: cpuinfo opens but has no "model name" line - never V-Cache */
+{
+    x3d_info x;
+    char *t;
+    CHECK_INT(read_fix("arm-no-model-name", &x), 0);
+    CHECK_INT(x.nccd, 1);
+    CHECK_INT(x.ccd[0].l3_kb, 116736);
+    CHECK_INT(x.ccd[0].nthreads, 8);
+    CHECK_INT(x.ccd[0].vcache, 0);
+    CHECK_INT(x.any_vcache, 0);
+    t = render(&x);
+    CHECK_HAS(t, "This CPU has no 3D V-Cache.");
+    CHECK_LACKS(t, "CCD");
+    free(t);
+
+    CHECK_INT(read_fix("arm-2l3-no-model-name", &x), 0);
+    CHECK_INT(x.nccd, 2);
+    CHECK_INT(x.ccd[0].l3_kb, 116736);
+    CHECK_INT(x.ccd[1].l3_kb, 116736);
+    CHECK_INT(x.any_vcache, 0);
+    CHECK_INT(x.all_vcache, 0);
+    t = render(&x);
+    CHECK_HAS(t, "This CPU has no 3D V-Cache.");
+    CHECK_LACKS(t, "both CCDs");
+    free(t);
+}
+
 static void t_x3d_no_root(void)   /* nothing readable: says so, no crash */
 {
     x3d_info x;
@@ -371,6 +398,7 @@ int main(void)
     t_x3d_xeon_big_l3();
     t_x3d_xeon_2socket();
     t_x3d_no_cpuinfo();
+    t_x3d_arm_no_model_name();
     t_x3d_no_root();
     t_x3d_mode_value();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);
