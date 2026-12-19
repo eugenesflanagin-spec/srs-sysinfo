@@ -17,9 +17,9 @@ reads the RAPL energy registers.
 What was tested, and where. Everything was checked with SRS's automated tests on made-up hardware, with the real graphics
 card hidden from them: the service's NVMe request on made-up drives (a fake `/dev` and a fake drive that answers from a
 file), the Power Usage text on made-up answers, the History lines on made-up runs, and the rewritten unit file with
-`systemd-analyze` (exposure 1.6). **The NVMe power-state read has not yet been run against a real drive through the
-installed service**, so **untested hardware may have bugs**: some drives may answer differently from the NVMe
-specification. If you see a wrong power state, a wrong wattage or any
+`systemd-analyze` (exposure 1.6). **The NVMe power-state read was checked on four real
+NVMe drives on the author's PC after the release (2026-12-19); drives of other makes are untested.** **Untested hardware
+may have bugs:** some drives may answer differently from the NVMe specification. If you see a wrong power state, a wrong wattage or any
 trouble after SRS asks a drive, please report it on GitHub (issues), with the drive's model.
 
 ### Added
@@ -113,8 +113,8 @@ trouble after SRS asks a drive, please report it on GitHub (issues), with the dr
 
 ### Known limits
 
-- The NVMe power state has not been read on a real drive through the installed service (see the note above); the
-  capability and the read-only `/dev` have not been run in the real unit on a real PC beyond `systemd-analyze`.
+- The NVMe power-state read was checked on four real NVMe drives on the author's PC after the release (see the note
+  above); drives of other makes are untested.
 - Linux has no live NVMe watts: the figure is the drive's rated maximum for its current state, not what it uses now.
 - A drive that does not answer at all for the kernel's whole limit (60 seconds by default) is reset by the kernel, as it
   would be for any program's command; SRS then leaves it alone for 10 minutes.
