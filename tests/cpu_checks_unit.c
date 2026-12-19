@@ -20,6 +20,7 @@
 #include "tjson.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
@@ -546,6 +547,77 @@ static void t_cpk_live_session(void)
     unsetenv("SRS_TEST_CPUSEE_OTHER_PCT");
     setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
     unhold(h);
+}
+
+/* 4.3 Task 17: one other program kept a core busy while the total stayed under CPK_OTHER_WARN_PCT. The busy figures come from
+   tests/busy_fixtures/run (SRS_TEST_BUSY_PROC, see its README: amiberry 58 % of one core over a made-up 10 s, 3.625 % of 16 CPUs),
+   one /proc scan at the check's start and one at its end - never more. The CPU checks' own total stays the hook's figure */
+extern int busy_test_scans;
+static char g_busyfix[PATH_MAX];   /* the absolute path of tests/busy_fixtures (main) */
+static void busy_hook(const char *sub)
+{
+    char p[PATH_MAX + 32];
+    snprintf(p, sizeof p, "%s/%s", g_busyfix, sub);
+    setenv("SRS_TEST_BUSY_PROC", p, 1);
+}
+#define ONE_CORE_WORDS "another program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower"
+static void t_cpk_one_core_busy(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    char why[200] = "", *rep;
+    int rc, s0;
+    busy_hook("run");
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);   /* the total: 3 %, under the 10 % warning */
+    cfg_boost(&c);
+    c.ncores = 1; c.cores[0] = 0;
+    s0 = busy_test_scans;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10) && !st.stopped && !st.wrong, "t_cpk_one_core_busy: ends cleanly (a warning never stops a check)");
+        CHECK(strstr(st.warn, ONE_CORE_WORDS) != NULL, "t_cpk_one_core_busy: warn has the one-program sentence (busy_warning's warn 2 words)");
+        if (!strstr(st.warn, ONE_CORE_WORDS)) printf("        warn: \"%s\"\n", st.warn);
+        CHECK(!strstr(st.warn, "another program is using"), "t_cpk_one_core_busy: no total warning (3 % is under 10 %)");
+        CHECK(busy_test_scans - s0 == 2, "t_cpk_one_core_busy: exactly two /proc scans, one at the start and one at the end");
+        CHECK(!strcmp(st.busy_prog, "amiberry") && fabs(st.busy_core_pct - 58.0) < 0.01, "t_cpk_one_core_busy: the status names amiberry, 58 % of one core (the GUI's words)");
+        rep = cpk_report_text(&st);
+        CHECK(rep && strstr(rep, "Warning: " ONE_CORE_WORDS "\n"), "t_cpk_one_core_busy: the report text says it whole, on the Warning line");
+        free(rep);
+    }
+    /* the total fires (12 %): only the total's words, never a second sentence about one program */
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "12", 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: total 12 %: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: total 12 %: ends");
+        CHECK(strstr(st.warn, "another program is using 12 % CPU: results will be lower") != NULL, "t_cpk_one_core_busy: total 12 %: the pinned total words");
+        CHECK(!strstr(st.warn, "was busy during this run"), "t_cpk_one_core_busy: total 12 %: no one-program sentence besides it");
+        CHECK(!st.busy_prog[0], "t_cpk_one_core_busy: total 12 %: no busy program in the status");
+    }
+    /* with the machine-check words too: every part whole, "; " between them (warn was 160 bytes before 4.3) */
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);
+    setenv("SRS_TEST_CPUSEE_KMSG_EPERM", "1", 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: log not readable: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: log not readable: ends");
+        CHECK(!strncmp(st.warn, "machine checks are not watched: ", 32) && strstr(st.warn, "; " ONE_CORE_WORDS)
+              && !strcmp(st.warn + strlen(st.warn) - strlen(ONE_CORE_WORDS), ONE_CORE_WORDS),
+              "t_cpk_one_core_busy: log not readable: the machine-check words, \"; \", then the one-program sentence whole at the end");
+        if (!strstr(st.warn, ONE_CORE_WORDS)) printf("        warn: \"%s\"\n", st.warn);
+    }
+    unsetenv("SRS_TEST_CPUSEE_KMSG_EPERM");
+    /* a quiet PC: no warning at all */
+    busy_hook("quiet");
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: quiet: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: quiet: ends");
+        CHECK(!strstr(st.warn, "another program"), "t_cpk_one_core_busy: quiet: no warning about another program");
+    }
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
 }
 
 static void t_cpk_mce(void)
@@ -2406,6 +2478,10 @@ int main(void)
     setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);   /* steps under 1 s need fresh readings; the real 1 s: t_pm_hammer, t_pm_check_reads */
     setenv("SRS_TEST_BENCH_LOCK", benchlock, 1);
     setenv("FAKE_SYSFS_LOG", fakelog, 1);
+    /* 4.3: the busy-PC figures of every check come from a made-up quiet PC (tests/busy_fixtures/quiet), never the real /proc;
+       t_cpk_one_core_busy switches to the busy one */
+    if (!realpath("tests/busy_fixtures", g_busyfix)) { printf("cpu-checks-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
+    busy_hook("quiet");
     mktree();
     mkpm();
     snprintf(hdir, sizeof hdir, "%s/rsmu-watched", d);
@@ -2447,6 +2523,7 @@ int main(void)
     t_cpk_ask();
     t_cpk_race();
     t_cpk_live_session();
+    t_cpk_one_core_busy();
     t_cpk_mce();
     t_cpk_mce_lost();
     t_cpk_did_not_run();

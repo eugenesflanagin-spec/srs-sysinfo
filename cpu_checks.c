@@ -577,7 +577,8 @@ static struct {
     int quit;                   /* __atomic: the sampler ends */
     int step, load;             /* the step loading now (load -1 = between steps) */
     double step_t0, step_left;
-    char status[200], warn[160], end_why[200], mce_warn[200], other_warn[100];
+    char status[200], warn[CPK_WARN_LEN], end_why[200], mce_warn[240], other_warn[300];   /* mce_warn: 32 + mcm's why[200] */
+    char busy_warn[200], busy_prog[16]; double busy_core_pct;   /* 4.3 Task 17: one program kept a core busy (set when the check ends) */
     char live_note[600];        /* 4.0 chain D: see live_sample */
     int stopped, wrong, mce_total;
     cpk_point *pts; int npts, cap;
@@ -589,7 +590,7 @@ static struct {
     mcm *mc; int mce_watched, mce_lost, lost0, pend_mce, pend_boundary;
     char sysroot[200];
     double tgt[CT_MAX_CORES];   /* the boost target of sel_core[k] (real MHz, -1 = not known) */
-    char kind_warn[100];        /* a note of the check's own (a skipped load; Clock stretch's "stretching seen") */
+    char kind_warn[200];        /* a note of the check's own (a skipped load; Clock stretch's "stretching seen" with up to ~45 of core list) */
     /* the steps: busy cores = sel_*[st_lo .. st_hi) running st_load (a CL_* id, or CPK_LOAD_SPIN) */
     int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
     double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
@@ -597,10 +598,18 @@ static struct {
     cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
+/* warn = the parts that are set, "; " between them; CPK_WARN_LEN holds them all whole (each part at its longest, three
+   separators and the end's 0) */
+_Static_assert(sizeof g.warn >= (sizeof g.kind_warn - 1) + (sizeof g.mce_warn - 1) + (sizeof g.busy_warn - 1) + (sizeof g.other_warn - 1)
+               + 3 * 2 + 1, "warn holds every part and the separators whole");
 static void set_warn_locked(void)
 {
-    snprintf(g.warn, sizeof g.warn, "%s%s%s%s%s", g.kind_warn, g.kind_warn[0] && (g.mce_warn[0] || g.other_warn[0]) ? "; " : "",
-             g.mce_warn, g.mce_warn[0] && g.other_warn[0] ? "; " : "", g.other_warn);
+    const char *part[4] = { g.kind_warn, g.mce_warn, g.busy_warn, g.other_warn };
+    size_t l = 0;
+    int i;
+    g.warn[0] = 0;
+    for (i = 0; i < 4; i++)
+        if (part[i][0] && l < sizeof g.warn) l += (size_t)snprintf(g.warn + l, sizeof g.warn - l, "%s%s", l ? "; " : "", part[i]);
 }
 
 /* ---------------------------------------------------------------- another program's CPU use */
@@ -1562,8 +1571,11 @@ static void *runner(void *arg)
     cpk_stretch_row srows[CT_MAX_CORES];
     int k, nr, nsr = 0, last_step = 0, sampler_ok;
     double last_t0 = 0;
+    busy_win *bw;
+    busy_result br;
     (void)arg;
     live_sample(0);
+    bw = busy_win_begin();   /* 4.3 Task 17: one /proc scan before the first load, one after the last (busy_win_end) */
     sampler_ok = !pthread_create(&g.sth, NULL, sampler, NULL);
     for (k = 1; k <= g.nsteps; k++) {
         ctest_req rq;
@@ -1658,6 +1670,7 @@ static void *runner(void *arg)
     }
     __atomic_store_n(&g.quit, 1, __ATOMIC_SEQ_CST);
     if (sampler_ok) pthread_join(g.sth, NULL);
+    busy_win_end(bw, &br);   /* the window is the loads' time: before the machine-check wait below (an idle wait would thin it) */
     /* machine checks the kernel logs a little after the last load: wait the boundary width (not after Stop), then one forced
        recount; whatever it finds is the last step's, "around the step boundary" */
     if (g.mc && last_step) {
@@ -1681,6 +1694,13 @@ static void *runner(void *arg)
     if (g.mce_lost || !g.mc) {
         size_t l = strlen(g.status);
         snprintf(g.status + l, sizeof g.status - l, " Machine checks were not fully watched (see the warning).");
+    }
+    /* 4.3 Task 17: the total warning did not fire, but one other program kept a core busy over the whole check: busy_warning's
+       words (warn 2), the same sentence a benchmark gives */
+    if (g.other_max < CPK_OTHER_WARN_PCT && br.valid && br.warn == 2 && busy_warning(&br, g.busy_warn, sizeof g.busy_warn)) {
+        snprintf(g.busy_prog, sizeof g.busy_prog, "%s", br.prog);
+        g.busy_core_pct = br.prog_core_pct;
+        set_warn_locked();
     }
     g.step_left = 0;
     nr = g.kind == CPK_BOOST ? cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES) : 0;
@@ -1892,6 +1912,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.stop = 0; g.quit = 0; g.step = 0; g.load = -1; g.step_left = 0;
     g.stopped = g.wrong = g.mce_total = 0;
     g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.kind_warn[0] = 0;
+    g.busy_warn[0] = g.busy_prog[0] = 0; g.busy_core_pct = 0;
     snprintf(g.kind_warn, sizeof g.kind_warn, "%s", knote);
     g.have_cpu0 = 0; g.other_max = 0;
     g.nsrs = 0; g.srs_scan = 0; memset(&g.other_win, 0, sizeof g.other_win);
@@ -1931,6 +1952,7 @@ int cpk_tick(cpk_status *st)
     st->stopped = g.stopped; st->wrong = g.wrong;
     st->passes = g.passes; st->eff_rc = g.eff_rc; st->eff = g.eff;
     snprintf(st->live_note, sizeof st->live_note, "%s", g.live_note);
+    snprintf(st->busy_prog, sizeof st->busy_prog, "%s", g.busy_prog); st->busy_core_pct = g.busy_core_pct;
     st->npts = g.npts; st->pts = g.pts;
     pthread_mutex_unlock(&g.mu);
     return st->running;
@@ -2142,7 +2164,7 @@ int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void
     int found = 0, notposs = 0, i, n;
     size_t room = mn;
     char *m = msg;
-    char tmp[400];
+    char tmp[CPK_WARN_LEN + 200];   /* the longest reason is the whole warn */
     if (!sep) sep = "\n";
 #define ADD(kind, ...) do { if (m && room) { size_t _l = strlen(m); snprintf(tmp, sizeof tmp, __VA_ARGS__); if (_l + 1 < room) snprintf(m + _l, room - _l, "%s%s", tmp, sep); } (kind) = 1; } while (0)
     if (m && room) m[0] = 0;

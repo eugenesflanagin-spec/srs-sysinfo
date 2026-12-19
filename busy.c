@@ -31,6 +31,16 @@
  *    <root>/stat. Ticks are sysconf(_SC_CLK_TCK) a second (100 on Linux).
  *  - A sampler reading whose stat total did not move (the end tree read again) is dropped, so with begin/ and end/ a CPU
  *    run has exactly one reading: end/stat against begin/stat.
+ *
+ * A window of one's own (busy_win_begin / busy_win_end, the CPU checks: 4.3 Task 17; declared in cpu_checks.h, not in busy.h):
+ * ONE scan at its start and ONE at its end, nothing in between (no sampler, no /proc/stat reading after the start, which
+ * reads <root>/stat once for the CPU count). It names the busiest other program and its one-core % (busy_top) over the
+ * window, with the same roots, test hook (begin/ + end/, wall_s), run start (uptime), self pid (<root>/self/stat) and CPU
+ * count as busy_begin's run, but touches none of that run's state: a CPU check and a benchmark never end each other's
+ * measurement. Its result's total_pct is 0 (the caller has its own total); warn is 2 when one program kept at least
+ * BUSY_CORE_WARN_PCT of a core, else 0. A window under BUSY_WIN_MIN_S (a check stopped at once) is not valid: over a few
+ * hundredths of a second one tick (1/100 s) would read as a busy core.
+ *
  * busy_test_stat_reads / busy_test_scans count the /proc/stat reads and the /proc scans, busy_test_age_ms is added to
  * the clock busy_last compares with, busy_test_family / busy_test_root expose the family's ticks and the chosen root
  * (tests/busy_unit.c only; not in busy.h).
@@ -56,6 +66,10 @@ extern int busy_test_stat_reads, busy_test_scans;
 extern long long busy_test_age_ms;
 unsigned long long busy_test_family(const char *root);
 int busy_test_root(char *out, size_t n);
+/* a window of the caller's own (cpu_checks.c, 4.3 Task 17; declared in cpu_checks.h too - keep the two in step) */
+typedef struct busy_win busy_win;
+busy_win *busy_win_begin(void);
+int busy_win_end(busy_win *w, busy_result *r);
 int busy_test_stat_reads, busy_test_scans;
 long long busy_test_age_ms;
 
@@ -63,6 +77,7 @@ long long busy_test_age_ms;
 #define BUSY_OWN_MAX 64        /* SRS's other programs followed during a run */
 #define BUSY_FAM_MAX 64        /* this process's live descendants followed in each reading */
 #define BUSY_KEEP_MS 60000     /* busy_last: a result older than this is never used */
+#define BUSY_WIN_MIN_S 1.0     /* busy_win: a shorter window is no result (one tick = 1 % of a core over a second) */
 
 typedef struct {
     busy_proc p;
@@ -185,7 +200,7 @@ static ent *scan_all(const char *root, int self_pid, int *n)
     int ne = 0, cap = 0, i, k;
     *n = 0;
     if (!root) return NULL;
-    busy_test_scans++;
+    __atomic_add_fetch(&busy_test_scans, 1, __ATOMIC_RELAXED);   /* a busy_win may scan while a benchmark's run does */
     if (!(dir = opendir(root))) return NULL;
     while ((d = readdir(dir))) {
         char *end;
@@ -232,7 +247,7 @@ static int read_stat(const char *root, unsigned long long *busy, unsigned long l
     unsigned long long v[8] = { 0 };
     FILE *f;
     int i, n = 0;
-    busy_test_stat_reads++;
+    __atomic_add_fetch(&busy_test_stat_reads, 1, __ATOMIC_RELAXED);
     snprintf(path, sizeof path, "%s/stat", root);
     if (!(f = fopen(path, "re"))) return -1;
     if (!fgets(line, sizeof line, f) || strncmp(line, "cpu ", 4)) { fclose(f); return -1; }
@@ -415,31 +430,51 @@ static void *sampler(void *arg)
     return NULL;
 }
 
-static void roots(void)   /* /proc, or the test hook's trees (see the top of this file) */
+/* the roots a run reads: /proc for both, or the test hook's trees (see the top of this file); *wall = the hook's wall_s (0 = the
+ * real clock). 1 = the hook is on. Writes only its arguments (busy_begin's run and a busy_win each keep their own) */
+static int hook_roots(char *rb, char *re, size_t n, double *wall)
 {
     const char *h = getenv("SRS_TEST_BUSY_PROC"), *t = getenv("SRS_TESTING");
     char b[600], e[600], w[64];
     struct stat sb, se;
-    g.hooked = 0; g.hook_wall = 0;
-    snprintf(g.root_b, sizeof g.root_b, "/proc");
-    snprintf(g.root_e, sizeof g.root_e, "/proc");
-    if (!t || strcmp(t, "1") || !h || h[0] != '/' || !h[1] || strlen(h) >= 400) return;
-    g.hooked = 1;
+    *wall = 0;
+    snprintf(rb, n, "/proc");
+    snprintf(re, n, "/proc");
+    if (!t || strcmp(t, "1") || !h || h[0] != '/' || !h[1] || strlen(h) >= 400) return 0;
     snprintf(b, sizeof b, "%s/begin", h);
     snprintf(e, sizeof e, "%s/end", h);
     if (!stat(b, &sb) && S_ISDIR(sb.st_mode) && !stat(e, &se) && S_ISDIR(se.st_mode)) {
-        snprintf(g.root_b, sizeof g.root_b, "%s", b);
-        snprintf(g.root_e, sizeof g.root_e, "%s", e);
+        snprintf(rb, n, "%s", b);
+        snprintf(re, n, "%s", e);
     } else {
-        snprintf(g.root_b, sizeof g.root_b, "%s", h);
-        snprintf(g.root_e, sizeof g.root_e, "%s", h);
+        snprintf(rb, n, "%s", h);
+        snprintf(re, n, "%s", h);
     }
     snprintf(b, sizeof b, "%s/wall_s", h);
     if (!read_line(b, w, sizeof w)) {
         char *z;
         double v = strtod(w, &z);
-        if (z != w && v > 0 && v < 1e7) g.hook_wall = v;
+        if (z != w && v > 0 && v < 1e7) *wall = v;
     }
+    return 1;
+}
+
+static void roots(void)   /* busy_begin's run: /proc, or the test hook's trees */
+{
+    g.hooked = hook_roots(g.root_b, g.root_e, sizeof g.root_b, &g.hook_wall);
+}
+
+/* a run's start in ticks since boot: <root>/uptime, else (no hook) CLOCK_BOOTTIME; not known = ~0 (a process seen only at
+ * the end then counts 0). Read it before the start scan: a process the scan misses is newer, so it still counts */
+static unsigned long long run_start_ticks(const char *root, int hooked, long hz)
+{
+    struct timespec up;
+    char line[600];
+    snprintf(line, sizeof line, "%s/uptime", root);
+    if (!read_line(line, line, sizeof line)) return (unsigned long long)(strtod(line, NULL) * (double)hz);
+    if (!hooked && !clock_gettime(CLOCK_BOOTTIME, &up))
+        return (unsigned long long)up.tv_sec * (unsigned long long)hz + (unsigned long long)up.tv_nsec / (1000000000ULL / (unsigned long long)hz);
+    return ~0ULL;
 }
 
 /* the end of the active run (under g.api): stop the sampler, the closing reading, the end scan, the result into g.last */
@@ -490,8 +525,6 @@ void busy_begin(int kind)
 {
     ent *e;
     sigset_t all, old;
-    struct timespec up;
-    char line[128];
     int ne, i, pid;
     pthread_once(&g_once, init_cv);
     pthread_mutex_lock(&g.api);
@@ -501,13 +534,7 @@ void busy_begin(int kind)
     g.hz = sysconf(_SC_CLK_TCK);
     if (g.hz <= 0) g.hz = 100;
     g.nread = g.nsamp = 0; g.peak = 0; g.have0 = 0; g.nown = 0; g.ncpu = 0; g.stop = 0;
-    /* the run's start in ticks since boot (before the scan: a process the scan misses is newer, so it still counts) */
-    snprintf(line, sizeof line, "%s/uptime", g.root_b);
-    if (!read_line(line, line, sizeof line)) g.run_start = (unsigned long long)(strtod(line, NULL) * (double)g.hz);
-    else if (!g.hooked && !clock_gettime(CLOCK_BOOTTIME, &up))
-        g.run_start = (unsigned long long)up.tv_sec * (unsigned long long)g.hz
-                      + (unsigned long long)up.tv_nsec / (1000000000ULL / (unsigned long long)g.hz);
-    else g.run_start = ~0ULL;   /* not known: a process seen only at the end counts 0 */
+    g.run_start = run_start_ticks(g.root_b, g.hooked, g.hz);   /* before the scan */
     pid = (int)getpid();
     g.fam0 = family_ticks(g.root_b, &pid);
     g.self_pid = pid;
@@ -532,6 +559,70 @@ void busy_begin(int kind)
         pthread_sigmask(SIG_SETMASK, &old, NULL);
     }
     pthread_mutex_unlock(&g.api);
+}
+
+/* ---------------------------------------------------------------- a window of one's own (see the top of this file) */
+
+struct busy_win {
+    char root_b[512], root_e[512];
+    double hook_wall;
+    int hooked, self_pid, ncpu;
+    long hz;
+    unsigned long long run_start;
+    long long t0_ms;
+    busy_proc *a; int na;      /* the other programs at the start */
+};
+
+busy_win *busy_win_begin(void)
+{
+    busy_win *w = calloc(1, sizeof *w);
+    unsigned long long b, t;
+    ent *e, s;
+    int ne, i;
+    if (!w) return NULL;
+    w->hooked = hook_roots(w->root_b, w->root_e, sizeof w->root_b, &w->hook_wall);
+    w->hz = sysconf(_SC_CLK_TCK);
+    if (w->hz <= 0) w->hz = 100;
+    w->run_start = run_start_ticks(w->root_b, w->hooked, w->hz);   /* before the scan */
+    w->self_pid = read_pid_stat(w->root_b, "self", &s) ? (int)getpid() : s.p.pid;
+    e = scan_all(w->root_b, w->self_pid, &ne);
+    w->a = ne ? malloc((size_t)ne * sizeof *w->a) : NULL;
+    for (i = 0; i < ne && w->a; i++)
+        if (e[i].mark == 2) w->a[w->na++] = e[i].p;
+    free(e);
+    if (read_stat(w->root_b, &b, &t, &w->ncpu)) w->ncpu = 0;
+    if (!w->ncpu && !w->hooked) { long c = sysconf(_SC_NPROCESSORS_ONLN); w->ncpu = c > 0 ? (int)c : 0; }
+    w->t0_ms = now_ms();
+    return w;
+}
+
+int busy_win_end(busy_win *w, busy_result *r)
+{
+    busy_result z;
+    busy_proc *bp = NULL;
+    long long t1 = now_ms();
+    double wall;
+    ent *e;
+    int ne, nb = 0, i;
+    if (!r) r = &z;
+    memset(r, 0, sizeof *r);
+    r->ended_ms = t1;
+    if (!w) return 0;
+    e = scan_all(w->root_e, w->self_pid, &ne);
+    if (ne && (bp = malloc((size_t)ne * sizeof *bp)))
+        for (i = 0; i < ne; i++) if (e[i].mark == 2) bp[nb++] = e[i].p;
+    free(e);
+    wall = w->hooked && w->hook_wall > 0 ? w->hook_wall : (double)(t1 - w->t0_ms) / 1000.0;
+    r->prog_core_pct = busy_top(w->a, w->na, bp, nb, wall, w->hz, w->run_start, r->prog, sizeof r->prog, NULL);
+    if (w->ncpu > 0 && wall >= BUSY_WIN_MIN_S) {   /* shorter (a check stopped at once): a tick or two would read as a busy core */
+        r->valid = 1;
+        r->prog_total_pct = r->prog_core_pct / w->ncpu;
+        r->warn = r->prog_core_pct >= BUSY_CORE_WARN_PCT ? 2 : 0;
+    }
+    free(bp);
+    free(w->a);
+    free(w);
+    return r->valid;
 }
 
 int busy_test_root(char *out, size_t n)   /* test-only: the root busy_begin would read first (-1 = a run is going on) */

@@ -726,11 +726,15 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
         const char *ml = cpk_mce_line(st);
         if (ml[0]) addf(out, n, "\n%s", ml);
     }
-    {   /* another program's CPU use, in plain words */
+    {   /* another program's CPU use, in plain words: the total, or else (4.3) one program that kept a core busy. Its name is any
+           bytes a program chose (busy.c turns control characters into '?'); say() escapes the markup */
         const char *w = strstr(st->warn, "another program is using ");
         double o;
         if (w && sscanf(w, "another program is using %lf", &o) == 1)
             addf(out, n, "\nAnother program used %.0f %% of the CPU during this check, so these numbers are lower than they should be. Run it again when the PC is idle.", o);
+        else if (st->busy_prog[0] && st->busy_core_pct >= BUSY_CORE_WARN_PCT)
+            addf(out, n, "\n%.15s kept one core %.0f %% busy during this check, so these numbers are lower than they should be. Run it again when the PC is idle.",
+                 st->busy_prog, st->busy_core_pct);
     }
 }
 
