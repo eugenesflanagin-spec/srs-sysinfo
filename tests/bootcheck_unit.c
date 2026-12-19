@@ -6,7 +6,10 @@
 #include "../bootcheck.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 static int g_fail, g_n;
 #define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -70,11 +73,189 @@ static void t_short_other(void)
     short_is(NULL, "");
 }
 
+/* ---- Task 2: items, file format, comparison ---- */
+static const char *scratch(void)
+{
+    static char dir[256];
+    if (!dir[0]) {
+        const char *b = getenv("TMPDIR");
+        snprintf(dir, sizeof dir, "%s/bootcheck-unit.XXXXXX", b && *b ? b : "/tmp");
+        if (!mkdtemp(dir)) { perror("mkdtemp"); exit(2); }
+    }
+    return dir;
+}
+static void path_of(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", scratch(), name); }
+static void put_file(const char *path, const char *text) { FILE *f = fopen(path, "w"); if (f) { fputs(text, f); fclose(f); } }
+static bc_snap *newsnap(void) { bc_snap *s = calloc(1, sizeof *s); if (!s) exit(2); s->format = BC_FORMAT; return s; }
+
+static void t_snap_roundtrip(void)
+{
+    bc_snap *a = newsnap(), *b = newsnap();
+    a->seq = 12; a->t_root = 1797600000; a->t_user = 1797600030;
+    snprintf(a->boot_id, sizeof a->boot_id, "0123456789abcdef0123456789abcdef");
+    a->parts = BC_PART_ROOT | BC_PART_USER | BC_PART_END;
+    const char *keys[] = { "board", "bios.version", "bios.date", "bios.agesa", "cpu.model", "mem.dimms", "gpu0.vbios",
+        "mem.mts", "mem.fclk", "mem.uclk", "mem.mclk", "mem.ratio", "mem.expo", "mem.timing.tCL", "mem.interleave",
+        "cpu.co.3", "cpu.pbo.ppt", "cpu.eclk", "os.kernel", "cpu.microcode", "gpu0.od.voltage_mv" };
+    int n = (int)(sizeof keys / sizeof *keys);
+    for (int i = 0; i < n; i++)
+        CHECK(bc_snap_set(a, keys[i], i % 2 ? BC_PART_USER : BC_PART_ROOT, 1, "v") == 0, "set %s", keys[i]);
+    bc_snap_set(a, "cpu.co.3", BC_PART_USER, 0, "not readable here (no srs-burnerd)");
+    bc_snap_set(a, "bios.version", BC_PART_ROOT, 1, "18\t17\nx");
+    bc_snap_set(a, "mem.fclk", BC_PART_ROOT, 1, "2000 MHz");
+    CHECK(a->n == n, "replace keeps count (%d vs %d)", a->n, n);
+    be_result *e = &a->end;
+    e->cls = BE_UNFINISHED; e->certain = 1; e->kind = 2; e->last_us = 1797590000000000LL; e->event_us = 1797589990000000LL;
+    snprintf(e->client, sizeof e->client, "Web Content");
+    snprintf(e->waiting, sizeof e->waiting, "plasma-kwin.service");
+    snprintf(e->detail, sizeof e->detail, "bank 5, core 2");
+    snprintf(e->why, sizeof e->why, "because");
+    e->fch_have = 1; e->fch = 0x2a; snprintf(e->fch_text, sizeof e->fch_text, "software reset");
+    e->mce_corr = 1; e->mce_other = 2; e->pstore = 3; e->gpu_resets = 4; e->from_root = 1;
+    e->ntail = 2; snprintf(e->tail[0], sizeof e->tail[0], "line one"); snprintf(e->tail[1], sizeof e->tail[1], "line\ttwo");
+    char p[512]; path_of(p, sizeof p, "snap.txt");
+    CHECK(bc_snap_write(p, a) == 0, "write");
+    struct stat st; CHECK(stat(p, &st) == 0 && (st.st_mode & 0777) == 0600, "mode 0600");
+    CHECK(bc_snap_read(p, b) == 0, "read back");
+    CHECK(b->format == BC_FORMAT && b->seq == 12 && b->t_root == 1797600000 && b->t_user == 1797600030, "header fields");
+    CHECK(!strcmp(b->boot_id, a->boot_id) && b->parts == a->parts && b->n == a->n, "id/parts/n");
+    for (int i = 0; i < a->n && i < b->n; i++) {
+        const bc_item *x = &a->it[i], *y = &b->it[i];
+        CHECK(!strcmp(x->key, y->key) && x->kind == y->kind && x->part == y->part && x->ok == y->ok, "item %s meta", x->key);
+        if (strcmp(x->key, "bios.version")) CHECK(!strcmp(x->val, y->val), "item %s val", x->key);
+    }
+    CHECK(!strcmp(bc_snap_get(b, "bios.version")->val, "18 17 x"), "tab and newline became spaces: \"%s\"", bc_snap_get(b, "bios.version")->val);
+    CHECK(bc_snap_get(b, "cpu.co.3") && !bc_snap_get(b, "cpu.co.3")->ok && !strcmp(bc_snap_get(b, "cpu.co.3")->val, "not readable here (no srs-burnerd)"), "ok=0 kept");
+    const be_result *f = &b->end;
+    CHECK(f->cls == BE_UNFINISHED && f->certain == 1 && f->kind == 2 && f->last_us == e->last_us && f->event_us == e->event_us, "end numbers");
+    CHECK(!strcmp(f->client, "Web Content") && !strcmp(f->waiting, e->waiting) && !strcmp(f->detail, e->detail) && !strcmp(f->why, "because"), "end texts");
+    CHECK(f->fch_have && f->fch == 0x2a && !strcmp(f->fch_text, "software reset"), "end fch");
+    CHECK(f->mce_corr == 1 && f->mce_other == 2 && f->pstore == 3 && f->gpu_resets == 4 && f->from_root == 1, "end counts");
+    CHECK(f->ntail == 2 && !strcmp(f->tail[0], "line one") && !strcmp(f->tail[1], "line two"), "tail lines");
+    /* the brief's example, with comments and an unknown key */
+    put_file(p, "# a comment\nsrs-boot-check 1\nseq 12\nboot_id 0123456789abcdef0123456789abcdef\nt_root 1797600000\nt_user 1797600030\nparts 7\n"
+        "# more\nitem root 1 bios.version 1817\nitem user 0 cpu.co.3 not readable here (no srs-burnerd)\nitem root 1 future.thing hello world\n"
+        "end clean 1 2 1797590000000000 1797589990000000 plasma-shutdown\n");
+    bc_snap *c = newsnap();
+    CHECK(bc_snap_read(p, c) == 0 && c->n == 3 && c->end.cls == BE_CLEAN && !strcmp(c->end.client, "plasma-shutdown") && c->end.ntail == 0, "brief example");
+    CHECK(bc_snap_get(c, "future.thing") && !strcmp(bc_snap_get(c, "future.thing")->val, "hello world"), "unknown key kept");
+    free(a); free(b); free(c);
+}
+
+static void t_snap_read_rejects(void)
+{
+    bc_snap *s = newsnap(); s->seq = 77;
+    char p[512]; path_of(p, sizeof p, "bad.txt");
+    CHECK(bc_snap_read("/nonexistent/dir/none", s) == -1 && s->seq == 77, "missing file");
+    put_file(p, "srs-boot-check 2\nparts 1\n");
+    CHECK(bc_snap_read(p, s) == -1 && s->seq == 77, "format 2");
+    put_file(p, "srs-boot-check 1\nseq 5\nboot_id 0123456789abcdef0123456789abcdef\nitem root 1 board X\n");
+    CHECK(bc_snap_read(p, s) == -1 && s->seq == 77, "truncated, no parts");
+    put_file(p, "seq 5\nsrs-boot-check 1\nparts 1\n");
+    CHECK(bc_snap_read(p, s) == -1 && s->seq == 77, "header not first");
+    put_file(p, "srs-boot-check 1\nboot_id ZZZ\nparts 1\n");
+    CHECK(bc_snap_read(p, s) == -1 && s->seq == 77, "bad boot id");
+    /* hostile: a very long line and garbage must not overflow or be taken whole */
+    FILE *f = fopen(p, "w");
+    fputs("srs-boot-check 1\nparts 1\nitem root 1 board ", f);
+    for (int i = 0; i < 5000; i++) fputc('A', f);
+    fputs("\nitem root 1 \nitem\nitem root x\n\xff\xfe garbage\nitem root 1 gpu0.vbios fine\nend nonsense 1 2 3 4 -\nend.tail orphan\n", f);
+    fclose(f);
+    CHECK(bc_snap_read(p, s) == 0, "hostile file still reads");
+    CHECK(bc_snap_get(s, "board") && strlen(bc_snap_get(s, "board")->val) < BC_VAL, "long value bounded");
+    CHECK(bc_snap_get(s, "gpu0.vbios") && !strcmp(bc_snap_get(s, "gpu0.vbios")->val, "fine"), "line after the long one read");
+    CHECK(!(s->parts & BC_PART_END) && s->end.ntail == 0, "bad end line ignored");
+    free(s);
+}
+
+static void item(bc_snap *s, const char *k, int ok, const char *v) { bc_snap_set(s, k, BC_PART_ROOT, ok, v); }
+static int differs(const char *k, const char *a, const char *b)
+{
+    bc_snap *x = newsnap(), *y = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    item(x, k, 1, a); item(y, k, 1, b);
+    int n = bc_compare(x, y, d);
+    free(x); free(y); free(d);
+    return n;
+}
+
+static void t_cmp_eclk_tolerance(void)
+{
+    CHECK(differs("cpu.eclk", "104.00", "104.49") == 0, "104.00 vs 104.49 same");
+    CHECK(differs("cpu.eclk", "104.00", "104.51") == 1, "104.00 vs 104.51 changed");
+    CHECK(differs("cpu.eclk", "103.98", "104.01") == 0, "103.98 vs 104.01 same");
+    CHECK(differs("cpu.eclk", "104.51", "104.00") == 1, "symmetric");
+    CHECK(differs("mem.fclk", "2000", "2000.9") == 0 && differs("mem.fclk", "2000", "2001.5") == 1, "fabric tolerance");
+    CHECK(differs("mem.mts", "6000", "6000.5") == 1, "exact kinds have no tolerance");
+    CHECK(bc_tol_of("cpu.eclk") == BC_ECLK_TOL_MHZ && bc_tol_of("mem.uclk") == BC_FABRIC_TOL_MHZ && bc_tol_of("board") == 0, "tolerances");
+}
+
+static void t_cmp_unreadable_never_changes(void)
+{
+    bc_snap *a = newsnap(), *b = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    item(a, "cpu.co.3", 1, "-20"); item(b, "cpu.co.3", 0, "not readable here");
+    CHECK(bc_compare(a, b, d) == 0 && d->n == 0 && d->unreadable == 1, "base ok, now unreadable");
+    CHECK(bc_compare(b, a, d) == 0 && d->n == 0 && d->unreadable == 1, "reverse");
+    CHECK(!bc_same(bc_snap_get(a, "cpu.co.3"), bc_snap_get(b, "cpu.co.3")), "bc_same needs both ok");
+    free(a); free(b); free(d);
+}
+
+static void t_cmp_added_removed(void)
+{
+    bc_snap *a = newsnap(), *b = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    item(a, "board", 1, "X"); item(b, "board", 1, "X"); item(b, "gpu1.vbios", 1, "113-V1");
+    CHECK(bc_compare(a, b, d) == 1 && d->d[0].state == BC_D_ADDED && !strcmp(d->d[0].key, "gpu1.vbios") && !strcmp(d->d[0].now, "113-V1") && !d->d[0].was[0], "added");
+    CHECK(bc_compare(b, a, d) == 1 && d->d[0].state == BC_D_REMOVED && !strcmp(d->d[0].was, "113-V1") && !d->d[0].now[0], "removed");
+    item(a, "board", 1, "Y");
+    CHECK(bc_compare(a, b, d) == 2 && d->d[0].state == BC_D_CHANGED && !strcmp(d->d[0].was, "Y") && !strcmp(d->d[0].now, "X"), "changed + added");
+    free(a); free(b); free(d);
+}
+
+static void t_cmp_software_kind(void)
+{
+    bc_snap *a = newsnap(), *b = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    item(a, "os.kernel", 1, "7.4-rc7"); item(b, "os.kernel", 1, "7.4.0");
+    item(a, "cpu.microcode", 1, "0xa"); item(b, "cpu.microcode", 1, "0xb");
+    item(a, "bios.date", 1, "01/01/2026"); item(b, "bios.date", 1, "02/02/2026");
+    item(a, "mem.interleave", 1, "on"); item(b, "mem.interleave", 1, "off");
+    CHECK(bc_compare(a, b, d) == 4, "four changes");
+    for (int i = 0; i < d->n; i++) {
+        const char *k = d->d[i].key;
+        int want = !strcmp(k, "os.kernel") || !strcmp(k, "cpu.microcode") ? BC_SOFTWARE : !strcmp(k, "bios.date") ? BC_IDENTITY : BC_SETTING;
+        CHECK(d->d[i].kind == want, "kind of %s", k);
+    }
+    CHECK(bc_kind_of("cpu.eclk") == BC_MEASURED && bc_kind_of("gpu3.od.sclk_off") == BC_SETTING && bc_kind_of("gpu3.vbios") == BC_IDENTITY
+          && bc_kind_of("mem.timing.tRC") == BC_SETTING && bc_kind_of("no.such") == -1 && bc_kind_of("gpu.vbios") == -1 && bc_kind_of(NULL) == -1, "bc_kind_of");
+    free(a); free(b); free(d);
+}
+
+static void label_is(const char *key, const char *want)
+{
+    char out[128];
+    bc_label(key, out, sizeof out);
+    CHECK(!strcmp(out, want), "bc_label(%s) = \"%s\", want \"%s\"", key, out, want);
+}
+static void t_label(void)
+{
+    label_is("cpu.co.3", "Curve Optimizer core 3");
+    label_is("mem.interleave", "Memory interleaving");
+    label_is("bios.version", "BIOS version");
+    label_is("gpu1.power_cap_w", "GPU 1 power limit");
+    label_is("mem.timing.tRFC1", "Memory timing tRFC1");
+    label_is("unknown.key", "unknown.key");
+}
+
 int main(void)
 {
     t_short_exact();
     t_short_prefix();
     t_short_other();
+    t_snap_roundtrip();
+    t_snap_read_rejects();
+    t_cmp_eclk_tolerance();
+    t_cmp_unreadable_never_changes();
+    t_cmp_added_removed();
+    t_cmp_software_kind();
+    t_label();
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
 }
