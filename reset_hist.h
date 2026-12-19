@@ -13,14 +13,15 @@
  *           (39f53479d3a045ac8e11786248231fbf with UNIT=), or journald's own "Journal stopped" (d93fb3c9c24d451a97cea615ce59c00b)
  *           when no "Journal started" (f77379a8490b408bbe5f6940505a777b) follows it in that start-up;
  *           the kind (restart / power off / halt) from logind's or systemd's line, else plain "clean shutdown";
- *           (4.3) clean needs the shutdown to have finished: a completion line at or after the shutdown line - an unmount or
- *           swapoff stop job (9d1aaa27d60140bd96365438aad20286 with JOB_TYPE=stop, UNIT *.mount / *.swap), "Reached target"
- *           umount / final / shutdown / reboot / poweroff / halt / kexec, or that "Journal stopped" ("certain"); a shutdown line
- *           with no completion line and no hang line is still clean, but less certain (a PC that logs at notice level), unless
- *           this PC's earlier shutdowns logged completion lines (habit_completion): then it did not finish;
- *   unfinished (4.3) a shutdown line, then a stop job that timed out (d9b373ed55a64feb8242e02dbe79a49c with UNIT_RESULT=timeout)
- *           with no completion line at or after it, or no line at all after the request on a PC whose shutdowns normally log
- *           completion lines (a frozen PID 1 writes nothing);
+ *           (4.3) "certain" when the shutdown finished: a completion line at or after the shutdown line and at or after the last
+ *           stop-job timeout - an unmount or swapoff stop job (9d1aaa27d60140bd96365438aad20286 with JOB_TYPE=stop, UNIT *.mount /
+ *           *.swap), "Reached target" umount / final / shutdown / reboot / poweroff / halt / kexec, or that "Journal stopped".
+ *           Without one it is still clean but less certain (a PC that logs at notice level: a timeout is logged, a good unmount
+ *           is not), unless this PC's earlier shutdowns logged completion lines (habit_completion): then it did not finish;
+ *   unfinished (4.3) a shutdown line and no completion line after it (or the last one before a stop-job timeout:
+ *           d9b373ed55a64feb8242e02dbe79a49c with UNIT_RESULT=timeout and UNIT=, the system manager's; a user manager's
+ *           USER_UNIT= timeout never counts) on a PC whose shutdowns normally log completion lines (a timeout names the
+ *           unit; with none a frozen PID 1 wrote nothing);
  *   began   such a line, but the journal goes on more than RH_BEGAN_SECS after it (a shutdown that took long or stalled);
  *   abrupt  none of them, though this start-up's kernel lines were readable (a crash, a reset or a power loss);
  *   unknown none of them and no kernel lines either (this user may not read the system journal, or it was not kept);
@@ -73,7 +74,8 @@ typedef struct {
                                   *.swap, any JOB_RESULT), "Reached target" umount/final/shutdown/reboot/poweroff/halt/kexec (39f53479),
                                   or Journal stopped (0 = none). rh_marker keeps the newest of any time; after rh_classify only one at
                                   or after the shutdown line (or a "Journal stopped" that ends the start-up) is kept */
-    long long hang_us;         /* (4.3) the last stop-job timeout after the shutdown line (d9b373ed, UNIT_RESULT=timeout; 0 = none;
+    long long hang_us;         /* (4.3) the last stop-job timeout after the shutdown line (d9b373ed, UNIT_RESULT=timeout, with UNIT=: the
+                                  system manager's; a user manager's USER_UNIT= timeout is ignored; 0 = none;
                                   rh_marker keeps the newest of any time, rh_classify clears one before the shutdown line) */
     char hang_unit[96];        /* its unit ("" = none) */
     int certain;               /* (4.3, rh_classify) clean kinds: 1 = a completion line was seen, 0 = none (less certain) */

@@ -69,6 +69,8 @@ grep -v "\"$C\".*d93fb3c9c24d451a97cea615ce59c00b" "$TMP/markers.json" >|"$TMP/m
 { cat "$TMP/markers-frozen.json"
   echo "{\"_BOOT_ID\":\"$C\",\"__REALTIME_TIMESTAMP\":\"$(t 10:59:50)\",\"MESSAGE_ID\":\"d9b373ed55a64feb8242e02dbe79a49c\",\"UNIT\":\"example-hang.service\",\"UNIT_RESULT\":\"timeout\",\"MESSAGE\":\"example-hang.service: Failed with result 'timeout'.\"}"
 } >|"$TMP/markers-hang.json"
+# hang0: the hang's timeout on a PC that never logs completion lines (A's request only): not proof of a hang there
+{ grep -v "\"$C\".*d93fb3c9c24d451a97cea615ce59c00b" "$TMP/markers-notice.json"; grep "example-hang" "$TMP/markers-hang.json"; } >|"$TMP/markers-hang0.json"
 printf 'Linux version 6.99.0 (made-up)\nACPI: made-up line\n' >|"$TMP/k-$A.txt"
 printf 'Linux version 6.99.0 (made-up)\nx86/amd: Previous system reset reason [0x00200800]: ACPI power state transition occurred\n' >|"$TMP/k-$B.txt"
 cat >|"$TMP/k-$C.txt" <<'EOF'
@@ -114,6 +116,7 @@ mkstand "$TMP/journalctl-listfails" list-fails
 mkstand "$TMP/journalctl-notice" "" -notice
 mkstand "$TMP/journalctl-hang" "" -hang
 mkstand "$TMP/journalctl-frozen" "" -frozen
+mkstand "$TMP/journalctl-hang0" "" -hang0
 mkdir -p "$TMP/pstore/sys" "$TMP/pstore/var"
 echo made-up >|"$TMP/pstore/sys/dmesg-efi-177235380000001"; touch -d "2026-03-01 09:30:00 UTC" "$TMP/pstore/sys/dmesg-efi-177235380000001"
 
@@ -222,6 +225,10 @@ SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-frozen SRS_TEST_RESETS_PSTORE=$TMP/ps
 grep -E '^2026-03-01 10:05 +2026-03-01 11:00 +Shutdown started but did not finish +0x00300800 ' "$TMP/out12" >/dev/null \
     && ok "frozen: a restart request, nothing after it, on a PC whose earlier shutdown logged a completion -> did not finish (exit $rc)" || bad "frozen, C's row: $(grep '^2026-03-01 10:05' "$TMP/out12")"
 grep -E '^2026-03-01 10:05 .*waiting for' "$TMP/out12" >/dev/null && bad "  ... a unit is named" || ok "  ... no unit named"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-hang0 SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out13" 2>&1; rc=$?
+grep -E "^2026-03-01 10:05 +2026-03-01 11:00 +Clean restart \(no 'finished' line logged; a stop job timed out: example-hang\.service\) +0x00300800 " "$TMP/out13" >/dev/null \
+    && ok "hang, notice level (no completion line in any earlier shutdown): clean restart, less certain, the timeout shown (exit $rc)" || bad "hang0, C's row: $(grep '^2026-03-01 10:05' "$TMP/out13")"
+has "$TMP/out13" "How they ended  2 clean, 1 ended abruptly" "  ... counted as clean"
 
 echo "== a saved report"
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" '-save=[resets]' >|"$TMP/out7" 2>&1

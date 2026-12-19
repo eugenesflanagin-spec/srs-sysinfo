@@ -214,7 +214,9 @@ void rh_marker(rh_report *r, const char *json)
         return;
     }
     if (!strcmp(mid, ID_UNIT_RESULT)) {   /* a unit that failed because it timed out (a stop job that hung) */
-        if (!strcmp(uresult, "timeout") && t > 0 && t >= b->hang_us) {
+        /* only the system manager's (UNIT=): a user manager's unit (USER_UNIT=, no UNIT) timing out while the session ends
+           does not hold the shutdown up (the author's PC: a libpod scope after the unmounts, then a clean restart) */
+        if (!strcmp(uresult, "timeout") && unit[0] && t > 0 && t >= b->hang_us) {
             b->hang_us = t;
             snprintf(b->hang_unit, sizeof b->hang_unit, "%s", unit);
         }
@@ -385,12 +387,12 @@ void rh_classify(rh_report *r)
         if (b->index == 0) b->end = RH_RUNNING;
         else if (!r->markers_read) b->end = RH_UNKNOWN;
         else if (b->shut_kind && b->last_us > 0 && b->shut_us > 0 && b->last_us - b->shut_us > (long long)RH_BEGAN_SECS * 1000000LL) b->end = RH_BEGAN;
-        /* (4.3) a shutdown line: clean only when it finished. A stop job that timed out after the last completion line (or with
-           none) did not finish; a completion at or after it did (the author's 12-19 power off: a timeout, then /home's unmount) */
-        else if (b->shut_kind && b->hang_us > 0 && b->hang_us > b->done_us) b->end = RH_UNFINISHED;
-        else if (b->shut_kind && b->done_us > 0) { b->end = b->shut_kind; b->certain = 1; }
-        /* no completion and no hang line: a PC whose earlier shutdowns logged completion lines froze (PID 1 wrote nothing more);
-           one that never logs them (notice level) shut down cleanly, as far as the log shows */
+        /* (4.3) a shutdown line: certain only when it finished - a completion at or after the last stop-job timeout (the
+           author's 12-19 power off: a timeout, then /home's unmount). Without one, this PC's habit decides: if its earlier
+           shutdowns logged completion lines, it did not finish (a timeout named the unit; with none PID 1 froze and wrote
+           nothing more); if they never did (notice level: a timeout is logged, a good unmount is not), it is clean, less
+           certain, and a timeout is kept to show */
+        else if (b->shut_kind && b->done_us > 0 && b->done_us >= b->hang_us) { b->end = b->shut_kind; b->certain = 1; }
         else if (b->shut_kind && r->habit_completion) b->end = RH_UNFINISHED;
         else if (b->shut_kind) b->end = b->shut_kind;
         else if (b->journal_stopped) { b->end = RH_CLEAN; b->certain = 1; }
@@ -836,6 +838,8 @@ void rh_render(srs_out *o, const rh_report *r)
         /* (4.3) the unit a shutdown that did not finish waited for; a clean end with no completion line is less certain */
         if (x->end == RH_UNFINISHED && x->hang_unit[0])
             snprintf(how, sizeof how, "%s (waiting for %s)", rh_end_words(x->end), x->hang_unit);
+        else if (x->end >= RH_RESTART && x->end <= RH_CLEAN && !x->certain && x->hang_unit[0])
+            snprintf(how, sizeof how, "%s (no 'finished' line logged; a stop job timed out: %s)", rh_end_words(x->end), x->hang_unit);
         else if (x->end >= RH_RESTART && x->end <= RH_CLEAN && !x->certain)
             snprintf(how, sizeof how, "%s (no 'finished' line logged)", rh_end_words(x->end));
         else snprintf(how, sizeof how, "%s", rh_end_words(x->end));
@@ -878,11 +882,12 @@ void rh_render(srs_out *o, const rh_report *r)
                "\"System is powering down.\", systemd's shutdown targets, or the journal's own \"Journal stopped\"), and then that it "
                "finished: a disk unmounted or swap turned off after it, a final shutdown target reached, or the journal stopped. "
                "\"(no 'finished' line logged)\" means the shutdown was logged but nothing after it: many PCs log at a level that leaves "
-               "those lines out, so it is still counted as clean.");
-    so_note(o, "Shutdown started but did not finish: the PC logged that it was shutting down, then a service it was stopping timed "
-               "out (\"waiting for\" names it) and nothing finished after that, or - on a PC whose earlier shutdowns did log those "
-               "finishing lines - nothing at all came after the request (the system froze while shutting down). What ended it after "
-               "that is not in the log (often the power button or the reset button).");
+               "those lines out, so it is still counted as clean. On such a PC a service whose stop timed out is shown too (\"a stop job "
+               "timed out\"): its timeout is logged, but a good unmount after it may not be.");
+    so_note(o, "Shutdown started but did not finish: on a PC whose earlier shutdowns logged those finishing lines, this one logged "
+               "that it was shutting down and then none: a service it was stopping timed out (\"waiting for\" names it), or nothing "
+               "at all came after the request (the system froze while shutting down). What ended it after that is not in the log "
+               "(often the power button or the reset button).");
     so_note(o, "Ended abruptly: the log just stops - nothing logged a shutdown. With no reset reason, or one that names no fault, this usually "
                "means the power was cut (a tripped breaker, a power supply problem) or a hard hang that the reset button or a watchdog ended. "
                "SRS cannot tell these apart.");

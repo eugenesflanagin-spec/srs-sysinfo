@@ -166,7 +166,7 @@ static void t_rh_unfinished(rh_report *r)
 {
     rh_boot *b;
     char *p;
-    three(r, 0);
+    three(r, 1);   /* (ruling T11-f: a timeout means "did not finish" only on a PC whose shutdowns log completion lines) */
     marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 85);
     marker2(r, B2, UNITRESULT, "bootvine.service", NULL, "timeout", "bootvine.service: Failed with result 'timeout'.", END(1) - 5);
     rh_classify(r);
@@ -178,6 +178,18 @@ static void t_rh_unfinished(rh_report *r)
     CHECK(row_has(p, "Shutdown started but did not finish (waiting for bootvine.service)"), "  ... the row names the unit");
     CHECK(p && strstr(p, "How they ended  0 clean, 1 ended abruptly, 1 where a shutdown did not finish"), "  ... and the summary counts it");
     CHECK(p && strstr(p, "Shutdown started but did not finish: "), "  ... and the footer explains it");
+    free(p);
+    /* the same on a PC that never logs completion lines (notice level: the timeout is logged, a good unmount after it is not) */
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 85);
+    marker2(r, B2, UNITRESULT, "bootvine.service", NULL, "timeout", "bootvine.service: Failed with result 'timeout'.", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_RESTART && b->certain == 0 && !strcmp(b->hang_unit, "bootvine.service") && b->hang_us == US(END(1) - 5),
+          "t_rh_unfinished, habit 0: clean restart, less certain, the timeout kept (got %d, certain %d, '%s')", b->end, b->certain, b->hang_unit);
+    p = page(r);
+    CHECK(row_has(p, "Clean restart (no 'finished' line logged; a stop job timed out: bootvine.service)"), "  ... the row shows the timeout");
+    CHECK(p && strstr(p, "How they ended  1 clean, 1 ended abruptly\n"), "  ... and counts it as clean");
     free(p);
 }
 
@@ -259,13 +271,20 @@ static void t_rh_unmount_then_timeout_unfinished(rh_report *r)
 {
     /* controller ruling 4: a hang line later than the last completion line -> did not finish */
     rh_boot *b;
-    three(r, 0);
+    three(r, 1);
     marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
     marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 50);
     marker2(r, B2, UNITRESULT, "late.service", NULL, "timeout", "late.service: Failed with result 'timeout'.", END(1) - 5);
     rh_classify(r);
     b = by_id(r, B2);
     CHECK(b->end == RH_UNFINISHED && !strcmp(b->hang_unit, "late.service"), "t_rh_unmount_then_timeout_unfinished: unmount, then a later timeout -> did not finish (got %d '%s')", b->end, b->hang_unit);
+    three(r, 0);   /* habit 0 (ruling T11-f): clean, less certain, the timeout kept */
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 50);
+    marker2(r, B2, UNITRESULT, "late.service", NULL, "timeout", "late.service: Failed with result 'timeout'.", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_POWEROFF && b->certain == 0 && !strcmp(b->hang_unit, "late.service"), "  ... habit 0: clean power off, less certain, unit kept (got %d %d '%s')", b->end, b->certain, b->hang_unit);
     three(r, 0);   /* the same second: the completion is at (not before) the timeout -> clean */
     marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
     marker2(r, B2, UNITRESULT, "late.service", NULL, "timeout", "late.service: Failed with result 'timeout'.", END(1) - 5);
@@ -273,6 +292,35 @@ static void t_rh_unmount_then_timeout_unfinished(rh_report *r)
     rh_classify(r);
     b = by_id(r, B2);
     CHECK(b->end == RH_POWEROFF && b->certain == 1, "  ... a completion at the same time as the timeout: clean (got %d %d)", b->end, b->certain);
+}
+
+static void t_rh_user_manager_timeout_ignored(rh_report *r)
+{
+    /* ruling T11-e (the author's 10:09 Plasma restart): after the unmount lines the USER manager logged a scope's timeout
+       (d9b373ed, UNIT_RESULT=timeout, USER_UNIT= and no UNIT). Not the system's shutdown waiting: clean restart, certain */
+    rh_boot *b;
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 40);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Failed unmounting /home.", END(1) - 20);
+    {
+        char j[400];
+        snprintf(j, sizeof j, "{\"_BOOT_ID\":\"%s\",\"__REALTIME_TIMESTAMP\":\"%lld\",\"MESSAGE_ID\":\"%s\",\"_PID\":\"1234\","
+                 "\"USER_UNIT\":\"libpod-0123456789abcdef.scope\",\"UNIT_RESULT\":\"timeout\","
+                 "\"MESSAGE\":\"libpod-0123456789abcdef.scope: Failed with result 'timeout'.\"}", B2, US(END(1) - 5), UNITRESULT);
+        rh_marker(r, j);
+    }
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_RESTART && b->certain == 1 && b->hang_us == 0 && b->hang_unit[0] == 0,
+          "t_rh_user_manager_timeout_ignored: a user manager's timeout (no UNIT) after the unmount -> clean restart, certain (got %d %d '%s')",
+          b->end, b->certain, b->hang_unit);
+    /* and with no completion at all, habit 1: unfinished (the habit), but no unit from the user manager's line */
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 40);
+    marker2(r, B2, UNITRESULT, NULL, NULL, "timeout", "x.scope: Failed with result 'timeout'.", END(1) - 10);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && b->hang_us == 0 && b->hang_unit[0] == 0, "  ... no completion, habit 1: unfinished, no unit, no hang line kept (got %d '%s')", b->end, b->hang_unit);
 }
 
 static void t_rh_completion_lines(rh_report *r)
@@ -314,7 +362,7 @@ static void t_rh_completion_lines(rh_report *r)
     rh_classify(r);
     CHECK(by_id(r, B2)->end == RH_POWEROFF && by_id(r, B2)->certain == 1, "completion: a 156-character mount unit name still ends in .mount");
     /* a long hang unit name: cut to fit, never past hang_unit */
-    three(r, 0);
+    three(r, 1);
     marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
     memset(longunit, 'b', 150); snprintf(longunit + 150, sizeof longunit - 150, ".service");
     marker2(r, B2, UNITRESULT, longunit, NULL, "timeout", "Failed with result 'timeout'.", END(1) - 10);
@@ -601,6 +649,7 @@ int main(void)
     t_rh_timeout_before_shutdown_ignored(r);
     t_rh_journal_stopped_still_clean(r);
     t_rh_unmount_then_timeout_unfinished(r);
+    t_rh_user_manager_timeout_ignored(r);
     t_rh_completion_lines(r);
     t_rh_journal_lines();
 
