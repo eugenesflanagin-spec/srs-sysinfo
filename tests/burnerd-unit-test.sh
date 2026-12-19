@@ -7,6 +7,8 @@
 #   - Wants=modprobe@msr.service and After=modprobe@msr.service in [Unit] (ruling C1-4: systemd drops a DeviceAllow=char-<group>
 #     whose group is not in /proc/devices when the unit starts, so msr is loaded first);
 #   - 3.2's comment sentence carries "smn: see the umc_read block below" (F14);
+#   - 4.3 (task 22): a fourth SystemCallFilter= line denies setns, unshare, io_uring_*, userfaultfd, process_vm_readv/writev and
+#     name_to_handle_at (in the never-list below), and every system call the unit names is known to the local systemd-analyze;
 #   - systemd-analyze verify clean, and systemd-analyze security --offline exposure not above 1.6 (4.2.2: measured with CAP_SYS_ADMIN, the author's decision of 2026-12-18; was 1.1) (each when present;
 #     both run on a scratch copy with @LIBDIR@ filled in and ExecStart= pointing at a scratch program - nothing is installed,
 #     started or reloaded, the real system's units are not touched).
@@ -67,7 +69,10 @@ check("msr" not in ro, "an msr path in ReadOnlyPaths=")
 check(not any(k.startswith(("AmbientCapabilities=CAP",)) or (k.startswith("CapabilityBoundingSet=CAP") and k != "CapabilityBoundingSet=CAP_SYS_ADMIN") for k in lines), "a capability beyond CAP_SYS_ADMIN")
 check(not re.search(r"(?m)^(ProtectKernelModules=no|DevicePolicy=auto|DevicePolicy=strict)", t), "a loosened line")
 # the lines CAP_SYS_ADMIN's sandbox depends on (see the unit's TRIPWIRE comment): the system call filter, namespaces, no-new-privileges
-check(keys("SystemCallFilter") == ["SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "SystemCallFilter=~@keyring open_tree"], "the system call filter changed: %r" % keys("SystemCallFilter"))
+# 4.3 (task 22): the fourth line denies the namespace, io_uring, cross-process memory, userfaultfd and file-handle calls
+check(keys("SystemCallFilter") == ["SystemCallFilter=@system-service", "SystemCallFilter=~@privileged @resources", "SystemCallFilter=~@keyring open_tree",
+                                   "SystemCallFilter=~setns unshare io_uring_setup io_uring_enter io_uring_register userfaultfd process_vm_readv process_vm_writev name_to_handle_at"],
+      "the system call filter changed: %r" % keys("SystemCallFilter"))
 # follow-up N1: name no system call that libseccomp 2.5 (Ubuntu 24.04, Debian 12) does not know - systemd would warn "not known,
 # ignoring" at every daemon-reload. open_tree_attr (Linux 6.15) and the other new ones stay blocked: they are not in @system-service
 too_new = {"open_tree_attr", "listmount", "statmount", "mseal", "setxattrat", "getxattrat", "listxattrat", "removexattrat",
@@ -125,6 +130,18 @@ def members(g):
             if not l or l.startswith("#"): continue
             s |= members(l) if l.startswith("@") else {l}
     return cache[g]
+# 4.3 (task 22, Review Focus 14): every system call the unit names must be known to this systemd - an older systemd (CI's 255,
+# libseccomp 2.5) logs "Failed to parse system call, ignoring" for a name it does not know, so such names stay out of the line
+known = members("@known")
+if len(known) < 300:   # no @known group (systemd older than 247): every name in any of its groups instead
+    full = subprocess.run([sa, "syscall-filter", "--no-pager"], capture_output=True, text=True, timeout=60).stdout.splitlines()
+    known = {w for w in (ansi.sub("", l).strip() for l in full) if w and not w.startswith(("@", "#"))}
+if len(known) < 300:
+    print("systemd-analyze syscall-filter lists too few system calls (%d)" % len(known)); sys.exit(1)
+unknown = sorted({w.lstrip("~") for l in open(unit).read().splitlines() if l.startswith("SystemCallFilter=")
+                  for w in l.split("=", 1)[1].split() if not w.lstrip("~").startswith("@")} - known)
+if unknown:
+    print("the unit's SystemCallFilter= names a system call this systemd does not know (leave it out of the line): " + " ".join(unknown)); sys.exit(1)
 allowed = None
 for l in open(unit).read().splitlines():
     if not l.startswith("SystemCallFilter="): continue
@@ -143,13 +160,19 @@ if not allowed or len(allowed) < 100:
 never = ["open_tree", "open_tree_attr", "move_mount", "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr", "mount", "umount",
          "umount2", "pivot_root", "chroot", "add_key", "keyctl", "request_key", "bpf", "init_module", "finit_module", "delete_module",
          "kexec_load", "kexec_file_load", "reboot", "swapon", "swapoff", "capset", "iopl", "ioperm", "ptrace", "perf_event_open",
-         "open_by_handle_at", "quotactl", "setrlimit"]
+         "open_by_handle_at", "quotactl", "setrlimit",
+         # 4.3 (task 22): unused by srs-burnerd (grep, nm and strace of the test build); denied by the unit's fourth filter line
+         "setns", "unshare", "io_uring_setup", "io_uring_enter", "io_uring_register", "userfaultfd", "process_vm_readv",
+         "process_vm_writev", "name_to_handle_at"]
+# a name this systemd does not know cannot be checked here (and is not in its groups, so it is not allowed either)
+never = [c for c in never if c in known]
 bad = [c for c in never if c in allowed]
 if bad: print("allowed: " + " ".join(bad)); sys.exit(1)
 print("%d calls allowed; none of the %d never-list calls" % (len(allowed), len(never)))
-print("still allowed (watched, not mount-related): " + " ".join(c for c in ["setns", "unshare", "clone3", "io_uring_setup", "name_to_handle_at", "userfaultfd", "process_vm_readv", "process_vm_writev"] if c in allowed))
+# clone / clone3 stay on purpose (threads); listmount / statmount are left out of the deny line (too new for libseccomp 2.5)
+print("still allowed (watched): " + " ".join(c for c in ["clone", "clone3", "listmount", "statmount"] if c in allowed))
 PY
-    [ $? = 0 ] && ok "the system call filter, expanded: $(head -1 "$TMP/sc.out") (open_tree, the keyring calls and every mount call blocked)" || { bad "the expanded system call filter"; cat "$TMP/sc.out"; }
+    [ $? = 0 ] && ok "the system call filter, expanded: $(head -1 "$TMP/sc.out") (open_tree, the keyring calls, every mount call, and since 4.3 the namespace, io_uring, userfaultfd, cross-process memory and file-handle calls blocked; every named call known to this systemd); $(sed -n 2p "$TMP/sc.out")" || { bad "the expanded system call filter"; cat "$TMP/sc.out"; }
 fi
 if [ -n "$V" ]; then
     EXE=$TMP/srs-burnerd
