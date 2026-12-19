@@ -569,7 +569,8 @@ bc_prev() { if [ -n "$bc_why" ]; then : > "boot-check/$1"; bc_st "$1 skipped $bc
 bc_prev prev-markers.json 2000 -b -1 -o json -n 2000 \
   --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP \
   MESSAGE_ID=98268866d1d54a499c4e98921d93bc40 + MESSAGE_ID=39f53479d3a045ac8e11786248231fbf + \
-  MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b + MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c
+  MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b + MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c + \
+  MESSAGE_ID=f77379a8490b408bbe5f6940505a777b
 bc_prev prev-kernel.json 20000 -b -1 -k -o json -n 20000 --output-fields=MESSAGE,PRIORITY,_SOURCE_MONOTONIC_TIMESTAMP
 bc_prev prev-tail.json 300 -b -1 -o json -n 300 -p warning --output-fields=MESSAGE,SYSLOG_IDENTIFIER,PRIORITY
 bc_prev prev-logind.json 50 -b -1 -o json -n 50 SYSLOG_IDENTIFIER=systemd-logind --output-fields=MESSAGE
@@ -586,11 +587,40 @@ elif [ -d "$bc_ps" ]; then
   done >> boot-check/pstore.txt
   bc_st "pstore.txt ok"
 else bc_st "pstore.txt skipped /sys/fs/pstore is not there"; fi
-# habit: for start-ups -2 to -6 that list.txt has, "boot -N completion 0|1 request 0|1". completion 1: the journal-stopped line
-# (MESSAGE_ID d93fb3c9...) is there, or else the LAST stop-job-finished line (9d1aaa27...) is a .mount unit (an unmount at the
-# end of a shutdown, "Failed unmounting /home." included); its UNIT is matched with a fixed pattern, anything else is 0.
-# request 1: the shutdown-initiated line (98268866...). A hit is a JSON line ("{"), so an older journalctl's "-- No entries --"
-# is none. Two or three one-line queries per start-up
+# habit: for start-ups -2 to -6 that list.txt has, "boot -N completion 0|1 request 0|1". request 1: the start-up has logind's
+# shutdown-initiated line (98268866...); the newest one is asked for (-n 1). completion 1: request is 1 and a completion line is
+# NEWER than that shutdown line (__REALTIME_TIMESTAMP, which -o json always prints): a stop job finished (9d1aaa27...) with
+# JOB_TYPE stop for a .mount or .swap unit, a start job finished (39f53479...) for shutdown.target, umount.target, final.target,
+# poweroff.target, reboot.target, halt.target or kexec.target, or "Journal stopped" (d93fb3c9...) with no "Journal started"
+# (f77379a8...) after it; the newest 50 of these four are asked for. A hit is a JSON line ("{"), so an older journalctl's
+# "-- No entries --" is none. Fields are matched with fixed patterns; a time counts only when it is 1 to 18 digits and is
+# compared as a base-10 number (anything else: completion 0); journal text never becomes code. One or two queries per start-up
+bc_f() { local re="\"$1\":\"([^\"]*)\""; bc_v=""; [[ $2 =~ $re ]] && bc_v=${BASH_REMATCH[1]}; }   # bc_f KEY LINE: bc_v = KEY's string value
+bc_dre='^[0-9]{1,18}$' bc_ure='^[-A-Za-z0-9@._:\]+\.(mount|swap)$'   # a time; a .mount or .swap unit (escaped names keep their \)
+bc_ts() { bc_f __REALTIME_TIMESTAMP "$1"; [[ $bc_v =~ $bc_dre ]] || bc_v=""; }   # bc_v = the line's time, digits only, or ""
+# bc_done SHUTDOWN-TIME: bc_c = 1 when boot-check/habit.q has a completion line newer than SHUTDOWN-TIME (digits)
+bc_done() {
+  local l id u t js=0
+  bc_c=0
+  while IFS= read -r l; do
+    [[ $l == "{"* ]] || continue
+    bc_ts "$l"; t=$bc_v
+    bc_f MESSAGE_ID "$l"; id=$bc_v
+    [ "$id" = f77379a8490b408bbe5f6940505a777b ] && { js=0; continue; }   # "Journal started" after a "Journal stopped" undoes it
+    [ -n "$t" ] && (( 10#$t > 10#$1 )) || continue
+    bc_f UNIT "$l"; u=$bc_v
+    case $id in
+      d93fb3c9c24d451a97cea615ce59c00b) js=1 ;;
+      9d1aaa27d60140bd96365438aad20286)
+        bc_f JOB_TYPE "$l"
+        [ "$bc_v" = stop ] && [[ $u =~ $bc_ure ]] && bc_c=1 ;;
+      39f53479d3a045ac8e11786248231fbf)
+        case $u in shutdown.target|umount.target|final.target|poweroff.target|reboot.target|halt.target|kexec.target) bc_c=1 ;; esac ;;
+    esac
+  done < boot-check/habit.q
+  [ "$js" = 1 ] && bc_c=1
+  return 0
+}
 : > boot-check/habit.txt
 if bc_late; then bc_st "habit.txt skipped time budget"
 elif [ "$bc_list" != 1 ]; then bc_st "habit.txt skipped ${bc_why:-the list of start-ups could not be read}"
@@ -599,17 +629,16 @@ else
   for bc_i in 2 3 4 5 6; do
     bc_has "-$bc_i" || continue
     bc_late && { bc_hlate=1; break; }
-    bc_q habit.q 1 -b "-$bc_i" -o json -n 1 MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b || { bc_hrc=$bc_rc; continue; }
-    bc_c=0; grep -q '^{' boot-check/habit.q && bc_c=1
-    if [ "$bc_c" = 0 ]; then
-      bc_late && { bc_hlate=1; break; }
-      bc_q habit.q 1 -b "-$bc_i" -n 1 -o json --output-fields=UNIT,JOB_TYPE MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 ||
-        { bc_hrc=$bc_rc; continue; }
-      grep -qE '^\{.*"UNIT":"[A-Za-z0-9@._:\\-]+\.mount"' boot-check/habit.q && bc_c=1
-    fi
-    bc_late && { bc_hlate=1; break; }
     bc_q habit.q 1 -b "-$bc_i" -o json -n 1 MESSAGE_ID=98268866d1d54a499c4e98921d93bc40 || { bc_hrc=$bc_rc; continue; }
-    bc_r=0; grep -q '^{' boot-check/habit.q && bc_r=1
+    bc_r=0 bc_c=0 bc_sd=""
+    if read -r bc_l < boot-check/habit.q && [[ $bc_l == "{"* ]]; then bc_r=1; bc_ts "$bc_l"; bc_sd=$bc_v; fi
+    if [ -n "$bc_sd" ]; then
+      bc_late && { bc_hlate=1; break; }
+      bc_q habit.q 50 -b "-$bc_i" -o json -n 50 --output-fields=MESSAGE_ID,UNIT,JOB_TYPE MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + \
+        MESSAGE_ID=39f53479d3a045ac8e11786248231fbf + MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b + MESSAGE_ID=f77379a8490b408bbe5f6940505a777b ||
+        { bc_hrc=$bc_rc; continue; }
+      bc_done "$bc_sd"
+    fi
     printf 'boot -%d completion %d request %d\n' "$bc_i" "$bc_c" "$bc_r" >> boot-check/habit.txt
   done
   rm -f boot-check/habit.q

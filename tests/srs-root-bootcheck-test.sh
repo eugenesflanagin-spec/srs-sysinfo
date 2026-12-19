@@ -29,7 +29,7 @@ export HOME=$T/home0 XDG_CACHE_HOME=$T/xdg/cache XDG_DATA_HOME=$T/xdg/data XDG_C
 mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
 
 MARK1=98268866d1d54a499c4e98921d93bc40 MARK2=39f53479d3a045ac8e11786248231fbf MARK3=d93fb3c9c24d451a97cea615ce59c00b
-MARK4=9d1aaa27d60140bd96365438aad20286 MARK5=d9b373ed55a64feb8242e02dbe79a49c
+MARK4=9d1aaa27d60140bd96365438aad20286 MARK5=d9b373ed55a64feb8242e02dbe79a49c MARK6=f77379a8490b408bbe5f6940505a777b
 PFX='timeout 20 env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC SYSTEMD_COLORS=0 SYSTEMD_PAGER= "$bc_jc" --no-pager "$@"'
 FILES="boot.txt list.txt prev-markers.json prev-kernel.json prev-tail.json prev-logind.json prev-ras.json pstore.txt habit.txt df.txt status.txt"
 
@@ -106,17 +106,40 @@ case $b in
     esac
     exit 0 ;;
   -2|-3|-4|-5|-6)
+    # habit: per start-up, the newest logind shutdown line (-n 1), then (only when there is one) the newest 50 completion
+    # lines. Keys come in varying order, with __CURSOR and _BOOT_ID, as real journalctl -o json lines carry them. The
+    # shutdown line is at S2 = ...2000000 in every start-up; "set two" (mode habit2) covers the cases five boots cannot hold
+    C='"__CURSOR":"s=ab;i=1;b=cd;m=1;t=1;x=1"' B='"_BOOT_ID":"00000000000000000000000000000001"' MON='"__MONOTONIC_TIMESTAMP":"5"'
+    S1=1766130001000000 S2=1766130002000000 S3=1766130003000000 S4=1766130004000000
+    st() { printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,%s,"MESSAGE_ID":"%s","UNIT":"%s","JOB_TYPE":"%s"}\n' "$C" "$1" "$MON" "$B" "$2" "$3" "$4"; }
+    st2() { printf '{"UNIT":"%s",%s,"JOB_TYPE":"%s",%s,"MESSAGE_ID":"%s","__REALTIME_TIMESTAMP":"%s",%s}\n' "$3" "$C" "$4" "$B" "$2" "$1" "$MON"; }
+    js() { printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,"MESSAGE_ID":"%s"}\n' "$C" "$1" "$B" "$2"; }
+    STOP=9d1aaa27d60140bd96365438aad20286 START=39f53479d3a045ac8e11786248231fbf JSTOP=d93fb3c9c24d451a97cea615ce59c00b JSTART=f77379a8490b408bbe5f6940505a777b
+    set2=0; [ "$mode" = habit2 ] && set2=1
     case $a in
-      *MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b*) case $b in -2) echo '{"MESSAGE":"Journal stopped","MESSAGE_ID":"d93fb3c9c24d451a97cea615ce59c00b"}' ;;
-                                                       *) [ "$mode" = noentries ] && echo '-- No entries --' ;; esac ;;
-      *MESSAGE_ID=9d1aaa27d60140bd96365438aad20286*)
-        case $b in -2) echo '{"UNIT":"sddm.service","JOB_TYPE":"stop"}' ;;        # (not asked: -2 has the journal-stopped line)
-                   -3) echo '{"UNIT":"home.mount","JOB_TYPE":"stop"}' ;;          # "Failed unmounting /home." counts as completion
-                   -4) echo '{"UNIT":"sddm.service","JOB_TYPE":"stop"}' ;;        # the last stop job is a service: not completion
-                   -5) echo '{"UNIT":"x$(id).mount","JOB_TYPE":"stop"}' ;;       # garbage unit name: 0
-                   *) [ "$mode" = noentries ] && echo '-- No entries --' ;; esac ;;
-      *MESSAGE_ID=98268866d1d54a499c4e98921d93bc40*) case $b in -2|-4) echo '{"MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40"}' ;;
-                                                       *) [ "$mode" = noentries ] && echo '-- No entries --' ;; esac ;;
+      *MESSAGE_ID=f77379a8490b408bbe5f6940505a777b*)   # the completion query (the four IDs)
+        case $set2$b in
+          0-2) st $S1 $STOP home.mount stop; st $S1 $STOP sddm.service stop; st2 $S3 $STOP home.mount stop ;;   # unmount after: 1
+          0-3) js 1766120000000000 $JSTOP; js 1766120001000000 $JSTART                                          # initrd hand-over, long before
+               st $S1 $STOP run-media-USB.mount stop; st2 $S3 $STOP sddm.service stop ;;                         # USB unmount in the session only: 0
+          0-5) st $S1 $STOP x.service stop; js $S3 $JSTOP ;;                                                       # journal stopped, none started after: 1
+          0-6) js $S1 $JSTOP; js $S1 $JSTART; js $S3 $JSTOP; js $S4 $JSTART ;;                                     # stopped then started after the shutdown: 0
+          1-2) st $S1 $STOP x.service stop; st2 $S3 $START shutdown.target start ;;                               # shutdown.target reached: 1
+          1-3) st $S3 $STOP home.mount stop ;;                                                                    # (not asked: the shutdown time is garbage)
+          1-4) st "SECONDS[\$(touch $D/PWNED2)]" $STOP home.mount stop; st abc $STOP home.mount stop
+               st 99999999999999999999 $STOP home.mount stop; st "" $STOP home.mount stop
+               st2 "$S3 " $START final.target start ;;                                                           # garbage times only: 0
+          1-5) st 001766130003000000 $STOP 'dev-disk-by\\x2duuid-1234.swap' stop ;;                            # leading zeros (base 10), escaped name: 1
+          1-6) st $S3 $STOP home.mount start; st $S3 $START multi-user.target start; st $S3 $STOP 'x$(id).mount' stop
+               st $S3 $STOP home.mount.bak stop ;;                                                               # not stop / not a final target / garbage unit: 0
+          *) [ "$mode" = noentries ] && echo '-- No entries --' ;;
+        esac ;;
+      *MESSAGE_ID=98268866d1d54a499c4e98921d93bc40*)   # the request query: the newest shutdown line
+        case $set2$b in
+          0-4) [ "$mode" = noentries ] && echo '-- No entries --' ;;                                                # no shutdown line: request 0
+          1-3) printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,"MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40"}\n' "$C" "SECONDS[\$(touch $D/PWNED1)]" "$B" ;;  # garbage time
+          *) printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,%s,"MESSAGE":"The system will power off now!","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40"}\n' "$C" $S2 "$MON" "$B" ;;
+        esac ;;
       *) echo "stand-in: unexpected call" >&2; exit 9 ;;
     esac
     exit 0 ;;
@@ -192,37 +215,41 @@ grep -q FIXTURE-MARKER "$BC/prev-markers.json" 2>/dev/null && grep -q FIXTURE-KE
 [ "$(cat "$BC/pstore.txt" 2>/dev/null)" = "dmesg-efi_pstore-1766000000001 22 1766000000" ] && ok "pstore.txt: name size mtime of the record; the link and the odd name left out" || { bad "pstore.txt:"; sed 's/^/        /' "$BC/pstore.txt" 2>&1; }
 ! grep -rq SECRET-PSTORE-CONTENT "$C/home" && ok "the pstore record's contents were never copied" || bad "the pstore contents reached the cache"
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
-boot -3 completion 1 request 0
-boot -4 completion 0 request 1
-boot -5 completion 0 request 0
-boot -6 completion 0 request 0' ] && ok "habit.txt: five boot lines (-2 to -6): -2 journal stopped = 1, -3 last stop job home.mount = 1, -4 last stop job a service = 0, -5 garbage unit = 0, -6 nothing = 0" || { bad "habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+boot -3 completion 0 request 1
+boot -4 completion 0 request 0
+boot -5 completion 1 request 1
+boot -6 completion 0 request 1' ] && ok "habit.txt: five boot lines (-2 to -6): -2 home.mount stop after the shutdown line = 1, -3 a USB unmount only before it = 0, -4 no shutdown line = request 0 completion 0, -5 journal stopped after it, none started = 1, -6 journal stopped then started after it = 0" || { bad "habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
 [ ! -e "$BC/habit.q" ] && ok "the habit query's scratch file is gone" || bad "habit.q left behind"
 ARGV=$C/jc/argv.log
 [ -s "$ARGV" ] && ok "the stand-in journalctl was called ($(wc -l <"$ARGV") times)" || bad "the stand-in was never called"
 exp="ARGV --no-pager --list-boots
-ARGV --no-pager -b -1 -o json -n 2000 --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP MESSAGE_ID=$MARK1 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK5
+ARGV --no-pager -b -1 -o json -n 2000 --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP MESSAGE_ID=$MARK1 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK5 + MESSAGE_ID=$MARK6
 ARGV --no-pager -b -1 -k -o json -n 20000 --output-fields=MESSAGE,PRIORITY,_SOURCE_MONOTONIC_TIMESTAMP
 ARGV --no-pager -b -1 -o json -n 300 -p warning --output-fields=MESSAGE,SYSLOG_IDENTIFIER,PRIORITY
 ARGV --no-pager -b -1 -o json -n 50 SYSLOG_IDENTIFIER=systemd-logind --output-fields=MESSAGE
 ARGV --no-pager -b -1 -o json -n 200 SYSLOG_IDENTIFIER=rasdaemon --output-fields=MESSAGE"
-for i in 2 3 4 5 6; do
-    exp="$exp
-ARGV --no-pager -b -$i -o json -n 1 MESSAGE_ID=$MARK3"
-    [ $i = 2 ] || exp="$exp
-ARGV --no-pager -b -$i -n 1 -o json --output-fields=UNIT,JOB_TYPE MESSAGE_ID=$MARK4"
-    exp="$exp
+# habit_argv "N...": the request query for each start-up, then the completion query for those in the list (they have a
+# shutdown line with a good time)
+habit_argv() {
+    local i
+    for i in 2 3 4 5 6; do
+        exp="$exp
 ARGV --no-pager -b -$i -o json -n 1 MESSAGE_ID=$MARK1"
-done
-[ "$(cat "$ARGV" 2>/dev/null)" = "$exp" ] && ok "every journalctl argv is exactly the brief's and the rulings' (20 calls, in order; markers with -n 2000)" || { bad "the argv differ:"; diff <(printf '%s\n' "$exp") "$ARGV" 2>&1 | head -8 | sed 's/^/        /'; }
+        case " $1 " in *" $i "*) exp="$exp
+ARGV --no-pager -b -$i -o json -n 50 --output-fields=MESSAGE_ID,UNIT,JOB_TYPE MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK6" ;; esac
+    done
+}
+habit_argv "2 3 5 6"
+[ "$(cat "$ARGV" 2>/dev/null)" = "$exp" ] && ok "every journalctl argv is exactly the brief's and the rulings' (15 calls, in order; markers with -n 2000 and Journal started; habit: the shutdown line, then the completion lines only where there is one)" || { bad "the argv differ:"; diff <(printf '%s\n' "$exp") "$ARGV" 2>&1 | head -8 | sed 's/^/        /'; }
 # the general rules on every recorded call: --no-pager first; no follow; -b -1 for the previous start-up's files, -b -2..-6
 # only for habit.txt's one-line queries, no -b only for --list-boots (the brief's "-b -1 except --list-boots" covers the prev-*
 # files; habit.txt's queries are its own -b -2..-6)
 rules=$(awk '{ np = ($2 == "--no-pager"); f = 0; b = ""; lb = 0; n1 = 0
                for (i = 2; i <= NF; i++) { if ($i == "--follow" || $i == "-f" || $i == "-F") f = 1; if ($i == "-b") b = $(i + 1); if ($i == "--list-boots") lb = 1
-                                            if ($i == "-n" && $(i + 1) == "1") n1 = 1 }
+                                            if ($i == "-n" && ($(i + 1) == "1" || $(i + 1) == "50")) n1 = 1 }
                okb = lb ? (b == "") : (b == "-1" || (b ~ /^-[2-6]$/ && n1))
                if (!np || f || !okb) print NR ": " $0 }' "$ARGV" 2>/dev/null)
-[ -s "$ARGV" ] && [ -z "$rules" ] && ok "every call: --no-pager, no --follow; -b -1 (habit: -b -2..-6 with -n 1); only --list-boots without -b" || bad "a call breaks the rules: $rules"
+[ -s "$ARGV" ] && [ -z "$rules" ] && ok "every call: --no-pager, no --follow; -b -1 (habit: -b -2..-6 with -n 1 or -n 50); only --list-boots without -b" || bad "a call breaks the rules: $rules"
 envexp='LC_ALL=C
 PATH=/usr/bin:/bin
 SYSTEMD_COLORS=0
@@ -233,6 +260,20 @@ envgot=$(grep -vx -- -- "$C/jc/env.log" 2>/dev/null | sort | uniq -c | awk '{ c 
 envwant=$(printf '%s\n' "$envexp" | awk -v n="$ncall" '{ print n "|" $0 }')
 [ -s "$C/jc/env.log" ] && [ "$envgot" = "$envwant" ] && ok "every call ran with only PATH=/usr/bin:/bin LC_ALL=C TZ=UTC SYSTEMD_COLORS=0 SYSTEMD_PAGER= (env -i)" || { bad "a call's environment differs:"; printf '%s\n' "$envgot" | head -8 | sed 's/^/        /'; }
 grep -q 'srs-root: boot-check' "$C/jc/out.txt" && ok "the block logs its step (srs-root: boot-check)" || bad "no log line"
+per=$(awk '{ for (i = 2; i < NF; i++) if ($i == "-b" && $(i + 1) ~ /^-[2-6]$/) n[$(i + 1)]++ } END { for (b in n) if (n[b] > 2) print b ": " n[b] }' "$ARGV")
+[ -z "$per" ] && ok "at most two habit queries per start-up" || bad "more than two habit queries: $per"
+
+echo "== habit, set two: a shutdown target, garbage times, leading zeros, an escaped swap name, lines that do not count"
+run_case habit2 habit2
+[ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
+boot -3 completion 0 request 1
+boot -4 completion 0 request 1
+boot -5 completion 1 request 1
+boot -6 completion 0 request 1' ] && ok "habit2: -2 shutdown.target reached after = 1, -3 shutdown line with a garbage time = 0, -4 completion lines with garbage times only = 0, -5 escaped swap name with a leading-zero time = 1, -6 a start job, multi-user.target, odd unit names = 0" || { bad "habit2: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+has_line "$BC/status.txt" 'habit.txt ok' && ok "habit2: habit.txt ok" || bad "habit2: habit status: $(grep habit "$BC/status.txt" 2>&1)"
+[ ! -e "$C/jc/PWNED1" ] && [ ! -e "$C/jc/PWNED2" ] && ok "habit2: a time shaped like \$(command) never runs (journal text never becomes code)" || bad "habit2: a journal time ran as a command"
+exp=$(head -n 6 "$C/jc/argv.log"); habit_argv "2 4 5 6"
+[ "$(cat "$C/jc/argv.log" 2>/dev/null)" = "$exp" ] && ok "habit2: no completion query for the start-up whose shutdown line has a garbage time" || { bad "habit2: the argv differ:"; diff <(printf '%s\n' "$exp") "$C/jc/argv.log" 2>&1 | head -8 | sed 's/^/        /'; }
 
 echo "== a journalctl that hangs: its file says failed 124, the rest still ok"
 run_case hang hang
@@ -252,7 +293,7 @@ done
 echo "== fewer start-ups in the journal"
 run_case few few
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
-boot -3 completion 1 request 0' ] && ok "few: list.txt has boots -1..-3: habit.txt has two boot lines (-2, -3)" || { bad "few: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+boot -3 completion 0 request 1' ] && ok "few: list.txt has boots -1..-3: habit.txt has two boot lines (-2, -3)" || { bad "few: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
 [ "$(grep -c -- ' -b -[4-6] ' "$C/jc/argv.log")" = 0 ] && ok "few: no query for a start-up the list does not have" || bad "few: queried missing boots"
 run_case nopre nopre
 for f in prev-markers.json prev-kernel.json prev-tail.json prev-logind.json prev-ras.json; do
@@ -274,10 +315,10 @@ has_line "$BC/status.txt" 'boot.txt ok' && ok "listfail: boot.txt still written"
 echo "== an older journalctl that prints \"-- No entries --\" for a miss: not counted as a hit"
 run_case noentries noentries
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
-boot -3 completion 1 request 0
-boot -4 completion 0 request 1
-boot -5 completion 0 request 0
-boot -6 completion 0 request 0' ] && ok "noentries: habit.txt the same as with empty misses" || { bad "noentries: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+boot -3 completion 0 request 1
+boot -4 completion 0 request 0
+boot -5 completion 1 request 1
+boot -6 completion 0 request 1' ] && ok "noentries: habit.txt the same as with empty misses" || { bad "noentries: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
 
 echo "== fix 3: the 60 s time budget (a test budget of 2 s; the markers query takes 4 s)"
 XENV=(SRS_ROOT_TEST_BC_BUDGET_S=2); run_case budget budget; XENV=()
