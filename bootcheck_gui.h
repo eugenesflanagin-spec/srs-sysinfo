@@ -8,4 +8,7 @@
 
 #include "bootcheck.h"
 
+/* bootcheck_notify_gui.c: srs-gui --boot-check-notify FILE (no window, no display); exit 0 shown, 2 bad FILE, 3 not shown */
+int bootcheck_notify_main(const char *pending_path);
+
 #endif

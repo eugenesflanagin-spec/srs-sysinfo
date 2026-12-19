@@ -358,6 +358,15 @@ record Power & Cost history with no window, following the recording setting on t
 the optional systemd user service ~/.config/systemd/user/srs-power-recorder.service, which the
 page's Setup tab writes and removes). Only one process records at a time.
 .TP
+.BI \-\-boot\-check\-notify " FILE"
+4.3, no window and no display needed: show Boot Check's one desktop notification after a start-up (used by
+\fBsysreport-search boot-check \-\-notify\fR at login, which writes FILE). Buttons "Open Boot Check" (starts
+\fBsrs-gui \-\-gui\-open=bootcheck\fR; in the AppImage the AppImage itself) and "Keep this change" (adds the told items to
+the good settings; not shown when only the last start-up's ending is told). The notification stays until it is answered or
+closed; its buttons work for 30 minutes. What it told is recorded once the desktop has taken it. Exit status 0 shown, 2 a bad FILE,
+3 not shown (no session bus or no notification service: the text is printed, nothing is recorded, the next login tries
+again). Not meant to be typed by hand.
+.TP
 .BR \-\-gpu\-burn\-child ", " \-\-gpu\-compare\-child ", " \-\-gpu\-rocm\-check ", " \-\-gpu\-rocm\-check\-auto ", " \-\-rocm\-opencl\-rdna4 " allow|skip, " \-\-test\-rocm\-pre\-check ", " \-\-test\-rocm\-dialog
 Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison; 4.0: the ROCm
 check on RDNA4 cards, which only lists the OpenCL names and opens nothing, and the run's answer to the ROCm (HIP and OpenCL)

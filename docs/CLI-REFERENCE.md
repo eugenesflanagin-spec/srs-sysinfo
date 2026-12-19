@@ -106,6 +106,7 @@ sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-ta
 
 srs-gui [--gui-open=WHAT[,WHAT...]] [--gui-tray | --tray] [--gui-classic | --gui-new]
 srs-gui --power-recorder
+srs-gui --boot-check-notify FILE                    (4.3, no window: Boot Check's login notification)
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root --ec-sys load|unload|status                (4.0, read only: the EC reader)
@@ -3486,6 +3487,7 @@ Every `bench` (4.2.2; the test is named after the mode, such as `benchmark-ac`),
 | `--gui-classic` | Start in the classic view: SIV's main window with its button row, every item in its own panel (as in SRS 1.1). |
 | `--gui-new` | Start in the main window with the sidebar, even when **Start in classic view** is on. |
 | `--power-recorder` | Record **Power & Cost** history with no window, following the page's Recording setting (Off / For a set time / Always). Used by the optional systemd user service that **Power & Cost -> Setup -> Keep recording when SRS is closed** writes. Only one process records at a time (a lock file beside the database); stop it with Ctrl+C or SIGTERM. |
+| `--boot-check-notify FILE` | 4.3, no window and no display needed: show **Boot Check**'s one desktop notification after a start-up (used by `sysreport-search boot-check --notify` at login, which writes FILE). Buttons **Open Boot Check** (starts `srs-gui --gui-open=bootcheck`; in the AppImage the AppImage itself) and **Keep this change** (adds the told items to your good settings; not shown when only the last start-up's ending is told). The notification stays until it is answered or closed; its buttons work for 30 minutes. What it told is recorded once the desktop has taken it, so it is not told again. Exit status 0 shown, 2 a bad FILE, 3 not shown (no session bus or no notification service: the text is printed, nothing is recorded, and the next login tries again). Not meant to be typed by hand. |
 | `--gpu-burn-child`, `--gpu-compare-child`, `--gpu-rocm-check`, `--gpu-rocm-check-auto`, `--rocm-opencl-rdna4 allow\|skip`, `--test-rocm-pre-check`, `--test-rocm-dialog` | Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison in a process of their own; 4.0: the ROCm check on RDNA4 cards, which only lists the OpenCL platform and device names and opens nothing - for HIP the card is read from /sys, no helper - and the answer to "use ROCm (HIP and OpenCL) on this RDNA4 card?" handed to the run's own child). `--test-rocm-pre-check` and `--test-rocm-dialog` work only in the tests (`SRS_TESTING=1`). Not meant to be typed by hand. |
 | any other argument | Run as the command line (`srs-gui -save` = `sysreport-search -save`). |
 

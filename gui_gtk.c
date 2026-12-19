@@ -59,6 +59,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include "cuda_toolkit.h"
 #include "runenv.h"
 #include "sensor_log_gui.h"   /* 4.2.1: the Sensors tab's CSV sensor log */
+#include "bootcheck_gui.h"   /* 4.3: Boot Check (the no-window notification mode) */
 
 #include <dlfcn.h>
 #include <signal.h>
@@ -9936,6 +9937,7 @@ int main(int argc, char **argv)
     snprintf(g_image, sizeof g_image, "%s", base);
     g_free(base);
     if (argc > 1 && !strcmp(argv[1], "--power-recorder")) return power_recorder_main(argc, argv);   /* Power & Cost, no window */
+    if (argc > 1 && !strcmp(argv[1], "--boot-check-notify")) return bootcheck_notify_main(argc > 2 ? argv[2] : NULL);   /* 4.3: Boot Check's login notification, no window */
     if (argc > 1 && !strcmp(argv[1], "--gpu-burn-child")) return gpu_burn_child_main(argc, argv);   /* Stress & Burnin's GPU part */
     if (argc > 1 && !strcmp(argv[1], "--gpu-compare-child")) return gpu_compare_child_main(argc, argv);   /* 2.6.0: GPU Compute comparison */
     if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check")) return gpu_rocm_check_main(0);
