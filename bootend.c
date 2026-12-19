@@ -8,7 +8,7 @@
  *                 a file is kept: the end of the start-up is what decides; dmesg.txt keeps its start: the reset reason);
  *   be_from_live  the same queries through rh_journal_lines as the user (a fixed argument list, a small fixed environment, a
  *                 time limit per run), each bounded with -n so the newest lines are the ones read (this start-up's kernel
- *                 lines: the oldest, "-n +N", where the reset reason is), this PC's habit from its start-ups -2 .. -6 by Reset
+ *                 lines: no -n, the first that fit, where the reset reason is), this PC's habit from its start-ups -2 .. -6 by Reset
  *                 history's own rule (rh_marker + rh_classify: a completion line at or after the shutdown line), and the
  *                 firmware's pstore folder listed (names and dates; usually only root may list it);
  *   be_sentence   one plain sentence in local time ("%H:%M" today, "%a %H:%M" another day).
@@ -689,7 +689,7 @@ int be_from_root(const char *root_cache, be_result *r)
 #define LIVE_N_TAIL 300
 #define LIVE_N_LOGIND 50
 #define LIVE_N_RAS 200
-#define LIVE_N_CUR 3000      /* this start-up's oldest kernel lines (the reset reason is in the first second) */
+#define LIVE_CUR_CAP (4 * MIB)   /* this start-up's kernel lines: the first that fit (the reset reason is in the first second) */
 
 static long long mono_ms(void)
 {
@@ -699,7 +699,7 @@ static long long mono_ms(void)
 }
 
 /* one journalctl query into a new buffer of up to cap bytes. nbuf (the argv's "-n" value, written here): want > 0 = the
-   newest want lines, want < 0 = the oldest -want ("+N"); NULL = no -n. rh_journal_lines keeps the FIRST whole lines that fit,
+   newest want lines; NULL = no -n. rh_journal_lines keeps the FIRST whole lines that fit,
    so a full buffer would lose the newest: when fewer lines came than asked and the buffer may have been full (less room left
    than one line can take), it runs again for the newest half of what fitted. *lines: how many, -1 = it failed (NULL) */
 static char *jq(const char *const *argv, char *nbuf, size_t nsz, int want, size_t cap, int *lines)
@@ -708,7 +708,7 @@ static char *jq(const char *const *argv, char *nbuf, size_t nsz, int want, size_
     int k;
     *lines = -1;
     if (!out) return NULL;
-    if (nbuf) snprintf(nbuf, nsz, want < 0 ? "+%d" : "%d", want < 0 ? -want : want);
+    if (nbuf) snprintf(nbuf, nsz, "%d", want);
     k = rh_journal_lines(argv, out, cap);
     if (nbuf && want > 1 && k > 1 && k < want && strlen(out) + JQ_LINE_MAX + 2 > cap) {
         snprintf(nbuf, nsz, "%d", k / 2);
@@ -842,13 +842,12 @@ int be_from_live(be_result *r)
         const char *argv[] = { "journalctl", "--no-pager", "-q", "--list-boots", NULL };
         list = jq(argv, NULL, 0, 0, 4 * MIB, &k_list);
     }
-    {
-        const char *argv[] = { "journalctl", "--no-pager", "-q", "-b", "0", "-k", "-o", "cat", "-n", n, NULL };
-        cur = jq(argv, n, sizeof n, -LIVE_N_CUR, 4 * MIB, &k_cur);
-    }
-    if (k_cur < 0) {   /* (systemd before 254 has no "-n +N": the first lines that fit, which are the oldest) */
+    {   /* no -n here, on purpose: "-n +N" (the oldest N) is systemd 254's; older journalctl reads "+3000" as 3000, the NEWEST
+           lines, and exits 0, so the reset reason from the first second would be lost late in a long session. Without -n,
+           rh_journal_lines keeps the first whole lines that fit, which are the oldest; the run stays bounded by its time
+           limit (RH_JOURNAL_SECS) and run_journal's 64 MB limit */
         const char *argv[] = { "journalctl", "--no-pager", "-q", "-b", "0", "-k", "-o", "cat", NULL };
-        cur = jq(argv, NULL, 0, 0, 4 * MIB, &k_cur);
+        cur = jq(argv, NULL, 0, 0, LIVE_CUR_CAP, &k_cur);
     }
     prev = has_prev(list);
     if (prev) {

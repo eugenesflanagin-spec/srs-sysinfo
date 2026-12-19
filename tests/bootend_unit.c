@@ -931,7 +931,8 @@ static void live_done(void)
     g_live[0] = 0;
 }
 
-/* every query bounded: -n N (the newest N) on the previous start-up's, "-n +N" (the oldest) on this one's kernel lines */
+/* every query on earlier start-ups bounded: -n N (the newest N); this start-up's kernel lines without -n (the first lines
+   that fit are the oldest, on every systemd: before 254, "-n +N" is read as the newest N) */
 static void check_args(const char *log, const char *what)
 {
     const char *p = log;
@@ -945,7 +946,7 @@ static void check_args(const char *log, const char *what)
         lines++;
         CHECK(strstr(line, " --no-pager ") && strstr(line, " -q "), "%s: --no-pager -q: %s", what, line);
         if (strstr(line, " --list-boots ")) list++;
-        else if (strstr(line, " -b 0 ")) { cur++; CHECK(strstr(line, " -k ") && strstr(line, " -n +"), "%s: this start-up's kernel lines, the oldest: %s", what, line); }
+        else if (strstr(line, " -b 0 ")) { cur++; CHECK(strstr(line, " -k ") && !strstr(line, " -n "), "%s: this start-up's kernel lines, no -n (the oldest): %s", what, line); }
         else if (strstr(line, " -b -1 ")) {
             prev++;
             CHECK(strstr(line, " -o json ") && strstr(line, " -n ") && !strstr(line, " -n +"), "%s: -b -1 bounded to the newest: %s", what, line);
