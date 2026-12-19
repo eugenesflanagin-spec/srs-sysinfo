@@ -944,9 +944,10 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
     int rc, lv, te;
     if (!x) return -1;
     x->mib = c->mb > 1e6;
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
     rc = cm_run(c, &x->r, cm_cb_stage, NULL, cancel);
     g_cm_stage = "";
-    if (rc < 0) { free(x); return -1; }
+    if (rc < 0) { busy_end(NULL); free(x); return -1; }
     x->cancelled = rc == 1;
     x->base = base_clock_mhz();
     fclk(x->fclk, sizeof x->fclk);

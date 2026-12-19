@@ -319,15 +319,54 @@ static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double 
     so_board_footer(o);
 }
 
+/* 4.3 (spec 8): the busy-PC figures of the run that just ended. busy_end ends a live run (idempotent: bench_save_render and
+   bench_history_add both call it, in either order); busy_last gives the result only when it is younger than 60 s, so a
+   result of some earlier run is never reported as this one's. 0 = not measured. */
+static int bench_busy(busy_result *r)
+{
+    busy_end(NULL);
+    return busy_last(r);
+}
+
+/* a TSV field: never empty (sec_tools.c splits with strtok_r, which skips empty fields), no tab, newline or control byte */
+static const char *hist_field(char *b, size_t n, const char *s)
+{
+    size_t i;
+    if (!s || !*s) return "-";
+    snprintf(b, n, "%s", s);
+    for (i = 0; b[i]; i++) if ((unsigned char)b[i] < 0x20 || b[i] == 0x7f) b[i] = '?';
+    return b;
+}
+
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o)
 {
-    char path[1100];
+    char path[1100], bw[300] = "";
     FILE *f;
     srs_out to;
+    busy_result br;
     const char *ln = srs_live_note();   /* 4.0 chain D (IR-10): live CPU settings, one line at the end of every benchmark and GPU test report */
+    /* 4.3: another program busy during the run - one orange line after the result, before the live note (the title is the
+       render function's own first line, so the line cannot go above the result without changing every engine) */
+    if (bench_busy(&br)) {
+        char t[sizeof br.prog];
+        hist_field(t, sizeof t, br.prog);   /* (busy_scan already cleans a name; this is the same rule once more) */
+        snprintf(br.prog, sizeof br.prog, "%s", br.prog[0] ? t : "");
+        if (busy_warning(&br, bw + 9, sizeof bw - 9)) memcpy(bw, "Warning: ", 9);
+        else bw[0] = 0;
+    }
     snprintf(path, sizeof path, "%s/bench-%s.txt", cache_dir(), name);
-    if ((f = fopen(path, "w"))) { so_text_init(&to, f); fn(&to, ctx); if (ln[0]) { so_t(&to, C_ORANGE, ln); so_par(&to); } fclose(f); }
-    if (o) { fn(o, ctx); if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); } }
+    if ((f = fopen(path, "w"))) {
+        so_text_init(&to, f);
+        fn(&to, ctx);
+        if (bw[0]) { so_t(&to, C_ORANGE, bw); so_par(&to); }
+        if (ln[0]) { so_t(&to, C_ORANGE, ln); so_par(&to); }
+        fclose(f);
+    }
+    if (o) {
+        fn(o, ctx);
+        if (bw[0]) { so_t(o, C_ORANGE, bw); so_par(o); }
+        if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); }
+    }
 }
 
 #if defined(__linux__)
@@ -493,6 +532,7 @@ int bench_run(bench_mode m, double secs, srs_out *o)
         stop_rows = t && !strcmp(t, "1") && v ? atoi(v) : 0;
         g_test_stop = 0;
     }
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (every path below renders a result) */
     calibrate(secs);
     memset(r, 0, sizeof r);
     memset(js, 0, sizeof js);
@@ -803,11 +843,12 @@ int bench_ipi(int max_cpus, int rounds, srs_out *o)
     c.n = n; c.rounds = rounds;
     c.m = calloc((size_t)(n * n), sizeof(double));
     if (!c.m) return -1;
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
     sched_getaffinity(0, sizeof saved, &saved);
     for (i = 0; i < n && !bench_cancelled(); i++)
         for (j = i + 1; j < n && !bench_cancelled(); j++) c.m[i * n + j] = c.m[j * n + i] = pingpong(i, j, rounds);
     sched_setaffinity(0, sizeof saved, &saved);
-    if (bench_cancelled()) { free(c.m); return -2; }   /* a half matrix is not a result: the last one stays */
+    if (bench_cancelled()) { busy_end(NULL); free(c.m); return -2; }   /* a half matrix is not a result: the last one stays */
     bench_save_render("ipi-delay", ipi_fn, &c, o);
     {   /* 4.2.2: one Benchmark History line per finished run (a Stopped or one-CPU run wrote none above) */
         char params[64], res[260];
@@ -1075,8 +1116,10 @@ int bench_latency(long max_bytes, srs_out *o)
     for (i = 0; i < 40; i++) c.ns2m[i] = -1;
     c.huge_kb = -1;
     c.buf_kb = (long)(len / 1024);
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (also the test hook's made-up run: it renders) */
     if (fake) {   /* made-up numbers (tests): no memory is mapped or walked; a file without rows fails, it never walks */
         if (lat_fake(fake, &c) <= 0) {
+            busy_end(NULL);
             if (o) so_err(o, "Test hook SRS_TEST_LAT_FAKE: no \"bytes ns4k ns2m\" line could be read; nothing was measured");
             return -1;
         }
@@ -1084,7 +1127,7 @@ int bench_latency(long max_bytes, srs_out *o)
         if ((c.huge = lat_huge_state(&c.thp)) != LH_RAN) for (i = 0; i < 40; i++) c.ns2m[i] = -1;
     } else {
         /* pass 1: 4 KiB pages only */
-        if (!(buf = lat_map(len, 0, &raw, &rawlen))) return -1;
+        if (!(buf = lat_map(len, 0, &raw, &rawlen))) { busy_end(NULL); return -1; }
         /* Spin ~200 ms first so the core is at full clock before the small blocks
          * (which only take a few ms each) are timed. */
         { double t = now_s(); while (now_s() - t < 0.2) g_lat_sink++; }
@@ -1121,16 +1164,38 @@ int bench_latency(long max_bytes, srs_out *o)
     return c.stopped ? 1 : 0;
 }
 
+static char g_hist_mts[32], g_hist_mb[32];   /* bench_history_mem: the next line's mem_mts and mb_bytes ("" = "-") */
+
+void bench_history_mem(const char *mem_mts, const char *mb_bytes)
+{
+    snprintf(g_hist_mts, sizeof g_hist_mts, "%s", mem_mts ? mem_mts : "");
+    snprintf(g_hist_mb, sizeof g_hist_mb, "%s", mb_bytes ? mb_bytes : "");
+}
+
 void bench_history_add(const char *test, const char *params, const char *result)
 {
-    char path[1100], t[32];
+    char path[1100], t[32], pct[16] = "-", core[16] = "-", prog[sizeof ((busy_result *)0)->prog], mts[32], mb[32];
+    const char *busiest = "-";
+    busy_result br;
     FILE *f;
     time_t now = time(NULL);
+    /* 4.3: the busy figures (an engine that writes its line before it renders still gets them: this ends the run) */
+    if (bench_busy(&br)) {
+        snprintf(pct, sizeof pct, "%.0f", br.total_pct > 0 ? br.total_pct : 0.0);   /* a quiet run is "0", never "-0" */
+        if (br.prog[0]) {
+            busiest = hist_field(prog, sizeof prog, br.prog);
+            snprintf(core, sizeof core, "%.0f", br.prog_core_pct > 0 ? br.prog_core_pct : 0.0);
+        }
+    }
+    hist_field(mts, sizeof mts, g_hist_mts[0] ? g_hist_mts : "-");
+    hist_field(mb, sizeof mb, g_hist_mb[0] ? g_hist_mb : "-");
+    g_hist_mts[0] = g_hist_mb[0] = 0;   /* used once: a later run never inherits them */
     snprintf(path, sizeof path, "%s/bench-history.tsv", cache_dir());
     if (!(f = fopen(path, "a"))) return;
-    if (ftell(f) == 0) fputs("time\ttest\tsettings\tresult\tbuild\n", f);
+    /* a new file gets the 10-name header; a file written before 4.3 keeps its 5-name one (it is never rewritten) */
+    if (ftell(f) == 0) fputs("time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\n", f);
     strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(f, "%s\t%s\t%s\t%s\t%s\n", t, test, params, result, bench_build_tag());
+    fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t, test, params, result, bench_build_tag(), pct, busiest, core, mts, mb);
     fclose(f);
 }
 

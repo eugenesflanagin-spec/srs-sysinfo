@@ -1499,6 +1499,7 @@ int bench_work(const wk_cfg *cfg, srs_out *o, volatile int *cancel)
     r->run_mask = x->c.run_mask;
     r->codec_mask = x->c.codec_mask;
     strftime(r->when, sizeof r->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (before the self-test: a failed one renders too) */
     g_stage = "Starting: self-test";
     r->self_ok = wk_selftest(r->self, sizeof r->self);
     for (i = 0; i < WK_NLIB; i++) {
@@ -1508,6 +1509,7 @@ int bench_work(const wk_cfg *cfg, srs_out *o, volatile int *cancel)
     g_stage = "Starting: making the test data";
     if (!r->self_ok) rc = 1;
     else if (!prepare(x)) {
+        busy_end(NULL);
         unprepare(x);
         free(x);
         g_stage = "";

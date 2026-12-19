@@ -114,11 +114,12 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     if (n < 100 || n > 100000000000ull) return -1;
     if (threads < 1 || threads > burn_ncpu()) threads = burn_ncpu();
     memset(&c, 0, sizeof c);
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
     t0 = now_s();
     /* base primes up to sqrt(n): plain sieve */
     small = calloc((size_t)r + 1, 1);
     bp = malloc(((size_t)r / 2 + 1) * sizeof *bp);
-    if (!small || !bp) { free(small); free(bp); return -1; }
+    if (!small || !bp) { busy_end(NULL); free(small); free(bp); return -1; }
     for (i = 3; i <= r; i += 2) {
         if (small[i]) continue;
         if (i * i <= n) bp[nbp++] = (uint32_t)i;
@@ -135,7 +136,7 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     for (k = 0; k < nj; k++) { pthread_join(js[k].t, NULL); c.count += js[k].count; }
     sched_setaffinity(0, sizeof saved, &saved);
     free(bp);
-    if (cancel && *cancel) return -2;
+    if (cancel && *cancel) { busy_end(NULL); return -2; }
     c.count += n >= 2;                                /* the even prime 2 */
     c.secs = now_s() - t0;
     c.n = n;

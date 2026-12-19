@@ -936,6 +936,7 @@ again:
     if (!w || !run || !x) { free(w); free(run); free(x); if (why) snprintf(why, wn, "out of memory"); gpu_release(); return -1; }
     pthread_mutex_init(&run->mu, NULL);
     run->c = c;
+    busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
     run->t0 = now_s();
     run->deadline = run->t0 + c.seconds;
     for (i = 0; i < nw; i++) {

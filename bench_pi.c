@@ -738,14 +738,15 @@ int bench_pi(size_t digits, int threads, int algo, srs_out *o, volatile int *can
     if (!d) return -1;
     g_cancel = cancel;
     g_oom = 0;
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
     t0 = now_s();
     ok = algo == PI_AGM ? pi_agm(digits, d) : pi_chudnovsky(digits, threads, d);
     memset(&c, 0, sizeof c);
     c.secs = now_s() - t0;
     g_stage = "";
-    if (cancel && *cancel) { free(d); g_cancel = NULL; return -2; }
+    if (cancel && *cancel) { busy_end(NULL); free(d); g_cancel = NULL; return -2; }
     g_cancel = NULL;
-    if (g_oom) { free(d); return -3; }
+    if (g_oom) { busy_end(NULL); free(d); return -3; }
     c.digits = digits;
     c.threads = algo == PI_AGM ? 1 : threads;
     c.algo = algo;

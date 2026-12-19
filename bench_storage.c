@@ -500,6 +500,7 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     /* fill the file once with incompressible data (reads must not hit unwritten, all-zero extents) */
     g_st_stage = "Creating the test file";
     if (posix_memalign((void **)&buf, 4096, 1u << 20)) { close(fd); free(x); return -1; }
+    busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
     {
         uint64_t s = 0x243F6A8885A308D3ull, off;
         size_t i;
@@ -1064,8 +1065,9 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     slc_knee_init(x->k);
     if (!slc_resolve(c, &x->r, why, wn)) { free(x->k); free(x); return -1; }
     x->t_before = x->t_max = storage_temp_c(&x->r.w);
+    busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
     if (x->r.trace) slc_trace_loop(x, cancel);
-    else if (slc_real_run(x, cancel, why, wn) < 0) { g_st_stage = ""; free(x->k); free(x); return -1; }
+    else if (slc_real_run(x, cancel, why, wn) < 0) { busy_end(NULL); g_st_stage = ""; free(x->k); free(x); return -1; }
     g_st_stage = "";
     /* the run ended first (the write limit, Stop, the margin, ...): a slowdown of 5 s or more at its end still counts,
        marked less certain; an I/O error's last seconds say nothing about the cache (also when Stop was pressed too: the

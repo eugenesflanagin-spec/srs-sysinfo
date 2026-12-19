@@ -9,6 +9,7 @@
 #ifndef BENCH_H
 #define BENCH_H
 
+#include "busy.h"   /* 4.3: busy_begin / busy_end for every engine */
 #include "sec.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -76,10 +77,20 @@ typedef struct {
 int bench_ask_text(const bench_ask *a, char *title, size_t tn, char *body, size_t bn);
 
 /* ---- shared by the benchmarks ---- */
-/* render through fn into ~/.cache/srs/bench-<name>.txt, and into o when o is not NULL */
+/* 4.3 (spec 8): every engine calls busy_begin(BUSY_CPU_RUN or BUSY_IO_RUN) (busy.h) once, at the start of its measured part
+   and before every path that reaches bench_save_render; an engine that returns early after it, with nothing rendered,
+   calls busy_end(NULL). bench_save_render and bench_history_add end the run themselves (busy_end is idempotent). */
+/* render through fn into ~/.cache/srs/bench-<name>.txt, and into o when o is not NULL; 4.3: when another program was busy
+   during the run, a "Warning: another program ..." line in orange after the result (before the live CPU settings note) */
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o);
-/* one line per run in ~/.cache/srs/bench-history.tsv: time, test, settings, result, build */
+/* one line per run in ~/.cache/srs/bench-history.tsv: time, test, settings, result, build, and (4.3) other_cpu_pct
+   (the other programs' share of the whole CPU, %.0f; "-" = not measured), busiest (that program's name, "-" = none),
+   busiest_core_pct (its % of one core, "-" = none), mem_mts and mb_bytes ("-" unless bench_history_mem set them). No
+   field is ever empty. A file written before 4.3 (5 columns) is appended to as it is: readers take a missing field as "-". */
 void bench_history_add(const char *test, const char *params, const char *result);
+/* 4.3: the next bench_history_add's mem_mts and mb_bytes (set by Cache & Memory just before its line); used once, then
+   "-" again. NULL or "" = "-"; at most 31 bytes each. */
+void bench_history_mem(const char *mem_mts, const char *mb_bytes);
 /* "gcc 15.2.1, x86-64-v3 (AVX2), optimised": results only compare between alike builds */
 const char *bench_build_tag(void);
 

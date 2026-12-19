@@ -1170,6 +1170,7 @@ int bench_compute(const cp_cfg *cfg, srs_out *o, volatile int *cancel)
     r->seconds = c.seconds;
     r->run_mask = c.run_mask;
     strftime(r->when, sizeof r->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (before the self-test: a failed one renders too) */
     g_stage = "Self-test";
     r->self_ok = cp_selftest(r->self, sizeof r->self);
     for (t = 0; t < CP_NTEST && r->self_ok; t++) {

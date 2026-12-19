@@ -499,6 +499,7 @@ int bench_gpu(const gpu_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
         gpu_release();
         return -1;
     }
+    busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
     for (k = 0; k < GT_N && !x->failed; k++) {
         t = gpu_test_order[k];
         if (!is_arith(t) || !(want & (1u << t))) continue;

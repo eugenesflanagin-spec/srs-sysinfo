@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/bench-history-cpu-test.sh - 4.2.2: CPU Benchmark and CPU IPI Delay write one Benchmark History line per run.
 # Real runs through the CLI (1 s, 2 CPUs), then a small test program that includes bench.c to check the line text
-# for a Stopped run, a CPU without SMT, one-kind-only runs and a run that measured nothing.
+# for a Stopped run, a CPU without SMT, one-kind-only runs and a run that measured nothing. 4.3: a history file written
+# before 4.3 (5 columns) is appended to as it is, and the Benchmark History view still reads it.
 # Short runs only (a few seconds in all). Results go to a throw-away HOME, so the real run history is not touched.
 #
 #   tests/bench-history-cpu-test.sh [BINARY]     default: dist/native/sysreport-search (make native)
@@ -55,6 +56,12 @@ static int pairs(int c) { return c ^ 1; }   /* 0-1, 2-3 are siblings */
 int main(void)
 {
     char b[400];
+    {   /* 4.3: an old 5-column history file (OLD_HOME, written before 4.3) is appended to as it is; first, so no busy run is known */
+        const char *old = getenv("OLD_HOME");
+        char home[1024];
+        snprintf(home, sizeof home, "%s", getenv("HOME"));
+        if (old) { setenv("HOME", old, 1); bench_history_add("prime", "limit=100 threads=1", "0.001 s count=25 unchecked"); setenv("HOME", home, 1); }
+    }
     brow r[3] = { { 0, 100, 10 }, { 1, 300, 30 }, { 2, 200, 20 } };
     double m4[16] = { 0, 10, 50, 60, 10, 0, 70, 80, 50, 70, 0, 20, 60, 80, 20, 0 };
     double m2[4] = { 0, 40, 40, 0 };
@@ -81,7 +88,11 @@ SECS=$(make -s -C "$SRC" --no-print-directory --eval 'srs-print-secs:; @echo $(S
 ( cd "$SRC" && /usr/bin/gcc -std=c11 -Wall -Wextra -Wno-format-truncation -O2 -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread \
     -DSRS_NO_MAIN -I"$SRC" -o "$TMP/harness" "$TMP/harness.c" core.c cli.c plat_posix.c $SECS -lm ) 2>"$TMP/build.log"
 [ -x "$TMP/harness" ] || { cat "$TMP/build.log"; bad "test program does not build"; exit 1; }
-out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 "$TMP/harness")
+OH=$TMP/old-home
+mkdir -p "$OH/.cache/srs"
+printf 'time\ttest\tsettings\tresult\tbuild\n2026-01-02 03:04:05\tcrypto\tthreads=2 seconds=1.0\taes-hw 1/2 aes-c 3/4 sha-hw 5/6 sha-c 7/8 MB/s\tgcc 15.2, x86-64-v3 (AVX2), optimised\n' >"$OH/.cache/srs/bench-history.tsv"
+cp "$OH/.cache/srs/bench-history.tsv" "$TMP/old.tsv"
+out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH "$TMP/harness")
 g() { grep "^$1|" <<<"$out" | cut -d'|' -f2-; }
 [ "$(g T1)" = "600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "full run" || bad "T1: $(g T1)"
 [ "$(g T2)" = "(partial) 600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "Stopped run is prefixed (partial)" || bad "T2: $(g T2)"
@@ -97,6 +108,17 @@ grep -qE '^mode=benchmark-as seconds=0.1 cpus=2	\(partial\) [0-9]+ DMIPS, [0-9]+
     && ok "stopped real run: (partial), exactly 2 CPUs measured: $hl" || bad "stopped real run line: $hl"
 [ "$(g RC0)" = 1 ] && [ "$(grep -c 'benchmark-pp' "$H")" = 0 ] && [ "$(wc -l <"$H")" = 4 ] \
     && ok "stopped before any CPU was measured: no history line" || bad "empty stopped run: RC0=$(g RC0), lines $(wc -l <"$H")"
+echo "== 4.3: an old 5-column history file stays readable"
+OT=$OH/.cache/srs/bench-history.tsv
+[ "$(head -2 "$OT")" = "$(cat "$TMP/old.tsv")" ] && ok "header and old row kept as they were (the file is not rewritten)" || bad "old file changed: $(head -2 "$OT")"
+[ "$(wc -l <"$OT")" = 3 ] && [ "$(tail -1 "$OT" | awk -F'\t' '{print NF}')" = 10 ] && [ "$(tail -1 "$OT" | cut -f2)" = prime ] \
+    && ok "one new row, 10 columns" || bad "new rows: $(tail -n +3 "$OT")"
+[ "$(tail -1 "$OT" | cut -f6-10)" = "$(printf -- '-\t-\t-\t-\t-')" ] && ok "no busy run known: the five new columns are '-'" || bad "new columns: $(tail -1 "$OT" | cut -f6-10)"
+view=$(HOME=$OH "$BIN" '-save=[bench-history]' 2>&1)
+grep -q 'Other programs' <<<"$view" && ok "the view has an Other programs column" || bad "no Other programs column"
+grep 'crypto' <<<"$view" | grep -q 'aes-hw 1/2' && grep 'crypto' <<<"$view" | grep -qE ' -$' && ok "the old row is shown, Other programs '-'" \
+    || bad "old row: $(grep crypto <<<"$view")"
+grep 'limit=100' <<<"$view" | grep -qE ' -$' && ok "the new row without busy figures: '-'" || bad "new row: $(grep limit=100 <<<"$view")"
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "bench-history-cpu-test: all passed" || echo "bench-history-cpu-test: SOME FAILED"
 exit $fail

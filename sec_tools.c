@@ -193,7 +193,7 @@ static void s_prime(srs_out *o)
 /* [bench-history] - the run history of the CPU Benchmark, IPI Delay, SRS Pi, Crypto, Prime sieve and the other benchmarks, newest first */
 static void s_bench_history(srs_out *o)
 {
-    static const int tabs[] = { 150, 220, 520, 980 };
+    static const int tabs[] = { 150, 220, 520, 980, 1290 };
     char path[1100], *txt, *lines[400];
     const char *h = getenv("HOME");
     int n = 0, i;
@@ -212,17 +212,32 @@ static void s_bench_history(srs_out *o)
             lines[n++] = l;
         }
     }
-    so_tabs(o, tabs, 4);
-    so_row(o, 5, (const char *const[]){ "When", "Test", "Settings", "Result", "Build" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+    so_tabs(o, tabs, 5);
+    so_row(o, 6, (const char *const[]){ "When", "Test", "Settings", "Result", "Build", "Other programs" },
+           (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = n - 1; i >= 0; i--) {
-        char *c[5] = { "", "", "", "", "" }, *save = NULL, *f;
-        int k = 0;
-        for (f = strtok_r(lines[i], "\t", &save); f && k < 5; f = strtok_r(NULL, "\t", &save)) c[k++] = f;
-        so_row(o, 5, (const char *const *)c, (const int[]){ C_GRAY, C_PURPLE, C_VALUE, strstr(c[3], "WRONG") ? C_RED : C_BLACK, C_GRAY });
+        /* 4.3: time, test, settings, result, build, other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes; a line
+           written before 4.3 has only the first five: the rest are "-" */
+        char *c[10] = { "", "", "", "", "", "-", "-", "-", "-", "-" }, *save = NULL, *f, other[128];
+        int k = 0, busy = 0;
+        for (f = strtok_r(lines[i], "\t", &save); f && k < 10; f = strtok_r(NULL, "\t", &save)) c[k++] = f;
+        if (strcmp(c[5], "-")) {   /* measured: the other programs' share of the whole CPU, and the busiest one */
+            double tot = atof(c[5]), core = strcmp(c[7], "-") ? atof(c[7]) : 0;
+            busy = tot >= BUSY_TOTAL_WARN_PCT || core >= BUSY_CORE_WARN_PCT;   /* the result line's own rule (busy.h) */
+            if (strcmp(c[6], "-")) snprintf(other, sizeof other, "%s%s %% of the CPU, %.15s %s %% of one core", busy ? "BUSY: " : "", c[5], c[6], c[7]);
+            else snprintf(other, sizeof other, "%s%s %% of the CPU", busy ? "BUSY: " : "", c[5]);
+        } else snprintf(other, sizeof other, "-");
+        c[5] = other;
+        so_row(o, 6, (const char *const *)c,
+               (const int[]){ C_GRAY, C_PURPLE, C_VALUE, strstr(c[3], "WRONG") ? C_RED : C_BLACK, C_GRAY, busy ? C_ORANGE : C_GRAY });
     }
     so_par(o);
     so_note(o, "Compare results only between runs with the same settings and the same Build: a package built for any x86-64 CPU "
                "scores lower than one built for this CPU (-march=native).");
+    so_note(o, "Other programs: how much of the whole CPU other programs used during the run, and the busiest of them (its share "
+               "of one core); \"-\" = not measured (runs before SRS 4.3). BUSY: another program used 10 % or more of the whole "
+               "CPU, or one program 50 % or more of one core - that run's result is likely lower than this PC can do; run it "
+               "again with the other program closed before you compare it.");
     free(txt);
 }
 

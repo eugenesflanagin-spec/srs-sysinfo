@@ -21,5 +21,8 @@ proc-c  only the family, after proc-b: 503 ended and was reaped (its 150 + 20 mo
         cutime/cstime), so the family's ticks grow by 20, not 170 (a reaped child is never counted twice).
 run     the SRS_TEST_BUSY_PROC test hook layout: begin -> proc-a, end -> proc-b, wall_s = 10 (seconds). Any run under it:
         valid, warn 2, amiberry 58 % of one core (3.625 % of the whole CPU); total 6.125 % (CPU run) or 4.25 % (IO run).
+quiet   a run on a quiet PC, in the same begin/ + end/ + wall_s (10 s) layout (tests/busy-bench-test.sh): 4 CPUs; only
+        this process (pid 500, 500 ticks) and systemd (pid 1, no ticks) run, and stat's busy time grows by exactly this
+        process's 500 ticks of 4000. Any run under it: valid, warn 0, total 0 %, no busiest other program ("").
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
