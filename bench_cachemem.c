@@ -1015,7 +1015,7 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
                 bench_cmp_add(&x->cmp, nm, x->mib ? v * 1.048576 : v, BENCH_HIGHER, "%s", cell);
             }
         }
-    bench_cmp_run(&x->cmp, "cachemem", params, 1);
+    bench_cmp_run(&x->cmp, "cachemem", params, !x->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("cachemem", cm_render, x, o);
     res[0] = 0;
     for (lv = 0; lv < CM_NLEVEL; lv++) {

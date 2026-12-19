@@ -773,7 +773,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
                 bench_cmp_add(&x->cmp, nm, v, hr[h].dir, v >= 100 ? "%.0f %s" : "%.2f %s", v, hr[h].unit);
             }
         }
-        bench_cmp_run(&x->cmp, "gpucompare", params, !x->failed);
+        bench_cmp_run(&x->cmp, "gpucompare", params, !x->failed && !x->stopped);   /* a Stopped run is compared, never saved */
         bench_save_render("gpucompare", cmp_render, x, o);
         resl[0] = 0;
         for (c = 0; c < r->ncol; c++) {

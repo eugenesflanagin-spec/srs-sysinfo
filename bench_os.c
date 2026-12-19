@@ -1139,7 +1139,7 @@ int bench_os(const os_cfg *cfg, os_result *res, srs_out *o, volatile int *cancel
         os_fmt_ns(v, sizeof v, tick ? w->p99 : w->med);
         bench_cmp_add(&rc.cmp, tick ? "tick1ms p99" : x.key[g], tick ? w->p99 : w->med, BENCH_LOWER, "%s", v);
     }
-    bench_cmp_run(&rc.cmp, "os-latency", params, 1);
+    bench_cmp_run(&rc.cmp, "os-latency", params, !r->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("os-latency", os_render, &rc, o);
     hist[0] = 0;
     hist_part(hist, sizeof hist, &x, "getpid", "getpid", 0);

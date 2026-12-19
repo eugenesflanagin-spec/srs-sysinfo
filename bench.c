@@ -1346,7 +1346,7 @@ int bench_latency(long max_bytes, srs_out *o)
             snprintf(nm, sizeof nm, "%ld KiB 2M pages", c.size[i] / 1024);
             bench_cmp_add(&c.cmp, nm, c.ns2m[i], BENCH_LOWER, "%.2f ns", c.ns2m[i]);
         }
-        bench_cmp_run(&c.cmp, "latency", params, 1);
+        bench_cmp_run(&c.cmp, "latency", params, !c.stopped);   /* a Stopped run is compared, never saved */
     }
     bench_save_render("latency", lat_fn, &c, o);
     g_lat = c;

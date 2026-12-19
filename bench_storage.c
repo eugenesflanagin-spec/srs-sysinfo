@@ -544,7 +544,7 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
                 fmt_mbs(v, sizeof v, x->r[t][k].mbs);
                 bench_cmp_add(&x->cmp, nm, x->r[t][k].mbs, BENCH_HIGHER, "%s", v);
             }
-        bench_cmp_run(&x->cmp, "storage", params, !x->err);
+        bench_cmp_run(&x->cmp, "storage", params, !x->err && !x->cancelled);   /* a Stopped run is compared, never saved */
     }
     bench_save_render("storage", st_render, x, o);
     snprintf(res, sizeof res, "seq %.0f/%.0f, 4K-%s %.0f/%.0f, 4K-Q1T1 %.1f/%.1f MB/s (read/write)%s", x->r[0][0].mbs, x->r[0][1].mbs,

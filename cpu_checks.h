@@ -132,7 +132,7 @@ typedef struct {
     char busy_prog[16]; double busy_core_pct;
     /* 4.3 Task 20: Efficiency's "work per joule" row with its vs last / vs best (bench_cmp.h), worked out once when the check
        ends: a small text table and its note lines, as the report shows them ("" = no score, or not an Efficiency check) */
-    char eff_cmp[700];
+    char eff_cmp[900];
 } cpk_status;
 
 #define CPK_ASK (-2)

@@ -17,14 +17,14 @@
 
 Every row is saved with exactly this name and unit. "Higher" = higher is better (dir 1), "lower" = lower is better
 (dir -1). None of these tests has older (legacy) rows: their comparisons start with the first 4.3 run. A row that was not
-measured (0) is never saved.
+measured (0) is never saved, and no row of a Stopped run of any test is saved (it is still compared and shown).
 
 | Test (`bench-rows.tsv` test) | Row names | Unit | dir | Saved when |
 |---|---|---|---|---|
 | `ipi-delay` | `sibling avg`, `cross-core avg` (the history line's averages: pairs that share a core, pairs on different cores) | ns | -1 | a finished run (a stopped one has no result) |
 | `latency` (Memory Latency: no history line) | `<N> KiB 4K pages`, `<N> KiB 2M pages` for each block size (N = the block size in KiB) | ns | -1 | every measured size; options `largest=<bytes>` |
 | `prime` | `time` | s | -1 | not when the count is WRONG |
-| `storage` | `seq read`, `seq write`, `4K queued read`, `4K queued write` (Q32T16; Light profile Q8T4 - the profile is in the options), `4K Q1T1 read`, `4K Q1T1 write` | MB/s (average) | 1 | not after an I/O error; a test a Stop cut short is not saved |
+| `storage` | `seq read`, `seq write`, `4K queued read`, `4K queued write` (Q32T16; Light profile Q8T4 - the profile is in the options), `4K Q1T1 read`, `4K Q1T1 write` | MB/s (average) | 1 | not after an I/O error or a Stop |
 | `storage-slc` | `cache size`, `cache speed`, `after cache speed` | GB; MB/s; MB/s | 1 | only when the drop was found; not after an I/O error or a Stop |
 | `net` | `loopback TCP 1 stream`, `loopback TCP streams`, `loopback UDP`, `download 1 stream`, `download streams`, `upload 1 stream`, `upload streams` | Mbit/s | 1 | each test that ran |
 | `net` | `loopback TCP round trip`, `loopback UDP round trip`, `connect`, `DNS first lookup` | ms (medians; DNS: the first lookup) | -1 | each test that ran |
@@ -44,8 +44,10 @@ Notes on D-19's own rows as the engines save them:
   rows and shows `-` for them; its cache rows are saved as usual.
 - `benchmark-*` (CPU Benchmark): only the totals (`total DMIPS`, `total MWIPS`); no per-CPU rows. A Stopped run has no
   rows at all (its totals are partial sums).
-- `crypto`, `compute`, `os-latency`, `pi`: as D-19's table; a cell a Stop never reached, a WRONG test and a failed
-  self-test are not saved. `os-latency` saves every measured row by its key (the median), plus `tick1ms p99`.
+- `crypto`, `compute`, `os-latency`, `pi`: as D-19's table; a Stopped run, a WRONG test and a failed self-test are not
+  saved. `os-latency` saves every measured row by its key (the median), plus `tick1ms p99`.
+- `cachemem` older runs: Benchmark History lines keep the numbers in the run's own unit (MB/s or MiB/s), and lines from
+  before 4.3 do not say which. D-19's legacy reading takes them as MB/s.
 
 ### Docs to fold
 
@@ -57,7 +59,7 @@ programs were using the CPU (the line under the table says so in words). When th
 line from before SRS 4.3, the result says **older run**. When Boot Check saw a setting change since the compared run, the
 result says, for example, `settings changed since that run: FCLK, CO - see Boot Check`. The first run of a test with
 given options says "Nothing to compare with yet". A run that was stopped part-way, gave a wrong result or failed its
-self-test is never kept for later comparisons (rows it did not finish are simply left out). CPU Checks > Efficiency shows
+self-test is never kept for later comparisons. CPU Checks > Efficiency shows
 the same two columns on its **Work per joule** row; an Efficiency check during which another program was busy is not
 kept for later comparisons.
 

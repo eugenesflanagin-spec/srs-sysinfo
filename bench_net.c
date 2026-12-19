@@ -1115,7 +1115,7 @@ int bench_net(const net_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
         bench_cmp_add(&x->cmp, "connect", r->conn[0].done ? r->conn[0].med : 0, BENCH_LOWER, "%.1f ms", r->conn[0].med);
         bench_cmp_add(&x->cmp, "DNS first lookup", r->dns_first, BENCH_LOWER, "%.1f ms", r->dns_first);
     }
-    bench_cmp_run(&x->cmp, "net", params, 1);
+    bench_cmp_run(&x->cmp, "net", params, !x->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("net", net_render, x, o);
     res[0] = 0;
     if (x->ran_local)

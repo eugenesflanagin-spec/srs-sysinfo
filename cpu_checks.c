@@ -595,7 +595,7 @@ static struct {
     /* the steps: busy cores = sel_*[st_lo .. st_hi) running st_load (a CL_* id, or CPK_LOAD_SPIN) */
     int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
     double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
-    char eff_cmp[700];          /* 4.3 Task 20: see cpk_status */
+    char eff_cmp[900];          /* 4.3 Task 20: see cpk_status */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
     cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
@@ -1417,7 +1417,7 @@ static char *vf_report_text(const cpk_status *st)
    busy mark from busy_last(), which a CPU check does not set (it has its own window): see the report of Task 20. */
 static void eff_compare(void)
 {
-    char opts[64], last[40], best[40], *b, note[300] = "";
+    char opts[64], last[40], best[40], *b, note[600] = "";
     size_t n, l = 0;
     bcmp_row row;
     bcmp_cmp k;
@@ -1447,10 +1447,10 @@ static void eff_compare(void)
         l += (size_t)snprintf(b + l, n - l, "%-16s %-28s %-18s %s\n", "", "This run", "vs last", "vs best");
         if (l < n) l += (size_t)snprintf(b + l, n - l, "%-16s %-28s %-18s %s\n", "Work per joule", v, last, best);
     }
-    if (!have) snprintf(note, sizeof note, "Nothing to compare with yet: vs last and vs best start with the next Efficiency run of the same length on the same cores.\n");
+    if (!have) snprintf(note, sizeof note, "Nothing to compare with yet: vs last and vs best start with the next Efficiency run of the same length with the same number of threads.\n");
     else {
         size_t m = 0;
-        m += (size_t)snprintf(note + m, sizeof note - m, "vs last = the newest earlier Efficiency run of the same length on the same cores, vs best = the best "
+        m += (size_t)snprintf(note + m, sizeof note - m, "vs last = the newest earlier Efficiency run of the same length with the same number of threads, vs best = the best "
                               "one while no other program was busy; + = more work per joule (better).\n");
         if (m < sizeof note && ((k.have_last && k.in_noise_last) || (k.have_best && k.in_noise_best)))
             m += (size_t)snprintf(note + m, sizeof note - m, "~ = within normal variation (+/- %.1f %%).\n", k.noise_pct);

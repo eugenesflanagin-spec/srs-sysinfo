@@ -1462,7 +1462,7 @@ static void cmp_group(wk_result *r, bench_cmp *cmp, int g)
 #undef CADD
     wk_params(r, params, sizeof params);
     snprintf(test, sizeof test, "work-%s", wk_group_id[g]);
-    bench_cmp_run(cmp, test, params, 1);
+    bench_cmp_run(cmp, test, params, !r->cancelled);   /* a Stopped run is compared, never saved */
 }
 
 static void hist_add(wctx *x, int g)

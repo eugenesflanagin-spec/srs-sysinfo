@@ -490,7 +490,7 @@ int bench_crypto(int threads, double secs, int all_only, srs_out *o)
                 snprintf(nm, sizeof nm, "%s %s", id[t], k ? "all threads" : "1 thread");
                 bench_cmp_add(&c.cmp, nm, c.v[t][k], BENCH_HIGHER, "%.0f MB/s", c.v[t][k]);
             }
-    bench_cmp_run(&c.cmp, "crypto", params, 1);
+    bench_cmp_run(&c.cmp, "crypto", params, !c.stopped);   /* a Stopped run is compared, never saved */
     bench_save_render("crypto", crypto_render, &c, o);
     if (all_only)   /* the 1-thread values were not measured: "-", never a 0 that reads like a result */
         snprintf(res, sizeof res, "aes-hw -/%.0f aes-c -/%.0f sha-hw -/%.0f sha-c -/%.0f MB/s 1-THREAD-SKIPPED%s",
