@@ -30,11 +30,14 @@ int  x3d_mode_value(char *out, size_t n);                /* for Boot Check: 0 = 
 
 /* "Run on" (SRS 4.3, stream F4): whole CPU / one CCD for the CPU and Cache & Memory benchmarks, on two-CCD chips only.
  * Only the benchmark's own threads are pinned, by the caller; these helpers read, they change nothing.
- * x3d_run_choices: whole CPU first (ccd[0] = X3D_RUN_ALL, "whole CPU"), then CCD 0, CCD 1 ...; returns how many it wrote
- *   (at most max), 0 when the CPU has fewer than 2 CCDs (the choice is hidden). "(V-Cache)" follows ccd[i].vcache: only the
+ * Offered only on a two-CCD AMD chip: exactly 2 L3 caches (x->nccd == 2) and /proc/cpuinfo, read under the same
+ * SRS_TEST_SYSFS_ROOT rule as x3d_read, says AMD (vendor_id AuthenticAMD or "AMD" in the model name). Not on one-CCD
+ * chips, Intel / Arm CPUs with two L3s, Threadripper / EPYC (3 or more), or when cpuinfo cannot be read.
+ * x3d_run_choices: whole CPU first (ccd[0] = X3D_RUN_ALL, "whole CPU"), then CCD 0, CCD 1; returns how many it wrote
+ *   (at most max), 0 when Run on is not offered (the choice is hidden). "(V-Cache)" follows ccd[i].vcache: only the
  *   CCD with the larger L3 of an X3D chip, both on a V-Cache-on-both chip, neither on a non-X3D chip.
- * x3d_run_parse: "all" -> *ccd = X3D_RUN_ALL (on any CPU); "ccdN" -> *ccd = N when the CPU has 2 or more CCDs and N is
- *   one of them (no sign, no leading zero, nothing after); returns 0 = good, -1 = bad or not on this CPU (*ccd unchanged).
+ * x3d_run_parse: "all" -> *ccd = X3D_RUN_ALL (on any CPU); "ccd0" / "ccd1" -> 0 / 1 only where Run on is offered
+ *   (no sign, no leading zero, nothing after); returns 0 = good, -1 = bad or not on this CPU (*ccd unchanged).
  *   X3D_RUN_ALL is also -1: test the return, never *ccd.
  * x3d_run_cpus: that CCD's online logical CPUs (X3D_RUN_ALL: every online CPU of every CCD), ascending, at most max;
  *   returns the count (0 = none / not a CCD of this CPU). Offline CPUs are left out (cpuN/online, read now, under the
@@ -42,7 +45,7 @@ int  x3d_mode_value(char *out, size_t n);                /* for Boot Check: 0 = 
  *   this count (it is 0 on a CPU whose L3 could not be read); a 0 for a chosen CCD means refuse the run.
  * x3d_run_label: "whole CPU", "CCD 0 (V-Cache)", "CCD 1". */
 #define X3D_RUN_ALL (-1)
-int  x3d_run_choices(const x3d_info *x, int *ccd, char label[][40], int max);  /* 0 when fewer than 2 CCDs (choice hidden) */
+int  x3d_run_choices(const x3d_info *x, int *ccd, char label[][40], int max);  /* 0 when not a two-CCD AMD chip (choice hidden) */
 int  x3d_run_parse(const char *arg, const x3d_info *x, int *ccd);  /* "all" / "ccd0" / "ccd1"; -1 = bad or not on this CPU */
 int  x3d_run_cpus(const x3d_info *x, int ccd, int *cpus, int max);  /* that CCD's online logical CPUs; count */
 void x3d_run_label(const x3d_info *x, int ccd, char *out, size_t n);  /* "whole CPU", "CCD 0 (V-Cache)", "CCD 1" */

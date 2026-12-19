@@ -470,6 +470,40 @@ static void t_run_choices_9950(void)   /* a two-CCD chip without V-Cache: the ch
     for (i = 0; i < n && i < 8; i++) CHECK_LACKS(label[i], "V-Cache");
 }
 
+static void t_run_only_two_ccd_amd(void)   /* fix round 1: offered only with exactly 2 L3s on an AMD CPU */
+{
+    x3d_info x;
+    int ccd[20], c;
+    char label[20][40];
+    /* Intel two-socket server: two L3 caches, not CCDs */
+    CHECK_INT(read_run("xeon-2socket", &x), 0);
+    CHECK_INT(x.nccd, 2);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &x, &c), -1); CHECK_INT(c, 7);
+    c = 7; CHECK_INT(x3d_run_parse("all", &x, &c), 0); CHECK_INT(c, X3D_RUN_ALL);
+    /* arm64 with two L3 caches, cpuinfo without vendor or model name */
+    CHECK_INT(read_run("arm-2l3-no-model-name", &x), 0);
+    CHECK_INT(x.nccd, 2);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &x, &c), -1); CHECK_INT(c, 7);
+    /* an AMD CPU with 4 L3s (Threadripper / EPYC-like; built by hand on the AMD tree 2ccd-9950) */
+    CHECK_INT(read_run("2ccd-9950", &x), 0);
+    x.ccd[2] = x.ccd[0]; x.ccd[3] = x.ccd[1]; x.nccd = 4;
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd2", &x, &c), -1); CHECK_INT(c, 7);
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &x, &c), -1); CHECK_INT(c, 7);
+    c = 7; CHECK_INT(x3d_run_parse("all", &x, &c), 0); CHECK_INT(c, X3D_RUN_ALL);
+    /* two L3s but /proc/cpuinfo not readable (the no-cpuinfo tree as the test root): not offered */
+    CHECK_INT(read_run("2ccd-9950", &x), 0);
+    setenv("SRS_TEST_SYSFS_ROOT", fix("no-cpuinfo"), 1);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd1", &x, &c), -1); CHECK_INT(c, 7);
+    /* the same info with the AMD tree as the root again: offered */
+    setenv("SRS_TEST_SYSFS_ROOT", fix("2ccd-9950"), 1);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 3);
+    c = 7; CHECK_INT(x3d_run_parse("ccd1", &x, &c), 0); CHECK_INT(c, 1);
+}
+
 static void t_run_parse(void)
 {
     x3d_info one, two;
@@ -1369,6 +1403,7 @@ int main(void)
     t_run_choices_2ccd_x3d();
     t_run_choices_vcache_second();
     t_run_choices_9950();
+    t_run_only_two_ccd_amd();
     t_run_parse();
     t_run_cpus();
     t_pse_both();

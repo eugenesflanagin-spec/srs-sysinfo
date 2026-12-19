@@ -394,6 +394,17 @@ void x3d_render(struct srs_out *o, const x3d_info *x)
 
 static int nccd_of(const x3d_info *x) { return !x || x->nccd < 0 ? 0 : x->nccd > X3D_MAX_CCD ? X3D_MAX_CCD : x->nccd; }
 
+/* "Run on" is offered only on a two-CCD AMD chip: exactly 2 L3 caches, and /proc/cpuinfo (under the test root) says AMD
+   (vendor_id AuthenticAMD, or "AMD" in the model name). Not on Intel / Arm servers with two L3s (not CCDs), not on
+   Threadripper / EPYC with more (Task 33's CLI takes only ccd0 / ccd1), not when cpuinfo cannot be read */
+static int run_offered(const x3d_info *x)
+{
+    char model[256], vendor[64];
+    if (nccd_of(x) != 2) return 0;
+    if (!read_model(x3d_test_root(), model, sizeof model, vendor, sizeof vendor)) return 0;
+    return strstr(model, "AMD") || !strcmp(vendor, "AuthenticAMD");
+}
+
 void x3d_run_label(const x3d_info *x, int ccd, char *out, size_t n)
 {
     if (!out || !n) return;
@@ -404,7 +415,7 @@ void x3d_run_label(const x3d_info *x, int ccd, char *out, size_t n)
 int x3d_run_choices(const x3d_info *x, int *ccd, char label[][40], int max)
 {
     int n = 0, i, nc = nccd_of(x);
-    if (nc < 2 || !ccd || !label || max <= 0) return 0;      /* one CCD: nothing to choose, the choice is hidden */
+    if (!ccd || !label || max <= 0 || !run_offered(x)) return 0;   /* not a two-CCD AMD chip: the choice is hidden */
     ccd[n] = X3D_RUN_ALL;
     x3d_run_label(x, X3D_RUN_ALL, label[n], sizeof label[n]);
     n++;
@@ -418,7 +429,7 @@ int x3d_run_choices(const x3d_info *x, int *ccd, char label[][40], int max)
 int x3d_run_parse(const char *arg, const x3d_info *x, int *ccd)
 {
     const char *d;
-    int v = 0, nc = nccd_of(x);
+    int v = 0;
     if (!arg || !x || !ccd) return -1;
     if (!strcmp(arg, "all")) { *ccd = X3D_RUN_ALL; return 0; }
     if (strncmp(arg, "ccd", 3) || !arg[3] || (arg[3] == '0' && arg[4])) return -1;   /* "ccd01": refused */
@@ -427,7 +438,7 @@ int x3d_run_parse(const char *arg, const x3d_info *x, int *ccd)
         v = v * 10 + (*d - '0');
         if (v >= X3D_MAX_CCD) return -1;
     }
-    if (nc < 2 || v >= nc) return -1;                         /* only "all" on a one-CCD CPU; a CCD this CPU lacks */
+    if (v >= 2 || !run_offered(x)) return -1;                 /* only "all" unless a two-CCD AMD chip; ccd0 / ccd1 */
     *ccd = v;
     return 0;
 }
