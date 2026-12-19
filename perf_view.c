@@ -22,6 +22,7 @@
 #include "perf_admin.h"
 #include "perf_tray.h"
 #include "perf_procs.h"
+#include "pcie_pm.h"   /* 4.3 Task 37: the PCIe power-saving line under the Power Usage notes */
 
 #include <math.h>
 #include <stdio.h>
@@ -365,6 +366,11 @@ struct pv {
     char res_sig[512];
     int sel_kind, sel_idx;
     const char *want_res;
+    /* 4.3 Task 37: the PCIe power-saving summary under the Power Usage page's notes; read when that row is selected and at
+       most once a minute while it shows, never on every snapshot (it walks /sys/bus/pci/devices) */
+    GtkWidget *p_pcie;
+    char pcie_txt[400];
+    gint64 pcie_at;
     /* processes */
     GtkTreeStore *t_store;
     GtkTreeModel *t_filter, *t_sort;
@@ -1209,6 +1215,17 @@ static void stat_set(pv *v, int *nb, int *ns, int big, const char *k, const char
     }
 }
 
+/* 4.3 Task 37: the PCIe line, read again only when forced (the row was selected) or after a minute */
+static void pcie_refresh(pv *v, int force)
+{
+    gint64 now = g_get_monotonic_time();
+    pcie_pm p;
+    if (!force && v->pcie_at && now - v->pcie_at < 60 * G_USEC_PER_SEC) return;
+    v->pcie_at = now;
+    if (pcie_pm_read(&p) < 0) v->pcie_txt[0] = 0;
+    else pcie_pm_line(&p, v->pcie_txt, sizeof v->pcie_txt);
+}
+
 static void update_detail(pv *v)
 {
     const pd_snap *s = &v->v;
@@ -1405,6 +1422,11 @@ static void update_detail(pv *v)
     set_label(v->p_cap1, c1);
     set_label(v->p_cap2, c2);
     gtk_widget_set_visible(v->p_g2box, two);
+    if (v->sel_kind == K_PWR) {   /* 4.3 Task 37: under the idle-power notes */
+        pcie_refresh(v, 0);
+        set_label(v->p_pcie, v->pcie_txt);
+    }
+    gtk_widget_set_visible(v->p_pcie, v->sel_kind == K_PWR && v->pcie_txt[0]);
     if (v->sel_kind == K_CPU) {
         if (v->p_ncpu != s->ncpu) build_cpu_grid(v);
         gtk_stack_set_visible_child_name(GTK_STACK(v->p_bodystack), "cpus");
@@ -1438,6 +1460,7 @@ static void on_res_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer d)
     v->sel_kind = r->kind;
     v->sel_idx = r->idx;
     sync_nvme_ps(v);   /* 4.2.2: the Power Usage row selected = ask for the NVMe power states, any other = stop */
+    if (r->kind == K_PWR) pcie_refresh(v, 1);   /* 4.3 Task 37 */
     if (v->v.seq) update_detail(v);
 }
 
@@ -1523,6 +1546,13 @@ static GtkWidget *build_perf(pv *v)
         gtk_widget_set_no_show_all(v->p_smv[i], TRUE);
     }
     gtk_box_pack_start(GTK_BOX(right), gs, FALSE, FALSE, 0);
+    /* 4.3 Task 37: one wrapped line under the stats, shown on the Power Usage page only */
+    v->p_pcie = label("", 0, "pv-dim");
+    gtk_label_set_line_wrap(GTK_LABEL(v->p_pcie), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(v->p_pcie), TRUE);
+    gtk_widget_set_can_focus(v->p_pcie, FALSE);
+    gtk_widget_set_no_show_all(v->p_pcie, TRUE);
+    gtk_box_pack_start(GTK_BOX(right), v->p_pcie, FALSE, FALSE, 4);
     rs = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(rs), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(rs), TRUE);

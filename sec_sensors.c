@@ -1395,18 +1395,34 @@ static void sample_zones(ezone *z, int nz, int gui)
     for (i = 0; i < nz && i < 64; i++) { z[i].w = w[i]; z[i].j = j[i]; z[i].wait = st[i] == ES_WAIT; }
 }
 
+/* (4.3 Task 37) the kernel's standard charge-limit files (Documentation/ABI/testing/sysfs-class-power), shown only when
+   present, with plain-English labels: the thresholds are percentages, charge_behaviour lists its choices with the one in
+   use in brackets ("[auto] inhibit-charge force-discharge"), so only that word is shown */
+static const char *ps_label(const char *attr)
+{
+    if (!strcmp(attr, "charge_control_start_threshold")) return "Charging starts below";
+    if (!strcmp(attr, "charge_control_end_threshold")) return "Charging stops at";
+    if (!strcmp(attr, "charge_behaviour")) return "Charging behaviour";
+    return attr;
+}
+
 static void power_supplies(srs_out *o, int batteries_only)
 {
-    char **names;
-    int n = dir_list("/sys/class/power_supply", &names), i, shown = 0;
+    char **names, base[300];
+    int n, i, shown = 0;
+    /* (4.3 Task 37) a test's made-up root (SRS_TESTING=1 only, plat_test_root): plat_test_path redirects only hwmon / drm */
+    snprintf(base, sizeof base, "%s/sys/class/power_supply", plat_test_root());
+    n = dir_list(base, &names);
     for (i = 0; i < n; i++) {
         static const char *const attrs[] = { "type", "scope", "online", "status", "capacity", "capacity_level", "health",
                                              "technology", "manufacturer", "model_name", "serial_number", "cycle_count",
                                              "voltage_now", "current_now", "power_now", "energy_now", "energy_full",
-                                             "energy_full_design", "charge_now", "charge_full", "charge_full_design", NULL };
-        char d[300], t[64] = "";
+                                             "energy_full_design", "charge_now", "charge_full", "charge_full_design",
+                                             "charge_control_start_threshold", "charge_control_end_threshold",
+                                             "charge_behaviour", NULL };
+        char d[600], t[64] = "";
         int a;
-        snprintf(d, sizeof d, "/sys/class/power_supply/%s", names[i]);
+        snprintf(d, sizeof d, "%s/%s", base, names[i]);
         hw_str(d, "type", t, sizeof t);
         if (batteries_only && strcmp(t, "Battery") && strcmp(t, "UPS")) continue;
         so_par(o);
@@ -1417,6 +1433,20 @@ static void power_supplies(srs_out *o, int batteries_only)
             double x;
             if (!hw_str(d, attrs[a], v, sizeof v) || !*v) continue;
             if (!strcmp(attrs[a], "serial_number")) continue;   /* not shown */
+            if (!strncmp(attrs[a], "charge_control_", 15)) {
+                char w[128];
+                snprintf(w, sizeof w, "%s %%", v);
+                so_kv(o, ps_label(attrs[a]), C_VALUE, w);
+                continue;
+            }
+            if (!strcmp(attrs[a], "charge_behaviour")) {
+                const char *l = strchr(v, '['), *r = l ? strchr(l, ']') : NULL;
+                char w[64];
+                if (l && r && r > l + 1) snprintf(w, sizeof w, "%.*s", (int)(r - l - 1), l + 1);
+                else snprintf(w, sizeof w, "%s", v);
+                so_kv(o, ps_label(attrs[a]), C_VALUE, w);
+                continue;
+            }
             if (strstr(attrs[a], "_now") || strstr(attrs[a], "_full")) {
                 x = atof(v);
                 if (attrs[a][0] == 'v') snprintf(v, sizeof v, "%.3f V", x / 1e6);

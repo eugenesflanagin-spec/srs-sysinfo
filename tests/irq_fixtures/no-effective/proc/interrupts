@@ -1,0 +1,6 @@
+           CPU0       CPU1       CPU2       CPU3       CPU4       CPU5       CPU6       CPU7
+   0:         10          0          0          0          0          0          0          0  IO-APIC                  2-edge     timer
+  16:          0        300          0          0          0          0          0          0  IO-APIC                  16-fasteoi ehci_hcd:usb1
+  40:          5          0          0          0          0          0          0          0  PCI-MSI                  524288-edge nvme0q0
+  41:          0          0        900          0          0          0          0          0  PCI-MSI                  524289-edge nvme0q1
+ LOC:       1000       1000       1000       1000       1000       1000       1000       1000   Local timer interrupts

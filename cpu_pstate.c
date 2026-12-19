@@ -278,6 +278,27 @@ int cpw_ps_max_allowed(const cpw_ps_state *now, int core, long khz, long start_k
 
 /* ------------------------------------------------------------------ kernel-power programs (research B.4; moved here in 4.0 Task 8 so the client and srs-burnerd share one table) */
 static const char *d_base(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
+static void d_name_once(char *b, size_t n, const char *name)   /* ", "-separated, each name once */
+{
+    char tok[48], have[200];
+    snprintf(tok, sizeof tok, ", %s,", name);
+    snprintf(have, sizeof have, ", %s,", b);
+    if (strstr(have, tok)) return;
+    if (strlen(b) + strlen(name) + 3 < n) snprintf(b + strlen(b), n - strlen(b), "%s%s", b[0] ? ", " : "", name);
+}
+/* (4.3 Task 37) archmode (https://github.com/theofficalnoodles/ArchMode, idea only) is a bash script whose loop sub-commands
+   rewrite the governor / mode every few seconds: "scaling" (5 s), "automode" (10 s), "charger" (2 s; the loops run as
+   background copies of the script with the same command line). Only those are a conflict: "archmode status" (or any other
+   one-off sub-command, or none) run by hand is not, so archmode has no row in known[] and is never matched by comm (a script
+   started through its #! line has comm "archmode" whatever it runs). s = the script's argument, end = the end of cmdline */
+static int d_archmode_loop(const char *s, const char *end)
+{
+    const char *sub;
+    if (!s || strcmp(d_base(s), "archmode")) return 0;
+    sub = s + strlen(s) + 1;
+    if (sub >= end || !*sub) return 0;
+    return !strcmp(sub, "scaling") || !strcmp(sub, "automode") || !strcmp(sub, "charger");
+}
 void cpw_pstate_programs(const char *root, char *b, size_t n)
 {
     static const struct { const char *exe, *comm, *name; } known[] = {
@@ -330,16 +351,9 @@ void cpw_pstate_programs(const char *root, char *b, size_t n)
         }
         for (k = 0; k < sizeof known / sizeof known[0]; k++) {
             int hit = (a0[0] && !strcmp(d_base(a0), known[k].exe)) || (a1 && !strcmp(d_base(a1), known[k].exe)) || (known[k].comm && cm[0] && !strcmp(cm, known[k].comm));
-            char tok[48];
-            if (!hit) continue;
-            snprintf(tok, sizeof tok, ", %s,", known[k].name);
-            {
-                char have[200];
-                snprintf(have, sizeof have, ", %s,", b);
-                if (strstr(have, tok)) continue;   /* named once */
-            }
-            if (strlen(b) + strlen(known[k].name) + 3 < n) snprintf(b + strlen(b), n - strlen(b), "%s%s", b[0] ? ", " : "", known[k].name);
+            if (hit) d_name_once(b, n, known[k].name);
         }
+        if (d_archmode_loop(a1 ? a1 : (a0[0] ? a0 : NULL), cl + sizeof cl - 1)) d_name_once(b, n, "archmode");
     }
     closedir(d);
 }
