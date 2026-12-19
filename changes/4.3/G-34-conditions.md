@@ -11,7 +11,9 @@ with stream D (Task 35).
   - boost on or off;
   - the CPU clock range: the lowest `scaling_min_freq` and the highest `scaling_max_freq`, and the CPU's own range from
     `cpuinfo_min_freq` / `cpuinfo_max_freq`;
-  - the tuned profile, from `/etc/tuned/active_profile` (the file only: no `tuned-adm` runs during a run);
+  - the tuned profile, from `/etc/tuned/active_profile`, only while tuned runs: the file is not empty and
+    `/run/tuned/tuned.pid` exists (files only: no `tuned-adm` runs and no process is looked at; a stopped tuned leaves
+    the profile file behind);
   - the sched_ext scheduler;
   - the THP mode;
   - for a storage run, the drive's I/O scheduler.
@@ -41,7 +43,8 @@ with stream D (Task 35).
     - In a value, whitespace becomes "+", and ";", "=" and other characters outside printable ASCII become "_". A value
       that is "-" itself becomes "_".
     - Keys that a later SRS adds are skipped.
-    - A run with nothing known (no capture, a failed read) encodes as "-".
+    - A run with nothing known (no capture, a failed read) encodes as "-". So does a token that does not fit the
+      buffer whole (give it at least 320 bytes): a cut token could still decode with a wrong value.
     - "-", an empty string or garbage decodes as "no conditions" (-1).
   - `rc_diff`: "tuned profile powersave → throughput-performance; boost off → on", and how many settings differ.
     - The fixed order: tuned profile, governor, EPP, boost, lowest CPU clock, highest CPU clock, scheduler, THP, I/O
@@ -53,24 +56,24 @@ with stream D (Task 35).
 
 ### Tests
 
-- `tests/runcond_unit.c` (`make test-x3d`, 182 checks):
+- `tests/runcond_unit.c` (`make test-x3d`, 192 checks):
   - `t_rc_normal` (the exact line);
   - `t_rc_none_normal` (no warning);
   - `t_rc_warning_boost_off`, `t_rc_warning_min_locked` (not on a one-clock CPU),
     `t_rc_warning_max_capped` (a rounding within 1 % is not capped, a cap just past 1 % is), `t_rc_warning_powersave`
     (amd-pstate passive; no warning with an EPP);
-  - `t_rc_no_tuned_no_scx` (an empty `active_profile`; an Intel PC with intel_pstate, EPP on 6 of 8 CPUs and sched_ext
+  - `t_rc_no_tuned_no_scx` (an empty `active_profile`; a profile without `tuned.pid` -> left out, encoded "-"; an Intel PC with intel_pstate, EPP on 6 of 8 CPUs and sched_ext
     off; nothing known -> no line);
   - `t_rc_iosched` (adios; bad drive names are not read);
   - `t_rc_encode_roundtrip` (the exact token; encode, decode and encode again give the same string; values that are
-    cleaned up; nothing known -> "-");
+    cleaned up; nothing known -> "-"; a buffer too small, also one cutting inside max -> "-");
   - `t_rc_decode_garbage`;
   - `t_rc_diff` (the exact text with count 2; rounding is not a difference; boost moving the top; unknown on one side;
     all nine kinds; a small buffer);
   - `t_rc_capture_last`;
   - `t_rc_no_root` (with a test root and no THP hook, nothing of this PC is read).
 - New made-up trees (written by `tests/runcond_fixtures/make-fixtures.sh`, committed): `normal`, `boost-off`,
-  `min-locked`, `max-capped`, `powersave`, `no-tuned`, `no-scx`, `storage`.
+  `min-locked`, `max-capped`, `powersave`, `no-tuned`, `tuned-stopped`, `no-scx`, `storage`.
 - The link probe (`tests/x3d_probe.c`) now also calls all eight `rc_*` functions, linked from `$(T43LIB)` alone.
   `runcond.c`, `cpu_pstate.c` and `thp_info.c` joined `T43LIB`.
 
@@ -97,7 +100,7 @@ with stream D (Task 35).
     line with each result and kept in Benchmark History (4.3). SRS only reads them. *See: User Guide, Benchmarks, Run
     conditions.*"
   - T: "**tuned profile** - the set of power and performance settings the tuned service applies (for example
-    throughput-performance or powersave). SRS reads the active one from `/etc/tuned/active_profile`. *See: User Guide,
+    throughput-performance or powersave). SRS reads the active one from `/etc/tuned/active_profile` while tuned runs. *See: User Guide,
     Benchmarks, Run conditions.*"
 - **CREDITS.md** and **README.md** credits:
   "archmode by the ArchMode Contributors (theofficalnoodles), MIT licence, https://github.com/theofficalnoodles/ArchMode:

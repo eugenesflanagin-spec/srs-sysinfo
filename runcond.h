@@ -30,7 +30,9 @@ int  rc_warning(const rc_info *c, char *out, size_t n);  /* 1 = a line: boost of
                                                             highest capped below the CPU's range / governor powersave */
 void rc_encode(const rc_info *c, char *out, size_t n);   /* one token, no spaces or tabs: "gov=performance;epp=performance;
                                                             boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=
-                                                            scx_lavd;thp=always;io=-" ("-" = not known) */
+                                                            scx_lavd;thp=always;io=-" ("-" = not known). Give it at least
+                                                            320 bytes: a token that does not fit whole is "-" ("" when
+                                                            n < 2), never a cut one; nothing known (ok 0) is "-" too */
 int  rc_decode(const char *s, rc_info *c);        /* 0 ok; "-" or garbage → -1 */
 int  rc_diff(const rc_info *then, const rc_info *now, char *out, size_t n);   /* "tuned profile powersave → throughput-
                                                             performance; boost off → on"; number of differences */

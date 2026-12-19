@@ -9,12 +9,14 @@
 #
 #   normal      16 CPUs (8 cores), amd-pstate-epp active, governor performance, EPP performance, boost on, scaling range
 #               426189-5053000 kHz (the highest rounded 377 kHz below cpuinfo_max_freq 5053377: within the 1 % margin),
-#               tuned cachyos-gaming, sched_ext lavd, THP always
+#               tuned cachyos-gaming (and /run/tuned/tuned.pid: tuned runs), sched_ext lavd, THP always
 #   boost-off   normal with boost 0: cpuinfo_max_freq and scaling_max_freq fall to the nominal 4200000
 #   min-locked  normal with scaling_min_freq 5053000: the lowest clock locked to the highest
 #   max-capped  normal with scaling_max_freq 3000000 (the CPU can reach 5053377)
 #   powersave   amd-pstate passive (driver "amd-pstate", no EPP file), governor powersave
 #   no-tuned    normal with an empty /etc/tuned/active_profile (tuned off)
+#   tuned-stopped  normal with active_profile still "cachyos-gaming" but no /run/tuned/tuned.pid (tuned stopped: the
+#               file keeps the last profile)
 #   no-scx      an Intel PC: 8 CPUs, intel_pstate (no amd_pstate folder, no cpufreq/boost; intel_pstate/no_turbo 0),
 #               governor powersave, EPP balance_performance on CPUs 0-5 and performance on 6-7, range 800000-5400000,
 #               sched_ext state "disabled", no tuned folder, THP madvise
@@ -47,11 +49,12 @@ pc() {
     done
 }
 amd() { w "$1/sys/devices/system/cpu/amd_pstate/status" "$2"; w "$1/sys/devices/system/cpu/cpufreq/boost" "$3"; }
-tuned() { w "$1/etc/tuned/active_profile" "$2"; }
+# tuned <root> <profile>: tuned running (its pid file) with that profile
+tuned() { w "$1/etc/tuned/active_profile" "$2"; w "$1/run/tuned/tuned.pid" 4242; }
 scx() { w "$1/sys/kernel/sched_ext/state" "$2"; [ -z "${3:-}" ] || w "$1/sys/kernel/sched_ext/root/ops" "$3"; }
 thp() { w "$1/sys/kernel/mm/transparent_hugepage/enabled" "$2"; }
 
-for f in normal boost-off min-locked max-capped powersave no-tuned no-scx storage; do rm -rf "./$f"; done
+for f in normal boost-off min-locked max-capped powersave no-tuned tuned-stopped no-scx storage; do rm -rf "./$f"; done
 
 # normal <root> [boost] [smin] [smax] [cinfo_max]
 normal() {
@@ -67,6 +70,8 @@ normal min-locked 1 5053000 5053377
 normal max-capped 1 426189 3000000
 normal no-tuned
 : > no-tuned/etc/tuned/active_profile
+normal tuned-stopped
+rm -r tuned-stopped/run
 normal storage
 w storage/sys/block/nvme0n1/queue/scheduler "none mq-deadline kyber [adios] bfq"
 

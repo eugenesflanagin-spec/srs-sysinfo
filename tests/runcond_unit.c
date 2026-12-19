@@ -165,6 +165,17 @@ static void t_rc_no_tuned_no_scx(void)
                     "scheduler scx_lavd, THP always");
     CHECK_LACKS(line, "tuned");
 
+    /* tuned stopped: active_profile keeps the last profile, but /run/tuned/tuned.pid is gone - tuned is left out */
+    read_fixture("tuned-stopped", &c, NULL);
+    CHECK_STR(c.tuned, "");
+    rc_line(&c, line, sizeof line);
+    CHECK_LACKS(line, "tuned");
+    {
+        char tok[400];
+        rc_encode(&c, tok, sizeof tok);
+        CHECK(strstr(tok, ";tuned=-;") != NULL);
+    }
+
     /* an Intel PC: intel_pstate as the kernel names it, boost from intel_pstate/no_turbo, EPP on 6 of 8, no sched_ext, no tuned */
     read_fixture("no-scx", &c, NULL);
     CHECK_STR(c.driver, "intel_pstate");
@@ -252,10 +263,19 @@ static void t_rc_encode_roundtrip(void)
     rc_encode(NULL, tok, sizeof tok);
     CHECK_STR(tok, "-");
 
-    /* a small buffer: cut, still terminated */
+    /* a buffer too small for the whole token: "-" (never a cut token that still decodes with a wrong value) */
     read_fixture("normal", &c, NULL);
     rc_encode(&c, tok, 20);
-    CHECK_INT((long long)strlen(tok), 19);
+    CHECK_STR(tok, "-");
+    rc_encode(&c, tok, 54);   /* would have cut inside max: "...;max=5" */
+    CHECK_STR(tok, "-");
+    CHECK_INT(rc_decode(tok, &d), -1);
+    rc_encode(&c, tok, sizeof NORMAL_TOKEN - 1);   /* one byte short */
+    CHECK_STR(tok, "-");
+    rc_encode(&c, tok, sizeof NORMAL_TOKEN);       /* exactly fits */
+    CHECK_STR(tok, NORMAL_TOKEN);
+    rc_encode(&c, tok, 1);                         /* no room even for "-" */
+    CHECK_STR(tok, "");
 }
 
 static void t_rc_decode_garbage(void)

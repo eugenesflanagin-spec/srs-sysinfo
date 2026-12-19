@@ -16,7 +16,8 @@
  *   clocks    the lowest scaling_min_freq and the highest scaling_max_freq over the cores, and the CPU's own range
  *             (the lowest cpuinfo_min_freq, the highest cpuinfo_max_freq). 0 = not known. Every comparison of two clocks
  *             has a 1 % margin, so a driver's rounding (5053000 against 5053377 kHz) is never "capped" or a change.
- *   tuned     /etc/tuned/active_profile, as written ("" when missing or empty).
+ *   tuned     /etc/tuned/active_profile, as written, only while tuned runs (spec §14: "if tuned runs"): the file is not
+ *             empty and /run/tuned/tuned.pid exists (existence only). A stopped tuned leaves the file behind: "".
  *   scheduler sched_ext's root/ops when state is "enabled", named as SRS's OS Latency names it: "lavd_1.1.4_x86_64_..." ->
  *             "scx_lavd" (cut at the first '_', "scx_" in front); "sched_ext" when ops cannot be read.
  *   THP       the [chosen] word of transparent_hugepage/enabled through thp_info.c. Under a test root THP is read only
@@ -159,6 +160,17 @@ static void read_cpu(const char *root, rc_info *c)
     free(s);
 }
 
+/* tuned runs: its pid file is there (existence only; no process is looked at). A stopped tuned leaves active_profile behind */
+static int tuned_runs(const char *root)
+{
+    char p[512];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/run/tuned/tuned.pid", root);
+    if (!(f = fopen(p, "r"))) return 0;
+    fclose(f);
+    return 1;
+}
+
 static void read_sched(const char *root, rc_info *c)
 {
     char st[32], ops[128];
@@ -186,7 +198,7 @@ int rc_read(rc_info *c, const char *blockdev)
     memset(c, 0, sizeof *c);
     c->boost = -1;
     read_cpu(root, c);
-    if (rd_line(root, b, sizeof b, "/etc/tuned/active_profile") == 0) cpy(c->tuned, sizeof c->tuned, b);
+    if (rd_line(root, b, sizeof b, "/etc/tuned/active_profile") == 0 && b[0] && tuned_runs(root)) cpy(c->tuned, sizeof c->tuned, b);
     read_sched(root, c);
     read_thp(root, c);
     if (blockdev && blockdev_ok(blockdev) && rd_line(root, b, sizeof b, "/sys/block/%s/queue/scheduler", blockdev) == 0)
@@ -351,7 +363,8 @@ void rc_encode(const rc_info *c, char *out, size_t n)
     enc_val(&b, "sched", c->sched);
     enc_val(&b, "thp", c->thp);
     enc_val(&b, "io", c->iosched);
-    snprintf(out, n, "%s", t);
+    /* the whole token or "-": a cut token could still decode, with a wrong value ("...;max=5" = 5 MHz) */
+    snprintf(out, n, "%s", (!b.full && b.len + 1 <= n) ? t : n >= 2 ? "-" : "");
 }
 
 static int dec_str(const char *v, size_t vl, char *d, size_t n)
