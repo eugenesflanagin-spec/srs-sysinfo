@@ -6,6 +6,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../bootcheck.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1537,6 +1538,31 @@ static void t_render(void)
     free(now); free(good); free(prev);
 }
 
+/* the readers make no folder (the [bootcheck] item, a report run as root with the user's HOME): nothing stored, nothing made */
+static void t_readers_make_no_folders(void)
+{
+    char home[600], c[700], d[700], w[800];
+    snprintf(home, sizeof home, "%s/home-readers", scratch()); mkp(home);
+    setenv("HOME", home, 1);
+    snprintf(c, sizeof c, "%s/xc", home); setenv("XDG_CACHE_HOME", c, 1);
+    snprintf(d, sizeof d, "%s/xd", home); setenv("XDG_DATA_HOME", d, 1);
+    bc_snap *a = newsnap(), *b = newsnap();
+    snprintf(a->boot_id, sizeof a->boot_id, "%s", "0123456789abcdef0123456789abcdef");
+    a->parts = BC_PART_END; a->end.cls = BE_UNFINISHED;
+    bc_opts o = { .notify_clean = 1, .notify_software = 1 };
+    CHECK(bc_snap_for_boot(a->boot_id, b) == -1, "bc_snap_for_boot: nothing stored");
+    CHECK(bc_good(b) == -1, "bc_good: none");
+    CHECK(bc_prev(a, b) == -1, "bc_prev: none");
+    CHECK(bc_history(b, 1) == 0, "bc_history: none");
+    bc_end_due(a, &o);
+    struct stat st;
+    CHECK(stat(c, &st) == -1 && errno == ENOENT, "the readers made no cache folder");
+    CHECK(stat(d, &st) == -1 && errno == ENOENT, "the readers made no data folder");
+    snprintf(w, sizeof w, "%s/.cache/srs", home);
+    CHECK(stat(w, &st) == -1, "nor anything under HOME");
+    free(a); free(b);
+}
+
 /* the folders: XDG first, ~/.cache and ~/.local/share when unset or not absolute; made 0700 */
 static void t_dirs(void)
 {
@@ -1580,6 +1606,7 @@ int main(void)
     t_notify_text();
     t_notify_text_more();
     t_render();
+    t_readers_make_no_folders();
     /* Task 5: made-up data only, every state folder in the scratch folder (never the real ~/.cache/srs and friends) */
     setenv("SRS_TESTING", "1", 1);
     setenv("SRS_BASE_CLOCK_MHZ", "104", 1);   /* cpu_clock measures once per process: never the real TSC here */

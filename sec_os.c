@@ -3483,8 +3483,9 @@ static void s_resets(srs_out *o)
 /* 4.3: Boot Check - what changed since the good settings, and how the last start-up ended (bootcheck_render.c's page). The item
    only shows: it stores nothing and tells nothing (that is `sysreport-search boot-check` and the login step), never waits for the
    session to settle and never reads the journal itself (about a minute): this start-up's stored snapshot when there is one, and
-   for the parts not stored yet what can be read now (srs-root's boot data, the user's settings), shown but not stored. (Boot
-   Check's own folders are made when missing: bc_dirs) */
+   for the parts not stored yet what can be read now (srs-root's boot data, the user's settings), shown but not stored. It makes
+   no folder either: the readers (bc_snap_for_boot, bc_good, bc_prev) treat a missing folder as nothing stored, so a report
+   run as root with the user's HOME leaves nothing root-owned behind. */
 static void s_bootcheck(srs_out *o)
 {
     char id[33], rc[1100];

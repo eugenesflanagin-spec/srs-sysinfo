@@ -125,6 +125,9 @@ for k in $(sed -n 's/^due //p' "$f"); do
 done
 grep -qx 'end 1' "$f" && printf 'end %s\n' "$id" >>"$N"
 rm -f "$f"
+# GUI_STAY=S: the login step's srs-gui stays S seconds (the real one shows the notification for up to 30 minutes), without
+# the caller's output, so a late watch that is its child would show as one
+case "$f" in *notify-pending.txt) [ -n "${GUI_STAY:-}" ] && { exec >/dev/null 2>&1 </dev/null; sleep "$GUI_STAY"; };; esac
 exit 0
 EOF
 chmod 755 "$TMP/bin/srs-gui"
@@ -260,6 +263,8 @@ timeout 60 "$SRS" '-save=[bootcheck]=STDOUT' --no-redact >"$TMP/out" 2>"$TMP/err
 has "read now from srs-root's data, not stored yet" && has "Mark as my good settings?" && has "BIOS version" && has "root=UUID=$UUID" \
     && ok "[bootcheck] with nothing stored: read now, shown, not stored (--no-redact shows the UUID)" || bad "[bootcheck] fresh: $(head -12 "$TMP/out")"
 [ "$(ls "$C"/boots 2>/dev/null | wc -l)" = 0 ] && [ ! -e "$DATA/good.snap" ] && ok "[bootcheck] with nothing stored: still nothing stored" || bad "[bootcheck] stored a start-up"
+[ ! -e "$C" ] && [ ! -e "$DATA" ] && ok "[bootcheck] made no Boot Check folder (a report run as root with this HOME leaves nothing behind)" \
+    || bad "[bootcheck] made folders: $(ls -d "$C" "$DATA" 2>/dev/null)"
 fresh main; export SRS_TEST_BOOTCHECK_BOOT_ID=$ID2; root $ID2 1818 12/20/2026
 
 echo "== --notify: told once, a second --notify is silent"
@@ -296,17 +301,30 @@ wait_late "srs-gui missing"
 wait_late "next login"
 
 echo "== srs-root's boot data comes late: the desktop items now, the boot items once it comes"
-export SRS_TEST_BOOTCHECK_BOOT_ID=$ID5 SRS_TEST_BOOTCHECK_SETTLE_S=2 SRS_TEST_BOOTCHECK_LATE_S=6 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.5
+export SRS_TEST_BOOTCHECK_BOOT_ID=$ID5 SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_LATE_S=8 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.5
 cap 250   # a desktop item that differs (good: 304 W)
-# the root cache is still the previous start-up's ($ID4): not this start-up's
+# the root cache is still the previous start-up's ($ID4): not this start-up's. Its output is read through a pipe (2>&1 | cat),
+# as a caller that captures it would: the late watch must not keep the pipe open
 t0=$SECONDS
-timeout 60 "$SRS" boot-check --notify >"$TMP/out" 2>"$TMP/err" & NPID=$!
-sleep 3
+rm -f "$TMP/npid"
+{ GUI_STAY=4 sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$TMP/npid" "$SRS" boot-check --notify 2>&1; echo $? >"$TMP/rc.late"; } | cat >"$TMP/out" & NPID=$!
+sleep 4   # settle 1 s: the login step is long done; the root data comes only now
+lp=$(cat "$LATEPID" 2>/dev/null); np=$(cat "$TMP/npid" 2>/dev/null)
+[ -n "$np" ] && [ -r "/proc/$np/status" ] && ok "late: the login step's srs-gui is still up (GUI_STAY)" || bad "late: the stand-in srs-gui is gone already"
+if [ -n "$lp" ] && [ -r "/proc/$lp/status" ]; then
+    pp=$(awk '/^PPid:/ { print $2 }' "/proc/$lp/status")
+    [ "$pp" != "$np" ] && ok "late: the watch is not the login step's child (double fork: no zombie under srs-gui)" || bad "late: the watch's parent is the login step ($pp)"
+    [ "$(readlink "/proc/$lp/fd/2")" = /dev/null ] && ok "late: the watch's stderr is /dev/null" || bad "late: the watch's stderr: $(readlink "/proc/$lp/fd/2")"
+else bad "late: no late watch running (pid file: '$lp')"; fi
+sleep 3   # the stand-in has ended (about 1 s + 4 s)
+kill -0 $NPID 2>/dev/null && bad "late: the login step's output pipe was still open after 7 s (the late watch holds it)" || ok "late: the output pipe closed with the login step's srs-gui (the watch has no stdout or stderr of ours)"
 sed -i "s/^\tVersion: 1820$/\tVersion: 1821/" "$R/dmidecode.txt"
 printf 'boot_id=%s\ncollected=1797670900\n' "$ID5" >"$R/boot-check/boot.txt.new" && mv "$R/boot-check/boot.txt.new" "$R/boot-check/boot.txt"
-wait $NPID; rc=$?; clean_err "late"
-[ $rc = 0 ] && ok "the login step: exit 0" || bad "late: exit $rc: $(cat "$TMP/err")"
+wait $NPID; rc=$(cat "$TMP/rc.late" 2>/dev/null); : >"$TMP/err"
+[ "$rc" = 0 ] && [ ! -s "$TMP/out" ] && ok "the login step: exit 0, nothing printed" || bad "late: exit $rc: $(cat "$TMP/out")"
 wait_late "late root data"
+# the watch lets go of the login lock when it execs srs-gui (close-on-exec): give the stand-in a moment to count its call
+for t in $(seq 50); do [ "$(gui_calls)" -ge 4 ] && [ ! -e "$C/notify-pending-late.txt" ] && break; sleep 0.1; done
 secs=$((SECONDS - t0))
 [ "$(gui_calls)" = 4 ] && ok "srs-gui called twice more (the login step, then the late watch)" || bad "late: srs-gui called $(gui_calls) times in all (want 4)"
 P2=$GUI_DIR/pending-3.txt P3=$GUI_DIR/pending-4.txt
@@ -363,6 +381,22 @@ PF=$GUI_DIR/pending-$(gui_calls).txt
 grep -q "^body .*did not finish" "$PF" && ok "its body: the ending's sentence" || bad "unfinished body: $(grep '^body' "$PF" 2>/dev/null)"
 run --notify; [ "$(gui_calls)" = $((G0 + 1)) ] && ok "the ending is told once" || bad "the ending was told again"
 wait_late "unfinished"
+
+echo "== --accept with only an ending stored (no root data, the login step still settling): refused"
+SNAPU=$(ls "$C"/boots/*-$UNF.snap | head -1)
+fresh endonly; export SRS_TEST_BOOTCHECK_BOOT_ID=$UNF
+root $ID1   # srs-root's data from another start-up: no boot items for this one
+mkdir -p "$C/boots" "$DATA"
+grep -v '^item ' "$SNAPU" | sed 's/^parts .*/parts 4/' >"$C/boots/$(basename "$SNAPU")"
+exec {LFD}>"$DATA/login.lock"; flock -n $LFD   # a login step at work (still settling)
+run --accept; clean_err "end-only --accept"
+[ $rc = 2 ] && [ ! -e "$DATA/good.snap" ] && grep -q "nothing to mark as good" "$TMP/err" \
+    && ok "end-only: --accept refused (exit 2, no good.snap): an ending alone is no settings" || bad "end-only --accept: exit $rc, good.snap $(ls "$DATA/good.snap" 2>/dev/null): $(cat "$TMP/err")"
+exec {LFD}>&-
+run --accept; clean_err "no root data --accept"
+{ [ $rc = 0 ] || [ $rc = 1 ]; } && [ -e "$DATA/good.snap" ] && grep -qx "parts 2" "$DATA/good.snap" && has "srs-root's data for this start-up is not there yet (BIOS, memory): only the desktop settings were marked as good." \
+    && ok "no root data, no login step: the desktop settings marked, and it says only those" || bad "no-root --accept: exit $rc: $out $(grep '^parts' "$DATA/good.snap" 2>/dev/null)"
+has "The login step is still reading" && bad "no-root --accept: the login-step note without a login step" || ok "no login-step note when none runs"
 
 echo "== no service, Intel CPU: not readable here, never a change"
 fresh intel; export SRS_TEST_BOOTCHECK_BOOT_ID=$ID1 SRS_TEST_BOOTCHECK_PROC=$FIX/proc-intel; root $ID1

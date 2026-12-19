@@ -1188,7 +1188,8 @@ ryzen_smu (PBO limits, FCLK/UCLK/MCLK); the base clock (eCLK) measured against C
 the modules' SPD through the spd5118 driver (which EXPO / XMP profile matches the live speed and timings);
 `/proc/sys/kernel/osrelease`, the running sched_ext scheduler, and the amdgpu firmware versions. The boost clock limit (Fmax)
 and the Mesa version are not read yet ("not readable here"). The stored start-ups and good settings are
-in `~/.cache/srs/boot-check` and `~/.local/share/srs/boot-check`. Nothing is written by the item. Boot IDs are used for
+in `~/.cache/srs/boot-check` and `~/.local/share/srs/boot-check`. Nothing is written by the item, and it makes no folder
+(a report run as root leaves nothing behind in the user's home). Boot IDs are used for
 matching and never shown.
 
 **Background.** `sysreport-search boot-check` prints the same page and stores this start-up; `--accept`, `--keep` and

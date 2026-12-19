@@ -3469,7 +3469,7 @@ sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify]
 |---|---|
 | (none) | Read this start-up's settings, store them, and print what changed since your good settings and since the previous start-up, how the last start-up ended, and every setting read |
 | `--json` | The same as one JSON object (`format`, `this_boot`, `end`, `good`, `vs_good`, `vs_previous`, `items`; `null` where there is nothing yet). Messages go to standard error |
-| `--accept` | Mark this start-up's settings as your good settings ("Marked this start-up's settings as your good settings."). Refused (exit 2) when nothing at all could be read |
+| `--accept` | Mark this start-up's settings as your good settings ("Marked this start-up's settings as your good settings."). Refused (exit 2) when no settings of this start-up were read (an ending alone is not enough). Without srs-root's data for this start-up only the desktop settings are marked, and it says so |
 | `--keep KEY[,KEY...]` | Keep only these changes in your good settings, the rest stays as it was. One sentence per key: kept, not different, not readable now (nothing kept), or not in this start-up's settings. A key that is not a Boot Check item is an error (exit 2) |
 | `--notify` | The login step (started by the autostart entry that Options -> *Check each boot and tell me what changed* writes). Shows at most one desktop notification, through `srs-gui --boot-check-notify`. Prints nothing when there is nothing to tell. Not meant to be typed by hand, but harmless |
 | `--no-redact` | Show identifiers (such as the disk UUID in the kernel command line) as they are. By default they are masked |
@@ -3562,7 +3562,7 @@ Exit status: 0 nothing to report: no change since your good settings (software c
 on), no good settings yet (the first run), and no ending worth telling; 1 changes since your good settings or an ending
 worth telling (also after `--accept` or `--keep` when something still differs, such as desktop settings the login step had
 not stored yet, or changes you did not keep); 2 a bad option, a key that is not a Boot Check item, `--keep` with no good
-settings yet, no state folder, this start-up's ID not readable, or `--accept` with nothing read. With `--notify`: 0
+settings yet, no state folder, this start-up's ID not readable, or `--accept` with no settings read. With `--notify`: 0
 nothing to tell, another login step already at work, or told (srs-gui's own status: 0 shown, 3 not shown); 3 the
 notification could not be shown (no `srs-gui`, no session bus or no notification service: the text is printed, nothing
 is recorded as told, and the next login tries again).

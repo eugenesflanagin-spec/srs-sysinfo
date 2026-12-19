@@ -9259,12 +9259,16 @@ static void bcl_late_start(const char *cache, const char *id, const char *root_c
     pid_t pid;
     fflush(stdout);
     fflush(stderr);
-    if ((pid = fork()) != 0) return;   /* (fork failed: no late watch; the next login reads it) */
-    {
-        int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
-        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); if (fd > 2) close(fd); }   /* stderr kept: errors still show */
-    }
+    /* Two forks: the middle one ends at once and is reaped here, so the watch is nobody's child (srs-gui, exec'd next in
+       this process, never reaps it) and leaves no zombie. It keeps the login lock (the shared open file). */
+    if ((pid = fork()) < 0) return;   /* (fork failed: no late watch; the next login reads it) */
+    if (pid > 0) { while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {} return; }
     setsid();
+    if (fork() != 0) _exit(0);   /* the middle one (a failed second fork: no late watch) */
+    {   /* nothing of the caller's: a caller that reads our output (2>&1 | ...) is not kept waiting for 15 minutes */
+        int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+    }
     if (setpriority(PRIO_PROCESS, 0, 19)) {}
 #ifdef SYS_ioprio_set
     syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
@@ -9290,7 +9294,13 @@ static int bcl_notify(const char *cache, const char *data, const char *id, const
         fprintf(stderr, "boot-check: the login lock could not be opened (%s)\n", strerror(errno));
         goto out;
     }
-    if (flock(fd, LOCK_EX | LOCK_NB)) { close(fd); rc = 0; goto out; }   /* another login step is at work: it tells */
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
+        int e = errno;
+        close(fd);
+        if (e == EWOULDBLOCK || e == EAGAIN) { rc = 0; goto out; }   /* another login step is at work: it tells */
+        fprintf(stderr, "boot-check: the login lock could not be taken (%s)\n", strerror(e));
+        goto out;
+    }
     if (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_USER)) bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
     if ((parts = bcl_gather(now, id, root_cache, 1, why, sizeof why)) < 0) {
         fprintf(stderr, "boot-check: %s\n", why);
@@ -9396,7 +9406,7 @@ static int cmd_bootcheck(int argc, char **argv)
     bc_opts_load(&op);
     int have_good = bc_good(good) == 0;
     if (accept) {
-        if (!now->parts) {
+        if (!(now->parts & (BC_PART_ROOT | BC_PART_USER))) {   /* an ending alone is no settings to mark as good */
             fprintf(stderr, "boot-check: nothing of this start-up has been read yet, so there is nothing to mark as good; try again in a minute\n");
             goto out;
         }
@@ -9415,6 +9425,8 @@ static int cmd_bootcheck(int argc, char **argv)
         if (accept && !user) n = "The login step is still reading this start-up's desktop settings (CO, PBO, GPU tuning): only the start-up settings were marked as good. Run --accept again in a few minutes.";
         fprintf(json ? stderr : stdout, "%s\n", n);
     }
+    if (accept && !(parts & BC_PART_ROOT))
+        fprintf(json ? stderr : stdout, "srs-root's data for this start-up is not there yet (BIOS, memory): only the desktop settings were marked as good. Run --accept again once it is there (Run as root, or Refresh root data at boot).\n");
     int havep = bc_prev(now, prev) == 0;
     if (json) bc_json(stdout, now, have_good ? good : NULL, havep ? prev : NULL);
     else {

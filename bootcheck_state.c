@@ -242,6 +242,27 @@ static int boots_dir(char *out, size_t n, char *data, size_t dn)   /* <cache>/bo
     return 0;
 }
 
+/* The readers' paths: the same folders, never made. A missing folder reads as "nothing stored" (a report run as root with
+   the user's HOME, or the [bootcheck] item before the first `boot-check`, must not leave folders behind). Only the writers
+   (bc_update, bc_accept_all, bc_keep, bc_mark_notified, bc_due's drop, bc_opts_save) and bc_dirs itself make them. */
+static int dirs_ro(char *cache, size_t cn, char *data, size_t dn)
+{
+    char b[PATH_MAX];
+    int r;
+    if (base_dir("XDG_CACHE_HOME", ".cache", b, sizeof b)) return -1;
+    if ((r = snprintf(cache, cn, "%s/boot-check", b)) < 0 || (size_t)r >= cn) return -1;
+    if (base_dir("XDG_DATA_HOME", ".local/share", b, sizeof b)) return -1;
+    if ((r = snprintf(data, dn, "%s/boot-check", b)) < 0 || (size_t)r >= dn) return -1;
+    return 0;
+}
+
+static int boots_dir_ro(char *out, size_t n, char *data, size_t dn)   /* <cache>/boots, not made */
+{
+    char cache[PATH_MAX];
+    if (dirs_ro(cache, sizeof cache, data, dn)) return -1;
+    return path_in(out, n, cache, "boots");
+}
+
 static void boot_file(char *out, size_t n, const char *bdir, int seq, const char *id)
 {
     snprintf(out, n, "%s/%06d-%s.snap", bdir, seq, id);
@@ -404,17 +425,17 @@ int bc_update(bc_snap *now, int want, char *why, size_t wn)
 }
 
 /* ---- good settings ------------------------------------------------------------------------------------------------- */
-static int good_path(char *out, size_t n, char *data, size_t dn)
+static int good_path(char *out, size_t n, char *data, size_t dn, int make)   /* make: the writers only */
 {
     char cache[PATH_MAX];
-    if (bc_dirs(cache, sizeof cache, data, dn)) return -1;
+    if (make ? bc_dirs(cache, sizeof cache, data, dn) : dirs_ro(cache, sizeof cache, data, dn)) return -1;
     return path_in(out, n, data, "good.snap");
 }
 
 int bc_good(bc_snap *good)
 {
     char p[PATH_MAX], data[PATH_MAX];
-    if (!good || good_path(p, sizeof p, data, sizeof data)) return -1;
+    if (!good || good_path(p, sizeof p, data, sizeof data, 0)) return -1;
     return bc_snap_read(p, good) ? -1 : 0;
 }
 
@@ -579,7 +600,7 @@ int bc_end_due(const bc_snap *now, const bc_opts *o)
     if (!now || !(now->parts & BC_PART_END) || !is_id(now->boot_id)) return 0;
     if (!be_notifies(&now->end, o ? o->notify_clean : 0)) return 0;
     char cache[PATH_MAX], data[PATH_MAX];
-    if (bc_dirs(cache, sizeof cache, data, sizeof data)) return 0;
+    if (dirs_ro(cache, sizeof cache, data, sizeof data)) return 0;
     bc_told *t = calloc(1, sizeof *t);
     if (!t) return 0;
     told_read(data, t);
@@ -628,7 +649,7 @@ int bc_keep(const bc_snap *now, const char *const *keys, int nkeys)
 {
     if (!now || (nkeys > 0 && !keys)) return -1;
     char p[PATH_MAX], data[PATH_MAX];
-    if (good_path(p, sizeof p, data, sizeof data)) return -1;
+    if (good_path(p, sizeof p, data, sizeof data, 1)) return -1;
     bc_snap *good = calloc(1, sizeof *good);
     bc_told *t = calloc(1, sizeof *t);
     if (!good || !t) { free(good); free(t); return -1; }
@@ -664,7 +685,7 @@ int bc_accept_all(const bc_snap *now)
 {
     if (!now) return -1;
     char p[PATH_MAX], data[PATH_MAX];
-    if (good_path(p, sizeof p, data, sizeof data)) return -1;
+    if (good_path(p, sizeof p, data, sizeof data, 1)) return -1;
     bc_snap *old = calloc(1, sizeof *old), *g = calloc(1, sizeof *g);
     bc_told *t = calloc(1, sizeof *t);
     if (!old || !g || !t) { free(old); free(g); free(t); return -1; }
@@ -708,7 +729,7 @@ int bc_history(bc_snap *out, int max)
 {
     if (!out || max <= 0) return 0;
     char bdir[PATH_MAX], data[PATH_MAX];
-    if (boots_dir(bdir, sizeof bdir, data, sizeof data)) return 0;
+    if (boots_dir_ro(bdir, sizeof bdir, data, sizeof data)) return 0;
     bc_ent *v = NULL;
     int n = list_boots(bdir, &v), got = 0;
     for (int i = 0; i < n && got < max; i++)
@@ -721,7 +742,7 @@ int bc_prev(const bc_snap *now, bc_snap *prev)
 {
     if (!now || !prev) return -1;
     char bdir[PATH_MAX], data[PATH_MAX];
-    if (boots_dir(bdir, sizeof bdir, data, sizeof data)) return -1;
+    if (boots_dir_ro(bdir, sizeof bdir, data, sizeof data)) return -1;
     bc_ent *v = NULL;
     int n = list_boots(bdir, &v), below = now->seq;
     if (below <= 0 && is_id(now->boot_id))   /* not stored: its boot's seq, if any */
@@ -740,7 +761,7 @@ int bc_snap_for_boot(const char *boot_id, bc_snap *out)
 {
     if (!out || !is_id(boot_id)) return -1;
     char bdir[PATH_MAX], data[PATH_MAX];
-    if (boots_dir(bdir, sizeof bdir, data, sizeof data)) return -1;
+    if (boots_dir_ro(bdir, sizeof bdir, data, sizeof data)) return -1;
     bc_ent *v = NULL;
     int n = list_boots(bdir, &v), r = -1;
     for (int i = n - 1; i >= 0 && r; i--)   /* the oldest file of that boot (the one bc_update uses) */
