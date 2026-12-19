@@ -6,9 +6,9 @@
   A change that is inside the row's normal run-to-run spread is called "within normal variation". A run where another
   program was busy is never counted as the best run, and is marked when it is the last run. When Boot Check has a
   snapshot for the boot of the compared run and for this boot, and a setting changed in between (not software), the
-  comparison carries a short note such as "settings changed since that run: FCLK, CO". Results from before 4.3 have no
-  options or build flavour on record; when nothing newer matches, SRS compares with them on the test and the row only
-  and says "older run, options unknown". This part is only the engine: the columns appear in the results in a later
+  comparison carries a short note such as "settings changed since that run: FCLK, CO". When nothing newer matches, SRS
+  compares with the Benchmark History lines from before 4.3: those match on the test, the row, the settings recorded
+  on the line and the build it was made with (when the line has them), and the comparison says "older run". This part is only the engine: the columns appear in the results in a later
   part of 4.3.
 
 ### Docs to fold
@@ -30,9 +30,11 @@ number is 4.7 % higher. Whether higher is better depends on the row: more MB/s i
 - **Settings changed since that run: FCLK, CO.** When Boot Check has a snapshot of the settings for the boot the
   compared run was made in and for the current boot, and a setting differs (not software such as the kernel), the
   comparison says which. No snapshot, no note.
-- **Older run, options unknown.** Results saved before SRS 4.3 have no options and no build flavour on record. When
-  there is no newer run to compare with, SRS uses the older Benchmark History lines of the same test and row and says
-  so. Lines of a run that was stopped, or whose self-test failed, are never used.
+- **Older run.** Results saved before SRS 4.3 are only in the Benchmark History. When there is no newer run to compare
+  with, SRS uses those older lines of the same test and row, and says so. A line is used only when its settings are the
+  same as this run's and it was made by the same build flavour (from its **Build** column); a very old line that has no
+  settings, or a Build text SRS does not know, is matched on what it does have. Lines of a run that was stopped, or
+  whose self-test failed, are never used.
 - The run you just made is never compared with itself. Old runs are never deleted.
 - Where the numbers are kept: `~/.cache/srs/bench-rows.tsv`, one line per row of a run: time (to the millisecond),
   test, options, build flavour, boot ID, busy (1 = another program was busy), row, value and direction (1 = higher is
@@ -50,8 +52,10 @@ the settings note (exact key names: from Task 20). The comparison reads `~/.cach
 
 Since 4.3 each run also adds its rows to `~/.cache/srs/bench-rows.tsv` (time, test, options, flavour, boot_id, busy,
 row, value, dir), which the "vs last" / "vs best" columns read. The options are the run's settings minus `full=` and
-`max=` (they change from run to run on their own). The file is only ever added to. Old `bench-history.tsv` lines stay as
-they are and are used as "older run, options unknown" when no newer run matches.
+`max=` (they change from run to run on their own), with a decimal comma read as a point (the window writes numbers the
+way your language does, the command line always with a point). The file is only ever added to. Old `bench-history.tsv`
+lines stay as they are and are used as "older run" when no newer run matches: they match on the test, the row, their
+settings (the same way) and the build flavour from their Build column.
 
 ### CHANGELOG line (suggested)
 
@@ -65,7 +69,9 @@ they are and are used as "older run, options unknown" when no newer run matches.
 &row, &c)` and `bcmp_cells(&c, ...)` -> `bench_history_add(test, params, result)`. `bcmp_save` must come **before**
 `bench_history_add`: the older-run fallback reads only `bench-history.tsv` lines dated strictly before the first line of
 `bench-rows.tsv`, so a run's own history line never counts. Pass the same raw params string to `bcmp_save` and
-`bcmp_compare`; both apply `bcmp_options_key` (drops `full=` and `max=`, keeps everything else including `ccd=`).
+`bcmp_compare`, and it must be the **same params string the engine gives `bench_history_add`**: older lines are matched
+on `bcmp_options_key(test, their settings column)`. `bcmp_options_key` drops `full=` and `max=`, keeps everything else
+(including `ccd=`), and turns a `,` with a digit on both sides into `.` (srs-gui formats params in the user's locale).
 
 **What comes back (`bcmp_cmp`):**
 
@@ -80,8 +86,13 @@ they are and are used as "older run, options unknown" when no newer run matches.
   3.0. A row with 5 identical earlier values has a band of 0. Older-run (`legacy`) comparisons always use 3.0.
 - `last_busy`: the last run was busy (mark it). A busy run is never the best. Busy = `busy_last()` (read inside
   `bcmp_save`, so after `busy_end`) returned a result with `warn != 0`.
-- `legacy` = 1: the comparison is with old `bench-history.tsv` lines; show "older run, options unknown" (no text field
-  for it in `bcmp_cmp`; Task 20 renders it). Older lines have no boot ID, so never a settings note.
+- `legacy` = 1: the comparison is with old `bench-history.tsv` lines; show "older run" (no text field for it in
+  `bcmp_cmp`; Task 20 renders it). Older lines have no boot ID, so never a settings note. **Matching rule for older
+  lines** (controller ruling, replaces "test + row only"): the test and the row always; the options key of the line's
+  `settings` column when that column is there (not empty, not `-`); the flavour of its `build` column when that is one
+  of `bench_build_tag`'s texts (`x86-64-v4 (AVX-512)` -> `x86-64-v4`, `x86-64-v3 (AVX2)` -> `x86-64-v3`, `x86-64-v2
+  (SSE4.2)` -> `x86-64-v2`, `x86-64 baseline` -> `x86-64`, `i686`, `aarch64`, `generic`, plus `-O0` when it says
+  `not optimised`). A line without one of the two matches on the other. The time cut-off (above) and the skipped lines (below the table) are unchanged.
 - `settings_note`: "settings changed since that run: FCLK, CO", or "". It is about the last run when there is one,
   otherwise the best. A long list is cut at a name and ends in ", ...".
 - **The run itself is left out by reading the file alone** (no state kept in the process, so a fresh process making the

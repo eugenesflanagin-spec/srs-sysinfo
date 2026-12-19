@@ -6,6 +6,9 @@
  * hooks (the defaults would read the real boot ID and the real Boot Check snapshots).
  *
  * Fixture rows files carry @FLAVOUR@ where the build flavour goes; it is replaced by bcmp_flavour() at run time, so the
+ * fixtures match whatever build runs them. History fixtures carry @BUILD@ (bench_build_tag's text for this build),
+ * @OTHERBUILD@ (another ISA) and @BUILD_FLIP@ (this ISA, the other optimisation) in the build column, for the same reason;
+ * so the line below is about the rows files:
  * fixtures match whatever build runs them.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -128,19 +131,44 @@ static void fresh(const char *name)
     bcmp_set_hooks(&g_fake);
 }
 
-/* copies a fixture to $HOME/.cache/srs/<dest>, @FLAVOUR@ replaced by bcmp_flavour() */
+/* bench_build_tag's text for a flavour token ("x86-64-v4" -> "gcc 15.2, x86-64-v4 (AVX-512), optimised") */
+static void build_text(const char *flavour, int flip_opt, int other_isa, char *out, size_t n)
+{
+    char base[32];
+    const char *isa;
+    size_t l;
+    int o0;
+    snprintf(base, sizeof base, "%s", flavour);
+    l = strlen(base);
+    o0 = l > 3 && STREQ(base + l - 3, "-O0");
+    if (o0) base[l - 3] = 0;
+    if (flip_opt) o0 = !o0;
+    if (other_isa) snprintf(base, sizeof base, "%s", STREQ(base, "aarch64") ? "i686" : "aarch64");
+    isa = STREQ(base, "x86-64-v4") ? "x86-64-v4 (AVX-512)" : STREQ(base, "x86-64-v3") ? "x86-64-v3 (AVX2)"
+        : STREQ(base, "x86-64-v2") ? "x86-64-v2 (SSE4.2)" : STREQ(base, "x86-64") ? "x86-64 baseline" : base;
+    snprintf(out, n, "gcc 15.2, %s, %s", isa, o0 ? "not optimised" : "optimised");
+}
+
+/* copies a fixture to $HOME/.cache/srs/<dest>, the placeholders replaced (see the top of this file) */
 static void put_fixture(const char *fixture, const char *dest)
 {
-    char in[300], out[900], line[1024];
+    char in[300], out[900], line[1024], val[4][96];
+    static const char *const ph[4] = { "@FLAVOUR@", "@BUILD@", "@OTHERBUILD@", "@BUILD_FLIP@" };
     FILE *f, *o;
+    int k;
+    snprintf(val[0], sizeof val[0], "%s", bcmp_flavour());
+    build_text(bcmp_flavour(), 0, 0, val[1], sizeof val[1]);
+    build_text(bcmp_flavour(), 0, 1, val[2], sizeof val[2]);
+    build_text(bcmp_flavour(), 1, 0, val[3], sizeof val[3]);
     snprintf(in, sizeof in, FIX "%s", fixture);
     snprintf(out, sizeof out, "%s/%s", g_srs, dest);
     if (!(f = fopen(in, "r"))) { fprintf(stderr, "cannot open fixture %s\n", in); g_fail++; return; }
     if (!(o = fopen(out, "w"))) { perror(out); fclose(f); g_fail++; return; }
     while (fgets(line, sizeof line, f)) {
-        char *p = strstr(line, "@FLAVOUR@");
+        char *p = NULL;
         if (line[0] == '#') continue;   /* the fixture's own comment (copyright) never reaches the copy */
-        if (p) { *p = 0; fprintf(o, "%s%s%s", line, bcmp_flavour(), p + 9); }
+        for (k = 0; k < 4 && !p; k++) if ((p = strstr(line, ph[k]))) break;
+        if (p) { *p = 0; fprintf(o, "%s%s%s", line, val[k], p + strlen(ph[k])); }
         else fputs(line, o);
     }
     fclose(f);
@@ -352,6 +380,18 @@ static void t_options_key_drops_full(void)
     CHECK(STREQ(k, "threads=8 seconds=10"));
     bcmp_options_key("crypto", "threads=8\tseconds=10\n", k, sizeof k);
     CHECK(STREQ(k, "threads=8 seconds=10"));
+    /* a decimal comma (srs-gui runs in the user's locale) keys like a point; commas between letters stay */
+    bcmp_options_key("crypto", "threads=16 seconds=10,0", k, sizeof k);
+    CHECK(STREQ(k, "threads=16 seconds=10.0"));
+    {
+        char k2[128];
+        bcmp_options_key("crypto", "threads=16 seconds=10.0", k2, sizeof k2);
+        CHECK(STREQ(k, k2));
+    }
+    bcmp_options_key("os-latency", "samples=1000 tick=0,5s groups=syscall,switch sched=other", k, sizeof k);
+    CHECK(STREQ(k, "samples=1000 tick=0.5s groups=syscall,switch sched=other"));
+    bcmp_options_key("x", ",1 1, a,1 1,a", k, sizeof k);   /* a comma at a word's edge or next to a letter stays */
+    CHECK(STREQ(k, ",1 1, a,1 1,a"));
     bcmp_options_key("crypto", "fullness=1 maxi=2", k, sizeof k);   /* only the exact names are dropped */
     CHECK(STREQ(k, "fullness=1 maxi=2"));
     bcmp_options_key("crypto", "", k, sizeof k);
@@ -375,6 +415,18 @@ static void t_options_differ_no_match(void)
     /* the options are keyed the same way on both sides: full= / max= in the caller's options make no difference */
     CHECK(bcmp_compare("crypto", "threads=8 full=50% seconds=10", &r, &c) == 1);
     CHECK(c.have_last);
+    /* a GUI run in a decimal-comma locale matches a command-line run's line, and the other way round */
+    {
+        bcmp_row a = mkrow("aes-hw all threads", 100, BCMP_HIGHER_BETTER);
+        bcmp_save("crypto", "threads=8 seconds=10.0", &a, 1);   /* the command line */
+        nap_ms(5);
+        a.v = 110;
+        bcmp_save("crypto", "threads=8 seconds=10,0", &a, 1);   /* the GUI */
+        CHECK(bcmp_compare("crypto", "threads=8 seconds=10,0", &a, &c) == 1);
+        CHECK(c.have_last && !c.legacy && NEAR(c.vs_last_pct, 10.0, 1e-9));
+        CHECK(bcmp_compare("crypto", "threads=8 seconds=10.0", &r, &c) == 1);
+        CHECK(c.have_last && NEAR(c.vs_last_pct, (105.0 - 110) / 110 * 100, 1e-9));
+    }
 }
 
 static void t_flavour_differs_no_match(void)
@@ -437,23 +489,28 @@ static void t_legacy_crypto(void)
 
     /* the history file: no new-format candidates, so the old lines are used (STOPPED / SELFTEST-FAILED lines skipped) */
     put_fixture("history-crypto.tsv", "bench-history.tsv");
-    CHECK(bcmp_compare("crypto", "threads=32 seconds=5.0", &r, &c) == 1);
+    CHECK(bcmp_compare("crypto", "threads=32 seconds=1.0", &r, &c) == 1);
     CHECK(c.legacy && c.have_last && c.have_best && !c.last_busy);
     CHECK(NEAR(c.vs_last_pct, (104000.0 - 109838) / 109838 * 100, 1e-9));
     CHECK(NEAR(c.vs_best_pct, (104000.0 - 109838) / 109838 * 100, 1e-9));
     CHECK(NEAR(c.noise_pct, BCMP_NOISE_DEFAULT_PCT, 1e-12));
     CHECK(c.settings_note[0] == 0);   /* old lines have no boot ID */
+    {   /* old lines match on their settings too: another seconds value has no old run */
+        bcmp_cmp c2;
+        CHECK(bcmp_compare("crypto", "threads=32 seconds=5.0", &r, &c2) == 0);
+        CHECK(!c2.legacy && !c2.have_last && !c2.have_best);
+    }
     bcmp_cells(&c, l, sizeof l, b, sizeof b);
     CHECK(STREQ(l, "-5.3 %"));
     {   /* a row only the full line has: the newest line holding the row is the last */
         bcmp_row r1 = mkrow("aes-hw 1 thread", 5000, BCMP_HIGHER_BETTER);
-        CHECK(bcmp_compare("crypto", "anything", &r1, &c) == 1);
+        CHECK(bcmp_compare("crypto", "threads=32 seconds=1.0", &r1, &c) == 1);
         CHECK(c.legacy && c.have_last && NEAR(c.vs_last_pct, 0, 1e-12));
     }
     {   /* another test's lines never count */
         bcmp_row r2 = mkrow("sgemm all threads", 2000, BCMP_HIGHER_BETTER);
         CHECK(bcmp_compare("crypto", OPT, &r2, &c) == 0);
-        CHECK(bcmp_compare("compute", OPT, &r2, &c) == 1 && c.legacy);
+        CHECK(bcmp_compare("compute", "threads=32 seconds=1.0 code=avx512", &r2, &c) == 1 && c.legacy);
     }
     {   /* with new-format candidates the old lines are not used */
         bcmp_row r3 = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
@@ -461,7 +518,7 @@ static void t_legacy_crypto(void)
         CHECK(bcmp_compare("crypto", OPT, &r3, &c) == 1);
         CHECK(!c.legacy && NEAR(c.vs_last_pct, (105.0 - 104) / 104 * 100, 1e-9));
         /* a run whose options have no new-format lines falls back to the old lines dated before the first rows line */
-        CHECK(bcmp_compare("crypto", "threads=4 seconds=1", &r, &c) == 1);
+        CHECK(bcmp_compare("crypto", "threads=32 seconds=1.0", &r, &c) == 1);
         CHECK(c.legacy);
     }
 }
@@ -566,6 +623,40 @@ static void t_legacy_after_self_exclusion(void)
     CHECK(c.legacy && c.have_last && c.have_best);
     CHECK(NEAR(c.vs_last_pct, (104000.0 - 108000) / 108000 * 100, 1e-9));
     CHECK(NEAR(c.vs_best_pct, (104000.0 - 108000) / 108000 * 100, 1e-9));
+}
+
+/* old lines match on their recorded options (settings column) and build flavour (build column), each when present */
+static void t_legacy_matches_options_build(void)
+{
+    const char *P = "digits=1000000 method=chudnovsky threads=32";
+    bcmp_row r = mkrow("time", 3.0, BCMP_LOWER_BETTER);
+    bcmp_cmp c;
+    fresh("legacy_matches_options_build");
+    /* 1.0 (settings "-"), 3.1 (same settings + build), 500 (100000000 digits), 0.4 (other ISA), 0.5 (other optimisation),
+       3.4 (build column not bench_build_tag's: settings only) */
+    put_fixture("history-match.tsv", "bench-history.tsv");
+    CHECK(bcmp_compare("pi", P, &r, &c) == 1);
+    CHECK(c.legacy && c.have_last && c.have_best);
+    CHECK(NEAR(c.vs_last_pct, (3.0 - 3.4) / 3.4 * 100, 1e-9));   /* the newest that matches: the unparseable build */
+    CHECK(NEAR(c.vs_best_pct, (3.0 - 1.0) / 1.0 * 100, 1e-9));   /* not 0.4 (other ISA), not 0.5 (other optimisation) */
+    /* another digit count: only its own line and the one without settings */
+    CHECK(bcmp_compare("pi", "digits=100000000 method=chudnovsky threads=32", &r, &c) == 1);
+    CHECK(c.legacy && NEAR(c.vs_last_pct, (3.0 - 500) / 500 * 100, 1e-9) && NEAR(c.vs_best_pct, 200.0, 1e-9));
+
+    fresh("legacy_no_build_column");
+    put_fixture("history-nobuild.tsv", "bench-history.tsv");
+    /* a line with no build column still matches on its settings */
+    CHECK(bcmp_compare("pi", P, &r, &c) == 1);
+    CHECK(c.legacy && c.have_last && NEAR(c.vs_last_pct, (3.0 - 3.2) / 3.2 * 100, 1e-9));
+    /* pi at a different digit count: no match */
+    CHECK(bcmp_compare("pi", "digits=50 method=chudnovsky threads=32", &r, &c) == 0);
+    CHECK(!c.legacy && !c.have_last && !c.have_best);
+    /* a GUI line written with a decimal comma matches the point */
+    {
+        bcmp_row a = mkrow("aes-hw all threads", 126000, BCMP_HIGHER_BETTER);
+        CHECK(bcmp_compare("crypto", "threads=8 seconds=10.0", &a, &c) == 1);
+        CHECK(c.legacy && NEAR(c.vs_last_pct, 5.0, 1e-9));
+    }
 }
 
 static void t_settings_note(void)
@@ -783,6 +874,7 @@ int main(void)
     t_legacy_crypto();
     t_legacy_formats();
     t_legacy_after_self_exclusion();
+    t_legacy_matches_options_build();
     t_settings_note();
     t_settings_note_no_snapshot();
     t_cells_text();

@@ -14,7 +14,9 @@
  *    saved, and bcmp_compare returns 0 for it (no comparison, cells "-").
  *  - Busy: a run is busy when busy_last() (called in bcmp_save, so after busy_end) returns a result with warn != 0. A busy
  *    run is never "best"; when it is the "last" run, last_busy is set (mark it).
- *  - legacy = 1: the comparison is with old bench-history.tsv lines (options unknown); show "older run, options unknown".
+ *  - legacy = 1: the comparison is with old bench-history.tsv lines (from before 4.3). They match on the test, the row,
+ *    the options key of their settings column and the flavour of their build column (each when the line has it), so the
+ *    options bcmp_save gets must be the same params string the engine gives bench_history_add.
  *  - Row names: one fixed name and unit per row of each test (the table in D-19-compare.md); legacy rows use the same names
  *    and units, so they only line up when the engines save rows exactly like that.
  *
@@ -157,7 +159,9 @@ const char *bcmp_flavour(void)
 }
 
 /* the params minus what changes from run to run on its own: full= and max= (the storage SLC test's fill level and size
-   limit); everything else (ccd= too) is kept. Words are separated by single spaces. */
+   limit); everything else (ccd= too) is kept. Words are separated by single spaces. A ',' with a digit on both sides is
+   read as '.': the engines format params in the process locale, and srs-gui runs in the user's (gtk_init calls
+   setlocale), so a GUI run writes "seconds=10,0" where the command line writes "seconds=10.0". */
 void bcmp_options_key(const char *test, const char *params, char *out, size_t n)
 {
     size_t len = 0;
@@ -167,7 +171,7 @@ void bcmp_options_key(const char *test, const char *params, char *out, size_t n)
     out[0] = 0;
     while (p && *p) {
         const char *w;
-        size_t wl;
+        size_t wl, i;
         while (*p && isspace((unsigned char)*p)) p++;
         if (!*p) break;
         w = p;
@@ -175,7 +179,10 @@ void bcmp_options_key(const char *test, const char *params, char *out, size_t n)
         wl = (size_t)(p - w);
         if ((wl >= 5 && !strncmp(w, "full=", 5)) || (wl >= 4 && !strncmp(w, "max=", 4))) continue;
         if (len && len + 1 < n) out[len++] = ' ';
-        while (wl-- && len + 1 < n) out[len++] = *w++;
+        for (i = 0; i < wl && len + 1 < n; i++) {
+            int dec = w[i] == ',' && i > 0 && i + 1 < wl && isdigit((unsigned char)w[i - 1]) && isdigit((unsigned char)w[i + 1]);
+            out[len++] = dec ? '.' : w[i];
+        }
         out[len] = 0;
     }
 }
@@ -272,11 +279,28 @@ static void read_rows(const char *path, const char *test, const char *opts, cons
     fclose(f);
 }
 
-/* reads bench-history.tsv: the old lines of this test dated before `before` ("" = all) that hold this row */
-static void read_legacy(const char *path, const char *test, const char *row, const char *before, cands *out)
+/* the flavour token of a bench-history.tsv build column (bench.c's bench_build_tag text, e.g. "clang 22.1, x86-64-v4
+   (AVX-512), optimised"); 0 = not one of its texts. Keep in step with bench_build_tag and bcmp_flavour. */
+static int build_flavour(const char *build, char *out, size_t n)
+{
+    static const char *const isa[][2] = {
+        { "x86-64-v4 (AVX-512)", "x86-64-v4" }, { "x86-64-v3 (AVX2)", "x86-64-v3" }, { "x86-64-v2 (SSE4.2)", "x86-64-v2" },
+        { "x86-64 baseline", "x86-64" }, { "i686", "i686" }, { "aarch64", "aarch64" }, { "generic", "generic" } };
+    size_t k;
+    for (k = 0; k < sizeof isa / sizeof isa[0]; k++)
+        if (strstr(build, isa[k][0])) {
+            snprintf(out, n, "%s%s", isa[k][1], strstr(build, "not optimised") ? "-O0" : "");
+            return 1;
+        }
+    return 0;
+}
+
+/* reads bench-history.tsv: the old lines of this test dated before `before` ("" = all) that hold this row, with the same
+   options key (when the line has a settings column) and flavour (when its build column is one of bench_build_tag's) */
+static void read_legacy(const char *path, const char *test, const char *opts, const char *row, const char *before, cands *out)
 {
     FILE *f = fopen(path, "r");
-    char *line = NULL, *fl[6];
+    char *line = NULL, *fl[6], key[512], fk[512], flav[32];
     size_t cap = 0;
     bcmp_row rows[64];
     if (!f) return;
@@ -285,6 +309,12 @@ static void read_legacy(const char *path, const char *test, const char *row, con
         if (strlen(line) < 19 || (before[0] && strncmp(line, before, 19) >= 0)) continue;
         nf = split_tabs(line, fl, 5);
         if (nf < 4 || nf > 5 || strcmp(fl[1], test)) continue;   /* the header's test column is "test" */
+        if (fl[2][0] && strcmp(fl[2], "-")) {
+            bcmp_options_key(test, fl[2], key, sizeof key);
+            field(fk, sizeof fk, key);
+            if (strcmp(fk, opts)) continue;
+        }
+        if (nf == 5 && build_flavour(fl[4], flav, sizeof flav) && strcmp(flav, bcmp_flavour())) continue;
         nr = bcmp_legacy_rows(test, fl[3], rows, (int)(sizeof rows / sizeof rows[0]));
         for (i = 0; i < nr; i++)
             if (!strcmp(rows[i].row, row)) { cands_add(out, fl[0], rows[i].v, 0, "-"); break; }
@@ -384,7 +414,7 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
     } else {
         /* no new-format line: the old Benchmark History lines of the test, dated before the first rows line */
         snprintf(path, sizeof path, "%s/bench-history.tsv", dir);
-        read_legacy(path, ft, fr, first, &a);
+        read_legacy(path, ft, fo, fr, first, &a);
         if (a.n) {
             c->legacy = 1;
             skip = calloc((size_t)a.n, 1);
