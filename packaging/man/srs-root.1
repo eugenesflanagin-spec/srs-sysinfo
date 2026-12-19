@@ -199,7 +199,7 @@ and each one left out says "skipped time budget" in status.txt),
 .I habit.txt
 (for start-ups \-2 to \-6: whether a shutdown was asked for, and whether it finished: the journal-stopped line, or an unmount as the last stop job),
 .I df.txt
-(the memory interleaving setting; not read yet) and
+(the memory interleaving setting: always "not-read", because the register can only be reached with a write to the chip, which srs-root never does) and
 .I status.txt
 (one line per step: ok, failed with its exit status, or skipped and why).
 .TP

@@ -270,6 +270,41 @@ static void t_snap_read_nul(void)
     free(s);
 }
 
+static char *slurp_fixture(const char *name, char *buf, size_t n)
+{
+    char p[300]; snprintf(p, sizeof p, "tests/bootcheck_fixtures/%s", name);
+    FILE *f = fopen(p, "r"); size_t k = 0;
+    if (f) { k = fread(buf, 1, n - 1, f); fclose(f); }
+    buf[k] = 0;
+    return k ? buf : NULL;
+}
+
+static void t_il_decode(void)
+{
+    char txt[4096], why[128]; int checked = 7;
+    CHECK(slurp_fixture("df-not-read.txt", txt, sizeof txt) != NULL, "fixture df-not-read.txt read (run from the repository root)");
+    why[0] = 0;
+    CHECK(bc_il_decode(txt, 25, 97, &checked, why, sizeof why) == BC_IL_UNKNOWN && checked == 0, "not-read: unknown, not checked");
+    CHECK(!strcmp(why, "no read-only path on this CPU"), "not-read: why is the text after 'not-read ' (got \"%s\")", why);
+    CHECK(slurp_fixture("df-family19.txt", txt, sizeof txt) != NULL, "fixture df-family19.txt read");
+    checked = 7; why[0] = 0;
+    CHECK(bc_il_decode(txt, 25, 97, &checked, why, sizeof why) == BC_IL_UNKNOWN && checked == 0, "family 25 fixture: unknown, not checked");
+    CHECK(!strcmp(why, "not checked on this CPU family"), "family 25 fixture: why (got \"%s\")", why);
+    checked = 7; why[0] = 0;
+    CHECK(bc_il_decode(NULL, 25, 97, &checked, why, sizeof why) == BC_IL_UNKNOWN && checked == 0 && !strcmp(why, "not read"), "NULL: not read (got \"%s\")", why);
+    checked = 7; why[0] = 0;
+    CHECK(bc_il_decode("", 25, 97, &checked, why, sizeof why) == BC_IL_UNKNOWN && checked == 0 && !strcmp(why, "not read"), "empty: not read (got \"%s\")", why);
+    /* an over-long not-read line: why is cut to fit and always terminated */
+    { char big[2000]; strcpy(big, "not-read "); memset(big + 9, 'x', 1500); big[1509] = 0;
+      char small[16]; memset(small, 'Z', sizeof small);
+      CHECK(bc_il_decode(big, 25, 97, &checked, small, sizeof small) == BC_IL_UNKNOWN, "long not-read: unknown");
+      CHECK(strlen(small) == sizeof small - 1 && small[0] == 'x', "long not-read: why cut to the buffer, terminated");
+      char one[1]; one[0] = 'Q';
+      CHECK(bc_il_decode(big, 25, 97, &checked, one, 1) == BC_IL_UNKNOWN && one[0] == 0, "1-byte why buffer: just the terminator");
+      CHECK(bc_il_decode(big, 25, 97, NULL, NULL, 0) == BC_IL_UNKNOWN, "NULL checked and why: no crash");
+    }
+}
+
 int main(void)
 {
     t_short_exact();
@@ -284,6 +319,7 @@ int main(void)
     t_label();
     t_cmp_parts();
     t_snap_read_nul();
+    t_il_decode();
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;

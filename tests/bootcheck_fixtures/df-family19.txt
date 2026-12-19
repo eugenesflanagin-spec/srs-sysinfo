@@ -1,0 +1,3 @@
+family 25 model 97
+reg 0 0x1234
+reg 1 0x5678

@@ -616,9 +616,10 @@ else
   if [ "$bc_hlate" = 1 ]; then : > boot-check/habit.txt; bc_st "habit.txt skipped time budget"
   elif [ "$bc_hrc" = 0 ]; then bc_st "habit.txt ok"; else bc_st "habit.txt failed $bc_hrc"; fi
 fi
-# df.txt: the memory interleaving register (Task 4 replaces these two lines)
-echo "not-read the memory interleaving register is not read by this version" > boot-check/df.txt
-bc_st "df.txt skipped not read yet"
+# df.txt: the memory interleaving register is not read: it is reachable only through a PCI config write, and srs-root
+# never writes to the chip (see the user guide). The file says so, so the report shows "not readable", not a guess.
+echo "not-read no read-only path on this CPU" > boot-check/df.txt
+bc_st "df.txt skipped no read-only path on this CPU"
 # this start-up's ID (the kernel's boot_id without dashes; 32 hex digits or nothing), written last
 bc_id=""
 if [ "$me" = 0 ] || [ -n "$bc_pre" ]; then read -r bc_id 2>/dev/null < "$bc_pre/proc/sys/kernel/random/boot_id"; bc_id=${bc_id//-/}; fi

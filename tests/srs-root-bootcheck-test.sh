@@ -181,14 +181,14 @@ prev-logind.json ok
 prev-ras.json ok
 pstore.txt ok
 habit.txt ok
-df.txt skipped not read yet
+df.txt skipped no read-only path on this CPU
 boot.txt ok'
-[ "$(cat "$BC/status.txt" 2>/dev/null)" = "$want_status" ] && ok "status.txt: one line per step, all ok (df.txt: skipped, not read yet)" || { bad "status.txt:"; sed 's/^/        /' "$BC/status.txt" 2>&1; }
+[ "$(cat "$BC/status.txt" 2>/dev/null)" = "$want_status" ] && ok "status.txt: one line per step, all ok (df.txt: skipped, no read-only path)" || { bad "status.txt:"; sed 's/^/        /' "$BC/status.txt" 2>&1; }
 grep -q '^IDX BOOT ID' "$BC/list.txt" 2>/dev/null && [ "$(wc -l <"$BC/list.txt")" = 10 ] && ok "list.txt: the stand-in's boot list" || bad "list.txt"
 grep -q FIXTURE-MARKER "$BC/prev-markers.json" 2>/dev/null && grep -q FIXTURE-KERNEL "$BC/prev-kernel.json" 2>/dev/null && grep -q FIXTURE-TAIL "$BC/prev-tail.json" 2>/dev/null \
     && grep -q FIXTURE-LOGIND "$BC/prev-logind.json" 2>/dev/null && [ -f "$BC/prev-ras.json" ] && [ ! -s "$BC/prev-ras.json" ] \
     && ok "the prev-*.json files hold the stand-in's lines (the seam took effect); rasdaemon had none: an empty file" || bad "the prev-*.json contents"
-head -c 9 "$BC/df.txt" 2>/dev/null | grep -qx 'not-read ' && ok "df.txt: not-read <why> (the interleave read comes in Task 4)" || bad "df.txt: $(cat "$BC/df.txt" 2>&1)"
+[ "$(cat "$BC/df.txt" 2>/dev/null)" = "not-read no read-only path on this CPU" ] && ok "df.txt: not-read, no read-only path (the register is never read)" || bad "df.txt: $(cat "$BC/df.txt" 2>&1)"
 [ "$(cat "$BC/pstore.txt" 2>/dev/null)" = "dmesg-efi_pstore-1766000000001 22 1766000000" ] && ok "pstore.txt: name size mtime of the record; the link and the odd name left out" || { bad "pstore.txt:"; sed 's/^/        /' "$BC/pstore.txt" 2>&1; }
 ! grep -rq SECRET-PSTORE-CONTENT "$C/home" && ok "the pstore record's contents were never copied" || bad "the pstore contents reached the cache"
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
@@ -289,7 +289,7 @@ prev-logind.json skipped time budget
 prev-ras.json skipped time budget
 pstore.txt ok
 habit.txt skipped time budget
-df.txt skipped not read yet
+df.txt skipped no read-only path on this CPU
 boot.txt ok' ] && ok "budget: once spent, every later journal step says 'skipped time budget'; pstore, df and boot.txt still done" || { bad "budget: status.txt:"; sed 's/^/        /' "$BC/status.txt" 2>&1; }
 [ "$(wc -l <"$C/jc/argv.log")" = 2 ] && ok "budget: only the two queries before the budget ran" || bad "budget: $(wc -l <"$C/jc/argv.log") queries ran"
 [ -s "$BC/boot.txt" ] && [ -z "$(find "$BC" -type f -newer "$BC/boot.txt")" ] && ok "budget: boot.txt present and still last" || bad "budget: boot.txt"
