@@ -1,0 +1,5 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+time	test	settings	result	build
+2026-11-01 10:00:00	crypto	threads=32 seconds=1.0	aes-hw 5000/100000 aes-c 200/3000 sha-hw 2000/40000 sha-c 150/2500 MB/s	clang 22.1, x86-64-v4 (AVX-512), optimised
+2026-11-02 10:00:00	crypto	threads=32 seconds=1.0	aes-hw 5000/108000 aes-c 200/3100 sha-hw 2000/40000 sha-c 150/2500 MB/s	clang 22.1, x86-64-v4 (AVX-512), optimised
+2099-01-01 00:00:00	crypto	threads=32 seconds=1.0	aes-hw 5000/999999 aes-c 200/3100 sha-hw 2000/40000 sha-c 150/2500 MB/s	clang 22.1, x86-64-v4 (AVX-512), optimised

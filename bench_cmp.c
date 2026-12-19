@@ -1,49 +1,580 @@
 /* bench_cmp.c - "vs last" and "vs best" for every benchmark result (SRS 4.3). See bench_cmp.h.
  *
- * Task 1 (the shared scaffold): stubs that compile and do nothing (no comparison); stream D fills them in (Task 19).
+ * Contract for Task 20 (the engines and the Benchmark History report item call this; full table in
+ * changes/4.3/D-19-compare.md, "### Contract for Task 20 (row names, call order)"):
+ *  - Call order per run: busy_end() -> bcmp_save(test, raw params, rows, n) -> render each row with bcmp_compare() +
+ *    bcmp_cells() -> bench_history_add(). bcmp_save must come BEFORE bench_history_add: the legacy fallback only reads
+ *    bench-history.tsv lines dated strictly before the first line of bench-rows.tsv, so a run's own history line never
+ *    counts. Pass the same raw params string to bcmp_save and bcmp_compare (both apply bcmp_options_key).
+ *  - The run itself is excluded by bcmp_compare from the file alone (no state in the process): among the matching lines
+ *    of that row, the newest group (lines sharing the newest one's time stamp) is dropped when it holds this row with this
+ *    value (relative 1e-9). So a fresh process (JSON) computes the same thing as the engine that just saved.
+ *  - "worse" is not a field: a comparison is worse when pct * row.dir < 0 (dir 0: never worse, cells not coloured; no
+ *    best either). Percent = (this - that) / that * 100. A row whose value is 0 / not finite (not measured) is never
+ *    saved, and bcmp_compare returns 0 for it (no comparison, cells "-").
+ *  - Busy: a run is busy when busy_last() (called in bcmp_save, so after busy_end) returns a result with warn != 0. A busy
+ *    run is never "best"; when it is the "last" run, last_busy is set (mark it).
+ *  - legacy = 1: the comparison is with old bench-history.tsv lines (options unknown); show "older run, options unknown".
+ *  - Row names: one fixed name and unit per row of each test (the table in D-19-compare.md); legacy rows use the same names
+ *    and units, so they only line up when the engines save rows exactly like that.
+ *
+ * Files: $HOME/.cache/srs/bench-rows.tsv (the folder of bench.c's cache_dir and bench-history.tsv; /tmp/.cache/srs when
+ * HOME is unset). Header "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir"; one line per row of a run; "-"
+ * for an empty field; append-only, never trimmed; "newest" = file order. Values are written with the shortest of %.15g /
+ * %.17g that reads back to the same double, always with a '.' (C numeric locale, whatever the GUI's locale is).
+ *
+ * Link rule (Makefile, above T43LIB): nothing here calls bench.c, so_* or plat_*; only busy_last() and, as hook defaults,
+ * bc_boot_id / bc_snap_for_boot / bc_setting_changes.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bench_cmp.h"
+#include "busy.h"
 
+#include <ctype.h>
+#include <locale.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
+#define ROWS_HEADER "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\n"
+#define ROWS_FIELDS 9
+#define SAME_VALUE_REL 1e-9
+#define NOISE_LAST_N 20
+#define MAD_TO_SIGMA 1.4826
+
+/* ------------------------------------------------------------------ hooks */
+static bcmp_hooks g_hooks;   /* a NULL member = the Boot Check default */
+
+void bcmp_set_hooks(const bcmp_hooks *h)
+{
+    if (h) g_hooks = *h;
+    else memset(&g_hooks, 0, sizeof g_hooks);
+}
+
+static int hk_boot_id(char id[33]) { return g_hooks.boot_id ? g_hooks.boot_id(id) : bc_boot_id(id); }
+static int hk_snap(const char *id, bc_snap *s) { return g_hooks.snap_for_boot ? g_hooks.snap_for_boot(id, s) : bc_snap_for_boot(id, s); }
+static int hk_changes(const bc_snap *a, const bc_snap *b, char *out, size_t n)
+{
+    return g_hooks.setting_changes ? g_hooks.setting_changes(a, b, out, n) : bc_setting_changes(a, b, out, n);
+}
+
+/* ------------------------------------------------------------------ small helpers */
+/* numbers in the files are always read and written in the C numeric locale (the GUI runs in the user's locale) */
+typedef struct { locale_t c, old; } numloc;
+static void num_c(numloc *n)
+{
+    n->c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    n->old = n->c ? uselocale(n->c) : (locale_t)0;
+}
+static void num_back(numloc *n)
+{
+    if (!n->c) return;
+    uselocale(n->old);
+    freelocale(n->c);
+}
+
+/* the folder of bench.c's cache_dir(), which must stay the same: $HOME/.cache/srs, /tmp/.cache/srs when HOME is unset */
+static void srs_dir(char *d, size_t n, int make)
+{
+    const char *h = getenv("HOME");
+    snprintf(d, n, "%s/.cache", h ? h : "/tmp");
+    if (make) mkdir(d, 0755);
+    snprintf(d, n, "%s/.cache/srs", h ? h : "/tmp");
+    if (make) mkdir(d, 0755);
+}
+
+/* one field as written: tabs and newlines become spaces, an empty field is "-" */
+static void field(char *out, size_t n, const char *s)
+{
+    size_t i = 0;
+    if (!n) return;
+    for (; s && *s && i + 1 < n; s++) out[i++] = (*s == '\t' || *s == '\n' || *s == '\r') ? ' ' : *s;
+    out[i] = 0;
+    if (!i) snprintf(out, n, "-");
+}
+
+/* a whole positive finite number, nothing after it; the caller has the C numeric locale */
+static int num_ok(const char *s, double *v)
+{
+    char *end;
+    double x;
+    if (!s || !*s) return 0;
+    x = strtod(s, &end);
+    if (end == s || *end || !isfinite(x) || x <= 0) return 0;
+    *v = x;
+    return 1;
+}
+
+static void fmt_value(char *b, size_t n, double v)
+{
+    snprintf(b, n, "%.15g", v);
+    if (strtod(b, NULL) != v) snprintf(b, n, "%.17g", v);
+}
+
+/* splits a line (newline stripped) on tabs in place; the number of fields (at most max; more = max + 1) */
+static int split_tabs(char *s, char **f, int max)
+{
+    int n = 0;
+    char *nl = strpbrk(s, "\r\n");
+    if (nl) *nl = 0;
+    for (;;) {
+        char *t = strchr(s, '\t');
+        if (n == max) return max + 1;
+        f[n++] = s;
+        if (!t) return n;
+        *t = 0;
+        s = t + 1;
+    }
+}
+
+/* ------------------------------------------------------------------ flavour, options key */
+/* the ISA part of bench.c's bench_build_tag(), as a short token: keep this #if chain in step with that one */
+const char *bcmp_flavour(void)
+{
+#if defined(__AVX512F__)
+#define BCMP_ISA "x86-64-v4"
+#elif defined(__AVX2__)
+#define BCMP_ISA "x86-64-v3"
+#elif defined(__SSE4_2__)
+#define BCMP_ISA "x86-64-v2"
+#elif defined(__x86_64__)
+#define BCMP_ISA "x86-64"
+#elif defined(__i386__)
+#define BCMP_ISA "i686"
+#elif defined(__aarch64__)
+#define BCMP_ISA "aarch64"
+#else
+#define BCMP_ISA "generic"
+#endif
+#if defined(__OPTIMIZE__)
+    return BCMP_ISA;
+#else
+    return BCMP_ISA "-O0";
+#endif
+}
+
+/* the params minus what changes from run to run on its own: full= and max= (the storage SLC test's fill level and size
+   limit); everything else (ccd= too) is kept. Words are separated by single spaces. */
+void bcmp_options_key(const char *test, const char *params, char *out, size_t n)
+{
+    size_t len = 0;
+    const char *p = params;
+    (void)test;
+    if (!out || !n) return;
+    out[0] = 0;
+    while (p && *p) {
+        const char *w;
+        size_t wl;
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (!*p) break;
+        w = p;
+        while (*p && !isspace((unsigned char)*p)) p++;
+        wl = (size_t)(p - w);
+        if ((wl >= 5 && !strncmp(w, "full=", 5)) || (wl >= 4 && !strncmp(w, "max=", 4))) continue;
+        if (len && len + 1 < n) out[len++] = ' ';
+        while (wl-- && len + 1 < n) out[len++] = *w++;
+        out[len] = 0;
+    }
+}
+
+/* ------------------------------------------------------------------ saving */
 void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n)
 {
-    (void)test; (void)options; (void)rows; (void)n;
+    char dir[1024], path[1100], stamp[40], key[512], ft[128], fo[512], fb[40], fr[64], val[40], id[33];
+    struct timespec ts;
+    struct tm tm;
+    busy_result br;
+    numloc nl;
+    FILE *f;
+    int i, busy;
+    if (!test || !rows || n <= 0) return;
+    srs_dir(dir, sizeof dir, 1);
+    snprintf(path, sizeof path, "%s/bench-rows.tsv", dir);
+    if (!(f = fopen(path, "a"))) return;
+    fseek(f, 0, SEEK_END);
+    if (ftell(f) == 0) fputs(ROWS_HEADER, f);
+    clock_gettime(CLOCK_REALTIME, &ts);
+    localtime_r(&ts.tv_sec, &tm);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
+    snprintf(stamp + strlen(stamp), sizeof stamp - strlen(stamp), ".%03d", (int)(ts.tv_nsec / 1000000));
+    memset(&br, 0, sizeof br);
+    busy = busy_last(&br) && br.warn != 0;
+    if (hk_boot_id(id) != 0) id[0] = 0;
+    id[32] = 0;
+    field(fb, sizeof fb, id);
+    field(ft, sizeof ft, test);
+    bcmp_options_key(test, options, key, sizeof key);
+    field(fo, sizeof fo, key);
+    num_c(&nl);
+    for (i = 0; i < n; i++) {
+        const bcmp_row *r = &rows[i];
+        if (!isfinite(r->v) || r->v <= 0) continue;   /* not a result: never written */
+        field(fr, sizeof fr, r->row);
+        fmt_value(val, sizeof val, r->v);
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\n", stamp, ft, fo, bcmp_flavour(), fb, busy, fr, val,
+                r->dir > 0 ? 1 : r->dir < 0 ? -1 : 0);
+    }
+    num_back(&nl);
+    fclose(f);
+}
+
+/* ------------------------------------------------------------------ comparing */
+typedef struct { char time[24]; double v; int busy; char boot[33]; } cand;
+typedef struct { cand *c; int n, cap; } cands;
+
+static int cands_add(cands *a, const char *time, double v, int busy, const char *boot)
+{
+    cand *x;
+    if (a->n == a->cap) {
+        int cap = a->cap ? a->cap * 2 : 32;
+        cand *p = realloc(a->c, (size_t)cap * sizeof *p);
+        if (!p) return -1;
+        a->c = p;
+        a->cap = cap;
+    }
+    x = &a->c[a->n++];
+    snprintf(x->time, sizeof x->time, "%s", time);
+    x->v = v;
+    x->busy = busy;
+    snprintf(x->boot, sizeof x->boot, "%s", boot);
+    return 0;
+}
+
+static int same_value(double a, double b) { return fabs(a - b) <= SAME_VALUE_REL * fabs(b); }
+
+/* reads bench-rows.tsv: the lines of this test / options key / flavour / row, in file order; *first = the time stamp of the
+   first data line ("" when there is none). Malformed lines are skipped. */
+static void read_rows(const char *path, const char *test, const char *opts, const char *row, cands *out, char *first, size_t fn)
+{
+    FILE *f = fopen(path, "r");
+    char *line = NULL, *fl[ROWS_FIELDS + 1];
+    size_t cap = 0;
+    const char *flav = bcmp_flavour();
+    first[0] = 0;
+    if (!f) return;
+    while (getline(&line, &cap, f) >= 0) {
+        double v;
+        int nf;
+        if (!strncmp(line, "time\t", 5)) continue;   /* the header */
+        if (!first[0] && strlen(line) >= 19) snprintf(first, fn, "%.19s", line);
+        nf = split_tabs(line, fl, ROWS_FIELDS);
+        if (nf != ROWS_FIELDS) continue;
+        if (!num_ok(fl[7], &v)) continue;
+        if (strcmp(fl[8], "1") && strcmp(fl[8], "0") && strcmp(fl[8], "-1")) continue;
+        if (strcmp(fl[5], "0") && strcmp(fl[5], "1")) continue;
+        if (strcmp(fl[1], test) || strcmp(fl[2], opts) || strcmp(fl[3], flav) || strcmp(fl[6], row)) continue;
+        if (cands_add(out, fl[0], v, fl[5][0] == '1', fl[4])) break;
+    }
+    free(line);
+    fclose(f);
+}
+
+/* reads bench-history.tsv: the old lines of this test dated before `before` ("" = all) that hold this row */
+static void read_legacy(const char *path, const char *test, const char *row, const char *before, cands *out)
+{
+    FILE *f = fopen(path, "r");
+    char *line = NULL, *fl[6];
+    size_t cap = 0;
+    bcmp_row rows[64];
+    if (!f) return;
+    while (getline(&line, &cap, f) >= 0) {
+        int nf, nr, i;
+        if (strlen(line) < 19 || (before[0] && strncmp(line, before, 19) >= 0)) continue;
+        nf = split_tabs(line, fl, 5);
+        if (nf < 4 || nf > 5 || strcmp(fl[1], test)) continue;   /* the header's test column is "test" */
+        nr = bcmp_legacy_rows(test, fl[3], rows, (int)(sizeof rows / sizeof rows[0]));
+        for (i = 0; i < nr; i++)
+            if (!strcmp(rows[i].row, row)) { cands_add(out, fl[0], rows[i].v, 0, "-"); break; }
+    }
+    free(line);
+    fclose(f);
+}
+
+static int cmp_dbl(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+static double median(double *v, int n)
+{
+    qsort(v, (size_t)n, sizeof *v, cmp_dbl);
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
+/* the row's own spread: MAD of the last <= 20 non-busy values x 1.4826 / median x 100; the default below 5 values */
+static double noise_of(const cands *a, const unsigned char *skip)
+{
+    double v[NOISE_LAST_N], d[NOISE_LAST_N], med, mad;
+    int i, n = 0;
+    for (i = a->n - 1; i >= 0 && n < NOISE_LAST_N; i--)
+        if (!skip[i] && !a->c[i].busy) v[n++] = a->c[i].v;
+    if (n < BCMP_NOISE_MIN_RUNS) return BCMP_NOISE_DEFAULT_PCT;
+    med = median(v, n);
+    for (i = 0; i < n; i++) d[i] = fabs(v[i] - med);
+    mad = median(d, n);
+    return med > 0 ? mad * MAD_TO_SIGMA / med * 100 : BCMP_NOISE_DEFAULT_PCT;
+}
+
+static void settings_note(const char *boot, bcmp_cmp *c)
+{
+    bc_snap *then, *now;
+    char id[33], buf[256];
+    if (!boot[0] || !strcmp(boot, "-")) return;
+    then = calloc(1, sizeof *then);
+    now = calloc(1, sizeof *now);
+    if (hk_boot_id(id) != 0) id[0] = 0;
+    id[32] = 0;
+    if (then && now && id[0] && hk_snap(boot, then) == 0 && hk_snap(id, now) == 0) {
+        buf[0] = 0;
+        if (hk_changes(then, now, buf, sizeof buf) > 0 && buf[0]) {
+            static const char pre[] = "settings changed since that run: ";
+            size_t room = sizeof c->settings_note - sizeof pre;   /* for the names, the terminator already counted */
+            if (strlen(buf) > room) {   /* too many names: cut at a ", " and say there are more */
+                char *cut;
+                buf[room - 5] = 0;
+                if ((cut = strrchr(buf, ','))) *cut = 0;
+                strcat(buf, ", ...");
+            }
+            memcpy(c->settings_note, pre, sizeof pre - 1);
+            memcpy(c->settings_note + sizeof pre - 1, buf, strlen(buf) + 1);
+        }
+    }
+    free(then);
+    free(now);
 }
 
 int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c)
 {
-    (void)test; (void)options; (void)row;
-    if (c) memset(c, 0, sizeof *c);
-    return 0;
+    char dir[1024], path[1100], key[512], ft[128], fo[512], fr[64], first[24];
+    cands a = { NULL, 0, 0 };
+    unsigned char *skip = NULL;
+    numloc nl;
+    int i, il = -1, ib = -1;
+    if (c) {
+        memset(c, 0, sizeof *c);
+        c->noise_pct = BCMP_NOISE_DEFAULT_PCT;
+    }
+    if (!test || !row || !c) return -1;
+    if (!isfinite(row->v) || row->v <= 0) return 0;   /* a row that was not measured: nothing to compare */
+    field(ft, sizeof ft, test);
+    bcmp_options_key(test, options, key, sizeof key);
+    field(fo, sizeof fo, key);
+    field(fr, sizeof fr, row->row);
+    srs_dir(dir, sizeof dir, 0);
+    snprintf(path, sizeof path, "%s/bench-rows.tsv", dir);
+    num_c(&nl);
+    read_rows(path, ft, fo, fr, &a, first, sizeof first);
+    if (a.n) {
+        /* the run itself: the newest group, when it holds this row with this value */
+        const char *newest = a.c[a.n - 1].time;
+        int self = 0;
+        skip = calloc((size_t)a.n, 1);
+        if (!skip) goto out;
+        for (i = 0; i < a.n; i++) if (!strcmp(a.c[i].time, newest) && same_value(a.c[i].v, row->v)) self = 1;
+        if (self) for (i = 0; i < a.n; i++) if (!strcmp(a.c[i].time, newest)) skip[i] = 1;
+        for (i = 0; i < a.n; i++) if (!skip[i]) break;
+        if (i == a.n) { a.n = 0; free(skip); skip = NULL; }   /* only the run itself: as if there were none */
+    }
+    if (a.n) {
+        c->noise_pct = noise_of(&a, skip);
+    } else {
+        /* no new-format line: the old Benchmark History lines of the test, dated before the first rows line */
+        snprintf(path, sizeof path, "%s/bench-history.tsv", dir);
+        read_legacy(path, ft, fr, first, &a);
+        if (a.n) {
+            c->legacy = 1;
+            skip = calloc((size_t)a.n, 1);
+            if (!skip) goto out;
+        }
+    }
+    for (i = a.n - 1; i >= 0; i--) if (!skip[i]) { il = i; break; }
+    if (row->dir)
+        for (i = 0; i < a.n; i++) {
+            if (skip[i] || a.c[i].busy) continue;
+            if (ib < 0 || (row->dir > 0 ? a.c[i].v > a.c[ib].v : a.c[i].v < a.c[ib].v)) ib = i;
+        }
+    if (il >= 0) {
+        c->have_last = 1;
+        c->last_busy = a.c[il].busy;
+        c->vs_last_pct = (row->v - a.c[il].v) / a.c[il].v * 100;
+        c->in_noise_last = fabs(c->vs_last_pct) <= c->noise_pct;
+    }
+    if (ib >= 0) {
+        c->have_best = 1;
+        c->vs_best_pct = (row->v - a.c[ib].v) / a.c[ib].v * 100;
+        c->in_noise_best = fabs(c->vs_best_pct) <= c->noise_pct;
+    }
+    if (il >= 0 || ib >= 0) settings_note(a.c[il >= 0 ? il : ib].boot, c);
+out:
+    num_back(&nl);
+    free(skip);
+    free(a.c);
+    return c->have_last || c->have_best;
+}
+
+static void cell(int have, double pct, char *out, size_t n)
+{
+    if (!out || !n) return;
+    if (!have || !isfinite(pct)) snprintf(out, n, "-");
+    else if (fabs(pct) < 0.05) snprintf(out, n, "0.0 %%");   /* rounds to zero: no sign */
+    else snprintf(out, n, "%+.1f %%", pct);
 }
 
 void bcmp_cells(const bcmp_cmp *c, char *last, size_t ln, char *best, size_t bn)
 {
-    (void)c;
-    if (last && ln) snprintf(last, ln, "-");
-    if (best && bn) snprintf(best, bn, "-");
+    cell(c && c->have_last, c ? c->vs_last_pct : 0, last, ln);
+    cell(c && c->have_best, c ? c->vs_best_pct : 0, best, bn);
 }
 
-const char *bcmp_flavour(void)
+/* ------------------------------------------------------------------ old bench-history.tsv results */
+/* a number as an old result wrote it: the GUI may have written a ',' decimal (its locale); "-" is never a value */
+static int legacy_num(const char *s, size_t len, double *v)
 {
-    return "";
+    char b[40];
+    size_t i;
+    if (!len || len >= sizeof b) return 0;
+    for (i = 0; i < len; i++) b[i] = s[i] == ',' ? '.' : s[i];
+    b[len] = 0;
+    return num_ok(b, v);
 }
 
-void bcmp_options_key(const char *test, const char *params, char *out, size_t n)
+static int add_row(bcmp_row *rows, int n, int max, const char *name, const char *suffix, double v, int dir)
 {
-    (void)test; (void)params;
-    if (out && n) out[0] = 0;
+    if (n >= max) return n;
+    snprintf(rows[n].row, sizeof rows[n].row, "%s%s", name, suffix);
+    rows[n].v = v;
+    rows[n].dir = dir;
+    return n + 1;
+}
+
+/* "name a/b name a/b ...": the 1-thread and all-threads values of crypto and compute; names from the given list only */
+static int legacy_pairs(const char *res, const char *const *names, int nn, bcmp_row *rows, int max)
+{
+    char b[1024], *save = NULL, *t, *prev = NULL;
+    int n = 0, k;
+    snprintf(b, sizeof b, "%s", res);
+    for (t = strtok_r(b, " ", &save); t; prev = t, t = strtok_r(NULL, " ", &save)) {
+        char *sl = strchr(t, '/');
+        double v;
+        if (!prev || !sl) continue;
+        for (k = 0; k < nn; k++) if (!strcmp(prev, names[k])) break;
+        if (k == nn) continue;
+        if (legacy_num(t, (size_t)(sl - t), &v)) n = add_row(rows, n, max, names[k], " 1 thread", v, BCMP_HIGHER_BETTER);
+        if (legacy_num(sl + 1, strlen(sl + 1), &v)) n = add_row(rows, n, max, names[k], " all threads", v, BCMP_HIGHER_BETTER);
+    }
+    return n;
+}
+
+/* "mem R W C 12.3ns | L1 R W C 1.2ns | L2 ... | L3 ...": MB/s, ns latency; 0 = not run */
+static int legacy_cachemem(const char *res, bcmp_row *rows, int max)
+{
+    static const char *const lv[] = { "mem", "L1", "L2", "L3" }, *const te[] = { " read", " write", " copy", " latency" };
+    char b[1024], *save = NULL, *seg;
+    int n = 0;
+    snprintf(b, sizeof b, "%s", res);
+    for (seg = strtok_r(b, "|", &save); seg; seg = strtok_r(NULL, "|", &save)) {
+        char *s2 = NULL, *t = strtok_r(seg, " ", &s2);
+        int l, k;
+        if (!t) continue;
+        for (l = 0; l < 4; l++) if (!strcmp(t, lv[l])) break;
+        if (l == 4) continue;
+        for (k = 0; k < 4 && (t = strtok_r(NULL, " ", &s2)); k++) {
+            size_t len = strlen(t);
+            double v;
+            if (k == 3) { if (len < 3 || strcmp(t + len - 2, "ns")) continue; len -= 2; }
+            if (legacy_num(t, len, &v)) n = add_row(rows, n, max, lv[l], te[k], v, k == 3 ? BCMP_LOWER_BETTER : BCMP_HIGHER_BETTER);
+        }
+    }
+    return n;
+}
+
+/* "N DMIPS, M MWIPS; lowest CPU-a ..., highest CPU-b ...": the totals only (the lowest / highest CPU change per run) */
+static int legacy_cpu(const char *res, bcmp_row *rows, int max)
+{
+    char b[512], *save = NULL, *part, *semi;
+    int n = 0;
+    if (!strncmp(res, "(partial)", 9)) return 0;   /* a Stopped CPU Benchmark run */
+    snprintf(b, sizeof b, "%s", res);
+    if ((semi = strchr(b, ';'))) *semi = 0;
+    for (part = strtok_r(b, ",", &save); part; part = strtok_r(NULL, ",", &save)) {
+        char num[40], unit[16];
+        double v;
+        if (sscanf(part, " %39s %15s", num, unit) != 2) continue;
+        if (strcmp(unit, "DMIPS") && strcmp(unit, "MWIPS")) continue;
+        if (legacy_num(num, strlen(num), &v)) n = add_row(rows, n, max, "total ", unit, v, BCMP_HIGHER_BETTER);
+    }
+    return n;
+}
+
+/* ns per unit, 0 = not a time unit */
+static double unit_ns(const char *u)
+{
+    if (!strcmp(u, "ns")) return 1;
+    if (!strcmp(u, "\xc2\xb5s") || !strcmp(u, "us")) return 1e3;
+    if (!strcmp(u, "ms")) return 1e6;
+    if (!strcmp(u, "s")) return 1e9;
+    return 0;
+}
+
+/* "getpid 45 ns, switch same-CPU 1.20 µs, ..., 1ms tick late 12 µs (99%), 2M fault 35 µs (12/12 huge), ...": the
+   engine's row keys, in ns */
+static int legacy_os(const char *res, bcmp_row *rows, int max)
+{
+    static const char *const map[][2] = {
+        { "getpid", "getpid" }, { "switch same-CPU", "sw-thr-same" }, { "2-core", "sw-thr-diff" }, { "thread", "thread" },
+        { "fork", "fork" }, { "spawn", "spawn" }, { "futex wake", "futex-diff" }, { "1ms tick late", "tick1ms p99" },
+        { "4K fault", "fault4k" }, { "2M fault", "fault2m" }, { "file create", "create" } };
+    char b[1024], *p, *next;
+    int n = 0;
+    snprintf(b, sizeof b, "%s", res);
+    for (p = b; p; p = next) {
+        char *sp1, *sp2, *paren;
+        double v, f;
+        size_t k;
+        if ((next = strstr(p, ", "))) { *next = 0; next += 2; }
+        if ((paren = strstr(p, " ("))) *paren = 0;   /* " (99%)", " (12/12 huge)" */
+        if (!(sp2 = strrchr(p, ' '))) continue;      /* before the unit */
+        *sp2 = 0;
+        if (!(sp1 = strrchr(p, ' '))) continue;      /* before the number */
+        *sp1 = 0;
+        if (!(f = unit_ns(sp2 + 1)) || !legacy_num(sp1 + 1, strlen(sp1 + 1), &v)) continue;
+        for (k = 0; k < sizeof map / sizeof map[0]; k++)
+            if (!strcmp(p, map[k][0])) { n = add_row(rows, n, max, map[k][1], "", v * f, BCMP_LOWER_BETTER); break; }
+    }
+    return n;
 }
 
 int bcmp_legacy_rows(const char *test, const char *result, bcmp_row *rows, int max)
 {
-    (void)test; (void)result; (void)rows; (void)max;
-    return 0;
-}
-
-void bcmp_set_hooks(const bcmp_hooks *h)
-{
-    (void)h;
+    /* the CLI words of each engine; keep in step with bench_crypto.c's result line and bench_compute.c's cp_test_id
+       (not linked here: the link rule above) */
+    static const char *const crypto[] = { "aes-hw", "aes-c", "sha-hw", "sha-c" };
+    static const char *const compute[] = { "sgemm", "dgemm", "fma-sp", "fma-dp", "fft-sp", "fft-dp", "nbody", "mandelbrot", "raytrace" };
+    static const char *const modes[] = { "ac", "as", "dd", "dw", "ec", "ep", "lc", "lp", "pc", "pp" };   /* bench.c mode_ids */
+    numloc nl;
+    int n = 0;
+    size_t k;
+    if (!test || !result || !rows || max <= 0) return 0;
+    if (strstr(result, "STOPPED") || strstr(result, "SELFTEST-FAILED")) return 0;   /* not a whole result */
+    num_c(&nl);
+    if (!strcmp(test, "crypto")) n = legacy_pairs(result, crypto, 4, rows, max);
+    else if (!strcmp(test, "compute")) n = legacy_pairs(result, compute, 9, rows, max);
+    else if (!strcmp(test, "cachemem")) n = legacy_cachemem(result, rows, max);
+    else if (!strcmp(test, "os-latency")) n = legacy_os(result, rows, max);
+    else if (!strcmp(test, "pi")) {
+        char num[40], unit[8];
+        double v;
+        if (!strstr(result, "WRONG") && sscanf(result, "%39s %7s", num, unit) == 2 && !strcmp(unit, "s") &&
+            legacy_num(num, strlen(num), &v))
+            n = add_row(rows, 0, max, "time", "", v, BCMP_LOWER_BETTER);
+    } else if (!strncmp(test, "benchmark-", 10)) {
+        for (k = 0; k < sizeof modes / sizeof modes[0]; k++)
+            if (!strcmp(test + 10, modes[k])) { n = legacy_cpu(result, rows, max); break; }
+    }
+    num_back(&nl);
+    return n;
 }

@@ -1,0 +1,5 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+mem.fclk	2100
+cpu.co.3	-25
+mem.uclk	3000
+os.kernel	7.4.0
