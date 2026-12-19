@@ -462,7 +462,7 @@ static void val_is(const bc_snap *s, const char *key, int ok, int part, const ch
 
 static const char *const ROOT_KEYS[] = { "board", "bios.version", "bios.date", "bios.agesa", "mem.dimms", "mem.mts", "mem.expo",
     "mem.timing.tCL", "mem.timing.tRCDRD", "mem.timing.tRCDWR", "mem.timing.tRP", "mem.timing.tRAS", "mem.timing.tRC",
-    "mem.interleave", "cpu.microcode", "os.kernel", "os.cmdline" };
+    "mem.interleave" };
 #define NROOT ((int)(sizeof ROOT_KEYS / sizeof *ROOT_KEYS))
 
 static void t_collect_root_fixture(void)
@@ -488,9 +488,7 @@ static void t_collect_root_fixture(void)
     val_is(s, "mem.timing.tRAS", 1, BC_PART_ROOT, "96");
     val_is(s, "mem.timing.tRC", 1, BC_PART_ROOT, "134");
     val_is(s, "mem.interleave", 0, BC_PART_ROOT, "no read-only path on this CPU");
-    val_is(s, "cpu.microcode", 1, BC_PART_ROOT, "0x0a601209");
-    val_is(s, "os.kernel", 1, BC_PART_ROOT, "7.4.0-madeup1");
-    val_is(s, "os.cmdline", 1, BC_PART_ROOT, "BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet");
+    CHECK(!bc_snap_get(s, "cpu.microcode") && !bc_snap_get(s, "os.kernel") && !bc_snap_get(s, "os.cmdline"), "kernel, command line and microcode are not root items");
     /* the SPD not readable: EXPO unknown, the rest unchanged */
     setenv("SRS_SPD_DIR", "/nonexistent/srs-test-no-spd", 1);
     bc_snap *t = newsnap();
@@ -522,35 +520,21 @@ static void t_collect_root_other_boot(void)
     free(s); free(t);
 }
 
-/* a root cache with only boot.txt and dmesg.txt: the missing files' items say why; an over-long command line keeps its
-   start and a checksum of the whole (a change past the cut is still a change) */
+/* a root cache with only boot.txt: the missing files' items say why */
 static void t_collect_root_sparse(void)
 {
     env_amd("proc-amd");
-    char dir[400], line[1200], tail[2][8] = { "AAAA", "BBBB" }, got[2][BC_VAL];
-    for (int k = 0; k < 2; k++) {
-        snprintf(dir, sizeof dir, "%s/root-sparse-%d", scratch(), k);
-        putf(dir, "boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670801\n");
-        size_t o = (size_t)snprintf(line, sizeof line, "[    0.010000] Kernel command line: BOOT_IMAGE=/vmlinuz-linux");
-        for (int i = 0; i < 40; i++) o += (size_t)snprintf(line + o, sizeof line - o, " opt%02d=on", i);
-        snprintf(line + o, sizeof line - o, " last=%s\n", tail[k]);
-        putf(dir, "dmesg.txt", line);
-        bc_snap *s = newsnap();
-        bc_collect_root(dir, s);
-        const bc_item *c = bc_snap_get(s, "os.cmdline");
-        CHECK(c && c->ok && strlen(c->val) < BC_VAL && strstr(c->val, "BOOT_IMAGE=/vmlinuz-linux opt00=on") && strstr(c->val, "(cut, check "),
-              "long command line cut with a checksum (\"%s\")", c ? c->val : "");
-        snprintf(got[k], sizeof got[k], "%s", c ? c->val : "");
-        CHECK(s->n == NROOT && (s->parts & BC_PART_ROOT) && s->t_root == 1797670801, "sparse cache: every root item, part complete");
-        val_is(s, "bios.version", 0, BC_PART_ROOT, "not in the root data (dmidecode)");
-        val_is(s, "mem.mts", 0, BC_PART_ROOT, "not in the root data (memory controller)");
-        val_is(s, "mem.timing.tCL", 0, BC_PART_ROOT, "not in the root data (memory controller)");
-        val_is(s, "cpu.microcode", 0, BC_PART_ROOT, "not in the kernel's start-up messages");
-        val_is(s, "os.kernel", 0, BC_PART_ROOT, "not in the kernel's start-up messages");
-        val_is(s, "mem.interleave", 0, BC_PART_ROOT, "not read");
-        free(s);
-    }
-    CHECK(strcmp(got[0], got[1]), "a change past the cut changes the value");
+    char dir[400];
+    snprintf(dir, sizeof dir, "%s/root-sparse", scratch());
+    putf(dir, "boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670801\n");
+    bc_snap *s = newsnap();
+    bc_collect_root(dir, s);
+    CHECK(s->n == NROOT && (s->parts & BC_PART_ROOT) && s->t_root == 1797670801, "sparse cache: every root item, part complete");
+    val_is(s, "bios.version", 0, BC_PART_ROOT, "not in the root data (dmidecode)");
+    val_is(s, "mem.mts", 0, BC_PART_ROOT, "not in the root data (memory controller)");
+    val_is(s, "mem.timing.tCL", 0, BC_PART_ROOT, "not in the root data (memory controller)");
+    val_is(s, "mem.interleave", 0, BC_PART_ROOT, "not read");
+    free(s);
     /* umc.txt of a PC without the ryzen_smu driver */
     putf(dir, "umc.txt", "# not read: the ryzen_smu driver is not loaded (no /sys/kernel/ryzen_smu_drv/smn)\n");
     bc_snap *t = newsnap();
@@ -559,6 +543,66 @@ static void t_collect_root_sparse(void)
     val_is(t, "mem.expo", 0, BC_PART_ROOT, "no ryzen_smu driver");
     val_is(t, "mem.timing.tRC", 0, BC_PART_ROOT, "no ryzen_smu driver");
     free(t);
+}
+
+/* EXPO only from timings that were read: a umc.txt whose first channel lacks the CL/RCD register (0x50204) is never
+   "off" (that would be a false EXPO change) */
+static void t_collect_root_expo_unread(void)
+{
+    env_amd("proc-amd");
+    char dir[400];
+    snprintf(dir, sizeof dir, "%s/root-noexpo", scratch());
+    putf(dir, "boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670802\n");
+    putf(dir, "umc.txt", "ch0 0x50000 00000001\nch0 0x50008 00000000\nch0 0x50200 00000bb8\nch0 0x50208 00260086\nch0 0x50DF0 00000000\n");
+    bc_snap *s = newsnap();
+    bc_collect_root(dir, s);
+    val_is(s, "mem.mts", 1, BC_PART_ROOT, "6000 MT/s");
+    val_is(s, "mem.expo", 0, BC_PART_ROOT, "not read");
+    CHECK(s->n == NROOT, "every root item (got %d)", s->n);
+    free(s);
+}
+
+/* kernel, command line and microcode read live at login: an over-long command line keeps its start and a checksum of
+   the whole (a change past the cut is still a change); a /proc without them says why */
+static void t_collect_user_live(void)
+{
+    env_amd("proc-amd");
+    char dir[400], line[1200], src[600], tail[2][8] = { "AAAA", "BBBB" }, got[2][BC_VAL];
+    char *ci = NULL;
+    snprintf(src, sizeof src, "%s/cpuinfo", fixture("proc-amd"));
+    { FILE *f = fopen(src, "r"); if (f) { ci = calloc(1, 8192); if (ci && !fread(ci, 1, 8191, f)) ci[0] = 0; fclose(f); } }
+    CHECK(ci != NULL, "fixture cpuinfo read");
+    for (int k = 0; k < 2; k++) {
+        snprintf(dir, sizeof dir, "%s/proc-long-%d", scratch(), k);
+        putf(dir, "cpuinfo", ci ? ci : "");
+        size_t o = (size_t)snprintf(line, sizeof line, "BOOT_IMAGE=/vmlinuz-linux");
+        for (int i = 0; i < 40; i++) o += (size_t)snprintf(line + o, sizeof line - o, " opt%02d=on", i);
+        snprintf(line + o, sizeof line - o, " last=%s\n", tail[k]);
+        putf(dir, "cmdline", line);
+        putf(dir, "sys/kernel/osrelease", "7.4.0-test\n");
+        setenv("SRS_TEST_BOOTCHECK_PROC", dir, 1);
+        bc_snap *s = newsnap();
+        bc_collect_user(s);
+        const bc_item *c = bc_snap_get(s, "os.cmdline");
+        CHECK(c && c->ok && c->part == BC_PART_USER && strlen(c->val) < BC_VAL && strstr(c->val, "BOOT_IMAGE=/vmlinuz-linux opt00=on") && strstr(c->val, "(cut, check "),
+              "long command line cut with a checksum (\"%s\")", c ? c->val : "");
+        snprintf(got[k], sizeof got[k], "%s", c ? c->val : "");
+        val_is(s, "os.kernel", 1, BC_PART_USER, "7.4.0-test");
+        val_is(s, "cpu.microcode", 1, BC_PART_USER, "0x0a601209");
+        free(s);
+    }
+    CHECK(strcmp(got[0], got[1]), "a change past the cut changes the value");
+    /* a test /proc without cmdline and osrelease: not read (never the real PC's) */
+    snprintf(dir, sizeof dir, "%s/proc-bare", scratch());
+    putf(dir, "cpuinfo", "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: Made-Up Bare CPU\n");
+    setenv("SRS_TEST_BOOTCHECK_PROC", dir, 1);
+    bc_snap *t = newsnap();
+    bc_collect_user(t);
+    val_is(t, "os.kernel", 0, BC_PART_USER, "not read");
+    val_is(t, "os.cmdline", 0, BC_PART_USER, "not read");
+    val_is(t, "cpu.microcode", 0, BC_PART_USER, "not in /proc/cpuinfo");
+    free(t); free(ci);
+    env_amd("proc-amd");
 }
 
 static void t_collect_user_no_service(void)
@@ -589,6 +633,9 @@ static void t_collect_user_no_service(void)
     val_is(s, "cpu.fmax", 0, BC_PART_USER, "not readable here");
     val_is(s, "os.scheduler", 1, BC_PART_USER, "madeup_lavd (sched_ext)");
     val_is(s, "os.mesa", 0, BC_PART_USER, "not readable here");
+    val_is(s, "cpu.microcode", 1, BC_PART_USER, "0x0a601209");
+    val_is(s, "os.kernel", 1, BC_PART_USER, "7.4.0-test");
+    val_is(s, "os.cmdline", 1, BC_PART_USER, "BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet");
     val_is(s, "os.amdgpu_fw", 1, BC_PART_USER, "SMC 0x00684200, SOS 0x00270042, MES 0x00000080");
     val_is(s, "gpu1.od.voltage_mv", 1, BC_PART_USER, "-95 mV");
     val_is(s, "gpu1.od.sclk_off", 1, BC_PART_USER, "220 MHz");
@@ -630,6 +677,9 @@ static void t_collect_user_intel(void)
     bc_snap *s = newsnap();
     bc_collect_user(s);
     val_is(s, "cpu.model", 1, BC_PART_USER, "Made-Up Intel Core Test CPU");
+    val_is(s, "cpu.microcode", 1, BC_PART_USER, "0x0000012b");
+    val_is(s, "os.kernel", 0, BC_PART_USER, "not read");
+    val_is(s, "os.cmdline", 0, BC_PART_USER, "not read");
     static const char *const amd[] = { "mem.fclk", "mem.uclk", "mem.mclk", "mem.ratio", "cpu.co", "cpu.pbo.ppt", "cpu.pbo.tdc", "cpu.pbo.edc" };
     for (size_t i = 0; i < sizeof amd / sizeof *amd; i++) val_is(s, amd[i], 0, BC_PART_USER, "not an AMD CPU");
     for (int i = 0; i < s->n; i++) CHECK(strncmp(s->it[i].key, "cpu.co.", 7), "no CO core item on Intel (%s)", s->it[i].key);
@@ -737,6 +787,8 @@ int main(void)
     t_collect_root_fixture();
     t_collect_root_other_boot();
     t_collect_root_sparse();
+    t_collect_root_expo_unread();
+    t_collect_user_live();
     t_collect_user_no_service();
     t_collect_user_intel();
     t_settle_cap();

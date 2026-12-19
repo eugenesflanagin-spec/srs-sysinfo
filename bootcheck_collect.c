@@ -6,11 +6,11 @@
  * AGESA (dmidecode.txt, SMBIOS types 2, 0 and 40), the DIMMs (type 17: count, size, part number; never a serial), the memory
  * speed and primary timings (umc.txt), the EXPO / XMP profile in use (the live speed and timings matched against each
  * module's SPD profiles, read like the Memory Timings page: SRS_SPD_DIR or the spd5118 driver), memory interleaving
- * (boot-check/df.txt through bc_il_decode), the microcode revision, kernel and command line (dmesg.txt, the kernel's own
- * start-up lines). The part counts only when boot-check/boot.txt names THIS start-up's boot ID: otherwise every root item
+ * (boot-check/df.txt through bc_il_decode). The part counts only when boot-check/boot.txt names THIS start-up's boot ID: otherwise every root item
  * is "not read yet for this start-up", parts keeps no BC_PART_ROOT and t_root stays 0 (bootcheck_state.c never stores
  * such a part).
- * User part (BC_PART_USER): CPU model (/proc/cpuinfo), FCLK / UCLK / MCLK, their ratio and the PBO limits (the PM table,
+ * User part (BC_PART_USER): CPU model and microcode revision (/proc/cpuinfo, the first CPU), the running kernel (uname(2))
+ * and its command line (/proc/cmdline), FCLK / UCLK / MCLK, their ratio and the PBO limits (the PM table,
  * only through cpu_pm.c's limiter), eCLK (cpu_clock.c), Curve Optimizer per core (srs-burnerd's cpu_co_read through
  * gtune_cpu_co; one "cpu.co" item with the reason when it cannot be read), boost / EPP / CPU driver (cpu_pstate.c), the
  * scheduler (sched_ext), and per AMD card the OverDrive offsets, power limit and VBIOS (gtune_read(st, 0): a sleeping card
@@ -18,10 +18,11 @@
  * a package query), which the login step never makes: "not readable here".
  *
  * Decisions where the plan's item list met the code (controller-accepted, 4.3 Task 5):
- *   - the root part is 17 items: 11 fixed ones and the 6 "Primary" timings of mt_defs (tCL tRCDRD tRCDWR tRP tRAS tRC);
+ *   - the root part is 14 items: 8 fixed ones and the 6 "Primary" timings of mt_defs (tCL tRCDRD tRCDWR tRP tRAS tRC);
  *   - mem.ratio is a USER item: SRS's only UCLK:MCLK rule is the PM table's (umc.txt has no UCLK), like FCLK/UCLK/MCLK;
- *   - os.kernel, os.cmdline and cpu.microcode come from dmesg.txt only (srs-root's MSR list has no 0x8B), so the root part
- *     depends on its folder alone; a wrapped kernel log makes them "not in the kernel's start-up messages";
+ *   - os.kernel, os.cmdline and cpu.microcode are USER items read live at login (uname(2), /proc/cmdline, /proc/cpuinfo's
+ *     "microcode"): they need no root, and a wrapped kernel log can never hide them (controller ruling, fix round 2);
+ *   - mem.expo is "not read" unless the speed, tCL and tRCD were all read: a missing register never looks like "off";
  *   - mem.expo is a ROOT item (it compares umc.txt's live speed and timings) whose profiles come from the modules' SPD
  *     images, read as the user like the Memory Timings page (spd5118's world-readable eeprom files, opened read-only);
  *   - os.mesa is always "not readable here": its sources need a GPU context or a package query;
@@ -29,7 +30,8 @@
  *     group as covering its members (cpu.co.N), so a missing service is never "CO removed";
  *   - GPU items are numbered by PCI address among AMD cards (DRM card numbers can swap between start-ups).
  *
- * Tests (each only with SRS_TESTING=1): SRS_TEST_BOOTCHECK_PROC = a folder standing in for /proc (cpuinfo);
+ * Tests (each only with SRS_TESTING=1): SRS_TEST_BOOTCHECK_PROC = a folder standing in for /proc (cpuinfo, cmdline, and
+ * sys/kernel/osrelease for the kernel release that uname(2) gives on the real PC);
  * SRS_TEST_SYSFS_ROOT = a made-up root in front of /sys (as gpu_tune.c); SRS_TEST_BOOTCHECK_SETTLE_S = bc_settle's cap;
  * SRS_TEST_BOOTCHECK_SETTLE_STEP_S = the time between bc_settle's tuning reads (0.05 .. 5, default 5).
  * SRS_SPD_DIR (as sec_machine.c), SRS_RSMU_DIR (cpu_pm.c) and SRS_BASE_CLOCK_MHZ (cpu_clock.c) are the readers' own. In any
@@ -58,6 +60,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -189,7 +192,7 @@ static void fit(const char *in, char *out, size_t n)
 }
 
 /* ---- /proc/cpuinfo ----------------------------------------------------------------------------------------------- */
-typedef struct { int ok; char vendor[32], model[96], why[96]; int family, cpu_model; } cpuinfo_t;
+typedef struct { int ok, has_mc; char vendor[32], model[96], why[96]; int family, cpu_model; unsigned long mc; } cpuinfo_t;
 
 static void cpuinfo_read(cpuinfo_t *c)
 {
@@ -214,6 +217,11 @@ static void cpuinfo_read(cpuinfo_t *c)
         else if (!strcmp(k, "model name")) snprintf(c->model, sizeof c->model, "%s", v);
         else if (!strcmp(k, "cpu family")) c->family = atoi(v);
         else if (!strcmp(k, "model")) c->cpu_model = atoi(v);
+        else if (!strcmp(k, "microcode")) {
+            char *end;
+            unsigned long x = strtoul(v, &end, 16);
+            if (end != v) { c->mc = x; c->has_mc = 1; }
+        }
     }
     free(t);
     c->ok = c->vendor[0] != 0;
@@ -392,6 +400,8 @@ static void root_umc(const char *dir, bc_snap *s)
         static mt_spd sp;
         char sw[160] = "";
         int cl = mt_field(&ch[first], 0x50204, 5, 0), rcd = mt_field(&ch[first], 0x50204, 21, 16);
+        /* only timings that were read: an absent register (-1) would match no profile and look like "off" */
+        if (cl <= 0 || rcd <= 0) { put(s, "mem.expo", BC_PART_ROOT, 0, "not read"); return; }
         if (!spd_any(&sp, sw, sizeof sw)) { put(s, "mem.expo", BC_PART_ROOT, 0, sw); return; }
 #define MATCHES(pr) ((pr).valid && (pr).mts == mts && (pr).cl == cl && (pr).rcd == rcd)
         for (int k = 0; k < 2; k++) if (MATCHES(sp.expo[k])) { putf(s, "mem.expo", BC_PART_ROOT, "EXPO profile %d", k + 1); return; }
@@ -400,41 +410,6 @@ static void root_umc(const char *dir, bc_snap *s)
 #undef MATCHES
         put(s, "mem.expo", BC_PART_ROOT, 1, "off (own settings)");
     }
-}
-
-static void root_dmesg(const char *dir, bc_snap *s)
-{
-    char p[1200], v[4096];
-    char *t, *q;
-    int mc = 0;
-    unsigned long rev = 0;
-    snprintf(p, sizeof p, "%s/dmesg.txt", dir);
-    t = slurp(p, 16 << 20);
-    /* microcode: the last "microcode: Current revision: 0x..." (or an older kernel's "patch_level=0x...") */
-    for (q = t; q && (q = strstr(q, "microcode:")); q += 10) {
-        const char *e = q + strcspn(q, "\n"), *r = strstr(q, "Current revision: ");
-        size_t skip = 18;
-        if (!r || r > e) { r = strstr(q, "patch_level="); skip = 12; }
-        if (r && r < e) {
-            char *end;
-            unsigned long x = strtoul(r + skip, &end, 16);
-            if (end != r + skip) { rev = x; mc = 1; }
-        }
-    }
-    if (mc) putf(s, "cpu.microcode", BC_PART_ROOT, "0x%08lx", rev);
-    else put(s, "cpu.microcode", BC_PART_ROOT, 0, t ? "not in the kernel's start-up messages" : "not in the root data (kernel messages)");
-    if (t && (q = strstr(t, "Linux version "))) {
-        copy_line(q + 14, v, sizeof v);
-        v[strcspn(v, " ")] = 0;
-        put(s, "os.kernel", BC_PART_ROOT, 1, v);
-    } else put(s, "os.kernel", BC_PART_ROOT, 0, t ? "not in the kernel's start-up messages" : "not in the root data (kernel messages)");
-    if (t && ((q = strstr(t, "Kernel command line: ")) || (q = strstr(t, "Command line: ")))) {
-        char f[BC_VAL];
-        copy_line(strchr(q, ':') + 2, v, sizeof v);
-        fit(v, f, sizeof f);
-        put(s, "os.cmdline", BC_PART_ROOT, 1, f);
-    } else put(s, "os.cmdline", BC_PART_ROOT, 0, t ? "not in the kernel's start-up messages" : "not in the root data (kernel messages)");
-    free(t);
 }
 
 static void root_il(const char *dir, bc_snap *s)
@@ -490,15 +465,11 @@ void bc_collect_root(const char *root_cache, bc_snap *s)
                 put(s, key, BC_PART_ROOT, 0, NOT_THIS_BOOT);
             }
         put(s, "mem.interleave", BC_PART_ROOT, 0, NOT_THIS_BOOT);
-        put(s, "cpu.microcode", BC_PART_ROOT, 0, NOT_THIS_BOOT);
-        put(s, "os.kernel", BC_PART_ROOT, 0, NOT_THIS_BOOT);
-        put(s, "os.cmdline", BC_PART_ROOT, 0, NOT_THIS_BOOT);
         return;
     }
     root_dmi(root_cache, s);
     root_umc(root_cache, s);
     root_il(root_cache, s);
-    root_dmesg(root_cache, s);
     s->parts |= BC_PART_ROOT;
     s->t_root = collected > 0 ? collected : (long long)time(NULL);
 }
@@ -708,6 +679,35 @@ static void user_gpu(bc_snap *s, const char *sr)
     free(st);
 }
 
+/* the running kernel, its command line and the CPU's microcode, read live at login (they need no root):
+   uname(2), /proc/cmdline, /proc/cpuinfo's "microcode" (the first CPU). A test reads the /proc stand-in's
+   cmdline and sys/kernel/osrelease, never the real PC's */
+static void user_live(bc_snap *s, const cpuinfo_t *c)
+{
+    const char *pd = proc_dir(), *fx = test_dir("SRS_TEST_BOOTCHECK_PROC");
+    char p[600], v[BC_VAL], *t;
+    if (c->has_mc) putf(s, "cpu.microcode", BC_PART_USER, "0x%08lx", c->mc);
+    else put(s, "cpu.microcode", BC_PART_USER, 0, !pd ? TEST_NOT_READ : c->vendor[0] ? "not in /proc/cpuinfo" : c->why);
+    if (!pd) put(s, "os.kernel", BC_PART_USER, 0, TEST_NOT_READ);
+    else if (fx) {
+        snprintf(p, sizeof p, "%s/sys/kernel/osrelease", fx);
+        if (!line_of(p, v, sizeof v) && v[0]) put(s, "os.kernel", BC_PART_USER, 1, v);
+        else put(s, "os.kernel", BC_PART_USER, 0, "not read");
+    } else {
+        struct utsname u;
+        if (!uname(&u) && u.release[0]) { snprintf(v, sizeof v, "%s", u.release); put(s, "os.kernel", BC_PART_USER, 1, v); }
+        else put(s, "os.kernel", BC_PART_USER, 0, "not read");
+    }
+    if (!pd) { put(s, "os.cmdline", BC_PART_USER, 0, TEST_NOT_READ); return; }
+    snprintf(p, sizeof p, "%s/cmdline", pd);
+    if ((t = slurp(p, 64 << 10))) {
+        trim(t);
+        if (t[0]) { fit(t, v, sizeof v); put(s, "os.cmdline", BC_PART_USER, 1, v); }
+        else put(s, "os.cmdline", BC_PART_USER, 0, "not read");
+        free(t);
+    } else put(s, "os.cmdline", BC_PART_USER, 0, "not read");
+}
+
 void bc_collect_user(bc_snap *s)
 {
     cpuinfo_t c;
@@ -717,6 +717,7 @@ void bc_collect_user(bc_snap *s)
     cpuinfo_read(&c);
     if (c.ok && c.model[0]) put(s, "cpu.model", BC_PART_USER, 1, c.model);
     else put(s, "cpu.model", BC_PART_USER, 0, c.why[0] ? c.why : "/proc/cpuinfo names no model");
+    user_live(s, &c);
     if (c.ok && !strcmp(c.vendor, "AuthenticAMD")) {
         user_fabric(s);
         user_pbo(s, sr);
