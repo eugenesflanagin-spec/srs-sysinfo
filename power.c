@@ -19,7 +19,7 @@
 #include "power_src.h"
 #include "power_rates.h"
 #include "perf_autostart.h"   /* srs_spawn_bounded */
-#include "srs_notify.h"      /* 4.3: srs_notify_send */
+#include "srs_notify.h"      /* 4.3: srs_notify_post */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -567,10 +567,10 @@ static void rec_end(void)
 
 /* desktop notification over D-Bus (org.freedesktop.Notifications): no extra library */
 /* 4.3: the Notify call moved to srs_notify.c (the same arguments: app SRS, icon srs, hint desktop-entry=srs-gui, no actions,
-   the desktop's own expiry), shared with Boot Check's notification */
+   the desktop's own expiry; sent without waiting for the answer, as before), shared with Boot Check's notification */
 static void notify_desktop(const char *title, const char *body)
 {
-    srs_notify_send(title, body, NULL, -1, NULL);
+    srs_notify_post(title, body);
 }
 
 static double ring_avg(double secs)

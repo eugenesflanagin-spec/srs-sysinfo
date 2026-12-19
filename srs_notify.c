@@ -1,8 +1,9 @@
 /* srs_notify.c - desktop notifications with actions over D-Bus, for srs-gui (SRS 4.3). See srs_notify.h.
  *
  * The Notify call is the one power.c sent before 4.3 (moved here): app "SRS", replaces 0, icon "srs", hint
- * desktop-entry=srs-gui, 5 s for the daemon's answer. New in 4.3: actions, the id back, and the answer (ActionInvoked /
- * NotificationClosed) - listened for from before the call, queued here, and taken by srs_notify_wait.
+ * desktop-entry=srs-gui, 5 s for the daemon's answer. srs_notify_post sends it exactly as power.c did (no answer waited
+ * for); srs_notify_send (new in 4.3) adds actions, waits for the id, and listens for the answer (ActionInvoked /
+ * NotificationClosed) from before the call, queued here and taken by srs_notify_wait.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "srs_notify.h"
@@ -51,14 +52,12 @@ static void listen_on(GDBusConnection *c)
                                                      "/org/freedesktop/Notifications", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_answer, NULL, NULL);
 }
 
-guint32 srs_notify_send(const char *title, const char *body, const char *const *actions, int expire_ms, GError **err)
+/* the Notify call's arguments (the same for every SRS notification): app SRS, replaces 0, icon srs, hint desktop-entry=srs-gui;
+   *nact = the number of action strings (pairs) */
+static GVariant *notify_args(const char *title, const char *body, const char *const *actions, int expire_ms, int *nact)
 {
-    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, err);
     GVariantBuilder acts, hints;
-    GVariant *r;
-    guint32 id = 0;
     int i;
-    if (!c) return 0;
     g_variant_builder_init(&acts, G_VARIANT_TYPE("as"));
     for (i = 0; actions && actions[i] && actions[i + 1]; i += 2) {
         g_variant_builder_add(&acts, "s", actions[i]);
@@ -66,17 +65,36 @@ guint32 srs_notify_send(const char *title, const char *body, const char *const *
     }
     g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("srs-gui"));
-    if (i) listen_on(c);   /* before the call: an answer that comes at once is queued, not lost */
+    if (nact) *nact = i;
+    return g_variant_new("(susssasa{sv}i)", "SRS", 0u, "srs", title ? title : "", body ? body : "", &acts, &hints, expire_ms);
+}
+
+guint32 srs_notify_send(const char *title, const char *body, const char *const *actions, int expire_ms, GError **err)
+{
+    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, err);
+    GVariant *args, *r;
+    guint32 id = 0;
+    int nact = 0;
+    if (!c) return 0;
+    args = notify_args(title, body, actions, expire_ms, &nact);
+    if (nact) listen_on(c);   /* before the call: an answer that comes at once is queued, not lost */
     r = g_dbus_connection_call_sync(c, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                                    "Notify", g_variant_new("(susssasa{sv}i)", "SRS", 0u, "srs", title ? title : "", body ? body : "",
-                                                            &acts, &hints, expire_ms),
-                                    G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, err);
+                                    "Notify", args, G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, err);
     if (r) {
         g_variant_get(r, "(u)", &id);
         g_variant_unref(r);
     }
     g_object_unref(c);
     return id;
+}
+
+void srs_notify_post(const char *title, const char *body)
+{
+    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!c) return;
+    g_dbus_connection_call(c, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                           "Notify", notify_args(title, body, NULL, -1, NULL), NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL, NULL);
+    g_object_unref(c);
 }
 
 typedef struct { GMainLoop *loop; } waiter;

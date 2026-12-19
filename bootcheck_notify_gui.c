@@ -23,9 +23,9 @@
  * Keep: bc_keep for the due keys, leaving out any key of a part (root / user) the good settings do not have (never widened).
  * Open: "srs-gui --gui-open=bootcheck" from PATH, or, in the AppImage, "$APPIMAGE --gui-open=bootcheck" (the AppImage's
  * AppRun hands its arguments to srs-gui); argv, no shell.
- * The notification stays until it is answered or closed (expire 0); after 30 minutes without an answer srs-gui ends and
- * leaves it there (it is already marked as told, so a user who was away must still be able to read it; its buttons then
- * do nothing). Test hook (SRS_TESTING=1 only): SRS_TEST_BOOTCHECK_NOTIFY_WAIT_S
+ * Title and body are sent markup-escaped (g_markup_escape_text: & < > ' "), for daemons that read the body as markup; the
+ * text printed for exit 3 is not escaped. The notification's expire timeout is the wait (1800 s), so the desktop removes
+ * it when its buttons stop working (a desktop that keeps a history may keep it there). Test hook (SRS_TESTING=1 only): SRS_TEST_BOOTCHECK_NOTIFY_WAIT_S
  * (digits, at most 1800) stands in for the 1800 s.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -198,7 +198,13 @@ int bootcheck_notify_main(const char *pending_path)
             if (wait_s > BCN_WAIT_S) wait_s = BCN_WAIT_S;
         }
     }
-    id = srs_notify_send(p->title, p->body, acts, 0, &err);
+    {   /* the daemon may read the body as markup (body-markup): & < > escaped; the title too. It lasts as long as its buttons
+           work (the wait); the text printed when it cannot be shown stays as it is */
+        char *et = g_markup_escape_text(p->title, -1), *eb = g_markup_escape_text(p->body, -1);
+        id = srs_notify_send(et, eb, acts, (wait_s > 0 ? wait_s : 1) * 1000, &err);   /* never 0 (= forever) */
+        g_free(et);
+        g_free(eb);
+    }
     if (!id) {
         printf("%s\n%s\n", p->title, p->body);
         fprintf(stderr, "srs-gui --boot-check-notify: the notification could not be shown (%s); it is tried again at the next login\n",

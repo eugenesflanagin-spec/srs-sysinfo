@@ -362,8 +362,8 @@ page's Setup tab writes and removes). Only one process records at a time.
 4.3, no window and no display needed: show Boot Check's one desktop notification after a start-up (used by
 \fBsysreport-search boot-check \-\-notify\fR at login, which writes FILE). Buttons "Open Boot Check" (starts
 \fBsrs-gui \-\-gui\-open=bootcheck\fR; in the AppImage the AppImage itself) and "Keep this change" (adds the told items to
-the good settings; not shown when only the last start-up's ending is told). The notification stays until it is answered or
-closed; its buttons work for 30 minutes. What it told is recorded once the desktop has taken it. Exit status 0 shown, 2 a bad FILE,
+the good settings; not shown when only the last start-up's ending is told). The notification lasts 30 minutes, as long as its
+buttons work (less when it is answered or closed). What it told is recorded once the desktop has taken it. Exit status 0 shown, 2 a bad FILE,
 3 not shown (no session bus or no notification service: the text is printed, nothing is recorded, the next login tries
 again). Not meant to be typed by hand.
 .TP

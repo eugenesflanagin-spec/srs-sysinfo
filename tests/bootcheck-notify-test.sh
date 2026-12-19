@@ -76,7 +76,7 @@ item root 1 gpu1.vbios 113-APM6370-100
 item user 1 cpu.epp balance_performance
 EOF
     P=$C/notify-pending.txt
-    printf 'boot_id %s\ntitle Settings changed since your good settings\nbody Changed since your good settings: memory interleaving OFF (was ON),\\nCurve Optimizer core 3 +5 (was -15).\ndue cpu.co.3\ndue mem.interleave\ndue gpu1.vbios\nend 0\n' "$ID" >"$P"
+    printf 'boot_id %s\ntitle Settings changed since your good settings\nbody Changed since your good settings: memory interleaving OFF (was ON),\\nCurve Optimizer core 3 +5 (was -15).\\nBIOS A&B <beta> re-flashed.\ndue cpu.co.3\ndue mem.interleave\ndue gpu1.vbios\nend 0\n' "$ID" >"$P"
     LOG=$TMP/notifyd-$1.log; : >"$LOG"; : >"$SPAWN_LOG"
 }
 # daemon CLICK: start the stand-in daemon on the private bus (it answers each Notify, then clicks CLICK)
@@ -103,8 +103,8 @@ run 2
 [ $rc -eq 0 ] && ok "exit 0 (shown)" || bad "exit $rc, expected 0 (shown); stderr: $(head -3 "$TMP/err")"
 has "$LOG" "app SRS" && has "$LOG" "icon srs" && ok "app name SRS, icon srs" || bad "app / icon wrong: $(head -4 "$LOG")"
 has "$LOG" "title Settings changed since your good settings" && ok "the title" || bad "the title is missing: $(grep '^title' "$LOG")"
-has "$LOG" 'body Changed since your good settings: memory interleaving OFF (was ON),\nCurve Optimizer core 3 +5 (was -15).' \
-    && ok "the body, its \\n decoded to a new line" || bad "the body is wrong: $(grep '^body' "$LOG")"
+has "$LOG" 'body Changed since your good settings: memory interleaving OFF (was ON),\nCurve Optimizer core 3 +5 (was -15).\nBIOS A&amp;B &lt;beta&gt; re-flashed.' \
+    && ok "the body, its \\n decoded to a new line, & < > escaped for markup" || bad "the body is wrong: $(grep '^body' "$LOG")"
 has "$LOG" "action open Open Boot Check" && has "$LOG" "action keep Keep this change" && ok "actions open \"Open Boot Check\", keep \"Keep this change\"" \
     || bad "the actions are wrong: $(grep '^action' "$LOG")"
 has "$LOG" "hint desktop-entry srs-gui" && ok "hint desktop-entry srs-gui" || bad "no desktop-entry hint: $(grep '^hint' "$LOG")"
@@ -117,7 +117,7 @@ grep -q '^end ' "$N" 2>/dev/null && bad "the ending was marked (end 0 in the pen
 [ -e "$P" ] && bad "the pending file is still there" || ok "the pending file is gone"
 [ "$(cat "$D/good.snap")" = "$GOOD0" ] && ok "good.snap unchanged (no click)" || bad "good.snap changed without a click"
 [ -s "$SPAWN_LOG" ] && bad "srs-gui was started without a click: $(cat "$SPAWN_LOG")" || ok "nothing started without a click"
-has "$LOG" "expire 0" && ok "expire 0 (stays until answered or closed)" || bad "expire: $(grep '^expire' "$LOG")"
+has "$LOG" "expire 2000" && ok "expire 2000 ms = the 2 s wait (the daemon removes it when its buttons stop working)" || bad "expire: $(grep '^expire' "$LOG")"
 grep -q '^close ' "$LOG" && bad "the notification was withdrawn when the wait ended (a user who was away would never read it)" \
     || ok "left on screen when the wait ended without an answer (no CloseNotification)"
 sanitizer "shown"
@@ -128,6 +128,7 @@ fresh keep; daemon keep
 run 20
 [ $rc -eq 0 ] && ok "exit 0" || bad "exit $rc; stderr: $(head -3 "$TMP/err")"
 [ $secs -lt 10 ] && ok "the click ended the wait (${secs} s)" || bad "the wait did not end at the click (${secs} s)"
+has "$LOG" "expire 20000" && ok "expire 20000 ms = the 20 s wait" || bad "expire: $(grep '^expire' "$LOG")"
 if grep -qx "item root 1 cpu.co.3 +5" "$D/good.snap" && grep -qx "item root 1 mem.interleave off" "$D/good.snap" \
    && ! grep -q "gpu1.vbios" "$D/good.snap" && grep -qx "item root 1 bios.version 1817" "$D/good.snap"; then
     ok "good.snap took the kept items (CO core 3 +5, interleaving off, the removed card gone), the rest as it was"
@@ -173,9 +174,10 @@ stop_daemon
 
 echo "== the ending alone (nothing due): Open only, the ending marked"
 fresh ending; daemon none
-printf 'boot_id %s\ntitle The last start-up did not end normally\nbody The PC froze while shutting down.\nend 1\n' "$ID" >"$P"
+printf 'boot_id %s\ntitle The last start-up did not end normally (A&B <x>)\nbody The PC froze while shutting down.\nend 1\n' "$ID" >"$P"
 run 1
 [ $rc -eq 0 ] && ok "exit 0" || bad "exit $rc"
+has "$LOG" "title The last start-up did not end normally (A&amp;B &lt;x&gt;)" && ok "the title escaped too" || bad "title: $(grep '^title' "$LOG")"
 has "$LOG" "action open Open Boot Check" && ! grep -q '^action keep' "$LOG" && ok "Open only, no Keep for an ending alone" \
     || bad "actions: $(grep '^action' "$LOG")"
 has "$D/notified.txt" "end $ID" && ok "the ending is marked (end <boot id>)" || bad "the ending is not marked: $(cat "$D/notified.txt" 2>/dev/null)"
@@ -197,7 +199,7 @@ fresh nodaemon
 cp "$P" "$TMP/pending.before"
 run 2
 [ $rc -eq 3 ] && ok "exit 3 (not shown)" || bad "exit $rc, expected 3"
-grep -qF "Settings changed since your good settings" "$TMP/out" && grep -qF "Curve Optimizer core 3 +5" "$TMP/out" && ok "the title and body printed" \
+grep -qF "Settings changed since your good settings" "$TMP/out" && grep -qF "Curve Optimizer core 3 +5" "$TMP/out" && grep -qxF "BIOS A&B <beta> re-flashed." "$TMP/out" && ok "the title and body printed (as text, not escaped)" \
     || bad "the text was not printed: $(head -3 "$TMP/out")"
 [ -e "$D/notified.txt" ] && bad "notified.txt was written: $(cat "$D/notified.txt")" || ok "notified.txt not written"
 cmp -s "$P" "$TMP/pending.before" && ok "the pending file is kept as it was" || bad "the pending file changed or is gone"
