@@ -109,8 +109,11 @@ V=$(command -v systemd-analyze 2>/dev/null)
 # children). None of the mount, keyring, module, namespace-root or kernel-replacing calls may be in the expanded set
 if [ -n "$V" ]; then
     python3 -I - "$UNIT" "$V" >"$TMP/sc.out" 2>&1 <<'PY'
-import subprocess, sys
+import re, subprocess, sys
 unit, sa = sys.argv[1], sys.argv[2]
+# systemd 255 (Ubuntu 24.04) puts a colour reset (ESC[0m) in front of every nested group name even when not on a terminal,
+# so "@aio" arrives as "\x1b[0m@aio"; strip colour codes or the groups are not expanded (57 calls instead of 300+)
+ansi = re.compile(r"\x1b\[[0-9;]*m")
 cache = {}
 def members(g):
     if g not in cache:
@@ -118,7 +121,7 @@ def members(g):
         s = set()
         cache[g] = s
         for l in out[1:]:
-            l = l.strip()
+            l = ansi.sub("", l).strip()
             if not l or l.startswith("#"): continue
             s |= members(l) if l.startswith("@") else {l}
     return cache[g]
