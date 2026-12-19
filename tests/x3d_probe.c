@@ -2,7 +2,8 @@
  * tests link only $(T43LIB) (cycler.c, the CPU checks, the benchmarks), and is itself linked from tests/x3d_probe.c and
  * $(T43LIB) alone (no sec_core.c, plat_posix.c or bench.c), so a later task that makes one of them reach so_*, plat_* or
  * bench.c fails here first. Points every reader at a made-up root that does not exist, so nothing real is read.
- * Tasks 26 / 30 / 34 / 37 add their functions (Task 30: x3d_run_*, pse_read, pse_render). Built and run by: make test-x3d
+ * Tasks 26 / 30 / 34 / 37 add their functions (Task 30: x3d_run_*, pse_read, pse_render; Task 34: the eight rc_* of
+ * runcond.h - with the test root and no SRS_TEST_THP_DIR, THP is not read either). Built and run by: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include <limits.h>
@@ -16,6 +17,7 @@
 #include "irq_map.h"
 #include "aod.h"
 #include "pstate_extra.h"
+#include "runcond.h"
 
 static void p_text(srs_out *o, int c, int bold, int mono, const char *s) { (void)o; (void)c; (void)bold; (void)mono; (void)s; }
 static void p_tab(srs_out *o) { (void)o; }
@@ -76,7 +78,21 @@ int main(void)
         free(p);
     }
 
+    {   /* Task 34: the run conditions (C's Task 36 calls them from bench code, D's Task 35 from bench_cmp.c) */
+        rc_info rc, rd;
+        char t[400], w[300];
+        (void)rc_read(&rc, "nvme0n1");
+        rc_capture(NULL);
+        (void)rc_last(&rc);
+        rc_line(&rc, t, sizeof t);
+        (void)rc_warning(&rc, w, sizeof w);
+        rc_encode(&rc, t, sizeof t);
+        (void)rc_decode(t, &rd);
+        (void)rc_diff(&rc, &rd, t, sizeof t);
+    }
+
     puts("x3d-t43-probe ok: x3d_read x3d_mode_value irq_snap_take irq_snap_parse irq_core_note irq_read irq_group irq_render aod_read aod_line "
-         "x3d_run_choices x3d_run_parse x3d_run_cpus x3d_run_label pse_read pse_render link against T43LIB alone");
+         "x3d_run_choices x3d_run_parse x3d_run_cpus x3d_run_label pse_read pse_render "
+         "rc_read rc_capture rc_last rc_line rc_warning rc_encode rc_decode rc_diff link against T43LIB alone");
     return 0;
 }

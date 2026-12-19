@@ -71,6 +71,14 @@ SECS      += pstate_extra.c
 SECHDRS   += pstate_extra.h
 T43LIB    += pstate_extra.c
 T43HDRS   += pstate_extra.h
+# 4.3 G (Task 34): the run conditions of a benchmark (governor, EPP, boost, clock range, tuned, sched_ext, THP, I/O
+# scheduler). In SECS and T43LIB like F's files: C's bench hooks (Task 36) and D's bench_cmp.c (Task 35) call it from code
+# whose tests link T43LIB. It reads through cpu_pstate.c (cpw_ps_read) and thp_info.c, two leaf files (libc only), so they
+# join T43LIB too (already in SECS); the t43 filter-out keeps the lines that name them from linking them twice
+SECS      += runcond.c
+SECHDRS   += runcond.h
+T43LIB    += runcond.c cpu_pstate.c thp_info.c
+T43HDRS   += runcond.h cpu_pstate.h thp_info.h
 t43        = $(filter-out $(1),$(T43LIB))
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
@@ -1014,9 +1022,10 @@ $(DIST)/test/bench-cmp-unit: tests/bench_cmp_unit.c $(T43DEPS)
 # 4.3 F (Task 24 on): the X3D V-Cache panel, the interrupt map and AOD detection on made-up /sys and /proc trees
 # x3d-t43-probe: the link probe - the F / G functions other streams call from code whose tests link only $(T43LIB), linked
 # from $(T43LIB) alone with the hand-listed lines' flags (no sec_core.c, plat_posix.c, bench.c)
-test-x3d: $(DIST)/test/x3d-unit $(DIST)/test/x3d-t43-probe $(DIST)/test/fake-sysfs.so
+test-x3d: $(DIST)/test/x3d-unit $(DIST)/test/x3d-t43-probe $(DIST)/test/fake-sysfs.so $(DIST)/test/runcond-unit
 	$(T43UNIT) $(DIST)/test/x3d-unit
 	$(T43UNIT) $(DIST)/test/x3d-t43-probe
+	$(T43UNIT) $(DIST)/test/runcond-unit
 .PHONY: test-x3d
 $(DIST)/test/x3d-unit: tests/x3d_unit.c $(T43DEPS)
 	@mkdir -p $(@D)
@@ -1024,6 +1033,10 @@ $(DIST)/test/x3d-unit: tests/x3d_unit.c $(T43DEPS)
 $(DIST)/test/x3d-t43-probe: tests/x3d_probe.c $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/x3d_probe.c $(T43LIB) -lm -ldl
+# 4.3 G (Task 34): the run conditions reader on the made-up trees under tests/runcond_fixtures/
+$(DIST)/test/runcond-unit: tests/runcond_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
 $(DIST)/test/fake-notifyd: tests/fake_notifyd.c
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) -O1 -g -o $@ tests/fake_notifyd.c $$(pkg-config --cflags --libs gio-2.0)
