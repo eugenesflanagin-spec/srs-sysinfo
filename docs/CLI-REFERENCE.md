@@ -21,7 +21,7 @@ SRS has four programs:
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
 > **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `co-search`, `memtest`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain` and `resets` (4.2.1).
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain`, `resets` (4.2.1) and `boot-check` (4.3).
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -96,6 +96,7 @@ sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
 sysreport-search resets [--boots N]                                                (4.2.1, read only)
+sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]   (4.3, read only on the hardware)
 sysreport-search cpu status [--json]                                                (4.0, read only)
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
@@ -127,7 +128,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets} ...
+usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets,boot-check} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -344,6 +345,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         journal - when each started and ended, how it ended (a clean restart, power off or shutdown, or a log
         that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore
         records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage
+  boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]
+        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU
+        tuning) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's
+        settings as good; --keep keeps just those changes; --notify is the login step (one desktop notification
+        through srs-gui). Read only on the hardware. Exit codes: 0 nothing to report; 1 changes or an ending worth
+        reporting; 2 error or usage; 3 --notify could not show its notification (the text is printed)
   cpu status [--json]
   cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
   cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
@@ -3445,6 +3452,120 @@ How to read this
 
 Exit status: 0 shown; 1 the journal's list of start-ups could not be read (no journalctl, or nothing this user may read:
 the reason is printed, no table); 2 usage error.
+
+### `boot-check` - Boot Check (4.3)
+
+**In plain words.** After a BIOS flash, a CMOS reset or a restart you did not expect: which of your settings changed since
+the settings you marked as good (memory speed, timings, FCLK, EXPO, memory interleaving, Curve Optimizer, PBO limits, boost,
+GPU tuning, the BIOS itself), what changed since the previous start-up, and how the last start-up ended. It never changes
+a setting: it only reads the PC and keeps a small record of each start-up for you. The same page as the `[bootcheck]`
+item ([User Guide 6.19](USER-GUIDE.md#619-boot-check-what-changed-since-my-good-settings-43)).
+
+```
+sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]
+```
+
+| Option | Meaning |
+|---|---|
+| (none) | Read this start-up's settings, store them, and print what changed since your good settings and since the previous start-up, how the last start-up ended, and every setting read |
+| `--json` | The same as one JSON object (`format`, `this_boot`, `end`, `good`, `vs_good`, `vs_previous`, `items`; `null` where there is nothing yet). Messages go to standard error |
+| `--accept` | Mark this start-up's settings as your good settings ("Marked this start-up's settings as your good settings."). Refused (exit 2) when nothing at all could be read |
+| `--keep KEY[,KEY...]` | Keep only these changes in your good settings, the rest stays as it was. One sentence per key: kept, not different, not readable now (nothing kept), or not in this start-up's settings. A key that is not a Boot Check item is an error (exit 2) |
+| `--notify` | The login step (started by the autostart entry that Options -> *Check each boot and tell me what changed* writes). Shows at most one desktop notification, through `srs-gui --boot-check-notify`. Prints nothing when there is nothing to tell. Not meant to be typed by hand, but harmless |
+| `--no-redact` | Show identifiers (such as the disk UUID in the kernel command line) as they are. By default they are masked |
+
+`--accept` and `--keep` cannot be used together; `--notify` takes no other option.
+
+**What it reads.** As you, read only: srs-root's cached data in `~/.cache/srs/root` (the BIOS and board from dmidecode,
+the memory controller's clocks and timings, the AGESA version, and its `boot-check/` folder: this start-up's ID and the
+previous start-up's shutdown lines; written by *Run as root* or by the boot unit), `/proc/cpuinfo`, `/proc/cmdline`,
+the modules' SPD (spd5118 driver, for EXPO/XMP), the PM table (ryzen_smu, when loaded), the Curve Optimizer through SRS's GPU service
+(`srs-burnerd`'s `cpu_co_read`), and the amdgpu tuning files of each awake card. A card that is asleep is not woken
+("card asleep"). Memory interleaving cannot be read on these CPUs without writing to the chip, so it is always "not
+readable here". Items that need srs-root's data say "not read yet for this start-up" until it is there. When
+srs-root's boot data has no ending, it reads the journal itself (`journalctl -b -1`, about a minute at most).
+
+**What it stores.** `~/.cache/srs/boot-check/` (each start-up's settings, the newest 30) and
+`~/.local/share/srs/boot-check/` (`good.snap`, your good settings; `notified.txt`, what was already told);
+`~/.config/srs/boot-check.conf` holds the two choices *Also tell me after a normal shutdown* and *Also tell me about
+kernel and boot-option changes* (both off). The folders are yours alone (mode 0700). Boot IDs are used for matching and
+never printed.
+
+**What is told.** Settings (memory, CO, PBO, boost, GPU tuning) and identity (BIOS, board, CPU, DIMMs, VBIOS) changes are
+told once each. Software changes (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware) are shown but
+told only when you turn that on. The base clock (eCLK) is compared with a small tolerance. The ending is told when the last
+start-up did not end normally (and after a normal shutdown only when you turn that on).
+
+**The login step (`--notify`).** It runs once per login: `~/.local/share/srs/boot-check/login.lock` keeps a second copy
+out (it then exits 0 at once). It waits until the desktop has settled (at most 2 minutes), reads and stores this
+start-up, and when something is due writes `notify-pending.txt` and hands it to `srs-gui --boot-check-notify`. When
+srs-root's boot data is not there yet (the boot unit is still running), a small helper stays behind at idle priority: it
+looks every 30 seconds for up to 15 minutes, and when the data arrives it stores it and tells only what that adds (the BIOS
+and memory items, and the ending). `sysreport-search boot-check --accept` while the login step runs marks only the
+start-up settings and says so.
+
+On the made-up PC of `tests/bootcheck-cli-test.sh`, after `--accept` and a BIOS update that also lowered the GPU's power
+limit:
+
+```
+$ sysreport-search boot-check
+Boot Check - what changed since your good settings
+
+Boot settings                     read at start-up by srs-root (2026-12-19 09:00)
+Login settings                    read after login (2026-12-19 22:13)
+Good settings                     marked 2026-12-19 22:13
+
+How the last start-up ended
+How the last start-up ended is not known: boot data not collected.
+(from srs-root's boot data)
+
+Changed since your good settings
+GPU 1 power limit                 304 W                             was 374 W (setting)
+BIOS version                      1818                              was 1817 (identity)
+BIOS date                         12/20/2026                        was 12/05/2026 (identity)
+10 items were not compared: not readable here, or not read yet for this start-up.
+
+Changed since the previous start-up
+GPU 1 power limit                 304 W                             was 374 W (setting)
+BIOS version                      1818                              was 1817 (identity)
+BIOS date                         12/20/2026                        was 12/05/2026 (identity)
+
+This start-up's settings
+Settings
+Memory speed                      6000 MT/s
+...
+Curve Optimizer                   not readable here (no srs-burnerd)
+...
+Kernel command line               BOOT_IMAGE=/vmlinuz-linux root=UUID=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX rw quiet
+...
+$ sysreport-search boot-check --keep gpu1.power_cap_w
+GPU 1 power limit: kept in your good settings.
+```
+
+The first time there are no good settings yet, so nothing is reported as changed and the page ends that part with
+"Mark as my good settings?  sysreport-search boot-check --accept".
+
+The notification's words, for the same change: title *Settings changed since your good settings*, text "Changed since
+your good settings: GPU 1 power limit 304 W (was 374 W). BIOS version 1818 (was 1817)." (the BIOS date is left out when the version is named) Settings come first, then the BIOS and
+other identity changes; a BIOS flashed again with the same version reads "BIOS 1817 re-flashed (same version, new date)".
+At most six are named, then "and N more". After a start-up that did not end normally the title is *The last start-up did
+not end normally* and the text begins with the ending in plain words.
+
+**Keys** for `--keep` (as `--json` names them): `board`, `bios.version`, `bios.date`, `bios.agesa`, `cpu.model`,
+`mem.dimms`, `mem.mts`, `mem.fclk`, `mem.uclk`, `mem.mclk`, `mem.ratio`, `mem.expo`, `mem.timing.NAME` (such as
+`mem.timing.tCL`), `mem.interleave`, `cpu.co.N`, `cpu.pbo.ppt`, `cpu.pbo.tdc`, `cpu.pbo.edc`, `cpu.boost`, `cpu.fmax`,
+`cpu.epp`, `cpu.pstate_driver`, `cpu.eclk`, `cpu.microcode`, `gpuN.vbios`, `gpuN.od.voltage_mv`, `gpuN.od.sclk_off`,
+`gpuN.od.mclk_max`, `gpuN.power_cap_w`, `os.kernel`, `os.cmdline`, `os.scheduler`, `os.mesa`, `os.amdgpu_fw`. GPUs are
+numbered by their PCI address, as on the GPU page.
+
+Exit status: 0 nothing to report: no change since your good settings (software changes count only when you turn them
+on), no good settings yet (the first run), and no ending worth telling; 1 changes since your good settings or an ending
+worth telling (also after `--accept` or `--keep` when something still differs, such as desktop settings the login step had
+not stored yet, or changes you did not keep); 2 a bad option, a key that is not a Boot Check item, `--keep` with no good
+settings yet, no state folder, this start-up's ID not readable, or `--accept` with nothing read. With `--notify`: 0
+nothing to tell, another login step already at work, or told (srs-gui's own status: 0 shown, 3 not shown); 3 the
+notification could not be shown (no `srs-gui`, no session bus or no notification service: the text is printed, nothing
+is recorded as told, and the next login tries again).
 
 ### `update-lists` - newer hardware name lists (2.4)
 

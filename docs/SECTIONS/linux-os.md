@@ -13,6 +13,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 ## Contents
 - [ASUS control service](#asus-control-service) `acs-srv`
 - [Boot mode options](#boot-mode-options) `boot-mode`
+- [Boot Check](#boot-check) `bootcheck`
 - [Corsair Link 4 service](#corsair-link-4-service) `cl4-srv`
 - [Shell CLSIDs](#shell-clsids) `clsid`
 - [Code pages](#code-pages) `codepage`
@@ -1141,8 +1142,57 @@ start-ups drop out over time. Crash capture (pstore, a watchdog that resets a hu
 ## Boot Check
 `bootcheck` - Linux data
 
-**In plain words.** After a BIOS flash or an unexpected restart: which settings changed since your good settings (memory
-clocks and timings, Curve Optimizer, BIOS version and more) and how the last start-up ended; read only (SRS 4.3).
+**In plain words.** After a BIOS flash, a CMOS reset or an unexpected restart: which settings changed since the settings
+you marked as good (memory clocks and timings, EXPO, Curve Optimizer, PBO limits, GPU tuning, the BIOS itself and more),
+what changed since the previous start-up, and how the last start-up ended (SRS 4.3). The item only shows: it stores
+nothing and tells nothing. See [User Guide 6.19](../USER-GUIDE.md#619-boot-check-what-changed-since-my-good-settings-43).
+
+**What you see.**
+- `Boot settings` - when srs-root read this start-up's BIOS, memory and ending ("read at start-up by srs-root (time)"),
+  "read now from srs-root's data, not stored yet", or "not read yet for this start-up" when srs-root's data is from an
+  earlier start-up.
+- `Login settings` - when the login step stored the desktop settings (CO, PBO, GPU tuning, software), or "read now, not
+  stored yet".
+- `Good settings` - when you marked them, or "none yet".
+- **How the last start-up ended** - one sentence (such as "The last shutdown started at 08:37 but did not finish: the PC
+  froze while shutting down (last entry 08:37:58)."), where it came from (srs-root's boot data or the journal), and the
+  last warnings that start-up logged.
+- **Changed since your good settings** - one row per change: the setting, this start-up's value, "was X (kind)". The kind
+  is setting, identity, measured or software. Then how many items were not compared (not readable now, or not read yet).
+  With no good settings: "No good settings yet, so nothing is reported as changed." and "Mark as my good settings?
+  sysreport-search boot-check --accept".
+- **Changed since the previous start-up** - the same, against the start-up before this one ("No earlier start-up is
+  stored yet." the first time).
+- **This start-up's settings** - every item, grouped Settings, Measured, Identity, Software. An item that cannot be read
+  says why: "not readable here (no srs-burnerd)", "not readable here (not an AMD CPU)", "card asleep" (a GPU that is not
+  woken), "not read yet for this start-up".
+- A note when part of this start-up is not stored yet: `sysreport-search boot-check` reads and stores it.
+
+**Healthy / typical values.** "Nothing changed since your good settings." and an ending that is a clean restart or power
+off. A new BIOS shows as changed BIOS version and date; memory and CO rows that are back to factory after a flash are the
+thing to look at. Memory interleaving is always "not readable here (no read-only path on this CPU)".
+
+**Unusual values and what they suggest.** Memory speed, FCLK or timings back at default after a restart you did not
+start: the BIOS reset its settings (a failed memory training, a CMOS reset, a dead CMOS battery). Curve Optimizer or PBO
+values gone or changed: a BIOS update or a reset to defaults. "BIOS 1817 re-flashed (same version, new date)" in the
+notification: the same BIOS written again. A GPU power limit or voltage offset different from your good settings: the
+tuning tool did not apply its profile, or the card reset (a GPU reset puts it back to factory). An ending that did not
+finish or ended abruptly: see **Reset history** for the start-ups before it.
+
+**Where Linux gets it.** All read as the user: srs-root's cached files in `~/.cache/srs/root` (dmidecode's BIOS, board
+and DIMMs, the AGESA version, the memory controller's clocks and timings, and `boot-check/` with this start-up's ID and
+the previous start-up's shutdown and warning lines, written by Run as root or by the boot unit); `/proc/cpuinfo`
+(model, microcode), `/proc/cmdline`, `/sys/devices/system/cpu/cpufreq` (boost, EPP, driver); the PM table through
+ryzen_smu (PBO limits, Fmax, FCLK/UCLK/MCLK, measured eCLK); the Curve Optimizer through SRS's GPU service
+(`srs-burnerd`, `cpu_co_read`); amdgpu's `pp_od_clk_voltage`, `power1_cap` and `vbios_version` of each awake card;
+the modules' SPD through the spd5118 driver (which EXPO / XMP profile matches the live speed and timings);
+`/proc/sys/kernel/osrelease`, the running sched_ext scheduler, Mesa and amdgpu firmware versions. The stored start-ups and good settings are
+in `~/.cache/srs/boot-check` and `~/.local/share/srs/boot-check`. Nothing is written by the item. Boot IDs are used for
+matching and never shown.
+
+**Background.** `sysreport-search boot-check` prints the same page and stores this start-up; `--accept`, `--keep` and
+`--notify` (the login step) are in the [CLI reference](../CLI-REFERENCE.md#boot-check---boot-check-43). The login step's
+desktop notification is shown by `srs-gui --boot-check-notify`.
 
 ---
 ## Intel RST service  

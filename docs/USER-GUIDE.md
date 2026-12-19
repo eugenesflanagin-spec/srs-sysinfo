@@ -573,7 +573,7 @@ as **Sensor status** or **SMART drives**; there are 571 of them.
 | **Sensors** | Temperatures, fans, voltages, power | Sensor status, Hardware status, Cooling status (fans), Power status |
 | **Power & Cost** | How much power the PC uses, what it costs, history (estimates; see [6.11](#611-power--cost)) | Now, History, Sessions, Price, Setup, Alarms, Sources |
 | **USB & PCI devices** | Every device in or plugged into the PC | ALL Devices, PCI bus, USB bus, USB tree, HID bus, Thunderbolt, IR Blaster ([6.15](#615-ir-blaster)) |
-| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
+| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)), Boot Check (4.3, [6.19](#619-boot-check-what-changed-since-my-good-settings-43)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
 | **Benchmarks & Stress** | Measure or load the CPU, memory, drives, network and GPU | CPU Benchmarks, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency, Benchmark History (the last results) |
 | **Tools** | Look-ups, reports and SRS's own items; buttons for The Big Top ([6.13](#613-the-big-top-live-pc-and-gpu-activity)), Device ID Lookup, Find and more | About SRS, Help |
 
@@ -2038,6 +2038,67 @@ without it the rows say *Not known*.
 - **Start-up (boot)** - one run of the PC from switching on to switching off.
 
 [Section Reference](SECTIONS/linux-os.md#reset-history).
+
+### 6.19 Boot Check: what changed since my good settings? (4.3)
+
+**In plain words.** A BIOS update, a CMOS reset or a failed memory training can quietly put your settings back to
+factory: the memory runs slower, the Curve Optimizer is gone, the GPU's power limit is back to default. Boot Check
+remembers the settings you mark as good and, after each start-up, tells you what is different, and how the last start-up
+ended (a clean restart, or a shutdown that did not finish). It only reads: it never changes a setting.
+
+**Where to find it.** Operating system page -> **All N items** -> **Boot Check**, or type "boot check" into the search
+box (Ctrl+F). From a terminal: `sysreport-search boot-check`
+([CLI reference](CLI-REFERENCE.md#boot-check---boot-check-43)).
+
+**How to start.**
+
+1. Set up your PC the way you like it (BIOS, CO, GPU tuning) and check it is stable.
+2. Run `sysreport-search boot-check --accept`. This marks this start-up's settings as your good settings.
+3. From then on, `sysreport-search boot-check` (or the item) lists what changed. With the Options switch *Check each
+   boot and tell me what changed* on, the check runs at each login and shows one desktop notification when something
+   changed.
+
+For the BIOS, memory and ending items Boot Check needs srs-root's data from this start-up: Options -> *Refresh root data at
+boot* (the boot unit), or Menu -> Run as root once after each start-up. Without it those rows say "not read yet for this
+start-up".
+
+**What you see.**
+
+- When this start-up's settings were read (at start-up by srs-root, after login) and when you marked your good settings.
+- **How the last start-up ended**, in one sentence, with the last warnings that start-up logged.
+- **Changed since your good settings**: each change with its old value, such as "GPU 1 power limit 304 W, was 374 W
+  (setting)". Settings, identity (BIOS, board, CPU, memory modules, VBIOS), measured (the base clock, with a small
+  tolerance) and software (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware).
+- **Changed since the previous start-up**: the same against the start-up before.
+- **This start-up's settings**: everything read, and for what cannot be read, why ("not readable here (no srs-burnerd)"
+  for the Curve Optimizer without SRS's GPU service, "card asleep" for a GPU that is sleeping; SRS does not wake it).
+  Memory interleaving is always "not readable here": on these CPUs it can only be read by writing to the chip, and SRS
+  never does that. If it is off, the Cache & Memory benchmark's "much lower than usual" note is the sign to check.
+
+**The notification.** At most one per login, and each change is told only once. The title is *Settings changed since your
+good settings* (or *The last start-up did not end normally*), the text names the changes, settings first: "Changed since
+your good settings: memory interleaving OFF (was ON), Curve Optimizer core 3 +5 (was -15). BIOS 1817 re-flashed (same
+version, new date)." At most six are named, then "and N more". Its buttons are **Open Boot Check** and **Keep this
+change** (adds those changes to your good settings). Software changes and normal shutdowns are not told unless you turn
+that on. If the notification cannot be shown (no notification service), nothing is recorded and the next login tries
+again. When srs-root's boot data arrives after the login check (the boot unit is still busy), a small helper waits for it
+at idle priority, for up to 15 minutes, and tells only what that adds.
+
+**Keeping a change.** If a change is on purpose (a new BIOS, a new GPU limit), keep it: `sysreport-search boot-check
+--keep bios.version,bios.date` keeps just those, `--accept` keeps everything. The keys are listed in the CLI reference.
+
+**Privacy.** The page masks identifiers (such as the disk UUID in the kernel command line) like a saved report; boot IDs
+are never shown. Everything stays on your PC: `~/.cache/srs/boot-check` (the last 30 start-ups) and
+`~/.local/share/srs/boot-check` (your good settings).
+
+**Words used here.**
+
+- **Good settings** - the settings you marked as right for this PC; changes are measured against them.
+- **Curve Optimizer (CO)** - per-core voltage offsets for AMD Ryzen CPUs, set in the BIOS.
+- **Identity** - what the PC is (BIOS version and date, board, CPU, memory modules, GPU VBIOS), as opposed to how it is
+  set.
+
+[Section Reference](SECTIONS/linux-os.md#boot-check).
 
 ## 7. The panels and their buttons
 
