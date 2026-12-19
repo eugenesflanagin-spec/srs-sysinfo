@@ -137,6 +137,7 @@ typedef struct {
     char large_why[200];       /* 4.1: Auto: which size it chose and why ("" when not Auto) */
     double rep_s[GC_N];        /* 4.1: seconds of one multiply in this column's timed cell of the row (0 = not measured) */
     char when[32], fail[200];
+    bench_cmp cmp;             /* 4.3 Task 20: vs last / vs best */
 } cx;
 
 static void set_cell(gpucmp_col *col, int row, int state, double v, const char *note)
@@ -620,6 +621,7 @@ static void cmp_render(srs_out *o, void *ctx)
     }
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
                "1 GB = 1,000,000,000 bytes; GFLOPS = billions of floating-point operations per second (a multiply-add counts as 2).");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -735,20 +737,48 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
         }
     g_stage = "";
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("gpucompare", cmp_render, x, o);
     {
         char params[4096], resl[8192];   /* 4.1: room for GPUCMP_MAXCOL columns with the large results (about 330 bytes each; 4.2: about 380 with gemm16ownmx) */
         size_t pl, rl;
         snprintf(params, sizeof params, "seconds=%.1f matrix=%.0f mem=%.0fMiB", x->c.seconds, x->gemm_n, x->mem_bytes / 1048576.0);
         pl = strlen(params);   /* 4.1: only when large matrices were asked for (an old line has no large=, so it is never read as one) */
         if (x->c.large_n) snprintf(params + pl, sizeof params - pl, " large=%s%d", x->c.large_n == GPUCMP_LARGE_AUTO ? "auto:" : "", x->large);
-        resl[0] = 0;
-        for (c = 0; c < r->ncol; c++) {
+        for (c = 0; c < r->ncol; c++) {   /* the params first: the comparison needs them before the result is rendered */
             const gpucmp_col *k = &r->col[c];
             pl = strlen(params);
             if (!k->shown) { snprintf(params + pl, sizeof params - pl, " | %s: not installed", k->info.label); continue; }
             snprintf(params + pl, sizeof params - pl, " | %s: %.60s, %.110s%s", k->info.label, k->info.device, k->info.runtime,
                      k->rocm_note[0] ? (k->skip ? " (ROCm on RDNA4: not used, user's choice)" : " (ROCm on RDNA4: used by the user's choice)") : "");
+        }
+        /* 4.3: D-20's rows - each column's numbers the history line keeps, "<column> <id>": gemm32, fma32, fma16, gemm16lib,
+           gemm16mx, gemm16ownmx and (large matrices) "large gemm32" ... in GFLOPS, copy in GB/s (higher is better), latency in
+           µs (lower is better). Only cells that measured right (CS_OK); a run where the GPU failed saves nothing */
+        for (c = 0; c < r->ncol; c++) {
+            static const struct { int row; const char *id, *unit; int dir, large; } hr[] = {
+                { GC_GEMM32_OWN, "gemm32", "GFLOPS", BENCH_HIGHER, 0 }, { GC_FMA32, "fma32", "GFLOPS", BENCH_HIGHER, 0 },
+                { GC_COPY, "copy", "GB/s", BENCH_HIGHER, 0 }, { GC_LATENCY, "latency", "us", BENCH_LOWER, 0 },
+                { GC_FMA16, "fma16", "GFLOPS", BENCH_HIGHER, 0 }, { GC_GEMM16_LIB, "gemm16lib", "GFLOPS", BENCH_HIGHER, 0 },
+                { GC_GEMM16_MX, "gemm16mx", "GFLOPS", BENCH_HIGHER, 0 }, { GC_GEMM16_OWNMX, "gemm16ownmx", "GFLOPS", BENCH_HIGHER, 0 },
+                { GC_GEMM32_OWN_L, "large gemm32", "GFLOPS", BENCH_HIGHER, 1 }, { GC_GEMM32_LIB_L, "large gemm32lib", "GFLOPS", BENCH_HIGHER, 1 },
+                { GC_GEMM16_OWN_L, "large gemm16", "GFLOPS", BENCH_HIGHER, 1 }, { GC_GEMM16_LIB_L, "large gemm16lib", "GFLOPS", BENCH_HIGHER, 1 },
+                { GC_GEMM16_MX_L, "large gemm16mx", "GFLOPS", BENCH_HIGHER, 1 }, { GC_GEMM16_OWNMX_L, "large gemm16ownmx", "GFLOPS", BENCH_HIGHER, 1 } };
+            const gpucmp_col *k = &r->col[c];
+            size_t h;
+            if (!k->shown) continue;
+            for (h = 0; h < sizeof hr / sizeof hr[0]; h++) {
+                char nm[48];
+                double v = k->v[hr[h].row];
+                if ((hr[h].large && !x->large) || k->state[hr[h].row] != CS_OK || !(v > 0)) continue;
+                snprintf(nm, sizeof nm, "%.24s %s", k->info.label, hr[h].id);
+                bench_cmp_add(&x->cmp, nm, v, hr[h].dir, v >= 100 ? "%.0f %s" : "%.2f %s", v, hr[h].unit);
+            }
+        }
+        bench_cmp_run(&x->cmp, "gpucompare", params, !x->failed);
+        bench_save_render("gpucompare", cmp_render, x, o);
+        resl[0] = 0;
+        for (c = 0; c < r->ncol; c++) {
+            const gpucmp_col *k = &r->col[c];
+            if (!k->shown) continue;
             rl = strlen(resl);
             snprintf(resl + rl, sizeof resl - rl, "%s%s gemm32 %.0f gflops, fma32 %.0f gflops, copy %.1f GB/s, latency %.1f us", rl ? "; " : "", k->info.label,
                      k->state[GC_GEMM32_OWN] == CS_OK ? k->v[GC_GEMM32_OWN] : 0.0, k->state[GC_FMA32] == CS_OK ? k->v[GC_FMA32] : 0.0,

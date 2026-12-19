@@ -858,6 +858,7 @@ typedef struct {
     double base, peak;
     int mib, cancelled, nlow, mts, nstick, nch, nbad, bad[CM_NTEST];
     char when[32], fclk[96], type[32], low[2][BENCH_MEM_LOW_LEN];
+    bench_cmp cmp;   /* 4.3 Task 20: vs last / vs best */
 } cmctx;
 
 /* the sticks, and which RAM results are not a measurement */
@@ -941,6 +942,7 @@ static void cm_render(srs_out *o, void *c)
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, x->mib ? "1 MiB = 1,048,576 bytes. Copy counts the bytes read plus the bytes written." :
                         "1 MB = 1,000,000 bytes; caches in GB/s. Copy counts the bytes read plus the bytes written.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -994,6 +996,26 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
                                     x->r.v[CM_MEM][CM_COPY] * k, x->low);
         snprintf(ms, sizeof ms, "%d", x->mts);
     }
+    /* 4.3: D-19's rows "mem read" ... "L3 latency": read / write / copy always in MB/s (1,000,000 bytes: a MiB run is
+       converted, so the two units never mix), latency in ns. A run with a RAM result that is not valid (merged pages)
+       saves none of the four "mem" rows (never a last or a best) and shows "-" for them; its cache rows count as usual. A
+       cell that was not measured (0: not run, or Stopped before it) is never saved */
+    for (lv = 0; lv < CM_NLEVEL; lv++)
+        for (te = 0; te < CM_NTEST; te++) {
+            static const char *const lvn[CM_NLEVEL] = { "mem", "L1", "L2", "L3" };
+            static const char *const ten[CM_NTEST] = { "read", "write", "copy", "latency" };
+            double v = x->r.v[lv][te];
+            char nm[48], cell[48];
+            snprintf(nm, sizeof nm, "%s %s", lvn[lv], ten[te]);
+            if (lv == CM_MEM && x->nbad) { bench_cmp_add(&x->cmp, nm, 0, te == CM_LAT ? BENCH_LOWER : BENCH_HIGHER, "not valid"); continue; }
+            if (!(v > 0)) continue;
+            if (te == CM_LAT) bench_cmp_add(&x->cmp, nm, v, BENCH_LOWER, "%.1f ns", v);
+            else {
+                cm_format_bw(cell, sizeof cell, lv, v, x->mib);
+                bench_cmp_add(&x->cmp, nm, x->mib ? v * 1.048576 : v, BENCH_HIGHER, "%s", cell);
+            }
+        }
+    bench_cmp_run(&x->cmp, "cachemem", params, 1);
     bench_save_render("cachemem", cm_render, x, o);
     res[0] = 0;
     for (lv = 0; lv < CM_NLEVEL; lv++) {

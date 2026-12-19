@@ -698,7 +698,7 @@ static double now_s(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-typedef struct { size_t digits; int threads, algo, check; double secs; char how[160], last[24], when[32]; } pictx;
+typedef struct { size_t digits; int threads, algo, check; double secs; char how[160], last[24], when[32]; bench_cmp cmp; } pictx;
 
 static void pi_render(srs_out *o, void *c)
 {
@@ -721,6 +721,7 @@ static void pi_render(srs_out *o, void *c)
     so_kvf(o, "Last 20 digits", C_VALUE, "...%s", x->last);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -756,8 +757,11 @@ int bench_pi(size_t digits, int threads, int algo, srs_out *o, volatile int *can
     snprintf(c.last, sizeof c.last, "%s", ok ? d + digits - 20 : "-");
     strftime(c.when, sizeof c.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     snprintf(name, sizeof name, "pi");
-    bench_save_render(name, pi_render, &c, o);
     snprintf(params, sizeof params, "digits=%zu method=%s threads=%d", digits, algo == PI_AGM ? "agm" : "chudnovsky", c.threads);
+    /* 4.3: D-19's row "time" (s, lower is better); a WRONG result is no result: not saved, not compared */
+    bench_cmp_add(&c.cmp, "time", c.check ? c.secs : 0, BENCH_LOWER, "%.3f s", c.secs);
+    bench_cmp_run(&c.cmp, "pi", params, 1);
+    bench_save_render(name, pi_render, &c, o);
     snprintf(res, sizeof res, "%.3f s %s", c.secs, c.check > 0 ? "checked-ok" : c.check < 0 ? "partly-checked" : "WRONG");
     bench_history_add("pi", params, res);
     if (digits_out) *digits_out = d; else free(d);

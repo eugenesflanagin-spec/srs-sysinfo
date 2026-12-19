@@ -75,7 +75,7 @@ static double now_s(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-typedef struct { uint64_t n, count, want; int threads; double secs; char when[32]; } prctx;
+typedef struct { uint64_t n, count, want; int threads; double secs; char when[32]; bench_cmp cmp; } prctx;
 
 static void prime_render(srs_out *o, void *c)
 {
@@ -95,6 +95,7 @@ static void prime_render(srs_out *o, void *c)
     so_kv(o, "Method", C_TEAL, "segmented sieve of Eratosthenes, odd numbers only, 128 KB segments");
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -144,8 +145,11 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     c.threads = nj;
     for (k = 0; k < (int)(sizeof known / sizeof *known); k++) if (known[k].n == n) c.want = known[k].count;
     strftime(c.when, sizeof c.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("prime", prime_render, &c, o);
     snprintf(params, sizeof params, "limit=%llu threads=%d", (unsigned long long)n, nj);
+    /* 4.3: the run's time (s, lower is better; a WRONG count is no result: not saved, not compared) */
+    bench_cmp_add(&c.cmp, "time", c.want && c.want != c.count ? 0 : c.secs, BENCH_LOWER, "%.3f s", c.secs);
+    bench_cmp_run(&c.cmp, "prime", params, 1);
+    bench_save_render("prime", prime_render, &c, o);
     snprintf(res, sizeof res, "%.3f s count=%llu %s", c.secs, (unsigned long long)c.count,
              !c.want ? "unchecked" : c.want == c.count ? "checked-ok" : "WRONG");
     bench_history_add("prime", params, res);

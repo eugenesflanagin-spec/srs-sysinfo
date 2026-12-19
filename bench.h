@@ -114,6 +114,47 @@ int bench_mem_low(int busy_now, int not_valid, int mts, double usual_w, double u
 /* "gcc 15.2.1, x86-64-v3 (AVX2), optimised": results only compare between alike builds */
 const char *bench_build_tag(void);
 
+/* ---- 4.3 (Task 20): "vs last" and "vs best" on every result (bench_cmp.h does the comparing) ----
+   Per run: the engine adds each measured row (bench_cmp_add: the row's fixed name and unit from changes/4.3/D-19-compare.md
+   and D-20-columns.md, its value, its direction and the value as the result shows it), then calls bench_cmp_run ONCE, after
+   the measuring and before bench_save_render and bench_history_add, with the SAME params string it gives bench_history_add:
+   it ends the busy sampler (busy_end), saves the rows (bcmp_save; save 0 = a run whose rows must never count, such as a
+   stopped CPU Benchmark's partial totals) and compares each row (bcmp_compare / bcmp_cells). Both renders of
+   bench_save_render then print the same table with bench_cmp_show. A run of several tests (Everyday Work: one per group)
+   calls bench_cmp_run once per test: each call takes the rows added since the last one. A row whose value is 0 or not
+   finite is "not measured": never saved, cells "-". */
+#define BENCH_CMP_MAX 80   /* Memory Latency: 40 block sizes x 2 page sizes */
+enum { BENCH_HIGHER = 1, BENCH_LOWER = -1, BENCH_NODIR = 0 };   /* = bench_cmp.h's BCMP_HIGHER_BETTER / LOWER_BETTER / NO_DIRECTION
+                                                                  (bench.h does not include bench_cmp.h: its bootcheck.h clashes
+                                                                  with burner_card.h in files that include both) */
+typedef struct {
+    char name[48], value[40];   /* the saved row name; this run's value as the result shows it ("1234 MB/s") */
+    double v;
+    int dir, done, have;        /* dir: BENCH_HIGHER / LOWER / NODIR; done: bench_cmp_run took it; have: compared with an earlier run */
+    char last[40], best[40];    /* "+4.7 %", "-2.1 % ~" (~ = within normal variation), "+3.0 % (busy)", "-" */
+    int clast, cbest;           /* C_GREEN better, C_RED worse, C_GRAY within normal variation or "-", C_VALUE no direction */
+    int legacy, last_busy, in_noise;   /* compared with an older run (before 4.3); the last run was busy; a cell within normal variation */
+    double noise_pct;           /* this row's normal variation band, % */
+    int have_last, have_best, in_noise_last, in_noise_best;   /* bcmp_cmp's, for the Benchmark History item's JSON */
+    double vs_last_pct, vs_best_pct;
+} bench_cmp_row;
+typedef struct {
+    int n;
+    char note[160];             /* "settings changed since that run: FCLK, CO - see Boot Check" (the first row's that has one), "" */
+    bench_cmp_row r[BENCH_CMP_MAX];
+} bench_cmp;
+void bench_cmp_add(bench_cmp *c, const char *row, double v, int dir, const char *fmt, ...) __attribute__((format(printf, 5, 6)));
+void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save);
+/* "Compared with earlier runs": a table (row, this run, vs last, vs best) and its note lines in words (within normal
+   variation, the last run was busy, an older run from before 4.3, the settings that changed since that run - see Boot
+   Check). Nothing when no row was added. */
+void bench_cmp_show(srs_out *o, const bench_cmp *c);
+/* the Benchmark History item (sec_tools.c, which cannot include bench_cmp.h: see above): one saved row compared from the file
+   alone, as the result did (bcmp_compare), into r (name, v, dir and the cells; value left ""); note = the settings note
+   ("" = none). 1 = compared with something. bench_cmp_flavour = bcmp_flavour(). */
+int  bench_cmp_row_now(const char *test, const char *options, const char *row, double v, int dir, bench_cmp_row *r, char *note, size_t nn);
+const char *bench_cmp_flavour(void);
+
 /* ---- SRS Pi (bench_pi.c): pi to N decimal places, every digit checked ---- */
 enum { PI_CHUDNOVSKY, PI_AGM };
 #define PI_MAXDIGITS 33554432

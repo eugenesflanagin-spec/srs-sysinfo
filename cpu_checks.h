@@ -130,6 +130,9 @@ typedef struct {
        over the whole check (its name as the kernel keeps it, up to 15 characters; "" = none) and that %; set when the check ends,
        with its sentence in warn */
     char busy_prog[16]; double busy_core_pct;
+    /* 4.3 Task 20: Efficiency's "work per joule" row with its vs last / vs best (bench_cmp.h), worked out once when the check
+       ends: a small text table and its note lines, as the report shows them ("" = no score, or not an Efficiency check) */
+    char eff_cmp[700];
 } cpk_status;
 
 #define CPK_ASK (-2)

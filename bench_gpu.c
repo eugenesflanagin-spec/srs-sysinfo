@@ -71,6 +71,7 @@ typedef struct {
     char when[32];
     volatile int *cancel;
     double *lat;
+    bench_cmp cmp;            /* 4.3 Task 20: vs last / vs best */
 } gx;
 
 static int stopped(gx *x) { return x->cancel && *x->cancel; }
@@ -464,6 +465,7 @@ static void gpu_render(srs_out *o, void *c)
         so_note(o, GPU_FP16S_NOTE);
     if (x->shared_mem) so_note(o, "This device uses system memory: the memory and transfer rows measure system RAM, not separate video memory.");
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver version: a driver update alone can change them.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -523,9 +525,21 @@ int bench_gpu(const gpu_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
     if (stopped(x)) x->cancelled = 1;
     g_stage = "";
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("gpu", gpu_render, x, o);
     snprintf(params, sizeof params, "device=%s driver=%s vulkan=%s seconds=%.2f mem=%.0fMiB timing=%s", x->g.info.name,
              x->g.info.driver[0] ? x->g.info.driver : "-", x->g.info.api, x->c.seconds, x->mem_bytes / 1048576.0, x->g.timestamps ? "gpu" : "host");
+    /* 4.3: D-20's rows - each test that measured right, by its history id: fp32 / fp16 / fp64 / fp16s GFLOPS, int32 GIOPS,
+       read / write / copy / upload / download GB/s (higher is better), latency µs (lower is better). A WRONG, stopped or
+       failed test is left out; a run where the GPU was lost saves nothing */
+    for (k = 0; k < GT_N; k++) {
+        char v[48];
+        int col;
+        t = gpu_test_order[k];
+        if (x->r[t].state != R_OK || !(x->r[t].v > 0)) continue;
+        fmt_res(x, t, v, sizeof v, &col);
+        bench_cmp_add(&x->cmp, gpu_test_id[t], x->r[t].v, t == GT_LATENCY ? BENCH_LOWER : BENCH_HIGHER, "%s", v);
+    }
+    bench_cmp_run(&x->cmp, "gpu", params, !x->failed);
+    bench_save_render("gpu", gpu_render, x, o);
     res[0] = 0;
     for (k = 0; k < GT_N; k++) {
         char v[48];

@@ -10,6 +10,10 @@
 # using 58 % of one core, "quiet" has none. The real /proc is never read for the figures. HOME, XDG_CACHE_HOME and
 # XDG_CONFIG_HOME are a throw-away folder (the result files and the run history are written under $HOME/.cache/srs), so the
 # real run history is never touched; tests/private-runtime.sh keeps the run's lock out of the real runtime folder.
+# 4.3 Task 20: the same two runs check "vs last" / "vs best": between them an earlier, quiet run of the same options and
+# build is made up in the rows file ($HOME/.cache/srs/bench-rows.tsv, the throw-away folder), so the second result
+# compares with the first (busy: marked) and with that made-up best; the Benchmark History item's JSON
+# ('-save=[bench-history:json]') has vs_last_pct and vs_best_pct for the newest run; Efficiency's old line is gone.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -49,7 +53,15 @@ for f in bench.c bench_*.c; do
     na=$(grep -A4 -E 'so_siv_header\(o,|"srs-gui - Network benchmark' "$f" | grep -cE '^ *bench_busy_note\(o\);')
     [ "$nt" -gt 0 ] && [ "$nn" = "$nt" ] && [ "$na" = "$nt" ] && ok "$f: $nt title(s), each followed by bench_busy_note" \
         || bad "$f: $nt title(s), $nn bench_busy_note call(s), $na right after a title"
+    # 4.3 Task 20: every result compares its rows (bench_cmp_run, before the result is rendered) and shows them (bench_cmp_show)
+    nc=$(grep -v '^ *\(/\*\|\*\)' "$f" | grep -cE '^ *bench_cmp_run\(')
+    ns=$(grep -v '^ *\(/\*\|\*\)' "$f" | grep -cE '^ *bench_cmp_show\(o,')
+    [ "$nc" -ge "$nr" ] && [ "$ns" -ge "$nt" ] && ok "$f: $nc bench_cmp_run, $ns bench_cmp_show" \
+        || bad "$f: $nr result(s), $nt title(s): $nc bench_cmp_run call(s), $ns bench_cmp_show call(s)"
 done
+n=$(grep -c "Compared with the run before" cpu_checks.c)
+[ "$n" = 0 ] && ok "cpu_checks.c: Efficiency's \"Compared with the run before\" line is gone (vs last / vs best instead)" || bad "cpu_checks.c: $n \"Compared with the run before\""
+grep -q 'bcmp_save("efficiency"' cpu_checks.c && ok "cpu_checks.c: Efficiency saves its work-per-joule row" || bad "cpu_checks.c: no bcmp_save of Efficiency's row"
 cd - >/dev/null || exit 2
 
 echo "== prime under a made-up /proc where amiberry used 58 % of one core"
@@ -75,6 +87,22 @@ tail -1 "$H" | grep -qP '\t\t|^\t|\t$' && bad "history row has an empty field" |
 [ "$(last 8)" = 58 ] && ok "busiest_core_pct 58" || bad "busiest_core_pct '$(last 8)'"
 [ "$(last 9)" = - ] && [ "$(last 10)" = - ] && ok "mem_mts and mb_bytes '-' (not a Cache & Memory run)" || bad "mem_mts '$(last 9)' mb_bytes '$(last 10)'"
 
+R=$HOME/.cache/srs/bench-rows.tsv
+echo "== the rows file after the first run (4.3 Task 20)"
+[ "$(head -1 "$R" 2>/dev/null)" = "$(printf 'time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir')" ] && ok "rows header" || bad "rows header: '$(head -1 "$R" 2>/dev/null)'"
+r1=$(grep -P '^[^\t]*\tprime\t' "$R" 2>/dev/null)
+[ "$(printf '%s\n' "$r1" | grep -c .)" = 1 ] && ok "one prime row: $(printf '%s' "$r1" | tr '\t' '|')" || bad "prime rows: '$r1'"
+[ "$(printf '%s' "$r1" | cut -f3)" = "limit=100000000 threads=2" ] && ok "options = the history's settings" || bad "options '$(printf '%s' "$r1" | cut -f3)'"
+[ "$(printf '%s' "$r1" | cut -f6)" = 1 ] && [ "$(printf '%s' "$r1" | cut -f7)" = time ] && [ "$(printf '%s' "$r1" | cut -f9)" = -1 ] \
+    && ok "busy 1 (the made-up busy /proc), row time, dir -1 (lower is better)" || bad "busy/row/dir: $(printf '%s' "$r1" | cut -f6-9)"
+grep -q 'vs last' "$TMP/out1" && grep -qE '^time +[0-9.]+ s +- +-$' "$TMP/out1" && ok "first run: the table is there, nothing to compare with yet (-)" \
+    || { bad "first run's comparison table:"; grep -A3 'Compared with' "$TMP/out1" | sed 's/^/        /'; }
+# a made-up earlier quiet run of the same options and build: 4 x as slow as run 1 (a sub-second run's own spread stays well
+# inside that), before it in the file
+v1=$(printf '%s' "$r1" | cut -f8)
+seed=$(printf '%s' "$r1" | awk -F'\t' -v OFS='\t' '{ $1 = "2026-01-01 00:00:00.000"; $6 = 0; $8 = $8 * 4; print }')
+{ head -1 "$R"; printf '%s\n' "$seed"; tail -n +2 "$R"; } >|"$TMP/rows" && cp "$TMP/rows" "$R"
+
 echo "== prime under a quiet made-up /proc"
 SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out2" 2>&1
 grep -q 'Primes found' "$TMP/out2" && ok "the run gave a result" || bad "no result: $(head -5 "$TMP/out2")"
@@ -85,6 +113,37 @@ nf=$(tail -1 "$H" | awk -F'\t' '{print NF}')
 [ "$(last 6)" = 0 ] && ok "other_cpu_pct 0 (measured, nothing else ran)" || bad "other_cpu_pct '$(last 6)'"
 [ "$(last 7)" = - ] && [ "$(last 8)" = - ] && ok "busiest and busiest_core_pct '-'" || bad "busiest '$(last 7)' busiest_core_pct '$(last 8)'"
 [ "$(grep -vc '^time' "$H")" = 2 ] && [ "$(grep -c '^time' "$H")" = 1 ] && ok "two runs, one header" || bad "lines: $(wc -l <"$H")"
+
+echo "== the second result: vs last (the busy first run) and vs best (the made-up quiet run) with numbers (4.3 Task 20)"
+PCT='[-+]?[0-9]+[.,][0-9] %'
+for w in "$TMP/out2" "$P"; do
+    grep -qE '^Compared with earlier runs' "$w" && grep -qE '^Row +This run +vs last +vs best$' "$w" \
+        && ok "$(basename "$w"): a Compared with earlier runs table (Row, This run, vs last, vs best)" || { bad "$(basename "$w"): no comparison table"; sed 's/^/        /' "$w"; }
+    row=$(grep -E '^time ' "$w")
+    printf '%s' "$row" | grep -qE "^time +[0-9.]+ s +$PCT( ~)? \(busy\) +$PCT( ~)?$" && ok "$(basename "$w"): $row" || bad "$(basename "$w"): time row '$row'"
+    grep -q 'vs last: that run was marked busy' "$w" && ok "$(basename "$w"): the busy last run is named in words" || bad "$(basename "$w"): no busy-last note"
+done
+best=$(grep -E '^time ' "$TMP/out2" | awk '{ print $(NF-1) }')
+awk -v b="${best/,/.}" 'BEGIN { exit !(b + 0 < -30 && b + 0 > -95) }' && ok "vs best $best % (against the made-up run 4 x as slow: about -75 %)" || bad "vs best '$best'"
+[ "$(grep -cP '^[^\t]*\tprime\t' "$R")" = 3 ] && [ "$(tail -1 "$R" | cut -f6)" = 0 ] && ok "rows file: 3 prime rows, the newest not busy" || bad "rows: $(cat "$R")"
+
+echo "== the Benchmark History item's JSON: vs_last_pct / vs_best_pct of the newest run of each test"
+"$BIN" '-save=[bench-history:json]' >|"$TMP/json" 2>&1
+grep -E '^\{' "$TMP/json" >|"$TMP/json1"
+python3 -I - "$TMP/json1" <<'PY' && ok "JSON: prime's newest run has vs_last_pct and vs_best_pct (numbers), options and row" || { bad "JSON:"; sed 's/^/        /' "$TMP/json"; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read())
+t = [x for x in d["newest_runs"] if x["test"] == "prime"]
+assert len(t) == 1, t
+r = t[0]["rows"][0]
+assert t[0]["options"] == "limit=100000000 threads=2", t[0]
+assert r["row"] == "time" and r["dir"] == -1 and r["value"] > 0, r
+assert isinstance(r["vs_last_pct"], (int, float)) and isinstance(r["vs_best_pct"], (int, float)), r
+assert r["last_busy"] is True and r["older_run"] is False and -95 < r["vs_best_pct"] < -30, r
+PY
+"$BIN" '-save=[bench-history]' >|"$TMP/view" 2>&1
+grep -E '^prime +limit=100000000 threads=2 +time ' "$TMP/view" | grep -qE "$PCT.*$PCT" && ok "text view: the newest prime run with its options key and both cells" \
+    || { bad "text view: no compared newest run"; grep -A4 'Newest run' "$TMP/view" | sed 's/^/        /'; }
 
 echo "== the Benchmark History view marks the busy run"
 "$BIN" '-save=[bench-history]' >|"$TMP/view" 2>&1

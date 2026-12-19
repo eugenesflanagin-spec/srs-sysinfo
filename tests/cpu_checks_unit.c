@@ -1994,7 +1994,20 @@ static void t_eff_run(void)
     free(rec);
     rep = cpk_report_text(&st);
     CHECK(rep && strstr(rep, "Efficiency") && strstr(rep, "passes per joule") && strstr(rep, "PPT"), "t_eff_run: the text says passes per joule and the PPT");
+    /* 4.3 Task 20: the work-per-joule row with vs last / vs best instead of "Compared with the run before", and the row in
+       the scratch HOME's bench-rows.tsv (test efficiency, options seconds= threads=2, higher is better) */
+    CHECK(rep && strstr(rep, "Work per joule") && strstr(rep, "vs last") && strstr(rep, "vs best") && !strstr(rep, "Compared with the run before"),
+          "t_eff_run: the text has the Work per joule row with vs last and vs best");
     free(rep);
+    {
+        char rows[600], *t;
+        snprintf(rows, sizeof rows, "%s/.cache/srs/bench-rows.tsv", getenv("HOME"));
+        t = slurp(rows);
+        CHECK(t && strstr(t, "\tefficiency\tseconds=") && strstr(t, " threads=2\t") && strstr(t, "\twork per joule\t") && strstr(t, "\t1\n"),
+              "t_eff_run: its work-per-joule row is saved for later comparisons (efficiency, threads=2, higher is better)");
+        if (t && !strstr(t, "\tefficiency\t")) printf("        rows: %.300s\n", t);
+        free(t);
+    }
     CHECK(lock_free(), "t_eff_run: the lock is let go");
     CHECK(no_blocked(), "t_eff_run: no BLOCKED");
     unsetenv("SRS_TEST_CPUSEE_CONFIRMED");

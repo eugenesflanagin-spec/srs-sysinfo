@@ -413,7 +413,7 @@ static double crypto_measure(int test, int nthreads, double secs)
     return sum;
 }
 
-typedef struct { double v[CT_N][2]; int threads, hw_aes, hw_sha, ok, all_only, stopped; double secs; char self[200], when[32]; } cctx;
+typedef struct { double v[CT_N][2]; int threads, hw_aes, hw_sha, ok, all_only, stopped; double secs; char self[200], when[32]; bench_cmp cmp; } cctx;
 
 static void crypto_render(srs_out *o, void *c)
 {
@@ -447,6 +447,7 @@ static void crypto_render(srs_out *o, void *c)
     so_kvf(o, "Run", C_GRAY, "%s, %.1f s per measurement, 64 KB buffer per thread", x->when, x->secs);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "1 MB = 1,000,000 bytes. The plain C rows show what the same work costs without the CPU's crypto instructions.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -477,8 +478,20 @@ int bench_crypto(int threads, double secs, int all_only, srs_out *o)
                 c.v[t][k] = crypto_measure(t, k ? threads : 1, secs);
             }
         }
-    bench_save_render("crypto", crypto_render, &c, o);
     snprintf(params, sizeof params, "threads=%d seconds=%.1f%s", threads, secs, all_only ? " all-threads-only" : "");
+    /* 4.3: D-19's rows "aes-hw 1 thread" ... "sha-c all threads", MB/s; a failed self-test measured nothing; a cell a Stopped
+       run never reached is left out; every cell it did reach is a whole measurement */
+    if (c.ok)
+        for (t = 0; t < CT_N; t++)
+            for (k = all_only ? 1 : 0; k < 2; k++) {
+                static const char *const id[CT_N] = { "aes-hw", "aes-c", "sha-hw", "sha-c" };   /* the history line's words */
+                char nm[48];
+                if ((t == CT_AES_HW && !c.hw_aes) || (t == CT_SHA_HW && !c.hw_sha) || !(c.v[t][k] > 0)) continue;
+                snprintf(nm, sizeof nm, "%s %s", id[t], k ? "all threads" : "1 thread");
+                bench_cmp_add(&c.cmp, nm, c.v[t][k], BENCH_HIGHER, "%.0f MB/s", c.v[t][k]);
+            }
+    bench_cmp_run(&c.cmp, "crypto", params, 1);
+    bench_save_render("crypto", crypto_render, &c, o);
     if (all_only)   /* the 1-thread values were not measured: "-", never a 0 that reads like a result */
         snprintf(res, sizeof res, "aes-hw -/%.0f aes-c -/%.0f sha-hw -/%.0f sha-c -/%.0f MB/s 1-THREAD-SKIPPED%s",
                  c.v[0][1], c.v[1][1], c.v[2][1], c.v[3][1], c.ok ? "" : " SELFTEST-FAILED");

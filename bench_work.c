@@ -814,6 +814,7 @@ typedef struct {
     uint32_t crc32_want, crc32c_want; uint64_t xxh_want, fnv_want;
     vins prog[VM_LEN]; uint64_t vm_count, vm_hash, vm_ops;
     uint8_t *cdata[WK_NCODEC][PART_N]; size_t clen[WK_NCODEC][PART_N];
+    bench_cmp *cmp;                       /* 4.3 Task 20: vs last / vs best of every group (on the heap: about 20 KB) */
 } wctx;
 
 static int stopped(wctx *x)
@@ -1321,6 +1322,10 @@ static void render_cell(srs_out *o, const wk_result *r, const char *name, const 
     so_row(o, 4, (const char *const[]){ name, a, b, note }, (const int[]){ C_VALUE, r->multi_only ? C_GRAY : C_BLACK, C_GREEN, C_GRAY });
 }
 
+/* 4.3 Task 20: the comparison of the run being rendered (bench_work runs one at a time: g_running). wk_result lives in
+   bench_work.h, so it stays out of it */
+static bench_cmp *g_wk_cmp;
+
 static void wk_render(srs_out *o, void *cv)
 {
     static const int tabs[] = { 290, 400, 520 }, tabs2[] = { 290, 370, 450, 530, 610 }, tabs3[] = { 210 };
@@ -1394,6 +1399,7 @@ static void wk_render(srs_out *o, void *cv)
     so_note(o, "1 MB = 1,000,000 bytes, 1 GB = 1,000,000,000 bytes. Compression speeds count the original (uncompressed) bytes. "
                "Mkeys/s = million items sorted per second; Mops/s = million interpreter instructions per second. "
                "Each thread works on its own buffers; the threads column adds them up. Higher is better.");
+    bench_cmp_show(o, g_wk_cmp);   /* 4.3: vs last / vs best (the run being rendered; NULL = none) */
     so_board_footer(o);
 }
 
@@ -1427,6 +1433,38 @@ double wk_estimate_seconds(const wk_cfg *cfg)
     return s;
 }
 
+/* the settings of every group's history line (and of its comparison: the same string) */
+static void wk_params(const wk_result *r, char *params, size_t pn)
+{
+    snprintf(params, pn, "threads=%d seconds=%.1f part=%ldKB%s", r->threads, r->seconds, r->part_kib,
+             r->single_only ? " single" : r->multi_only ? " all-threads-only" : "");
+}
+
+/* 4.3: D-20's rows of one group, test "work-<group>" like its history line: "<id> 1 thread" / "<id> all threads" (the
+   history's ids: zlib-1-c / zlib-1-d ... for compression, qsort-u64 ... for the rest), in the group's unit (higher is better);
+   only cells that ran and were right (WK_ST_OK), as the history line has them */
+static void cmp_group(wk_result *r, bench_cmp *cmp, int g)
+{
+    char params[160], test[32];
+    int i, k;
+#define CADD(id, cell) do { for (k = r->multi_only ? 1 : 0; k < (r->single_only ? 1 : 2); k++) { \
+        char nm_[48]; \
+        if ((cell).state != WK_ST_OK || !((cell).v[k] > 0)) continue; \
+        snprintf(nm_, sizeof nm_, "%s %s", id, k ? "all threads" : "1 thread"); \
+        bench_cmp_add(cmp, nm_, (cell).v[k], BENCH_HIGHER, "%.4g %s", (cell).v[k], wk_unit[g]); } } while (0)
+    if (g == WK_COMPRESS)
+        for (i = 0; i < WK_NCODEC; i++) {
+            char id[32];
+            snprintf(id, sizeof id, "%s-c", codec_id[i]); CADD(id, r->comp[i]);
+            snprintf(id, sizeof id, "%s-d", codec_id[i]); CADD(id, r->dec[i]);
+        }
+    else for (i = 0; i < WT_N; i++) if (wk_test_group(i) == g) CADD(test_id[i], r->t[i]);
+#undef CADD
+    wk_params(r, params, sizeof params);
+    snprintf(test, sizeof test, "work-%s", wk_group_id[g]);
+    bench_cmp_run(cmp, test, params, 1);
+}
+
 static void hist_add(wctx *x, int g)
 {
     wk_result *r = x->r;
@@ -1434,8 +1472,7 @@ static void hist_add(wctx *x, int g)
     size_t l = 0;
     int i;
     res[0] = 0;
-    snprintf(params, sizeof params, "threads=%d seconds=%.1f part=%ldKB%s", r->threads, r->seconds, r->part_kib,
-             r->single_only ? " single" : r->multi_only ? " all-threads-only" : "");
+    wk_params(r, params, sizeof params);
     /* All Cores: the 1-thread value was not measured - "-", never a 0 that reads like a result */
 #define ADD(id, cell) do { if ((cell).state == WK_ST_OK && l + 40 < sizeof res) { \
         if (r->multi_only) l += (size_t)snprintf(res + l, sizeof res - l, "%s%s -/%.4g", l ? ", " : "", id, (cell).v[1]); \
@@ -1539,8 +1576,14 @@ int bench_work(const wk_cfg *cfg, srs_out *o, volatile int *cancel)
     stopped(x);
     if (r->cancelled && rc == 0) rc = -2;
     g_stage = "";
+    if ((x->cmp = calloc(1, sizeof *x->cmp)))   /* 4.3: each group's rows, saved and compared before the result is rendered */
+        for (g = 0; g < WK_NGROUP; g++) if (x->c.run_mask & 1u << g) cmp_group(r, x->cmp, g);
+    if (!x->cmp) busy_end(NULL);
+    g_wk_cmp = x->cmp;
     bench_save_render("work", wk_render, r, o);
+    g_wk_cmp = NULL;
     for (g = 0; g < WK_NGROUP; g++) if (x->c.run_mask & 1u << g) hist_add(x, g);
+    free(x->cmp);
     unprepare(x);
     free(x);
     atomic_store(&g_running, 0);

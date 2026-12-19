@@ -406,6 +406,7 @@ typedef struct {
     int direct, profile, cancelled, err;
     double secs, size_mb, t_before, t_after;
     char when[32];
+    bench_cmp cmp;   /* 4.3 Task 20: vs last / vs best */
 } stctx;
 
 static void fmt_mbs(char *b, size_t n, double v) { if (v <= 0) snprintf(b, n, "-"); else snprintf(b, n, v >= 100 ? "%.0f MB/s" : "%.1f MB/s", v); }
@@ -452,6 +453,7 @@ static void st_render(srs_out *o, void *c)
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "1 MB = 1,000,000 bytes. Q = requests in flight per thread, T = threads. Average = the whole test, peak = the best "
                "quarter second. Drive health (SMART) is on the Storage page.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -528,9 +530,23 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     close(fd);   /* the unlinked file's space is freed here */
     g_st_stage = "";
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("storage", st_render, x, o);
     snprintf(params, sizeof params, "drive=%s fs=%s size=%.0fMB seconds=%.1f profile=%s%s", x->w.model[0] ? x->w.model : x->w.disk,
              x->w.fstype, x->size_mb, x->secs, x->profile ? "light" : "standard", x->direct ? "" : " buffered");
+    {   /* 4.3: the average MB/s of each test (D-20's rows: "seq read", "seq write", "4K queued read" (Q32T16, Light Q8T4: the
+           profile is in the options), "4K queued write", "4K Q1T1 read", "4K Q1T1 write"); a test a Stop cut short is 0
+           (never saved); a run that ended in an I/O error saves nothing (its last test is cut short) */
+        static const char *const tn[3] = { "seq", "4K queued", "4K Q1T1" };
+        for (t = 0; t < 3; t++)
+            for (k = 0; k < 2; k++) {
+                char nm[48], v[32];
+                if (!(x->r[t][k].mbs > 0)) continue;
+                snprintf(nm, sizeof nm, "%s %s", tn[t], k ? "write" : "read");
+                fmt_mbs(v, sizeof v, x->r[t][k].mbs);
+                bench_cmp_add(&x->cmp, nm, x->r[t][k].mbs, BENCH_HIGHER, "%s", v);
+            }
+        bench_cmp_run(&x->cmp, "storage", params, !x->err);
+    }
+    bench_save_render("storage", st_render, x, o);
     snprintf(res, sizeof res, "seq %.0f/%.0f, 4K-%s %.0f/%.0f, 4K-Q1T1 %.1f/%.1f MB/s (read/write)%s", x->r[0][0].mbs, x->r[0][1].mbs,
              x->def[1].code, x->r[1][0].mbs, x->r[1][1].mbs, x->r[2][0].mbs, x->r[2][1].mbs, x->cancelled ? " STOPPED" : x->err ? " ERROR" : "");
     bench_history_add("storage", params, res);
@@ -846,6 +862,7 @@ typedef struct {
     double secs;                   /* how long it wrote: real seconds (clock), or a test trace's virtual seconds (its lines) */
     int reason, err, direct, nocow;
     char when[32];
+    bench_cmp cmp;                 /* 4.3 Task 20: vs last / vs best */
 } slcctx;
 
 static char g_slc_stage[2][128];
@@ -1002,6 +1019,7 @@ static void slc_render(srs_out *o, void *cv)
                  " No drop was found before the test ended, so today's cache size is not known.");
         so_note(o, note);
     }
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -1077,11 +1095,21 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     if (x->reason != SR_DROP && x->reason != SR_ERR && !x->err) slc_knee_finish(x->k);
     slc_knee_result(x->k, &x->cache_gb, &x->cache_mbs, &x->after_mbs);
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("storage-slc", slc_render, x, o);
     snprintf(params, sizeof params, "drive=%s fs=%s full=%.0f%% max=%.0fGB", x->r.w.model[0] ? x->r.w.model : x->r.w.disk[0] ? x->r.w.disk : "unknown", x->r.w.fstype[0] ? x->r.w.fstype : "unknown",
              x->r.plan.used_pct, x->r.plan.write_b / 1e9);
     if (x->r.w.nmembers > 1) snprintf(params + strlen(params), sizeof params - strlen(params), " devices=%d", x->r.w.nmembers);
     if (x->r.trace) snprintf(params + strlen(params), sizeof params - strlen(params), " test-trace");
+    /* 4.3: D-20's rows, only when the drop was found (no drop = the cache size is not known): "cache size" (GB), "cache
+       speed" and "after cache speed" (MB/s), all higher is better; a run that ended in an I/O error or was stopped (its
+       after-cache speed is a short sample) saves nothing - it is still compared. The
+       options key drops full= and max= (they change from run to run on their own) */
+    if (x->k->found) {
+        bench_cmp_add(&x->cmp, "cache size", x->cache_gb, BENCH_HIGHER, "%.1f GB", x->cache_gb);
+        bench_cmp_add(&x->cmp, "cache speed", x->cache_mbs, BENCH_HIGHER, "%.0f MB/s", x->cache_mbs);
+        bench_cmp_add(&x->cmp, "after cache speed", x->after_mbs, BENCH_HIGHER, "%.0f MB/s", x->after_mbs);
+    }
+    bench_cmp_run(&x->cmp, "storage-slc", params, x->reason != SR_ERR && x->reason != SR_STOP && !x->err);
+    bench_save_render("storage-slc", slc_render, x, o);
     snprintf(gbw, sizeof gbw, "%.1f", x->written_b / 1e9);
     if (x->k->found) snprintf(res, sizeof res, "cache %.1f GB, %.0f -> %.0f MB/s", x->cache_gb, x->cache_mbs, x->after_mbs);
     else if (slc_knee_has_best(x->k)) snprintf(res, sizeof res, "no drop in %s GB, best %.0f MB/s, end %.0f MB/s", gbw, x->cache_mbs, slc_knee_end_mbs(x->k));

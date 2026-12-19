@@ -16,6 +16,7 @@
 #include "run_record.h"
 #include "tjson.h"
 #include "live_note.h"   /* 4.0 chain D: srs_live_note() */
+#include "bench_cmp.h"   /* 4.3 Task 20: Efficiency's vs last / vs best (bench_cmp.c is in T43LIB: link-clean) */
 
 #include <dirent.h>
 #include <errno.h>
@@ -594,6 +595,7 @@ static struct {
     /* the steps: busy cores = sel_*[st_lo .. st_hi) running st_load (a CL_* id, or CPK_LOAD_SPIN) */
     int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
     double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
+    char eff_cmp[700];          /* 4.3 Task 20: see cpk_status */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
     cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
@@ -1407,13 +1409,68 @@ static char *vf_report_text(const cpk_status *st)
     return buf;
 }
 
+/* 4.3 Task 20: Efficiency's "work per joule" row with vs last / vs best, once when a check with a score ends (the runner, beside
+   cpk_eff_save; never in eff_report_text, which runs again for every view: a second save would make the run its own "last").
+   Test "efficiency", options "seconds=S threads=N" (the run's length and its threads, one per core), row "work per joule"
+   (passes per joule, higher is better). A check during which another program was busy (its own window: other programs'
+   total or one program on a core) saves no row: it is never a last or a best; it is still compared. bcmp_save takes its
+   busy mark from busy_last(), which a CPU check does not set (it has its own window): see the report of Task 20. */
+static void eff_compare(void)
+{
+    char opts[64], last[40], best[40], *b, note[300] = "";
+    size_t n, l = 0;
+    bcmp_row row;
+    bcmp_cmp k;
+    int busy, have;
+    pthread_mutex_lock(&g.mu);
+    snprintf(opts, sizeof opts, "seconds=%.0f threads=%d", g.secs, g.nsel);
+    memset(&row, 0, sizeof row);
+    snprintf(row.row, sizeof row.row, "work per joule");
+    row.v = g.eff.per_joule;
+    row.dir = BCMP_HIGHER_BETTER;
+    busy = g.other_max >= CPK_OTHER_WARN_PCT || g.busy_warn[0];
+    pthread_mutex_unlock(&g.mu);
+    if (!busy) bcmp_save("efficiency", opts, &row, 1);
+    have = bcmp_compare("efficiency", opts, &row, &k) == 1;
+    if (have) {
+        bcmp_cells(&k, last, sizeof last, best, sizeof best);
+        if (k.have_last && k.in_noise_last) strncat(last, " ~", sizeof last - strlen(last) - 1);
+        if (k.have_best && k.in_noise_best) strncat(best, " ~", sizeof best - strlen(best) - 1);
+        if (k.have_last && k.last_busy) strncat(last, " (busy)", sizeof last - strlen(last) - 1);
+    } else { snprintf(last, sizeof last, "-"); snprintf(best, sizeof best, "-"); }
+    pthread_mutex_lock(&g.mu);
+    b = g.eff_cmp;
+    n = sizeof g.eff_cmp;
+    {
+        char v[40];
+        snprintf(v, sizeof v, "%.4g passes per joule", g.eff.per_joule);
+        l += (size_t)snprintf(b + l, n - l, "%-16s %-28s %-18s %s\n", "", "This run", "vs last", "vs best");
+        if (l < n) l += (size_t)snprintf(b + l, n - l, "%-16s %-28s %-18s %s\n", "Work per joule", v, last, best);
+    }
+    if (!have) snprintf(note, sizeof note, "Nothing to compare with yet: vs last and vs best start with the next Efficiency run of the same length on the same cores.\n");
+    else {
+        size_t m = 0;
+        m += (size_t)snprintf(note + m, sizeof note - m, "vs last = the newest earlier Efficiency run of the same length on the same cores, vs best = the best "
+                              "one while no other program was busy; + = more work per joule (better).\n");
+        if (m < sizeof note && ((k.have_last && k.in_noise_last) || (k.have_best && k.in_noise_best)))
+            m += (size_t)snprintf(note + m, sizeof note - m, "~ = within normal variation (+/- %.1f %%).\n", k.noise_pct);
+        if (m < sizeof note && k.have_last && k.last_busy)
+            m += (size_t)snprintf(note + m, sizeof note - m, "(busy) vs last: that run was marked busy, so its result was likely lower.\n");
+        if (m < sizeof note && k.settings_note[0]) snprintf(note + m, sizeof note - m, "%s - see Boot Check.\n", k.settings_note);
+    }
+    if (l < n) snprintf(b + l, n - l, "%s", note);
+    if (busy && l < n) {
+        l = strlen(b);
+        snprintf(b + l, n - l, "This run is not kept for later comparisons: another program was busy during it.\n");
+    }
+    pthread_mutex_unlock(&g.mu);
+}
+
 static char *eff_report_text(const cpk_status *st)
 {
     char *buf = NULL, w[700];
     size_t len = 0;
     FILE *f;
-    cpk_eff_run *h;
-    int nh;
     if (!(f = open_memstream(&buf, &len))) return NULL;
     fprintf(f, "%s\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
@@ -1424,14 +1481,7 @@ static char *eff_report_text(const cpk_status *st)
         fprintf(f, "%s\n", w);
         if (st->eff.co_line[0]) fprintf(f, "Curve Optimizer when the run started: %s\n", st->eff.co_line);
         if (st->eff.lim_ppt > 0) fprintf(f, "PPT limit %.0f W.\n", st->eff.lim_ppt);
-            if ((h = calloc(CPK_HISTORY, sizeof *h))) {
-            nh = cpk_eff_history(h, CPK_HISTORY);
-            if (nh >= 2 && llabs(h[0].when - st->eff.when) <= 5) {   /* h[0] is this run (the runner saved it); h[1] is the one before */
-                double ch = cpk_eff_change_pct(&st->eff, &h[1]);
-                if (!isnan(ch)) fprintf(f, "Compared with the run before: %+.1f %% work per joule.\n", ch);
-            }
-            free(h);
-        }
+        if (st->eff_cmp[0]) fprintf(f, "\n%s", st->eff_cmp);   /* 4.3 Task 20: the work-per-joule row with vs last / vs best */
     } else fprintf(f, "No score: %s.\n", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     mce_line_file(f, st);
     fputs("Machine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
@@ -1734,6 +1784,7 @@ static void *runner(void *arg)
         free(vf);
     } else if (g.kind == CPK_EFF) {
         if (g.eff_rc == 0 && cpk_eff_save(&g.eff) == -1) note_save_failed();   /* the history: a finished, clean run only */
+        if (g.eff_rc == 0) eff_compare();   /* 4.3 Task 20 */
         write_eff_record();
     } else write_record(rows, nr, srows, nsr);
     pthread_mutex_lock(&g.mcmu);
@@ -1906,7 +1957,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.kind = c->kind; g.nsel = nsel; g.nsteps = nsteps; g.secs = secs;
     memcpy(g.st_load, sl, nsteps * sizeof sl[0]); memcpy(g.st_lo, slo, nsteps * sizeof slo[0]); memcpy(g.st_hi, shi, nsteps * sizeof shi[0]);
     g.live_note[0] = 0;   /* 4.0 chain D: a new check, a new note */
-    g.passes = 0; g.eff_rc = -3; memset(&g.eff, 0, sizeof g.eff); g.eff.per_joule = -1;
+    g.passes = 0; g.eff_rc = -3; memset(&g.eff, 0, sizeof g.eff); g.eff.per_joule = -1; g.eff_cmp[0] = 0;
     snprintf(g.co_line, sizeof g.co_line, "%s", c->co_line);
     g.lock_fd = fd;
     g.stop = 0; g.quit = 0; g.step = 0; g.load = -1; g.step_left = 0;
@@ -1951,6 +2002,7 @@ int cpk_tick(cpk_status *st)
     snprintf(st->end_why, sizeof st->end_why, "%s", g.end_why);
     st->stopped = g.stopped; st->wrong = g.wrong;
     st->passes = g.passes; st->eff_rc = g.eff_rc; st->eff = g.eff;
+    snprintf(st->eff_cmp, sizeof st->eff_cmp, "%s", g.eff_cmp);
     snprintf(st->live_note, sizeof st->live_note, "%s", g.live_note);
     snprintf(st->busy_prog, sizeof st->busy_prog, "%s", g.busy_prog); st->busy_core_pct = g.busy_core_pct;
     st->npts = g.npts; st->pts = g.pts;
