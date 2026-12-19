@@ -1386,6 +1386,9 @@ static void ctd_join_enabled(char *out, size_t n, const char *run, char names[CT
 
 int ctune_programs(char *pstate, size_t pn, char *cooler, size_t cn)
 {
+    /* (4.3 Task 37) pw[] names units enabled at boot. archmode is not in it on purpose: its archmode.service is a oneshot
+       "restore-state" at start-up, not one of its loops; the loops ("archmode scaling|automode|charger") are found running
+       by cpw_pstate_programs below, the same rule for srs-burnerd and the client */
     static const char *const pw[] = { "power-profiles-daemon", "tuned", "auto-cpufreq", "tlp", "system76-power", "cpupower-gui", "gamemode", "corectrl" };
     static const char *const cw[] = { "coolercontrold" };
     const char *root = ct_root(), *why = NULL;

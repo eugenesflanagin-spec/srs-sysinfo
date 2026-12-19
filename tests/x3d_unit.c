@@ -3,7 +3,9 @@
  * under tests/x3d_fixtures/ (made by tests/x3d_fixtures/make-fixtures.sh, committed). Task 26: where interrupts land, on
  * the made-up /proc trees and samples under tests/irq_fixtures/ (made by its make-fixtures.sh) with the stand-in
  * tests/irq_fixtures/fake-systemctl. Task 27 adds its own. Task 30: the "Run on" CCD helpers (on the two-CCD trees above)
- * and the amd-pstate extras (the pstate-* trees under tests/x3d_fixtures/).
+ * and the amd-pstate extras (the pstate-* trees under tests/x3d_fixtures/). Task 37 (stream G): the PCIe power-saving
+ * summary (pcie_pm.h) on the trees under tests/pcie_fixtures/, and the battery list's charge limits: the [battery] item
+ * rendered through the report engine (srs_section_find + srs_section_render) on the trees under tests/battery_fixtures/.
  * Nothing of this PC is read: every reader gets a made-up root. Build and run: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -24,6 +26,7 @@
 #include "irq_map.h"
 #include "aod.h"
 #include "pstate_extra.h"
+#include "pcie_pm.h"
 
 static int npass, nfail;
 
@@ -1379,6 +1382,149 @@ static void t_aod_caps_and_truncation(void)   /* made-up folder in a scratch tre
     rmdir(root);
 }
 
+/* ---- Task 37: the PCIe power-saving summary (tests/pcie_fixtures/) ---- */
+static char pciedir[PATH_MAX];
+static const char *pciefix(const char *name)
+{
+    static char p[PATH_MAX + 64];
+    snprintf(p, sizeof p, "%s/%s", pciedir, name);
+    return p;
+}
+
+/* git keeps no empty folder: make the empty link/ folders the kernel shows when the BIOS kept ASPM control */
+static void pcie_empty_link(const char *tree, const char *dev)
+{
+    char d[PATH_MAX + 200];
+    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/%s/link", pciefix(tree), dev);
+    if (mkdir(d, 0755) && errno != EEXIST) { nfail++; printf("FAIL pcie_empty_link: mkdir %s\n", d); }
+}
+static void pcie_empty_link_rm(const char *tree, const char *dev)
+{
+    char d[PATH_MAX + 200];
+    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/%s/link", pciefix(tree), dev);
+    rmdir(d);
+}
+
+static int pcie_at(const char *name, pcie_pm *p)
+{
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", pciefix(name), 1);
+    memset(p, 0x5a, sizeof *p);
+    return pcie_pm_read(p);
+}
+
+static void t_pcie_counts(void)   /* 56 devices, 29 "auto"; policy default; every link/ folder empty (the author's PC) */
+{
+    pcie_pm p;
+    char l[400], dev[32];
+    for (int i = 0; i < 56; i++) { snprintf(dev, sizeof dev, "0000:%02x:%02x.0", i / 8, i % 8); pcie_empty_link("desktop", dev); }
+    CHECK_INT(pcie_at("desktop", &p), 56);
+    CHECK_INT(p.ndev, 56);
+    CHECK_INT(p.auto_pm, 29);
+    CHECK_INT(p.always_on, 27);
+    CHECK_STR(p.aspm_policy, "default");
+    CHECK_INT(p.links, 56);
+    CHECK_INT(p.link_files, 0);
+    CHECK_INT(p.l1_links, 0);
+    pcie_pm_line(&p, l, sizeof l);
+    CHECK_STR(l, "PCIe devices allowed to power down when idle: 29 of 56 (runtime power management); kernel ASPM policy: "
+                 "default. The links show no ASPM files, which usually means the BIOS kept ASPM control.");
+    for (int i = 0; i < 56; i++) { snprintf(dev, sizeof dev, "0000:%02x:%02x.0", i / 8, i % 8); pcie_empty_link_rm("desktop", dev); }
+}
+
+static void t_pcie_link_files(void)   /* per-link L1 counted; an empty link/ folder and a clkpm-only one */
+{
+    pcie_pm p;
+    char l[400];
+    pcie_empty_link("links", "0000:00:01.3");
+    CHECK_INT(pcie_at("links", &p), 6);
+    CHECK_INT(p.ndev, 6);
+    CHECK_INT(p.auto_pm, 4);
+    CHECK_INT(p.always_on, 2);
+    CHECK_STR(p.aspm_policy, "powersupersave");
+    CHECK_INT(p.links, 5);
+    CHECK_INT(p.link_files, 4);
+    CHECK_INT(p.l1_links, 2);
+    pcie_pm_line(&p, l, sizeof l);
+    CHECK_STR(l, "PCIe devices allowed to power down when idle: 4 of 6 (runtime power management); kernel ASPM policy: "
+                 "powersupersave. Links using ASPM L1 power saving: 2 of the 4 that show their ASPM state.");
+    pcie_empty_link_rm("links", "0000:00:01.3");
+}
+
+static void t_pcie_no_policy(void)   /* no pcie_aspm folder, no link/ folders, one device without power/control */
+{
+    pcie_pm p;
+    char l[400];
+    CHECK_INT(pcie_at("no-policy", &p), 3);
+    CHECK_INT(p.ndev, 3);
+    CHECK_INT(p.auto_pm, 1);
+    CHECK_INT(p.always_on, 1);
+    CHECK_STR(p.aspm_policy, "");
+    CHECK_INT(p.links, 0);
+    CHECK_INT(p.link_files, 0);
+    pcie_pm_line(&p, l, sizeof l);
+    CHECK_STR(l, "PCIe devices allowed to power down when idle: 1 of 3 (runtime power management).");
+    CHECK_LACKS(l, "ASPM");
+}
+
+static void t_pcie_no_root(void)   /* nothing readable under the test root: -1, nothing shown (this PC is never read) */
+{
+    pcie_pm p;
+    char l[400];
+    CHECK_INT(pcie_at("no-such-root", &p), -1);
+    CHECK_INT(p.ndev, 0);
+    strcpy(l, "x");
+    pcie_pm_line(&p, l, sizeof l);
+    CHECK_STR(l, "");
+}
+
+/* ---- Task 37: the battery list's charge limits, through the report engine (tests/battery_fixtures/) ---- */
+static char battdir[PATH_MAX];
+static char *render_item_at(const char *item, const char *tree)   /* malloc'd text of one report item on a made-up root */
+{
+    char root[PATH_MAX + 64];
+    const srs_item *it = srs_section_find(item);
+    cap_buf b = { 0 };
+    srs_out o;
+    snprintf(root, sizeof root, "%s/%s", battdir, tree);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    memset(&o, 0, sizeof o);
+    o.text = cap_text; o.tab = cap_tab; o.par = cap_par; o.tabs = cap_tabs; o.ctx = &b;
+    cap_add(&o, "");
+    if (!it) { nfail++; printf("FAIL render_item_at: no [%s] item\n", item); return b.s; }
+    srs_section_render(it, &o);
+    return b.s;
+}
+
+static void t_battery_charge_limits(void)   /* a laptop's BAT0 with the kernel's standard charge-limit files */
+{
+    char *t = render_item_at("battery", "laptop");
+    CHECK_HAS(t, "BAT0");
+    CHECK_HAS(t, "Charging starts below\t75 %\n");
+    CHECK_HAS(t, "Charging stops at\t80 %\n");
+    CHECK_HAS(t, "Charging behaviour\tauto\n");
+    CHECK_LACKS(t, "inhibit-charge");        /* only the word in use */
+    CHECK_LACKS(t, "charge_control");        /* labelled in plain English */
+    CHECK_LACKS(t, "charge_behaviour");
+    CHECK_LACKS(t, "12345");                 /* the serial number stays hidden */
+    CHECK_HAS(t, "cycle_count\t112\n");      /* the list as before */
+    free(t);
+}
+
+static void t_battery_desktop(void)   /* a mouse battery only: no charge-limit lines */
+{
+    char *t = render_item_at("battery", "desktop");
+    CHECK_HAS(t, "hidpp_battery_0");         /* the made-up root is read, not this PC's /sys */
+    CHECK_LACKS(t, "Charging starts below");
+    CHECK_LACKS(t, "Charging stops at");
+    CHECK_LACKS(t, "Charging behaviour");
+    free(t);
+    t = render_item_at("battery", "no-such-root");
+    CHECK_HAS(t, "No batteries or UPS reported");
+    free(t);
+}
+
 int main(void)
 {
     if (!realpath("tests/x3d_fixtures", fixdir)) { puts("x3d-unit: run from the source folder (tests/x3d_fixtures not found)"); return 1; }
@@ -1438,6 +1584,25 @@ int main(void)
     t_aod_guid_case();
     t_aod_driver_attrs();
     t_aod_caps_and_truncation();
+
+    if (!realpath("tests/pcie_fixtures", pciedir)) { puts("x3d-unit: run from the source folder (tests/pcie_fixtures not found)"); return 1; }
+    if (strlen(pciedir) + sizeof "/no-such-root" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */
+        printf("x3d-unit: the source folder's path is too long for SRS_TEST_SYSFS_ROOT (under 200 characters): %s\n", pciedir);
+        return 1;
+    }
+    t_pcie_counts();
+    t_pcie_link_files();
+    t_pcie_no_policy();
+    t_pcie_no_root();
+
+    if (!realpath("tests/battery_fixtures", battdir)) { puts("x3d-unit: run from the source folder (tests/battery_fixtures not found)"); return 1; }
+    if (strlen(battdir) + sizeof "/no-such-root" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */
+        printf("x3d-unit: the source folder's path is too long for SRS_TEST_SYSFS_ROOT (under 200 characters): %s\n", battdir);
+        return 1;
+    }
+    srs_redact = 1;   /* the item's header names the host: masked */
+    t_battery_charge_limits();
+    t_battery_desktop();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);
     return nfail ? 1 : 0;
 }

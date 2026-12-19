@@ -79,6 +79,12 @@ SECS      += runcond.c
 SECHDRS   += runcond.h
 T43LIB    += runcond.c cpu_pstate.c thp_info.c
 T43HDRS   += runcond.h cpu_pstate.h thp_info.h
+# 4.3 G (Task 37): the PCIe power-saving summary (runtime PM count, ASPM policy, per-link L1). In SECS and T43LIB like the
+# files above: the Power Usage page (perf_view.c) and A's Task 38 (sec_os.c) call it; libc only, no so_* / plat_* / bench.c
+SECS      += pcie_pm.c
+SECHDRS   += pcie_pm.h
+T43LIB    += pcie_pm.c
+T43HDRS   += pcie_pm.h
 t43        = $(filter-out $(1),$(T43LIB))
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
@@ -1022,10 +1028,11 @@ $(DIST)/test/bench-cmp-unit: tests/bench_cmp_unit.c $(T43DEPS)
 # 4.3 F (Task 24 on): the X3D V-Cache panel, the interrupt map and AOD detection on made-up /sys and /proc trees
 # x3d-t43-probe: the link probe - the F / G functions other streams call from code whose tests link only $(T43LIB), linked
 # from $(T43LIB) alone with the hand-listed lines' flags (no sec_core.c, plat_posix.c, bench.c)
-test-x3d: $(DIST)/test/x3d-unit $(DIST)/test/x3d-t43-probe $(DIST)/test/fake-sysfs.so $(DIST)/test/runcond-unit
+test-x3d: $(DIST)/test/x3d-unit $(DIST)/test/x3d-t43-probe $(DIST)/test/fake-sysfs.so $(DIST)/test/runcond-unit $(DIST)/test/cpu-tune-harness
 	$(T43UNIT) $(DIST)/test/x3d-unit
 	$(T43UNIT) $(DIST)/test/x3d-t43-probe
 	$(T43UNIT) $(DIST)/test/runcond-unit
+	$(T43UNIT) $(DIST)/test/cpu-tune-harness archmode
 .PHONY: test-x3d
 $(DIST)/test/x3d-unit: tests/x3d_unit.c $(T43DEPS)
 	@mkdir -p $(@D)
