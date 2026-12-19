@@ -538,11 +538,12 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
         static const char *const tn[3] = { "seq", "4K queued", "4K Q1T1" };
         for (t = 0; t < 3; t++)
             for (k = 0; k < 2; k++) {
-                char nm[48], v[32];
+                char nm[48], lb[96], v[32];
                 if (!(x->r[t][k].mbs > 0)) continue;
                 snprintf(nm, sizeof nm, "%s %s", tn[t], k ? "write" : "read");
+                snprintf(lb, sizeof lb, "%s (%s), %s", x->def[t].name, x->def[t].code, k ? "write" : "read");   /* the table's words */
                 fmt_mbs(v, sizeof v, x->r[t][k].mbs);
-                bench_cmp_add(&x->cmp, nm, x->r[t][k].mbs, BENCH_HIGHER, "%s", v);
+                bench_cmp_add(&x->cmp, nm, lb, x->r[t][k].mbs, BENCH_HIGHER, "%s", v);
             }
         bench_cmp_run(&x->cmp, "storage", params, !x->err && !x->cancelled);   /* a Stopped run is compared, never saved */
     }
@@ -1104,9 +1105,9 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
        after-cache speed is a short sample) saves nothing - it is still compared. The
        options key drops full= and max= (they change from run to run on their own) */
     if (x->k->found) {
-        bench_cmp_add(&x->cmp, "cache size", x->cache_gb, BENCH_HIGHER, "%.1f GB", x->cache_gb);
-        bench_cmp_add(&x->cmp, "cache speed", x->cache_mbs, BENCH_HIGHER, "%.0f MB/s", x->cache_mbs);
-        bench_cmp_add(&x->cmp, "after cache speed", x->after_mbs, BENCH_HIGHER, "%.0f MB/s", x->after_mbs);
+        bench_cmp_add(&x->cmp, "cache size", "Today's cache size", x->cache_gb, BENCH_HIGHER, "%.1f GB", x->cache_gb);
+        bench_cmp_add(&x->cmp, "cache speed", "Speed in the cache", x->cache_mbs, BENCH_HIGHER, "%.0f MB/s", x->cache_mbs);
+        bench_cmp_add(&x->cmp, "after cache speed", "Speed after it", x->after_mbs, BENCH_HIGHER, "%.0f MB/s", x->after_mbs);
     }
     bench_cmp_run(&x->cmp, "storage-slc", params, x->reason != SR_ERR && x->reason != SR_STOP && !x->err);
     bench_save_render("storage-slc", slc_render, x, o);

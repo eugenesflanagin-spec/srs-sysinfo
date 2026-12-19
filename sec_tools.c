@@ -197,7 +197,7 @@ static void s_prime(srs_out *o)
    of this build's flavour: a run of another build is compared with that build's runs, which this one cannot do. This file
    cannot include bench_cmp.h (its bootcheck.h clashes with burner_card.h through gpu_tune.h): bench.c's bench_cmp_row_now
    does the comparing. ---- */
-#define NR_ROWS 64
+#define NR_ROWS BENCH_CMP_MAX   /* a whole newest Memory Latency run (80 rows) */
 typedef struct { bench_cmp_row r; char note[120]; } nr_row;
 typedef struct { char test[48], options[512], time[24]; int busy, n; nr_row r[NR_ROWS]; } nr_run;
 
@@ -322,6 +322,9 @@ static void bench_history_newest(srs_out *o)
     static const int tabs[] = { 150, 520, 700, 840, 980 };
     int n = 0, i, j;
     nr_run *runs = newest_runs(&n);
+    char b[200];
+    int legacy = 0, busy = 0;
+    const char *setnote = NULL;
     if (!n) { free(runs); return; }
     so_par(o);
     so_b(o, C_TEAL, "Newest run of each test, compared with earlier runs (vs last / vs best)");
@@ -334,10 +337,15 @@ static void bench_history_newest(srs_out *o)
             const bench_cmp_row *r = &runs[i].r[j].r;
             char v[40];
             snprintf(v, sizeof v, "%.4g", r->v);
+            if (r->have) { legacy |= r->legacy; busy |= r->last_busy; }
+            if (!setnote && runs[i].r[j].note[0]) setnote = runs[i].r[j].note;
             so_row(o, 6, (const char *const[]){ j ? "" : runs[i].test, j ? "" : runs[i].options[0] ? runs[i].options : "-", r->name, v, r->last, r->best },
                    (const int[]){ C_PURPLE, C_VALUE, C_VALUE, C_BLACK, r->clast, r->cbest });
         }
     so_par(o);
+    if (busy) { so_t(o, C_ORANGE, "(busy) vs last: that run was marked busy (other programs were using the CPU), so its result was likely lower than this PC can do."); so_par(o); }
+    if (legacy) so_note(o, "older run: compared with the Benchmark History from before SRS 4.3 (no newer run with the same options and build yet).");
+    if (setnote) { snprintf(b, sizeof b, "%.150s - see Boot Check", setnote); so_t(o, C_ORANGE, b); so_par(o); }
     so_note(o, "Options: the run's settings as the comparison matches them (without full= and max=, which change from run to run on "
                "their own). Every result shows the same two columns under \"Compared with earlier runs\"; ~/.cache/srs/bench-rows.tsv "
                "keeps the rows. In JSON: sysreport-search '-save=[bench-history:json]'.");

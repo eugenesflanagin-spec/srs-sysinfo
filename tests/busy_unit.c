@@ -4,7 +4,8 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../busy.h"
 #include "../cpu_checks.h"   /* busy_win_begin / busy_win_end (Task 17) */
-#include "../bench.h"        /* bench_mem_usual / bench_mem_low (Task 18) */
+#include "../bench.h"        /* bench_mem_usual / bench_mem_low (Task 18); bench_cmp_* (Task 20) */
+#include "../sec.h"          /* so_text_init (Task 20: the comparison table as text) */
 
 #include <limits.h>
 #include <math.h>
@@ -435,6 +436,70 @@ static void t_mem_usual_then_line(void)   /* the two together, as Cache & Memory
     CHECK(n == 1 && !strcmp(out[0], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"), "mixed + copy 56: %d lines", n);
 }
 
+/* 4.3 Task 20: bench_cmp_add leaves out every row that was not measured (0, below 0 such as a -1 "not run", not finite);
+   the table shows the label, never the saved name; a save-0 run (Stopped, an error) writes no row; a keep_out row
+   (a RAM result that is not valid) is shown but never saved; rows past BENCH_CMP_MAX are counted and said. HOME is a
+   scratch folder: the rows file is $HOME/.cache/srs/bench-rows.tsv there, never the real one */
+static void t_cmp_rows(void)
+{
+    static bench_cmp c;
+    char home[] = "/tmp/busy-unit-cmp-XXXXXX", rows[PATH_MAX], *old = getenv("HOME") ? strdup(getenv("HOME")) : NULL, *txt = NULL;
+    size_t tl = 0;
+    FILE *f;
+    srs_out o;
+    int i;
+    bench_cmp_row *r;
+    if (!mkdtemp(home)) { CHECK(0, "mkdtemp"); free(old); return; }
+    setenv("HOME", home, 1);
+    snprintf(rows, sizeof rows, "%s/.cache/srs/bench-rows.tsv", home);
+    memset(&c, 0, sizeof c);
+    CHECK(!bench_cmp_add(&c, "zero", "Zero", 0, BENCH_HIGHER, "0 MB/s") && !bench_cmp_add(&c, "minus", "Minus", -1, BENCH_HIGHER, "-1.0 GB/s")
+          && !bench_cmp_add(&c, "nan", "NaN", NAN, BENCH_LOWER, "x") && !bench_cmp_add(&c, "inf", "Inf", INFINITY, BENCH_LOWER, "x") && c.n == 0,
+          "cmp: 0, -1, NaN and infinity are not measured: not added (n %d)", c.n);
+    r = bench_cmp_add(&c, "mem read", "Memory read", 5000, BENCH_HIGHER, "%d MB/s", 5000);
+    CHECK(r && !strcmp(r->name, "mem read") && !strcmp(r->label, "Memory read"), "cmp: the saved name and the label are kept apart");
+    r = bench_cmp_add(&c, "time", NULL, 1.5, BENCH_LOWER, "1.500 s");
+    CHECK(r && !strcmp(r->label, "time"), "cmp: no label: the saved name is shown");
+    r = bench_cmp_add(&c, "mem write", "Memory write", 4000, BENCH_HIGHER, "4000 MB/s (not valid)");
+    if (r) r->keep_out = 1;
+    bench_cmp_run(&c, "unit-test", "k=1", 0);
+    CHECK(access(rows, F_OK) != 0, "cmp: a save-0 run (Stopped) writes no row");
+    CHECK(!c.r[0].have && !strcmp(c.r[0].last, "-") && !strcmp(c.r[0].best, "-"), "cmp: ... and with nothing earlier its cells are '-'");
+    memset(&c, 0, sizeof c);
+    bench_cmp_add(&c, "mem read", "Memory read", 5000, BENCH_HIGHER, "5000 MB/s");
+    if ((r = bench_cmp_add(&c, "mem write", "Memory write", 4000, BENCH_HIGHER, "4000 MB/s (not valid)"))) r->keep_out = 1;
+    bench_cmp_run(&c, "unit-test", "k=1", 1);
+    {
+        FILE *g = fopen(rows, "r");
+        char l[512];
+        int nread = 0, nwrite = 0;
+        while (g && fgets(l, sizeof l, g)) { if (strstr(l, "\tmem read\t")) nread++; if (strstr(l, "\tmem write\t")) nwrite++; }
+        if (g) fclose(g);
+        CHECK(nread == 1 && nwrite == 0, "cmp: a saved run writes its measured row (%d), never the not-valid one (%d)", nread, nwrite);
+    }
+    for (i = 0; i < BENCH_CMP_MAX + 3; i++) {
+        char nm[48];
+        snprintf(nm, sizeof nm, "row %d", i);
+        bench_cmp_add(&c, nm, "A long display label for a row", 1 + i, BENCH_HIGHER, "%d", i);
+    }
+    CHECK(c.n == BENCH_CMP_MAX && c.dropped == 5, "cmp: a full table counts the rows past %d (n %d, dropped %d, want 5)", BENCH_CMP_MAX, c.n, c.dropped);
+    if ((f = open_memstream(&txt, &tl))) {
+        so_text_init(&o, f);
+        bench_cmp_show(&o, &c);
+        fclose(f);
+    }
+    CHECK(txt && strstr(txt, "Memory read") && !strstr(txt, "mem read"), "cmp: the table shows the label, not the saved name");
+    CHECK(txt && strstr(txt, "Memory write") && strstr(txt, "(not valid)") && strstr(txt, "never compared or kept"), "cmp: the not-valid row is shown and said");
+    CHECK(txt && strstr(txt, "5 more measured rows are not in this table"), "cmp: the rows past the table are said, never dropped silently");
+    CHECK(txt && !strstr(txt, "Zero") && !strstr(txt, "NaN"), "cmp: no unmeasured row in the table");
+    free(txt);
+    unlink(rows);
+    { char d[PATH_MAX]; snprintf(d, sizeof d, "%s/.cache/srs", home); rmdir(d); snprintf(d, sizeof d, "%s/.cache", home); rmdir(d); }
+    rmdir(home);
+    if (old) setenv("HOME", old, 1); else unsetenv("HOME");
+    free(old);
+}
+
 int main(void)
 {
     if (!realpath("tests/busy_fixtures", g_fix)) { printf("busy-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
@@ -464,6 +529,7 @@ int main(void)
     t_mem_usual_lines();
     t_mem_usual_then_line();
     t_mem_usual_same_settings();
+    t_cmp_rows();
     hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;

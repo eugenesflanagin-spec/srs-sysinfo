@@ -115,22 +115,26 @@ int bench_mem_low(int busy_now, int not_valid, int mts, double usual_w, double u
 const char *bench_build_tag(void);
 
 /* ---- 4.3 (Task 20): "vs last" and "vs best" on every result (bench_cmp.h does the comparing) ----
-   Per run: the engine adds each measured row (bench_cmp_add: the row's fixed name and unit from changes/4.3/D-19-compare.md
-   and D-20-columns.md, its value, its direction and the value as the result shows it), then calls bench_cmp_run ONCE, after
-   the measuring and before bench_save_render and bench_history_add, with the SAME params string it gives bench_history_add:
-   it ends the busy sampler (busy_end), saves the rows (bcmp_save; save 0 = a run whose rows must never count, such as a
-   stopped CPU Benchmark's partial totals) and compares each row (bcmp_compare / bcmp_cells). Both renders of
-   bench_save_render then print the same table with bench_cmp_show. A run of several tests (Everyday Work: one per group)
-   calls bench_cmp_run once per test: each call takes the rows added since the last one. A row whose value is 0 or not
-   finite is "not measured": never saved, cells "-". */
-#define BENCH_CMP_MAX 80   /* Memory Latency: 40 block sizes x 2 page sizes */
+   Per run: the engine adds each measured row (bench_cmp_add: the row's fixed saved name and unit from
+   changes/4.3/D-19-compare.md and D-20-columns.md, the words the result's own table uses for it, its value, its direction
+   and the value as the result shows it), then calls bench_cmp_run ONCE, after the measuring and before bench_save_render
+   and bench_history_add, with the SAME params string it gives bench_history_add: it ends the busy sampler (busy_end),
+   saves the rows (bcmp_save; save 0 = a run whose rows must never count: Stopped, an error, a failed self-test) and
+   compares each row (bcmp_compare / bcmp_cells). Both renders of bench_save_render then print the same table with
+   bench_cmp_show. A run of several tests (Everyday Work: one per group) calls bench_cmp_run once per test: each call takes
+   the rows added since the last one. A row that was not measured (0, below 0 - such as a -1 "not run" - or not finite) is
+   never added: it is not in the table, never saved, never compared. */
+#define BENCH_CMP_MAX 80   /* Memory Latency: 40 block sizes x 2 page sizes; more rows (a GPU compare of many back ends with
+                              large matrices) are counted in `dropped` and named in a line under the table */
 enum { BENCH_HIGHER = 1, BENCH_LOWER = -1, BENCH_NODIR = 0 };   /* = bench_cmp.h's BCMP_HIGHER_BETTER / LOWER_BETTER / NO_DIRECTION
                                                                   (bench.h does not include bench_cmp.h: its bootcheck.h clashes
                                                                   with burner_card.h in files that include both) */
 typedef struct {
-    char name[48], value[40];   /* the saved row name; this run's value as the result shows it ("1234 MB/s") */
+    char name[48], value[40];   /* the saved row name (D's contract); this run's value as the result shows it ("1234 MB/s") */
+    char label[96];             /* what the table shows: the result's own words ("Memory read", "AES-128-CTR, AES-NI, all threads") */
     double v;
     int dir, done, have;        /* dir: BENCH_HIGHER / LOWER / NODIR; done: bench_cmp_run took it; have: compared with an earlier run */
+    int keep_out;               /* shown with "-", never saved or compared (a RAM result that is not valid) */
     char last[40], best[40];    /* "+4.7 %", "-2.1 % ~" (~ = within normal variation), "+3.0 % (busy)", "-" */
     int clast, cbest;           /* C_GREEN better, C_RED worse, C_GRAY within normal variation or "-", C_VALUE no direction */
     int legacy, last_busy, in_noise;   /* compared with an older run (before 4.3); the last run was busy; a cell within normal variation */
@@ -139,11 +143,14 @@ typedef struct {
     double vs_last_pct, vs_best_pct;
 } bench_cmp_row;
 typedef struct {
-    int n;
+    int n, dropped;             /* dropped: measured rows past BENCH_CMP_MAX (not compared, not saved; said under the table) */
     char note[160];             /* "settings changed since that run: FCLK, CO - see Boot Check" (the first row's that has one), "" */
     bench_cmp_row r[BENCH_CMP_MAX];
 } bench_cmp;
-void bench_cmp_add(bench_cmp *c, const char *row, double v, int dir, const char *fmt, ...) __attribute__((format(printf, 5, 6)));
+/* row = the saved name, label = the table's words (NULL = the saved name). Returns the row, or NULL when it was not added
+   (not measured, or the table is full) */
+bench_cmp_row *bench_cmp_add(bench_cmp *c, const char *row, const char *label, double v, int dir, const char *fmt, ...)
+    __attribute__((format(printf, 6, 7)));
 void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save);
 /* "Compared with earlier runs": a table (row, this run, vs last, vs best) and its note lines in words (within normal
    variation, the last run was busy, an older run from before 4.3, the settings that changed since that run - see Boot

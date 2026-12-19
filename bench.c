@@ -371,14 +371,16 @@ void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ct
 }
 
 /* ---- 4.3 (Task 20): vs last / vs best (see bench.h) ---- */
-void bench_cmp_add(bench_cmp *c, const char *row, double v, int dir, const char *fmt, ...)
+bench_cmp_row *bench_cmp_add(bench_cmp *c, const char *row, const char *label, double v, int dir, const char *fmt, ...)
 {
     bench_cmp_row *r;
     va_list ap;
-    if (!c || !row || !*row || c->n >= BENCH_CMP_MAX) return;
+    if (!c || !row || !*row || !isfinite(v) || v <= 0) return NULL;   /* not measured: not in the table at all */
+    if (c->n >= BENCH_CMP_MAX) { c->dropped++; return NULL; }
     r = &c->r[c->n++];
     memset(r, 0, sizeof *r);
     snprintf(r->name, sizeof r->name, "%s", row);
+    snprintf(r->label, sizeof r->label, "%s", label && *label ? label : row);
     r->v = v;
     r->dir = dir > 0 ? BENCH_HIGHER : dir < 0 ? BENCH_LOWER : BENCH_NODIR;
     va_start(ap, fmt);
@@ -387,6 +389,7 @@ void bench_cmp_add(bench_cmp *c, const char *row, double v, int dir, const char 
     snprintf(r->last, sizeof r->last, "-");
     snprintf(r->best, sizeof r->best, "-");
     r->clast = r->cbest = C_GRAY;
+    return r;
 }
 
 /* a cell's colour: within normal variation grey, else green (better) / red (worse) when the row has a direction */
@@ -428,6 +431,7 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
     busy_end(NULL);   /* the busy figures bcmp_save reads (busy_last) are this run's */
     for (i = 0; i < c->n; i++) {
         if (c->r[i].done) continue;
+        if (c->r[i].keep_out) { c->r[i].done = 1; continue; }   /* shown with "-", never saved or compared */
         if (first < 0) first = i;
         snprintf(rows[n].row, sizeof rows[n].row, "%s", c->r[i].name);
         rows[n].v = c->r[i].v;
@@ -439,7 +443,7 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
     for (i = first, n = 0; i < c->n; i++) {
         bench_cmp_row *r = &c->r[i];
         bcmp_cmp k;
-        if (r->done) continue;
+        if (r->done) continue;   /* (keep_out rows were marked done above) */
         r->done = 1;
         r->have = bcmp_compare(test, params ? params : "", &rows[n++], &k) == 1;
         if (!r->have) continue;
@@ -456,6 +460,7 @@ int bench_cmp_row_now(const char *test, const char *options, const char *row, do
     if (!r) return 0;
     memset(r, 0, sizeof *r);
     snprintf(r->name, sizeof r->name, "%s", row ? row : "");
+    snprintf(r->label, sizeof r->label, "%s", r->name);
     r->v = v;
     r->dir = dir > 0 ? BENCH_HIGHER : dir < 0 ? BENCH_LOWER : BENCH_NODIR;
     snprintf(r->last, sizeof r->last, "-");
@@ -477,11 +482,16 @@ const char *bench_cmp_flavour(void) { return bcmp_flavour(); }
 
 void bench_cmp_show(srs_out *o, const bench_cmp *c)
 {
-    static const int tabs[] = { 250, 430, 570 };
-    int i, any = 0, noise = 0, legacy = 0, busy = 0;
+    int tabs[3], i, any = 0, noise = 0, legacy = 0, busy = 0;
+    size_t w = 0;
     double lo = 0, hi = 0;
     char b[200];
     if (!o || !c || c->n <= 0) return;
+    for (i = 0; i < c->n; i++) if (strlen(c->r[i].label) > w) w = strlen(c->r[i].label);   /* the first column fits the longest label */
+    tabs[0] = w * 7 + 21 > 250 ? (int)(w * 7 + 21) : 250;
+    if (tabs[0] > 560) tabs[0] = 560;
+    tabs[1] = tabs[0] + 180;
+    tabs[2] = tabs[1] + 140;
     so_par(o);
     so_b(o, C_TEAL, "Compared with earlier runs");
     so_par(o);
@@ -489,7 +499,7 @@ void bench_cmp_show(srs_out *o, const bench_cmp *c)
     so_row(o, 4, (const char *const[]){ "Row", "This run", "vs last", "vs best" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = 0; i < c->n; i++) {
         const bench_cmp_row *r = &c->r[i];
-        so_row(o, 4, (const char *const[]){ r->name, r->value, r->last, r->best }, (const int[]){ C_VALUE, C_BLACK, r->clast, r->cbest });
+        so_row(o, 4, (const char *const[]){ r->label, r->value, r->last, r->best }, (const int[]){ C_VALUE, C_BLACK, r->clast, r->cbest });
         if (!r->have) continue;
         any = 1;
         legacy |= r->legacy;
@@ -500,6 +510,13 @@ void bench_cmp_show(srs_out *o, const bench_cmp *c)
             noise = 1;
         }
     }
+    if (c->dropped) {
+        snprintf(b, sizeof b, "%d more measured row%s not in this table (it holds %d): not compared and not kept for later comparisons.",
+                 c->dropped, c->dropped == 1 ? " is" : "s are", BENCH_CMP_MAX);
+        so_note(o, b);
+    }
+    for (i = 0; i < c->n; i++) if (c->r[i].keep_out) break;
+    if (i < c->n) so_note(o, "A row with \"(not valid)\" is shown but never compared or kept for later comparisons.");
     if (!any) {
         so_note(o, "Nothing to compare with yet: vs last and vs best start with the next run of the same test with the same options and build.");
         return;
@@ -746,10 +763,10 @@ int bench_run(bench_mode m, double secs, srs_out *o)
            all (never saved - they would be a "last" far below the PC - and no comparison that reads like a slow PC) */
         for (i = 0; i < n; i++) { td += r[i].d; tw += r[i].w; }
         if (!bench_cancelled()) {
-            bench_cmp_add(&c.cmp, "total DMIPS", td, BENCH_HIGHER, "%.0f DMIPS", td);
-            bench_cmp_add(&c.cmp, "total MWIPS", tw, BENCH_HIGHER, "%.0f MWIPS", tw);
+            bench_cmp_add(&c.cmp, "total DMIPS", "Total, Dhrystone", td, BENCH_HIGHER, "%.0f DMIPS", td);   /* a mode without */
+            bench_cmp_add(&c.cmp, "total MWIPS", "Total, Whetstone", tw, BENCH_HIGHER, "%.0f MWIPS", tw);   /* it: 0, left out */
         }
-        bench_cmp_run(&c.cmp, mode_ids[m], params, 1);
+        bench_cmp_run(&c.cmp, mode_ids[m], params, !bench_cancelled());   /* (a Stopped run added no rows) */
         bench_save_render(mode_ids[m], bench_fn, &c, o);
         if (n > 0) bench_history_add(mode_ids[m], params, res);
     }
@@ -1019,9 +1036,9 @@ int bench_ipi(int max_cpus, int rounds, srs_out *o)
         memset(&c.cmp, 0, sizeof c.cmp);
         for (i = 0; i < n; i++)
             for (j = i + 1; j < n; j++) { k = sibling_of(i) == j ? 0 : 1; sum[k] += c.m[i * n + j]; cnt[k]++; }
-        if (cnt[0]) bench_cmp_add(&c.cmp, "sibling avg", sum[0] / cnt[0], BENCH_LOWER, "%.0f ns", sum[0] / cnt[0]);
-        if (cnt[1]) bench_cmp_add(&c.cmp, "cross-core avg", sum[1] / cnt[1], BENCH_LOWER, "%.0f ns", sum[1] / cnt[1]);
-        bench_cmp_run(&c.cmp, "ipi-delay", params, 1);
+        if (cnt[0]) bench_cmp_add(&c.cmp, "sibling avg", "Average, two threads of one core", sum[0] / cnt[0], BENCH_LOWER, "%.0f ns", sum[0] / cnt[0]);
+        if (cnt[1]) bench_cmp_add(&c.cmp, "cross-core avg", "Average, two different cores", sum[1] / cnt[1], BENCH_LOWER, "%.0f ns", sum[1] / cnt[1]);
+        bench_cmp_run(&c.cmp, "ipi-delay", params, !bench_cancelled());   /* (a Stopped run returned above) */
         bench_save_render("ipi-delay", ipi_fn, &c, o);
         bench_history_add("ipi-delay", params, res);
     }
@@ -1335,16 +1352,19 @@ int bench_latency(long max_bytes, srs_out *o)
            so its rows start with 4.3 (no older run). "largest=", not "max=": the options key drops max= */
         char params[48];
         snprintf(params, sizeof params, "largest=%ld", max_bytes);
-        for (i = 0; i < c.n; i++) {
-            char nm[48];
+        for (i = 0; i < c.n; i++) {   /* the label: the table's Block and column ("64 KiB block, 4 KiB pages") */
+            char nm[48], sz[32], lb[96];
+            fmt_bytes((double)c.size[i], sz, sizeof sz);
             snprintf(nm, sizeof nm, "%ld KiB 4K pages", c.size[i] / 1024);
-            bench_cmp_add(&c.cmp, nm, c.ns[i], BENCH_LOWER, "%.2f ns", c.ns[i]);
+            snprintf(lb, sizeof lb, "%s block, 4 KiB pages", sz);
+            bench_cmp_add(&c.cmp, nm, lb, c.ns[i], BENCH_LOWER, "%.2f ns", c.ns[i]);
         }
-        for (i = 0; i < c.n; i++) {
-            char nm[48];
-            if (c.ns2m[i] < 0) continue;   /* not run on 2 MiB pages */
+        for (i = 0; i < c.n; i++) {   /* (not run on 2 MiB pages: -1, left out) */
+            char nm[48], sz[32], lb[96];
+            fmt_bytes((double)c.size[i], sz, sizeof sz);
             snprintf(nm, sizeof nm, "%ld KiB 2M pages", c.size[i] / 1024);
-            bench_cmp_add(&c.cmp, nm, c.ns2m[i], BENCH_LOWER, "%.2f ns", c.ns2m[i]);
+            snprintf(lb, sizeof lb, "%s block, 2 MiB pages", sz);
+            bench_cmp_add(&c.cmp, nm, lb, c.ns2m[i], BENCH_LOWER, "%.2f ns", c.ns2m[i]);
         }
         bench_cmp_run(&c.cmp, "latency", params, !c.stopped);   /* a Stopped run is compared, never saved */
     }

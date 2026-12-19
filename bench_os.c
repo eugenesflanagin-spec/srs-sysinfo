@@ -1133,11 +1133,12 @@ int bench_os(const os_cfg *cfg, os_result *res, srs_out *o, volatile int *cancel
        line has it). A Stopped run's rows are whole measurements: a test it never reached is skipped, never 0 */
     for (g = 0; g < r->nrows; g++) {
         const os_row *w = &r->row[g];
-        char v[24];
+        char v[24], lb[96];
         int tick = !strcmp(x.key[g], "tick1ms");
         if (w->skipped) continue;
         os_fmt_ns(v, sizeof v, tick ? w->p99 : w->med);
-        bench_cmp_add(&rc.cmp, tick ? "tick1ms p99" : x.key[g], tick ? w->p99 : w->med, BENCH_LOWER, "%s", v);
+        snprintf(lb, sizeof lb, tick ? "%s (99th percentile)" : "%s", w->name);   /* the table's row name */
+        bench_cmp_add(&rc.cmp, tick ? "tick1ms p99" : x.key[g], lb, tick ? w->p99 : w->med, BENCH_LOWER, "%s", v);
     }
     bench_cmp_run(&rc.cmp, "os-latency", params, !r->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("os-latency", os_render, &rc, o);

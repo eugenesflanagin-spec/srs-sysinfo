@@ -1,12 +1,14 @@
 ### Added
 
 - **vs last and vs best on every benchmark result.** Every benchmark result now ends with a **Compared with earlier runs**
-  table: each measured row, this run's value, **vs last** and **vs best** (for example `+4.7 %`, `-2.1 %`, `-` when
+  table: each measured row in the result's own words (for example "Memory read", "AES-128-CTR, AES-NI, all threads",
+  "Page fault, 4 KiB page"), this run's value, **vs last** and **vs best** (for example `+4.7 %`, `-2.1 %`, `-` when
   there is nothing to compare with yet). Green is better and red is worse (for times and latencies lower is better); a
   change within normal variation is grey and marked `~`. Under the table the result says in words when the last run was
   marked busy (`(busy)`), when it compared with an **older run** (a Benchmark History line from before 4.3), and which
-  settings changed since that run (`settings changed since that run: FCLK, CO - see Boot Check`). The same table is in
-  the window and in the saved result (`~/.cache/srs/bench-<name>.txt`), so `-save=[...]` shows it too.
+  settings changed since that run (`settings changed since that run: FCLK, CO - see Boot Check`). A row the run did not
+  measure is not in the table. The same table, with the same words, is in the window and in the saved result
+  (`~/.cache/srs/bench-<name>.txt`), so `-save=[...]` shows it too.
 - **CPU Checks > Efficiency** shows the same two columns on its **Work per joule** row (the old line "Compared with the
   run before" is gone; the window's own run-by-run comparison stays).
 - **Benchmark History** lists the newest run of each test with its options (the settings the comparison matches on) and
@@ -15,7 +17,9 @@
 
 ### Row names, units and directions added by Task 20 (the tests D-19's table leaves to Task 20)
 
-Every row is saved with exactly this name and unit. "Higher" = higher is better (dir 1), "lower" = lower is better
+The names below are the saved names: the keys in `~/.cache/srs/bench-rows.tsv`, in the Benchmark History item's view and in
+its JSON. The result's table shows each row in the result's own words instead (Task 20 keeps the two apart). Every row is
+saved with exactly this name and unit. "Higher" = higher is better (dir 1), "lower" = lower is better
 (dir -1). None of these tests has older (legacy) rows: their comparisons start with the first 4.3 run. A row that was not
 measured (0) is never saved, and no row of a Stopped run of any test is saved (it is still compared and shown).
 
@@ -40,8 +44,8 @@ measured (0) is never saved, and no row of a Stopped run of any test is saved (i
 Notes on D-19's own rows as the engines save them:
 
 - `cachemem`: read / write / copy are always saved in MB/s (1,000,000 bytes): a run in MiB/s is converted, so the two
-  units never mix. A run with a RAM result that is not valid (merged pages, `RAM-NOT-VALID`) saves none of the four `mem`
-  rows and shows `-` for them; its cache rows are saved as usual.
+  units never mix. A run with a RAM result that is not valid (merged pages, `RAM-NOT-VALID`) shows its four Memory rows
+  marked "(not valid)" with `-` and saves none of them; its cache rows are saved as usual.
 - `benchmark-*` (CPU Benchmark): only the totals (`total DMIPS`, `total MWIPS`); no per-CPU rows. A Stopped run has no
   rows at all (its totals are partial sums).
 - `crypto`, `compute`, `os-latency`, `pi`: as D-19's table; a Stopped run, a WRONG test and a failed self-test are not
@@ -58,7 +62,8 @@ A grey number marked `~` is within normal variation; `(busy)` after a vs last nu
 programs were using the CPU (the line under the table says so in words). When the comparison is with a Benchmark History
 line from before SRS 4.3, the result says **older run**. When Boot Check saw a setting change since the compared run, the
 result says, for example, `settings changed since that run: FCLK, CO - see Boot Check`. The first run of a test with
-given options says "Nothing to compare with yet". A run that was stopped part-way, gave a wrong result or failed its
+given options says "Nothing to compare with yet". Each row is named as in the result's own table; a row the run did not
+measure is left out. A run that was stopped part-way, gave a wrong result or failed its
 self-test is never kept for later comparisons. CPU Checks > Efficiency shows
 the same two columns on its **Work per joule** row; an Efficiency check during which another program was busy is not
 kept for later comparisons.

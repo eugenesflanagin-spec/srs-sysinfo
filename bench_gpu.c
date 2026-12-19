@@ -536,7 +536,7 @@ int bench_gpu(const gpu_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
         t = gpu_test_order[k];
         if (x->r[t].state != R_OK || !(x->r[t].v > 0)) continue;
         fmt_res(x, t, v, sizeof v, &col);
-        bench_cmp_add(&x->cmp, gpu_test_id[t], x->r[t].v, t == GT_LATENCY ? BENCH_LOWER : BENCH_HIGHER, "%s", v);
+        bench_cmp_add(&x->cmp, gpu_test_id[t], gpu_test_name[t], x->r[t].v, t == GT_LATENCY ? BENCH_LOWER : BENCH_HIGHER, "%s", v);
     }
     bench_cmp_run(&x->cmp, "gpu", params, !x->failed && !x->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("gpu", gpu_render, x, o);

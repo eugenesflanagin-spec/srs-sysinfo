@@ -485,10 +485,11 @@ int bench_crypto(int threads, double secs, int all_only, srs_out *o)
         for (t = 0; t < CT_N; t++)
             for (k = all_only ? 1 : 0; k < 2; k++) {
                 static const char *const id[CT_N] = { "aes-hw", "aes-c", "sha-hw", "sha-c" };   /* the history line's words */
-                char nm[48];
+                char nm[48], lb[96];
                 if ((t == CT_AES_HW && !c.hw_aes) || (t == CT_SHA_HW && !c.hw_sha) || !(c.v[t][k] > 0)) continue;
                 snprintf(nm, sizeof nm, "%s %s", id[t], k ? "all threads" : "1 thread");
-                bench_cmp_add(&c.cmp, nm, c.v[t][k], BENCH_HIGHER, "%.0f MB/s", c.v[t][k]);
+                snprintf(lb, sizeof lb, "%s, %s", ct_name[t], k ? "all threads" : "1 thread");
+                bench_cmp_add(&c.cmp, nm, lb, c.v[t][k], BENCH_HIGHER, "%.0f MB/s", c.v[t][k]);
             }
     bench_cmp_run(&c.cmp, "crypto", params, !c.stopped);   /* a Stopped run is compared, never saved */
     bench_save_render("crypto", crypto_render, &c, o);

@@ -1447,18 +1447,19 @@ static void cmp_group(wk_result *r, bench_cmp *cmp, int g)
 {
     char params[160], test[32];
     int i, k;
-#define CADD(id, cell) do { for (k = r->multi_only ? 1 : 0; k < (r->single_only ? 1 : 2); k++) { \
-        char nm_[48]; \
+#define CADD(id, name, cell) do { for (k = r->multi_only ? 1 : 0; k < (r->single_only ? 1 : 2); k++) { \
+        char nm_[48], lb_[96]; \
         if ((cell).state != WK_ST_OK || !((cell).v[k] > 0)) continue; \
         snprintf(nm_, sizeof nm_, "%s %s", id, k ? "all threads" : "1 thread"); \
-        bench_cmp_add(cmp, nm_, (cell).v[k], BENCH_HIGHER, "%.4g %s", (cell).v[k], wk_unit[g]); } } while (0)
+        snprintf(lb_, sizeof lb_, "%s, %s", name, k ? "all threads" : "1 thread"); \
+        bench_cmp_add(cmp, nm_, lb_, (cell).v[k], BENCH_HIGHER, "%.4g %s", (cell).v[k], wk_unit[g]); } } while (0)
     if (g == WK_COMPRESS)
         for (i = 0; i < WK_NCODEC; i++) {
-            char id[32];
-            snprintf(id, sizeof id, "%s-c", codec_id[i]); CADD(id, r->comp[i]);
-            snprintf(id, sizeof id, "%s-d", codec_id[i]); CADD(id, r->dec[i]);
+            char id[32], name[48];
+            snprintf(id, sizeof id, "%s-c", codec_id[i]); snprintf(name, sizeof name, "%s compress", wk_codec_name[i]); CADD(id, name, r->comp[i]);
+            snprintf(id, sizeof id, "%s-d", codec_id[i]); snprintf(name, sizeof name, "%s decompress", wk_codec_name[i]); CADD(id, name, r->dec[i]);
         }
-    else for (i = 0; i < WT_N; i++) if (wk_test_group(i) == g) CADD(test_id[i], r->t[i]);
+    else for (i = 0; i < WT_N; i++) if (wk_test_group(i) == g) CADD(test_id[i], wk_test_name[i], r->t[i]);
 #undef CADD
     wk_params(r, params, sizeof params);
     snprintf(test, sizeof test, "work-%s", wk_group_id[g]);

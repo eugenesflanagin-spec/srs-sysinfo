@@ -759,8 +759,8 @@ int bench_pi(size_t digits, int threads, int algo, srs_out *o, volatile int *can
     snprintf(name, sizeof name, "pi");
     snprintf(params, sizeof params, "digits=%zu method=%s threads=%d", digits, algo == PI_AGM ? "agm" : "chudnovsky", c.threads);
     /* 4.3: D-19's row "time" (s, lower is better); a WRONG result is no result: not saved, not compared */
-    bench_cmp_add(&c.cmp, "time", c.check ? c.secs : 0, BENCH_LOWER, "%.3f s", c.secs);
-    bench_cmp_run(&c.cmp, "pi", params, 1);
+    bench_cmp_add(&c.cmp, "time", "Time", c.check ? c.secs : 0, BENCH_LOWER, "%.3f s", c.secs);
+    bench_cmp_run(&c.cmp, "pi", params, !(cancel && *cancel));   /* (a Stopped run returned above) */
     bench_save_render(name, pi_render, &c, o);
     snprintf(res, sizeof res, "%.3f s %s", c.secs, c.check > 0 ? "checked-ok" : c.check < 0 ? "partly-checked" : "WRONG");
     bench_history_add("pi", params, res);

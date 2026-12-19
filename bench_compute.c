@@ -1204,12 +1204,13 @@ int bench_compute(const cp_cfg *cfg, srs_out *o, volatile int *cancel)
     for (t = 0; t < CP_NTEST; t++)
         for (k = 0; k < 2; k++) {
             const cp_cell *e = &r->t[t];
-            char nm[48];
+            char nm[48], lb[96];
             if (e->state != CP_ST_OK || !(e->v[k] > 0)) continue;
             snprintf(nm, sizeof nm, "%s %s", cp_test_id[t], k ? "all threads" : "1 thread");
-            bench_cmp_add(&x.cmp, nm, e->v[k], BENCH_HIGHER, "%.1f %s", e->v[k], cp_unit[t]);
+            snprintf(lb, sizeof lb, "%s, %s", cp_test_name[t], k ? "all threads" : "1 thread");
+            bench_cmp_add(&x.cmp, nm, lb, e->v[k], BENCH_HIGHER, "%.1f %s", e->v[k], cp_unit[t]);
         }
-    bench_cmp_run(&x.cmp, "compute", params, r->self_ok);
+    bench_cmp_run(&x.cmp, "compute", params, r->self_ok && !r->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("compute", cp_render, &x, o);
     len = 0;
     res[0] = 0;

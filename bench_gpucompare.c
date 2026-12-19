@@ -766,11 +766,12 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
             size_t h;
             if (!k->shown) continue;
             for (h = 0; h < sizeof hr / sizeof hr[0]; h++) {
-                char nm[48];
+                char nm[48], lb[96];
                 double v = k->v[hr[h].row];
                 if ((hr[h].large && !x->large) || k->state[hr[h].row] != CS_OK || !(v > 0)) continue;
                 snprintf(nm, sizeof nm, "%.24s %s", k->info.label, hr[h].id);
-                bench_cmp_add(&x->cmp, nm, v, hr[h].dir, v >= 100 ? "%.0f %s" : "%.2f %s", v, hr[h].unit);
+                snprintf(lb, sizeof lb, "%.24s: %s", k->info.label, gpucmp_row_name[hr[h].row]);   /* the table's column and row */
+                bench_cmp_add(&x->cmp, nm, lb, v, hr[h].dir, v >= 100 ? "%.0f %s" : "%.2f %s", v, hr[h].unit);
             }
         }
         bench_cmp_run(&x->cmp, "gpucompare", params, !x->failed && !x->stopped);   /* a Stopped run is compared, never saved */

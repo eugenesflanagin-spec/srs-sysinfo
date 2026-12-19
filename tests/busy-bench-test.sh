@@ -58,6 +58,12 @@ for f in bench.c bench_*.c; do
     ns=$(grep -v '^ *\(/\*\|\*\)' "$f" | grep -cE '^ *bench_cmp_show\(o,')
     [ "$nc" -ge "$nr" ] && [ "$ns" -ge "$nt" ] && ok "$f: $nc bench_cmp_run, $ns bench_cmp_show" \
         || bad "$f: $nr result(s), $nt title(s): $nc bench_cmp_run call(s), $ns bench_cmp_show call(s)"
+    # fix round 1 (I1): no result saves its rows unconditionally - every save flag names the run's Stop (and error) state, so
+    # a Stopped run is compared but never saved (busy_unit.c's t_cmp_rows checks that save 0 writes nothing)
+    n1=$(grep -v '^ *\(/\*\|\*\)' "$f" | grep -E '^ *bench_cmp_run\(' | grep -cE ', *1\);')
+    nstop=$(grep -v '^ *\(/\*\|\*\)' "$f" | grep -E '^ *bench_cmp_run\(' | grep -ciE 'cancel|stop|rc == 0')
+    [ "$n1" = 0 ] && [ "$nstop" = "$nc" ] && ok "$f: every bench_cmp_run's save flag depends on the run's Stop state" \
+        || bad "$f: $n1 bench_cmp_run with save 1, $nstop of $nc name the Stop state"
 done
 n=$(grep -c "Compared with the run before" cpu_checks.c)
 [ "$n" = 0 ] && ok "cpu_checks.c: Efficiency's \"Compared with the run before\" line is gone (vs last / vs best instead)" || bad "cpu_checks.c: $n \"Compared with the run before\""
@@ -95,7 +101,7 @@ r1=$(grep -P '^[^\t]*\tprime\t' "$R" 2>/dev/null)
 [ "$(printf '%s' "$r1" | cut -f3)" = "limit=100000000 threads=2" ] && ok "options = the history's settings" || bad "options '$(printf '%s' "$r1" | cut -f3)'"
 [ "$(printf '%s' "$r1" | cut -f6)" = 1 ] && [ "$(printf '%s' "$r1" | cut -f7)" = time ] && [ "$(printf '%s' "$r1" | cut -f9)" = -1 ] \
     && ok "busy 1 (the made-up busy /proc), row time, dir -1 (lower is better)" || bad "busy/row/dir: $(printf '%s' "$r1" | cut -f6-9)"
-grep -q 'vs last' "$TMP/out1" && grep -qE '^time +[0-9.]+ s +- +-$' "$TMP/out1" && ok "first run: the table is there, nothing to compare with yet (-)" \
+grep -q 'vs last' "$TMP/out1" && grep -qE '^Time +[0-9.]+ s +- +-$' "$TMP/out1" && ok "first run: the table is there, nothing to compare with yet (-)" \
     || { bad "first run's comparison table:"; grep -A3 'Compared with' "$TMP/out1" | sed 's/^/        /'; }
 # a made-up earlier quiet run of the same options and build: 4 x as slow as run 1 (a sub-second run's own spread stays well
 # inside that), before it in the file
@@ -119,11 +125,11 @@ PCT='[-+]?[0-9]+[.,][0-9] %'
 for w in "$TMP/out2" "$P"; do
     grep -qE '^Compared with earlier runs' "$w" && grep -qE '^Row +This run +vs last +vs best$' "$w" \
         && ok "$(basename "$w"): a Compared with earlier runs table (Row, This run, vs last, vs best)" || { bad "$(basename "$w"): no comparison table"; sed 's/^/        /' "$w"; }
-    row=$(grep -E '^time ' "$w")
-    printf '%s' "$row" | grep -qE "^time +[0-9.]+ s +$PCT( ~)? \(busy\) +$PCT( ~)?$" && ok "$(basename "$w"): $row" || bad "$(basename "$w"): time row '$row'"
+    row=$(grep -E '^Time .* %' "$w")   # the comparison row (the result's own table has a "Time" line too)
+    printf '%s' "$row" | grep -qE "^Time +[0-9.]+ s +$PCT( ~)? \(busy\) +$PCT( ~)?$" && ok "$(basename "$w"): $row" || bad "$(basename "$w"): time row '$row'"
     grep -q 'vs last: that run was marked busy' "$w" && ok "$(basename "$w"): the busy last run is named in words" || bad "$(basename "$w"): no busy-last note"
 done
-best=$(grep -E '^time ' "$TMP/out2" | awk '{ print $(NF-1) }')
+best=$(grep -E '^Time .* %' "$TMP/out2" | awk '{ print $(NF-1) }')
 awk -v b="${best/,/.}" 'BEGIN { exit !(b + 0 < -30 && b + 0 > -95) }' && ok "vs best $best % (against the made-up run 4 x as slow: about -75 %)" || bad "vs best '$best'"
 [ "$(grep -cP '^[^\t]*\tprime\t' "$R")" = 3 ] && [ "$(tail -1 "$R" | cut -f6)" = 0 ] && ok "rows file: 3 prime rows, the newest not busy" || bad "rows: $(cat "$R")"
 

@@ -147,8 +147,8 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     strftime(c.when, sizeof c.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     snprintf(params, sizeof params, "limit=%llu threads=%d", (unsigned long long)n, nj);
     /* 4.3: the run's time (s, lower is better; a WRONG count is no result: not saved, not compared) */
-    bench_cmp_add(&c.cmp, "time", c.want && c.want != c.count ? 0 : c.secs, BENCH_LOWER, "%.3f s", c.secs);
-    bench_cmp_run(&c.cmp, "prime", params, 1);
+    bench_cmp_add(&c.cmp, "time", "Time", c.want && c.want != c.count ? 0 : c.secs, BENCH_LOWER, "%.3f s", c.secs);
+    bench_cmp_run(&c.cmp, "prime", params, !(cancel && *cancel));   /* (a Stopped run returned above) */
     bench_save_render("prime", prime_render, &c, o);
     snprintf(res, sizeof res, "%.3f s count=%llu %s", c.secs, (unsigned long long)c.count,
              !c.want ? "unchecked" : c.want == c.count ? "checked-ok" : "WRONG");

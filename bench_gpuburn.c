@@ -1159,10 +1159,11 @@ again:
            speed result): "GFLOPS" (the compute load, all its devices together) or "VRAM bandwidth" (GB/s, the probe's
            median; "not measured" = no row), higher is better */
         if (rc == 0 && !x->outside[0] && !x->noverdict[0]) {
-            if (c.load == GPUBURN_LOAD_VRAM) bench_cmp_add(&x->cmp, "VRAM bandwidth", x->s.dev[0].bw, BENCH_HIGHER, "%.1f GB/s", x->s.dev[0].bw);
-            else bench_cmp_add(&x->cmp, "GFLOPS", gf, BENCH_HIGHER, "%.0f GFLOPS", gf);
+            if (c.load == GPUBURN_LOAD_VRAM)   /* (no probe: bw -1, "not measured" - not in the table) */
+                bench_cmp_add(&x->cmp, "VRAM bandwidth", "Video memory bandwidth (copy probe, median)", x->s.dev[0].bw, BENCH_HIGHER, "%.1f GB/s", x->s.dev[0].bw);
+            else bench_cmp_add(&x->cmp, "GFLOPS", nw > 1 ? "Compute speed, all GPUs together" : "Compute speed", gf, BENCH_HIGHER, "%.0f GFLOPS", gf);
         }
-        bench_cmp_run(&x->cmp, "gpuburn", params, 1);
+        bench_cmp_run(&x->cmp, "gpuburn", params, rc == 0 && !x->outside[0] && !x->noverdict[0]);   /* a PASS only */
         bench_save_render("gpuburn", gburn_render, x, o);
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }
         if (nostartmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", nostartmsg); }

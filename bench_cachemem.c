@@ -998,22 +998,22 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
     }
     /* 4.3: D-19's rows "mem read" ... "L3 latency": read / write / copy always in MB/s (1,000,000 bytes: a MiB run is
        converted, so the two units never mix), latency in ns. A run with a RAM result that is not valid (merged pages)
-       saves none of the four "mem" rows (never a last or a best) and shows "-" for them; its cache rows count as usual. A
-       cell that was not measured (0: not run, or Stopped before it) is never saved */
+       shows its four "mem" rows marked "(not valid)" with "-" and never saves them (never a last or a best); its cache rows
+       count as usual. A cell that was not measured (0: not run, or Stopped before it) is not in the table */
     for (lv = 0; lv < CM_NLEVEL; lv++)
         for (te = 0; te < CM_NTEST; te++) {
             static const char *const lvn[CM_NLEVEL] = { "mem", "L1", "L2", "L3" };
             static const char *const ten[CM_NTEST] = { "read", "write", "copy", "latency" };
-            double v = x->r.v[lv][te];
-            char nm[48], cell[48];
+            double v = x->r.v[lv][te];   /* 0 = not measured (not run, or Stopped before it): not in the table */
+            char nm[48], lb[64], cell[48];
+            bench_cmp_row *row;
             snprintf(nm, sizeof nm, "%s %s", lvn[lv], ten[te]);
-            if (lv == CM_MEM && x->nbad) { bench_cmp_add(&x->cmp, nm, 0, te == CM_LAT ? BENCH_LOWER : BENCH_HIGHER, "not valid"); continue; }
-            if (!(v > 0)) continue;
-            if (te == CM_LAT) bench_cmp_add(&x->cmp, nm, v, BENCH_LOWER, "%.1f ns", v);
-            else {
-                cm_format_bw(cell, sizeof cell, lv, v, x->mib);
-                bench_cmp_add(&x->cmp, nm, x->mib ? v * 1.048576 : v, BENCH_HIGHER, "%s", cell);
-            }
+            snprintf(lb, sizeof lb, "%s %s", cm_level_name[lv], ten[te]);   /* the table's words: "Memory read", "L1 Cache write" */
+            if (te == CM_LAT) snprintf(cell, sizeof cell, "%.1f ns", v);
+            else cm_format_bw(cell, sizeof cell, lv, v, x->mib);
+            if (lv == CM_MEM && x->nbad) strncat(cell, " (not valid)", sizeof cell - strlen(cell) - 1);
+            row = bench_cmp_add(&x->cmp, nm, lb, te == CM_LAT ? v : x->mib ? v * 1.048576 : v, te == CM_LAT ? BENCH_LOWER : BENCH_HIGHER, "%s", cell);
+            if (row && lv == CM_MEM && x->nbad) row->keep_out = 1;   /* shown, "-", never saved or compared */
         }
     bench_cmp_run(&x->cmp, "cachemem", params, !x->cancelled);   /* a Stopped run is compared, never saved */
     bench_save_render("cachemem", cm_render, x, o);
