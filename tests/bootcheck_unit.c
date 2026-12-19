@@ -1,6 +1,7 @@
 /* tests/bootcheck_unit.c - SRS 4.3: unit tests of Boot Check (bootcheck.h).
  * Task 1 (the shared scaffold): bc_short, the short names "settings changed since that run: FCLK, CO" uses (complete in
- * Task 1, stream D's tests need it); stream A (Task 2 on) adds the rest. Build and run: make test-bootcheck
+ * Task 1, stream D's tests need it); stream A (Task 2 on) adds the rest (Task 6: the per-boot store, good settings and
+ * the once-per-change state, each test in its own scratch state folders). Build and run: make test-bootcheck
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../bootcheck.h"
@@ -12,6 +13,10 @@
 #include <limits.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <signal.h>
 
 static int g_fail, g_n;
 #define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -756,6 +761,627 @@ static void t_boot_id(void)
     setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
 }
 
+/* ---- Task 6: the per-boot store, good settings, once per change ----
+ * Each test has its own state folders in the scratch folder (XDG_CACHE_HOME / XDG_DATA_HOME / XDG_CONFIG_HOME), so nothing
+ * lands in the real ~/.cache/srs, ~/.local/share/srs or ~/.config/srs and one test's boots never leak into the next. */
+static char g_cache[700], g_data[700];
+static void fresh_state(const char *name)
+{
+    char d[600];
+    snprintf(d, sizeof d, "%s/st-%s/cache", scratch(), name); mkp(d); setenv("XDG_CACHE_HOME", d, 1);
+    snprintf(d, sizeof d, "%s/st-%s/data", scratch(), name); mkp(d); setenv("XDG_DATA_HOME", d, 1);
+    snprintf(d, sizeof d, "%s/st-%s/config", scratch(), name); mkp(d); setenv("XDG_CONFIG_HOME", d, 1);
+    g_cache[0] = g_data[0] = 0;
+    CHECK(bc_dirs(g_cache, sizeof g_cache, g_data, sizeof g_data) == 0, "%s: bc_dirs", name);
+    size_t l = strlen(scratch());
+    CHECK(!strncmp(g_cache, scratch(), l) && !strncmp(g_data, scratch(), l), "%s: state folders are in the scratch folder", name);
+}
+static const char *vof(const bc_snap *s, const char *k) { const bc_item *it = bc_snap_get(s, k); return it ? it->val : "(absent)"; }
+static int okof(const bc_snap *s, const char *k) { const bc_item *it = bc_snap_get(s, k); return it ? it->ok : -1; }
+static int partof(const bc_snap *s, const char *k) { const bc_item *it = bc_snap_get(s, k); return it ? it->part : -1; }
+static void id_of(int n, char out[33]) { snprintf(out, 33, "%032x", (unsigned)n); }
+/* one boot's snapshot: the root part (BIOS, FCLK, interleaving) and/or the user part (CO, PBO, eCLK, kernel) */
+static bc_snap *boot_snap(const char *id, int parts)
+{
+    bc_snap *s = newsnap();
+    snprintf(s->boot_id, sizeof s->boot_id, "%s", id);
+    if (parts & BC_PART_ROOT) {
+        bc_snap_set(s, "bios.version", BC_PART_ROOT, 1, "1817");
+        bc_snap_set(s, "mem.fclk", BC_PART_ROOT, 1, "2033");
+        bc_snap_set(s, "mem.interleave", BC_PART_ROOT, 1, "on");
+        s->t_root = 1797670800;
+    }
+    if (parts & BC_PART_USER) {
+        bc_snap_set(s, "cpu.co.3", BC_PART_USER, 1, "-15");
+        bc_snap_set(s, "cpu.co.5", BC_PART_USER, 1, "-10");
+        bc_snap_set(s, "cpu.eclk", BC_PART_USER, 1, "104.0");
+        bc_snap_set(s, "os.kernel", BC_PART_USER, 1, "7.4.0");
+        s->t_user = 1797670900;
+    }
+    s->parts = parts & (BC_PART_ROOT | BC_PART_USER);
+    return s;
+}
+static void setv(bc_snap *s, const char *key, int ok, const char *val)   /* keeps the item's part (user for a new key) */
+{
+    const bc_item *it = bc_snap_get(s, key);
+    bc_snap_set(s, key, it ? it->part : BC_PART_USER, ok, val);
+}
+static void drop_item(bc_snap *s, const char *key)
+{
+    for (int i = 0; i < s->n; i++)
+        if (!strcmp(s->it[i].key, key)) { memmove(&s->it[i], &s->it[i + 1], (size_t)(s->n - i - 1) * sizeof s->it[0]); s->n--; return; }
+}
+static char *slurp(const char *path)   /* the whole file, or "" when missing (free it) */
+{
+    FILE *f = fopen(path, "r");
+    char *b = calloc(1, 1 << 20);
+    if (!b) exit(2);
+    if (f) { size_t n = fread(b, 1, (1 << 20) - 1, f); b[n] = 0; fclose(f); }
+    return b;
+}
+static int notified_has(const char *line)   /* notified.txt has this exact line */
+{
+    char p[800]; snprintf(p, sizeof p, "%s/notified.txt", g_data);
+    char *b = slurp(p), want[300];
+    snprintf(want, sizeof want, "\n%s\n", line);
+    char *w = malloc(strlen(b) + 3); if (!w) exit(2);
+    snprintf(w, strlen(b) + 3, "\n%s", b);
+    int r = strstr(w, want) != NULL;
+    free(w); free(b);
+    return r;
+}
+static int notified_mentions(const char *key)   /* any "v <key> ..." line */
+{
+    char p[800]; snprintf(p, sizeof p, "%s/notified.txt", g_data);
+    char *b = slurp(p), want[200];
+    snprintf(want, sizeof want, "v %s ", key);
+    int r = 0;
+    for (char *q = b; q && *q; q = strchr(q, '\n') ? strchr(q, '\n') + 1 : NULL)
+        if (!strncmp(q, want, strlen(want))) r = 1;
+    free(b);
+    return r;
+}
+static int count_snaps(void)   /* *.snap files in <cache>/boots */
+{
+    char cmd[900]; snprintf(cmd, sizeof cmd, "ls -1 '%s/boots' 2>/dev/null | grep -c '\\.snap$'", g_cache);
+    FILE *p = popen(cmd, "r"); int n = -1;
+    if (p) { if (fscanf(p, "%d", &n) != 1) n = -1; pclose(p); }
+    return n;
+}
+static void boot_path(char *out, size_t n, int seq, const char *id) { snprintf(out, n, "%s/boots/%06d-%s.snap", g_cache, seq, id); }
+/* bc_due against the stored good settings (no good settings: an empty comparison) */
+static int due_now(const bc_snap *now, const bc_opts *o, bc_diffs *due)
+{
+    bc_snap *g = newsnap();
+    bc_diffs *d = calloc(1, sizeof *d);
+    if (!d) exit(2);
+    if (bc_good(g) == 0) bc_compare(g, now, d);
+    int r = bc_due(now, d, o, due);
+    free(g); free(d);
+    return r;
+}
+static int due_has(const bc_diffs *d, const char *key, const char *now)
+{
+    for (int i = 0; i < d->n; i++)
+        if (!strcmp(d->d[i].key, key) && (!now || !strcmp(d->d[i].now, now))) return 1;
+    return 0;
+}
+static const bc_opts OPTS0 = { 0, 0 };
+
+/* the second bc_update of a boot with other values for parts already stored changes nothing: the first complete one wins */
+static void t_update_first_wins(void)
+{
+    fresh_state("first");
+    char a[33], why[200] = "x", p[900]; id_of(0xa1, a);
+    bc_snap *s = boot_snap(a, BC_PART_ROOT | BC_PART_USER);
+    CHECK(bc_update(s, BC_PART_ROOT | BC_PART_USER, why, sizeof why) == (BC_PART_ROOT | BC_PART_USER), "first update stores both parts");
+    CHECK(s->seq == 1 && s->parts == (BC_PART_ROOT | BC_PART_USER), "now: seq %d parts %d", s->seq, s->parts);
+    boot_path(p, sizeof p, 1, a);
+    struct stat st;
+    CHECK(stat(p, &st) == 0 && (st.st_mode & 0777) == 0600, "boots/000001-<id>.snap, mode 0600");
+    char *before = slurp(p);
+    bc_snap *t = boot_snap(a, BC_PART_ROOT | BC_PART_USER);
+    setv(t, "cpu.co.3", 1, "+5"); setv(t, "bios.version", 1, "1818"); t->t_user = 1797679999;
+    CHECK(bc_update(t, BC_PART_ROOT | BC_PART_USER, why, sizeof why) == (BC_PART_ROOT | BC_PART_USER), "second update: same parts");
+    char *after = slurp(p);
+    CHECK(before[0] && !strcmp(before, after), "second update leaves the file unchanged");
+    CHECK(bc_snap_get(t, "cpu.co.3") && !strcmp(vof(t, "cpu.co.3"), "-15") && !strcmp(vof(t, "bios.version"), "1817"),
+          "now gets the stored (first) values back");
+    CHECK(t->seq == 1 && t->t_user == 1797670900, "now: stored seq and t_user (%d, %lld)", t->seq, t->t_user);
+    CHECK(count_snaps() == 1, "one file for the boot (%d)", count_snaps());
+    bc_snap *u = newsnap();
+    CHECK(bc_snap_for_boot(a, u) == 0 && !strcmp(vof(u, "cpu.co.3"), "-15") && u->seq == 1, "bc_snap_for_boot reads it");
+    free(before); free(after); free(s); free(t); free(u);
+}
+
+/* a root cache from another start-up: its items are "not read yet for this start-up" on the page but never stored */
+static void t_update_stale_root_cache(void)
+{
+    fresh_state("stale");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
+    char rc[600]; snprintf(rc, sizeof rc, "%s/stale-root", scratch());
+    putf(rc, "boot-check/boot.txt", "boot_id=fedcba9876543210fedcba9876543210\ncollected=1797600000\n");
+    bc_snap *s = newsnap();
+    bc_collect_root(rc, s);
+    CHECK(!(s->parts & BC_PART_ROOT) && !strcmp(s->boot_id, FIX_BOOT_ID), "collector: no root part for another boot's cache");
+    bc_snap_set(s, "cpu.co.3", BC_PART_USER, 1, "-15");
+    s->parts |= BC_PART_USER;
+    char why[200];
+    CHECK(bc_update(s, BC_PART_ROOT | BC_PART_USER, why, sizeof why) == BC_PART_USER, "only the user part is stored");
+    CHECK(s->parts == BC_PART_USER, "now->parts = the parts stored (%d)", s->parts);
+    CHECK(bc_snap_get(s, "bios.version") && !okof(s, "bios.version") && !strcmp(vof(s, "bios.version"), "not read yet for this start-up"),
+          "now still shows the root items as not read yet");
+    bc_snap *f = newsnap();
+    CHECK(bc_snap_for_boot(FIX_BOOT_ID, f) == 0 && f->parts == BC_PART_USER, "stored parts: user only");
+    CHECK(!bc_snap_get(f, "bios.version") && !bc_snap_get(f, "mem.interleave") && bc_snap_get(f, "cpu.co.3"), "no stale root item stored");
+    char p[900]; boot_path(p, sizeof p, 1, FIX_BOOT_ID);
+    char *b = slurp(p);
+    CHECK(!strstr(b, "item root"), "the file has no root item");
+    free(b); free(s); free(f);
+}
+
+/* the user part first (login before the root data), the root part added later, never replaced after that */
+static void t_update_root_late(void)
+{
+    fresh_state("late");
+    char b[33], why[200]; id_of(0xb2, b);
+    bc_snap *s = boot_snap(b, BC_PART_USER);
+    CHECK(bc_update(s, BC_PART_ROOT | BC_PART_USER, why, sizeof why) == BC_PART_USER, "login: user part");
+    bc_snap *t = boot_snap(b, BC_PART_ROOT | BC_PART_USER);
+    setv(t, "cpu.co.3", 1, "+5");
+    CHECK(bc_update(t, BC_PART_ROOT | BC_PART_USER, why, sizeof why) == (BC_PART_ROOT | BC_PART_USER), "late root part added");
+    bc_snap *f = newsnap();
+    CHECK(bc_snap_for_boot(b, f) == 0 && f->parts == (BC_PART_ROOT | BC_PART_USER) && f->t_root == 1797670800, "stored: both parts, t_root");
+    CHECK(!strcmp(vof(f, "bios.version"), "1817") && !strcmp(vof(f, "cpu.co.3"), "-15"), "root added, user kept");
+    CHECK(partof(f, "bios.version") == BC_PART_ROOT && partof(f, "cpu.co.3") == BC_PART_USER, "parts of the items kept");
+    bc_snap *u = boot_snap(b, BC_PART_ROOT);
+    setv(u, "bios.version", 1, "1818");
+    bc_update(u, BC_PART_ROOT, why, sizeof why);
+    CHECK(bc_snap_for_boot(b, f) == 0 && !strcmp(vof(f, "bios.version"), "1817") && f->seq == 1, "root part never replaced");
+    CHECK(count_snaps() == 1, "still one file (%d)", count_snaps());
+    free(s); free(t); free(u); free(f);
+}
+
+/* incomplete parts are not stored: a stale root cache, a BE_NOT_KNOWN end read as the user, a user part not wanted yet */
+static void t_update_incomplete_not_stored(void)
+{
+    fresh_state("incomplete");
+    char c[33], d[33], e[33], why[200]; id_of(0xc3, c); id_of(0xd4, d); id_of(0xe5, e);
+    bc_snap *s = boot_snap(c, BC_PART_USER);
+    bc_snap_set(s, "bios.version", BC_PART_ROOT, 0, "not read yet for this start-up");
+    s->end.cls = BE_NOT_KNOWN; s->end.from_root = 0; snprintf(s->end.why, sizeof s->end.why, "journal not readable");
+    s->parts |= BC_PART_END;
+    CHECK(bc_update(s, BC_PART_ROOT | BC_PART_USER | BC_PART_END, why, sizeof why) == BC_PART_USER, "stale root + user-read not-known end: user only");
+    bc_snap *f = newsnap();
+    CHECK(bc_snap_for_boot(c, f) == 0 && f->parts == BC_PART_USER && !bc_snap_get(f, "bios.version"), "nothing incomplete stored");
+    bc_snap *t = boot_snap(c, BC_PART_ROOT | BC_PART_USER);
+    t->end.cls = BE_UNFINISHED; t->end.from_root = 0; t->parts |= BC_PART_END;
+    CHECK(bc_update(t, BC_PART_ROOT | BC_PART_USER | BC_PART_END, why, sizeof why) == (BC_PART_ROOT | BC_PART_USER | BC_PART_END), "the real ones later are stored");
+    CHECK(bc_snap_for_boot(c, f) == 0 && (f->parts & BC_PART_END) && f->end.cls == BE_UNFINISHED && bc_snap_get(f, "bios.version"), "stored end and root");
+    /* the root's "not known" is final */
+    bc_snap *u = boot_snap(d, BC_PART_ROOT);
+    u->end.cls = BE_NOT_KNOWN; u->end.from_root = 1; snprintf(u->end.why, sizeof u->end.why, "no previous start-up in the journal");
+    u->parts |= BC_PART_END;
+    CHECK(bc_update(u, BC_PART_ROOT | BC_PART_END, why, sizeof why) == (BC_PART_ROOT | BC_PART_END), "root's not-known end stored");
+    CHECK(bc_snap_for_boot(d, f) == 0 && f->end.cls == BE_NOT_KNOWN && f->end.from_root == 1 && !strcmp(f->end.why, "no previous start-up in the journal"),
+          "root's end read back");
+    /* a part the caller does not want yet (settle not over) */
+    bc_snap *v = boot_snap(e, BC_PART_USER);
+    CHECK(bc_update(v, BC_PART_ROOT, why, sizeof why) == 0, "user part not wanted: nothing stored");
+    CHECK(bc_snap_for_boot(e, f) == 0 && f->parts == 0 && f->n == 0, "the boot has its file (a seq) and no parts");
+    bc_snap *w = boot_snap(e, BC_PART_USER);
+    CHECK(bc_update(w, BC_PART_USER, why, sizeof why) == BC_PART_USER, "then wanted: stored");
+    CHECK(bc_snap_for_boot(e, f) == 0 && f->seq == 3, "same file, seq 3 (%d)", f->seq);
+    free(s); free(t); free(u); free(v); free(w); free(f);
+}
+
+/* no good settings yet: nothing is due, whatever the caller compared */
+static void t_due_no_baseline(void)
+{
+    fresh_state("nobase");
+    char a[33], b[33], why[200]; id_of(1, a); id_of(2, b);
+    bc_snap *x = boot_snap(a, BC_PART_ROOT | BC_PART_USER), *y = boot_snap(b, BC_PART_ROOT | BC_PART_USER);
+    setv(y, "mem.interleave", 1, "off");
+    bc_update(y, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+    bc_snap *g = newsnap();
+    CHECK(bc_good(g) == -1, "no good.snap");
+    bc_diffs *d = calloc(1, sizeof *d), *due = calloc(1, sizeof *due);
+    if (!d || !due) exit(2);
+    CHECK(bc_compare(x, y, d) == 1, "the caller's own comparison has a change");
+    due->n = 99;
+    CHECK(bc_due(y, d, &OPTS0, due) == 0 && due->n == 0, "no baseline: 0 due");
+    free(x); free(y); free(g); free(d); free(due);
+}
+
+/* told once per value: due, marked, then quiet for the same value (same boot and the next boot) */
+static void t_due_once_per_value(void)
+{
+    fresh_state("once");
+    char a[33], b[33], c[33], why[200]; id_of(1, a); id_of(2, b); id_of(3, c);
+    bc_snap *g = boot_snap(a, BC_PART_ROOT | BC_PART_USER);
+    bc_update(g, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+    CHECK(bc_accept_all(g) == 0, "accept all");
+    bc_snap *x = newsnap();
+    CHECK(bc_good(x) == 0 && !strcmp(vof(x, "mem.interleave"), "on"), "good.snap read back");
+    char gp[800]; snprintf(gp, sizeof gp, "%s/good.snap", g_data);
+    struct stat st; CHECK(stat(gp, &st) == 0 && (st.st_mode & 0777) == 0600, "good.snap in the data folder, 0600");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(b, BC_PART_ROOT | BC_PART_USER);
+    setv(n, "mem.interleave", 1, "off");
+    bc_update(n, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+    CHECK(due_now(n, &OPTS0, due) == 1 && due_has(due, "mem.interleave", "off"), "changed: due (%d)", due->n);
+    { bc_diffs *keys = calloc(1, sizeof *keys); if (!keys) exit(2);   /* keys only (Task 7's pending file): the value is now's */
+      keys->n = 1; snprintf(keys->d[0].key, sizeof keys->d[0].key, "mem.interleave");
+      CHECK(bc_mark_notified(n, keys, 0) == 0 && notified_has("v mem.interleave off"), "marked: notified.txt has now's value");
+      free(keys); }
+    CHECK(due_now(n, &OPTS0, due) == 0, "same boot, second login: not due");
+    bc_snap *m = boot_snap(c, BC_PART_ROOT | BC_PART_USER);
+    setv(m, "mem.interleave", 1, "off");
+    bc_update(m, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+    CHECK(due_now(m, &OPTS0, due) == 0, "next boot, same value: not due");
+    free(g); free(x); free(n); free(m); free(due);
+}
+
+/* bad, told, back to good (the line goes), the same bad value again: told again; yet another value: told again */
+static void t_due_returns_then_changes(void)
+{
+    fresh_state("returns");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    CHECK(bc_accept_all(g) == 0, "accept all");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(n, "mem.interleave", 1, "off");
+    CHECK(due_now(n, &OPTS0, due) == 1, "bad: due");
+    bc_mark_notified(n, due, 0);
+    setv(n, "mem.interleave", 1, "on");
+    CHECK(due_now(n, &OPTS0, due) == 0, "back to good: not due");
+    CHECK(!notified_mentions("mem.interleave"), "back to good drops the notified line");
+    setv(n, "mem.interleave", 1, "off");
+    CHECK(due_now(n, &OPTS0, due) == 1 && due_has(due, "mem.interleave", "off"), "bad again: due again");
+    bc_mark_notified(n, due, 0);
+    setv(n, "mem.interleave", 1, "auto");
+    CHECK(due_now(n, &OPTS0, due) == 1 && due_has(due, "mem.interleave", "auto"), "yet another value: due");
+    free(g); free(n); free(due);
+}
+
+/* eCLK (measured, tolerance 0.5): notified again only past the tolerance from the notified value; good again only within 0.25 */
+static void t_due_measured_hysteresis(void)
+{
+    fresh_state("hyst");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(g, "cpu.eclk", 1, "104.0");
+    CHECK(bc_accept_all(g) == 0, "good eCLK 104.0");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(n, "cpu.eclk", 1, "104.4");
+    CHECK(due_now(n, &OPTS0, due) == 0, "104.4: within the tolerance of good");
+    setv(n, "cpu.eclk", 1, "104.6");
+    CHECK(due_now(n, &OPTS0, due) == 1 && due_has(due, "cpu.eclk", "104.6"), "104.6: due");
+    bc_mark_notified(n, due, 0);
+    CHECK(notified_has("v cpu.eclk 104.6"), "notified 104.6");
+    setv(n, "cpu.eclk", 1, "104.9");
+    CHECK(due_now(n, &OPTS0, due) == 0, "104.9: within the tolerance of the notified 104.6");
+    setv(n, "cpu.eclk", 1, "105.2");
+    CHECK(due_now(n, &OPTS0, due) == 1 && due_has(due, "cpu.eclk", "105.2"), "105.2: due");
+    bc_mark_notified(n, due, 0);
+    setv(n, "cpu.eclk", 1, "104.25");
+    CHECK(due_now(n, &OPTS0, due) == 0, "104.25: not due");
+    CHECK(notified_has("v cpu.eclk 105.2"), "104.25 is not back to good (half the tolerance): line kept");
+    setv(n, "cpu.eclk", 1, "104.2");
+    CHECK(due_now(n, &OPTS0, due) == 0, "104.2: not due");
+    CHECK(!notified_mentions("cpu.eclk"), "104.2 is back to good: line dropped");
+    setv(n, "cpu.eclk", 1, "105.2");
+    CHECK(due_now(n, &OPTS0, due) == 1, "105.2 again after good: due again");
+    free(g); free(n); free(due);
+}
+
+/* an unreadable item is never due and never touches its notified line */
+static void t_due_unreadable_keeps_notified(void)
+{
+    fresh_state("unread");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    CHECK(bc_accept_all(g) == 0, "accept all");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(n, "cpu.co.3", 1, "+5");
+    CHECK(due_now(n, &OPTS0, due) == 1, "CO changed: due");
+    bc_mark_notified(n, due, 0);
+    setv(n, "cpu.co.3", 0, "not readable here (no srs-burnerd)");
+    CHECK(due_now(n, &OPTS0, due) == 0, "CO unreadable: not due");
+    CHECK(notified_has("v cpu.co.3 +5"), "unreadable keeps the notified line");
+    drop_item(n, "cpu.co.3"); drop_item(n, "cpu.co.5");
+    bc_snap_set(n, "cpu.co", BC_PART_USER, 0, "not readable here (no srs-burnerd)");
+    CHECK(due_now(n, &OPTS0, due) == 0 && notified_has("v cpu.co.3 +5"), "unread CO group: not due, line kept");
+    bc_snap *r = boot_snap(FIX_BOOT_ID, BC_PART_ROOT);   /* the user part not read at all */
+    CHECK(due_now(r, &OPTS0, due) == 0 && notified_has("v cpu.co.3 +5"), "user part missing: not due, line kept");
+    setv(n, "mem.fclk", 0, "PM table not readable");
+    due_now(n, &OPTS0, due);
+    bc_mark_notified(n, due, 0);
+    CHECK(!notified_mentions("mem.fclk"), "an unreadable item never gets a notified line");
+    bc_snap *m = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(m, "cpu.co.3", 1, "+5");
+    CHECK(due_now(m, &OPTS0, due) == 0, "readable again, same +5: not due");
+    free(g); free(n); free(r); free(m); free(due);
+}
+
+/* software items (and unknown keys) only with notify_software; unknown keys never */
+static void t_due_software_off(void)
+{
+    fresh_state("software");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    CHECK(bc_accept_all(g) == 0, "accept all");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(n, "os.kernel", 1, "7.4.1");
+    bc_snap_set(n, "future.thing", BC_PART_USER, 1, "hello");
+    CHECK(due_now(n, &OPTS0, due) == 0, "kernel update, software off: not due");
+    bc_opts on = { 0, 1 };
+    CHECK(due_now(n, &on, due) == 1 && due_has(due, "os.kernel", "7.4.1"), "software on: the kernel is due, the unknown key is not (%d)", due->n);
+    free(g); free(n); free(due);
+}
+
+/* "Keep this change": just those items into good, their notified lines gone; an unreadable key is not kept */
+static void t_keep_one(void)
+{
+    fresh_state("keep");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    bc_snap_set(g, "gpu1.vbios", BC_PART_USER, 1, "113-OLD");
+    CHECK(bc_accept_all(g) == 0, "accept all");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);   /* no gpu1: the card was taken out */
+    setv(n, "cpu.co.3", 1, "+5"); setv(n, "mem.interleave", 1, "off"); setv(n, "cpu.co.5", 0, "not readable here");
+    CHECK(due_now(n, &OPTS0, due) == 3, "three due (%d)", due->n);
+    bc_mark_notified(n, due, 0);
+    const char *const k1[] = { "cpu.co.3", "gpu1.vbios", "cpu.co.5" };
+    CHECK(bc_keep(n, k1, 3) == 0, "keep");
+    bc_snap *x = newsnap();
+    CHECK(bc_good(x) == 0 && !strcmp(vof(x, "cpu.co.3"), "+5") && !strcmp(vof(x, "mem.interleave"), "on"),
+          "good: CO kept, interleaving still the old good");
+    CHECK(!bc_snap_get(x, "gpu1.vbios"), "a kept removal leaves good");
+    CHECK(bc_snap_get(x, "cpu.co.5") && okof(x, "cpu.co.5") && !strcmp(vof(x, "cpu.co.5"), "-10"), "unreadable key not kept");
+    CHECK(!notified_mentions("cpu.co.3") && !notified_mentions("gpu1.vbios") && notified_has("v mem.interleave off"), "kept lines dropped, others stay");
+    bc_diffs *d = calloc(1, sizeof *d); if (!d) exit(2);
+    CHECK(bc_compare(x, n, d) == 1 && !strcmp(d->d[0].key, "mem.interleave"), "one change left (%d)", d->n);
+    free(g); free(n); free(x); free(d); free(due);
+}
+
+/* "These are my good settings": good = now, but an item unreadable now keeps its old good value (and its part) */
+static void t_accept_all_keeps_unreadable(void)
+{
+    fresh_state("accept");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    CHECK(bc_accept_all(g) == 0, "first accept");
+    bc_diffs *due = calloc(1, sizeof *due); if (!due) exit(2);
+    bc_snap *n = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(n, "cpu.co.5", 1, "-20"); setv(n, "bios.version", 1, "1818");
+    CHECK(due_now(n, &OPTS0, due) == 2, "two due");
+    bc_mark_notified(n, due, 0);
+    setv(n, "cpu.co.3", 1, "+5");
+    due_now(n, &OPTS0, due);
+    bc_mark_notified(n, due, 0);
+    setv(n, "cpu.co.3", 0, "not readable here (no srs-burnerd)");
+    CHECK(bc_accept_all(n) == 0, "second accept");
+    bc_snap *x = newsnap();
+    CHECK(bc_good(x) == 0, "good read");
+    CHECK(okof(x, "cpu.co.3") && !strcmp(vof(x, "cpu.co.3"), "-15"), "unreadable now: old good kept");
+    CHECK(!strcmp(vof(x, "cpu.co.5"), "-20") && !strcmp(vof(x, "bios.version"), "1818"), "the rest taken from now");
+    CHECK(notified_has("v cpu.co.3 +5") && !notified_mentions("cpu.co.5") && !notified_mentions("bios.version"), "lines: unreadable kept, accepted dropped");
+    /* a start-up without the root part: the root items of good stay, and good keeps the root part */
+    bc_snap *u = boot_snap(FIX_BOOT_ID, BC_PART_USER);
+    CHECK(bc_accept_all(u) == 0, "accept without root data");
+    CHECK(bc_good(x) == 0 && (x->parts & BC_PART_ROOT) && bc_snap_get(x, "bios.version") && !strcmp(vof(x, "bios.version"), "1818"),
+          "good keeps the root items and the root part");
+    bc_snap *later = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    setv(later, "bios.version", 1, "1818");
+    bc_diffs *d = calloc(1, sizeof *d); if (!d) exit(2);
+    CHECK(bc_compare(x, later, d) == 0, "the next full start-up compares clean (%d)", d->n);
+    free(g); free(n); free(x); free(u); free(later); free(d); free(due);
+}
+
+/* ordered by seq, never by time (an RTC reset); stray files in the folder are ignored */
+static void t_history_order_by_seq(void)
+{
+    fresh_state("order");
+    char x[33], y[33], z[33], p[900], why[200]; id_of(0x81, x); id_of(0x92, y); id_of(0xa3, z);
+    char bd[800]; snprintf(bd, sizeof bd, "%s/boots", g_cache); mkp(bd);
+    bc_snap *s = boot_snap(x, BC_PART_USER); s->seq = 8; s->t_user = 1797700000;
+    boot_path(p, sizeof p, 8, x); CHECK(bc_snap_write(p, s) == 0, "seq 8 written");
+    bc_snap *t = boot_snap(y, BC_PART_USER); t->seq = 9; t->t_user = 1797600000;   /* clock went back */
+    boot_path(p, sizeof p, 9, y); CHECK(bc_snap_write(p, t) == 0, "seq 9 written");
+    t->seq = 10; snprintf(p, sizeof p, "%s/000010-%s.snap.Ab12Cd", bd, y); bc_snap_write(p, t);   /* a writer's leftover */
+    snprintf(p, sizeof p, "%s/notes.txt", bd); put_file(p, "hello\n");
+    snprintf(p, sizeof p, "%s/12-%s.snap", bd, y); bc_snap_write(p, t);
+    snprintf(p, sizeof p, "%s/000011-0123456789ABCDEF0123456789ABCDEF.snap", bd); bc_snap_write(p, t);
+    bc_snap *h = calloc(10, sizeof *h); if (!h) exit(2);
+    int n = bc_history(h, 10);
+    CHECK(n == 2 && h[0].seq == 9 && !strcmp(h[0].boot_id, y) && h[1].seq == 8 && !strcmp(h[1].boot_id, x), "newest (seq 9) first (n %d)", n);
+    bc_snap *pr = newsnap();
+    CHECK(bc_prev(&h[0], pr) == 0 && pr->seq == 8, "prev of 9 is 8");
+    CHECK(bc_prev(&h[1], pr) == -1, "nothing before 8");
+    CHECK(bc_history(h, 1) == 1 && h[0].seq == 9, "max 1: the newest");
+    bc_snap *u = boot_snap(z, BC_PART_USER);
+    bc_update(u, BC_PART_USER, why, sizeof why);
+    CHECK(u->seq == 10, "next boot: seq 10 (%d)", u->seq);
+    boot_path(p, sizeof p, 10, z);
+    CHECK(access(p, F_OK) == 0, "000010-<id>.snap");
+    CHECK(bc_prev(u, pr) == 0 && pr->seq == 9, "prev of the new boot: 9");
+    CHECK(bc_snap_for_boot(y, pr) == 0 && pr->seq == 9, "snap for boot y");
+    CHECK(bc_snap_for_boot("../../../../etc/passwd", pr) == -1 && bc_snap_for_boot(NULL, pr) == -1, "bad boot IDs refused");
+    CHECK(bc_snap_for_boot("fedcba9876543210fedcba9876543210", pr) == -1, "unknown boot: -1");
+    free(s); free(t); free(h); free(pr); free(u);
+}
+
+/* at most BC_HISTORY_MAX boots kept; the oldest seq goes */
+static void t_history_cap(void)
+{
+    fresh_state("cap");
+    char id[33], why[200];
+    for (int i = 1; i <= 31; i++) {
+        id_of(0x1000 + i, id);
+        bc_snap *s = boot_snap(id, BC_PART_ROOT | BC_PART_USER);
+        bc_update(s, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+        free(s);
+    }
+    CHECK(count_snaps() == BC_HISTORY_MAX, "31 boots: %d files", count_snaps());
+    bc_snap *s = newsnap();
+    id_of(0x1001, id); CHECK(bc_snap_for_boot(id, s) == -1, "the oldest is gone");
+    id_of(0x1002, id); CHECK(bc_snap_for_boot(id, s) == 0 && s->seq == 2, "the second oldest is there");
+    bc_snap *h = calloc(40, sizeof *h); if (!h) exit(2);
+    int n = bc_history(h, 40);
+    CHECK(n == BC_HISTORY_MAX && h[0].seq == 31 && h[n - 1].seq == 2, "history: %d, %d .. %d", n, n ? h[0].seq : -1, n ? h[n - 1].seq : -1);
+    free(s); free(h);
+}
+
+/* an ending that notifies is told once per boot */
+static void t_end_due_once(void)
+{
+    fresh_state("end");
+    char a[33], b[33], why[200]; id_of(0xe1, a); id_of(0xe2, b);
+    bc_snap *s = boot_snap(a, BC_PART_ROOT | BC_PART_USER);
+    s->end.cls = BE_UNFINISHED; s->end.from_root = 1; s->parts |= BC_PART_END;
+    bc_update(s, BC_PART_ROOT | BC_PART_USER | BC_PART_END, why, sizeof why);
+    /* be_notifies is stream B's (bootend.c); while it is still the scaffold stub (it says 0 for every ending) only the
+       once-per-boot half can be checked here, and the line says so */
+    be_result probe; be_input none; memset(&none, 0, sizeof none);
+    be_classify(&none, &probe);
+    int stub = !strcmp(probe.why, "not built yet");
+    int want = be_notifies(&s->end, 0);
+    if (stub) printf("note: bootend.c is still the stub (be_notifies 0): t_end_due_once checks the once-per-boot state only\n");
+    else CHECK(want == 1, "be_notifies(unfinished) = 1");
+    CHECK(bc_end_due(s, &OPTS0) == want, "unfinished end, not told yet: due %d", want);
+    CHECK(bc_mark_notified(s, NULL, 1) == 0, "mark the end");
+    char line[80]; snprintf(line, sizeof line, "end %s", a);
+    CHECK(notified_has(line), "notified.txt: end <bootid>");
+    CHECK(bc_end_due(s, &OPTS0) == 0, "same boot: not due again");
+    bc_snap *t = boot_snap(b, BC_PART_ROOT | BC_PART_USER);
+    t->end.cls = BE_UNFINISHED; t->end.from_root = 1; t->parts |= BC_PART_END;
+    CHECK(bc_end_due(t, &OPTS0) == want, "another boot's ending: due %d", want);
+    t->parts &= ~BC_PART_END;
+    CHECK(bc_end_due(t, &OPTS0) == 0, "no ending stored: not due");
+    t->parts |= BC_PART_END; t->end.cls = BE_NOT_KNOWN;
+    CHECK(bc_end_due(t, &OPTS0) == 0, "not known: never due");
+    free(s); free(t);
+}
+
+static double mono2(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+/* a child holds <data>/NAME (flock) for hold_s seconds; returns its pid once it holds it */
+static pid_t hold_lock(const char *name, double hold_s)
+{
+    char p[800]; snprintf(p, sizeof p, "%s/%s", g_data, name);
+    int pp[2];
+    if (pipe(pp)) return -1;
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pp[0]);
+        int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (fd < 0 || flock(fd, LOCK_EX)) _exit(1);
+        if (write(pp[1], "k", 1) != 1) _exit(1);
+        struct timespec ts = { (time_t)hold_s, (long)((hold_s - (time_t)hold_s) * 1e9) };
+        nanosleep(&ts, NULL);
+        _exit(0);
+    }
+    close(pp[1]);
+    char c = 0;
+    if (pid < 0 || read(pp[0], &c, 1) != 1) { close(pp[0]); return -1; }
+    close(pp[0]);
+    return pid;
+}
+
+/* the login step's lock is another file: the page and --accept never wait for the settle */
+static void t_locks_separate(void)
+{
+    fresh_state("locks");
+    char why[200];
+    pid_t pid = hold_lock("login.lock", 10);
+    CHECK(pid > 0, "child holds login.lock");
+    bc_snap *s = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    double t0 = mono2();
+    int r = bc_update(s, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+    int a = bc_accept_all(s);
+    double el = mono2() - t0;
+    CHECK(r == (BC_PART_ROOT | BC_PART_USER) && a == 0 && el < 1.0, "with login.lock held: bc_update + bc_accept_all in %.2f s", el);
+    if (pid > 0) { kill(pid, SIGKILL); waitpid(pid, NULL, 0); }
+    /* and state.lock is a real lock: held by another process, bc_update waits for it */
+    pid = hold_lock("state.lock", 0.6);
+    CHECK(pid > 0, "child holds state.lock");
+    t0 = mono2();
+    bc_update(s, BC_PART_ROOT | BC_PART_USER, why, sizeof why);
+    el = mono2() - t0;
+    CHECK(el >= 0.4, "with state.lock held: bc_update waited %.2f s", el);
+    if (pid > 0) waitpid(pid, NULL, 0);
+    free(s);
+}
+
+/* the short names of the settings, identity and measured items that differ, once each, in item-table order */
+static void t_setting_changes(void)
+{
+    bc_snap *a = newsnap(), *b = newsnap();
+    a->parts = b->parts = BC_PART_ROOT | BC_PART_USER;
+    bc_snap_set(b, "cpu.co.3", BC_PART_USER, 1, "+5");   /* CO before FCLK in the snapshot */
+    bc_snap_set(b, "cpu.co.5", BC_PART_USER, 1, "-5");
+    bc_snap_set(b, "mem.fclk", BC_PART_ROOT, 1, "2100");
+    bc_snap_set(b, "os.kernel", BC_PART_USER, 1, "7.4.1");
+    bc_snap_set(b, "cpu.eclk", BC_PART_USER, 1, "104.3");
+    bc_snap_set(b, "bios.version", BC_PART_ROOT, 1, "1817");
+    bc_snap_set(b, "mem.interleave", BC_PART_ROOT, 0, "not read");
+    bc_snap_set(a, "cpu.co.3", BC_PART_USER, 1, "-15");
+    bc_snap_set(a, "cpu.co.5", BC_PART_USER, 1, "-10");
+    bc_snap_set(a, "mem.fclk", BC_PART_ROOT, 1, "2033");
+    bc_snap_set(a, "os.kernel", BC_PART_USER, 1, "7.4.0");
+    bc_snap_set(a, "cpu.eclk", BC_PART_USER, 1, "104.0");
+    bc_snap_set(a, "bios.version", BC_PART_ROOT, 1, "1817");
+    bc_snap_set(a, "mem.interleave", BC_PART_ROOT, 1, "on");
+    char out[200] = "x";
+    int n = bc_setting_changes(a, b, out, sizeof out);
+    CHECK(n == 2 && !strcmp(out, "FCLK, CO"), "setting changes \"%s\" (%d)", out, n);
+    bc_snap_set(b, "bios.version", BC_PART_ROOT, 1, "1818");
+    n = bc_setting_changes(a, b, out, sizeof out);
+    CHECK(n == 3 && !strcmp(out, "BIOS, FCLK, CO"), "with BIOS \"%s\" (%d)", out, n);
+    n = bc_setting_changes(a, a, out, sizeof out);
+    CHECK(n == 0 && !out[0], "no changes: \"\"");
+    CHECK(bc_setting_changes(NULL, b, out, sizeof out) == 0 && !out[0], "NULL: 0");
+    free(a); free(b);
+}
+
+/* both options off by default; saved in $XDG_CONFIG_HOME/srs/boot-check.conf */
+static void t_opts(void)
+{
+    fresh_state("opts");
+    bc_opts o = { 7, 7 };
+    CHECK(bc_opts_load(&o) == -1 && o.notify_clean == 0 && o.notify_software == 0, "no file: both off");
+    bc_opts w = { 1, 0 };
+    CHECK(bc_opts_save(&w) == 0, "save");
+    char p[800]; snprintf(p, sizeof p, "%s/srs/boot-check.conf", getenv("XDG_CONFIG_HOME"));
+    CHECK(access(p, F_OK) == 0, "boot-check.conf written");
+    CHECK(bc_opts_load(&o) == 0 && o.notify_clean == 1 && o.notify_software == 0, "read back");
+    w.notify_clean = 0; w.notify_software = 1; bc_opts_save(&w);
+    CHECK(bc_opts_load(&o) == 0 && o.notify_clean == 0 && o.notify_software == 1, "read back 2");
+}
+
+/* the folders: XDG first, ~/.cache and ~/.local/share when unset or not absolute; made 0700 */
+static void t_dirs(void)
+{
+    char home[600]; snprintf(home, sizeof home, "%s/home-dirs", scratch()); mkp(home);
+    setenv("HOME", home, 1);
+    setenv("XDG_CACHE_HOME", "relative/cache", 1);
+    unsetenv("XDG_DATA_HOME");
+    char c[700], d[700], w[800];
+    CHECK(bc_dirs(c, sizeof c, d, sizeof d) == 0, "bc_dirs");
+    snprintf(w, sizeof w, "%s/.cache/srs/boot-check", home);
+    CHECK(!strcmp(c, w), "cache fallback \"%s\"", c);
+    snprintf(w, sizeof w, "%s/.local/share/srs/boot-check", home);
+    CHECK(!strcmp(d, w), "data fallback \"%s\"", d);
+    struct stat st;
+    CHECK(stat(c, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700, "cache folder 0700");
+    CHECK(stat(d, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700, "data folder 0700");
+    CHECK(bc_dirs(c, 10, d, sizeof d) == -1, "too small a buffer: -1");
+    setenv("HOME", scratch(), 1);   /* back to main's scratch folders, for the tests that come after */
+    snprintf(w, sizeof w, "%s/xdg-cache", scratch()); setenv("XDG_CACHE_HOME", w, 1);
+    snprintf(w, sizeof w, "%s/xdg-data", scratch()); setenv("XDG_DATA_HOME", w, 1);
+    snprintf(w, sizeof w, "%s/xdg-config", scratch()); setenv("XDG_CONFIG_HOME", w, 1);
+}
+
 int main(void)
 {
     t_short_exact();
@@ -793,6 +1419,27 @@ int main(void)
     t_collect_user_intel();
     t_settle_cap();
     t_settle_stale_lact();
+    /* Task 6 */
+    t_update_first_wins();
+    t_update_stale_root_cache();
+    t_update_root_late();
+    t_update_incomplete_not_stored();
+    t_due_no_baseline();
+    t_due_once_per_value();
+    t_due_returns_then_changes();
+    t_due_measured_hysteresis();
+    t_due_unreadable_keeps_notified();
+    t_due_software_off();
+    t_keep_one();
+    t_accept_all_keeps_unreadable();
+    t_history_order_by_seq();
+    t_history_cap();
+    t_end_due_once();
+    t_locks_separate();
+    t_setting_changes();
+    t_opts();
+    t_dirs();
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
