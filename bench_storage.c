@@ -416,6 +416,7 @@ static void st_render(srs_out *o, void *c)
     stctx *x = c;
     int t, k;
     so_siv_header(o, "Storage benchmark (read and write speed of the drive that holds the test folder)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 5);
     so_row(o, 6, (const char *const[]){ "Test", "", "Average", "Peak", "IOPS", "" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (t = 0; t < 3; t++)
@@ -892,6 +893,7 @@ static void slc_render(srs_out *o, void *cv)
     char a[32], b[32], why[200];
     int found = k->found, step, i, io_err = x->reason == SR_ERR || x->err;
     so_siv_header(o, "SLC cache size (how much the drive writes at full speed before it slows down)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs2, 1);
     if (found) so_kvf(o, "Today's cache size", C_GREEN, "about %.1f GB written before the speed dropped (at %.0f %% full)", x->cache_gb, x->r.plan.used_pct);
     else so_kvf(o, "Today's cache size", C_ORANGE, "no drop found in %.1f GB written", x->written_b / 1e9);

@@ -80,9 +80,11 @@ int bench_ask_text(const bench_ask *a, char *title, size_t tn, char *body, size_
 /* 4.3 (spec 8): every engine calls busy_begin(BUSY_CPU_RUN or BUSY_IO_RUN) (busy.h) once, at the start of its measured part
    and before every path that reaches bench_save_render; an engine that returns early after it, with nothing rendered,
    calls busy_end(NULL). bench_save_render and bench_history_add end the run themselves (busy_end is idempotent). */
-/* render through fn into ~/.cache/srs/bench-<name>.txt, and into o when o is not NULL; 4.3: when another program was busy
-   during the run, a "Warning: another program ..." line in orange after the result (before the live CPU settings note) */
+/* render through fn into ~/.cache/srs/bench-<name>.txt, and into o when o is not NULL */
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o);
+/* 4.3: every render function calls this right after its title: when another program was busy during the run, a
+   "Warning: another program ..." line in orange and an empty line (only while bench_save_render renders; else nothing) */
+void bench_busy_note(srs_out *o);
 /* one line per run in ~/.cache/srs/bench-history.tsv: time, test, settings, result, build, and (4.3) other_cpu_pct
    (the other programs' share of the whole CPU, %.0f; "-" = not measured), busiest (that program's name, "-" = none),
    busiest_core_pct (its % of one core, "-" = none), mem_mts and mb_bytes ("-" unless bench_history_mem set them). No

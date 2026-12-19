@@ -424,6 +424,7 @@ static void gpu_render(srs_out *o, void *c)
     const gpu_dev *d = &x->g.info;
     int t, k;
     so_siv_header(o, "GPU compute benchmark (Vulkan)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 2);
     so_row(o, 3, (const char *const[]){ "Test", "Result", "" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
     for (k = 0; k < GT_N; k++) {

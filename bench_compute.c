@@ -1087,6 +1087,7 @@ static void cp_render(srs_out *o, void *c)
     char h2[32];
     int t;
     so_siv_header(o, "CPU compute benchmark (floating-point work, GFLOPS and Mpixels/s)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 3);
     snprintf(h2, sizeof h2, "%d threads", r->threads);
     so_row(o, 4, (const char *const[]){ "Test", "1 thread", r->single_only ? "" : h2, "Code" },

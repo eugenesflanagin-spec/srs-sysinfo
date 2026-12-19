@@ -860,6 +860,7 @@ static void cm_render(srs_out *o, void *c)
     char type[32];
     double peak = 0;
     so_siv_header(o, "Cache & Memory benchmark (bandwidth and latency of the RAM and each cache level)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     dimms(&n, &mts, type, sizeof type, &nch);
     /* 2.4.1: a RAM result above what the sticks can deliver is not a measurement (merged pages read from the cache);
        peak = transfers/s x 8 bytes per 64-bit channel x channels, plus 10 % for rounding in the reported speed */

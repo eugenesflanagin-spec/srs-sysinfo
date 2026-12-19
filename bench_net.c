@@ -930,6 +930,7 @@ static void net_render(srs_out *o, void *c)
     so_t(o, C_VALUE, t);
     so_par(o);
     so_par(o);
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     if (x->ran_local) {
         so_b(o, C_TEAL, "On this computer (loopback: nothing leaves the computer)");
         so_par(o);

@@ -706,6 +706,7 @@ static void pi_render(srs_out *o, void *c)
     pictx *x = c;
     char t[64];
     so_siv_header(o, "SRS Pi (pi to many decimal places, every digit checked)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 1);
     if (x->digits >= 16384 && !(x->digits & (x->digits - 1)))
         snprintf(t, sizeof t, "%zu decimal places (SuperPi size %zu%s)", x->digits,

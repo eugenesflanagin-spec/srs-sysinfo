@@ -42,6 +42,13 @@ for f in bench.c bench_*.c; do
     nw=$(grep -c "busy_begin(BUSY_${want}_RUN)" "$f")
     if [ "$nb" -ge "$nr" ] && [ "$nw" = "$nb" ]; then ok "$f: $nr result(s), $nb busy_begin(BUSY_${want}_RUN)"
     else bad "$f: $nr bench_save_render call(s), $nb busy_begin call(s), $nw of them BUSY_${want}_RUN (none may be BUSY_${no}_RUN)"; fi
+    # the warning goes under each result's title: every title (so_siv_header; the Network benchmark prints its own) is
+    # followed at once by bench_busy_note(o)
+    nt=$(grep -cE 'so_siv_header\(o,|"srs-gui - Network benchmark' "$f")
+    nn=$(grep -cE '^ *bench_busy_note\(o\);' "$f")
+    na=$(grep -A4 -E 'so_siv_header\(o,|"srs-gui - Network benchmark' "$f" | grep -cE '^ *bench_busy_note\(o\);')
+    [ "$nt" -gt 0 ] && [ "$nn" = "$nt" ] && [ "$na" = "$nt" ] && ok "$f: $nt title(s), each followed by bench_busy_note" \
+        || bad "$f: $nt title(s), $nn bench_busy_note call(s), $na right after a title"
 done
 cd - >/dev/null || exit 2
 
@@ -49,6 +56,13 @@ echo "== prime under a made-up /proc where amiberry used 58 % of one core"
 SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/run "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out1" 2>&1
 grep -qF "$WARN" "$TMP/out1" && ok "the result says so: $WARN" || { bad "no busy line in the output:"; sed 's/^/        /' "$TMP/out1"; }
 [ -f "$P" ] && grep -qF "$WARN" "$P" && ok "... and so does the saved result (bench-prime.txt)" || bad "no busy line in $P"
+# under the title: line 1 the title, line 2 empty, line 3 the warning, line 4 empty; exactly once
+for w in "$TMP/out1" "$P"; do
+    [ -f "$w" ] || continue
+    [[ "$(sed -n 1p "$w")" == *"Prime sieve"* ]] && [ -z "$(sed -n 2p "$w")" ] && [ "$(sed -n 3p "$w")" = "$WARN" ] && [ -z "$(sed -n 4p "$w")" ] \
+        && ok "$(basename "$w"): the line is right under the title" || bad "$(basename "$w"): lines 1-4: $(sed -n 1,4p "$w" | tr '\n' '|')"
+    [ "$(grep -c 'another program' "$w")" = 1 ] && ok "$(basename "$w"): exactly once" || bad "$(basename "$w"): $(grep -c 'another program' "$w") busy lines"
+done
 hdr=$(head -1 "$H" 2>/dev/null)
 [ "$hdr" = "$(printf 'time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes')" ] \
     && ok "history header: 10 names" || bad "history header: '$hdr'"

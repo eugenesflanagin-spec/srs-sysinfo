@@ -14,6 +14,8 @@ BIN=$(readlink -f "$BIN")
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+# 4.3: every benchmark samples other programs' CPU use; here a made-up quiet /proc stands in, so the real one is never read
+export SRS_TESTING=1 SRS_TEST_BUSY_PROC=$SRC/tests/busy_fixtures/quiet
 . "$SRC/tests/private-runtime.sh" "$TMP"
 mkdir -p "$HOME"
 H=$HOME/.cache/srs/bench-history.tsv
@@ -61,7 +63,12 @@ int main(void)
         char home[1024];
         snprintf(home, sizeof home, "%s", getenv("HOME"));
         if (old) { setenv("HOME", old, 1); bench_history_add("prime", "limit=100 threads=1", "0.001 s count=25 unchecked"); setenv("HOME", home, 1); }
+        /* an empty result (CPU Compute with every test skipped) and a tab inside a field: never an empty or an extra field */
+        if ((old = getenv("EMPTY_HOME"))) { setenv("HOME", old, 1); bench_history_add("compute", "a\tb", ""); setenv("HOME", home, 1); }
     }
+    /* 4.3: the history's whole numbers are rounded down, so a stored 10 / 50 always means the result line warned */
+    printf("W|%.0f %.0f %.0f %.0f %.0f %.0f %.0f\n", hist_whole(9.99, 10), hist_whole(10, 10), hist_whole(9.9999999, 10),
+           hist_whole(57.99999999999999, 50), hist_whole(49.6, 50), hist_whole(-0.0, 10), hist_whole(6.125, 10));
     brow r[3] = { { 0, 100, 10 }, { 1, 300, 30 }, { 2, 200, 20 } };
     double m4[16] = { 0, 10, 50, 60, 10, 0, 70, 80, 50, 70, 0, 20, 60, 80, 20, 0 };
     double m2[4] = { 0, 40, 40, 0 };
@@ -92,7 +99,9 @@ OH=$TMP/old-home
 mkdir -p "$OH/.cache/srs"
 printf 'time\ttest\tsettings\tresult\tbuild\n2026-01-02 03:04:05\tcrypto\tthreads=2 seconds=1.0\taes-hw 1/2 aes-c 3/4 sha-hw 5/6 sha-c 7/8 MB/s\tgcc 15.2, x86-64-v3 (AVX2), optimised\n' >"$OH/.cache/srs/bench-history.tsv"
 cp "$OH/.cache/srs/bench-history.tsv" "$TMP/old.tsv"
-out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH "$TMP/harness")
+EH=$TMP/empty-home
+mkdir -p "$EH"
+out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH EMPTY_HOME=$EH "$TMP/harness")
 g() { grep "^$1|" <<<"$out" | cut -d'|' -f2-; }
 [ "$(g T1)" = "600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "full run" || bad "T1: $(g T1)"
 [ "$(g T2)" = "(partial) 600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "Stopped run is prefixed (partial)" || bad "T2: $(g T2)"
@@ -119,6 +128,15 @@ grep -q 'Other programs' <<<"$view" && ok "the view has an Other programs column
 grep 'crypto' <<<"$view" | grep -q 'aes-hw 1/2' && grep 'crypto' <<<"$view" | grep -qE ' -$' && ok "the old row is shown, Other programs '-'" \
     || bad "old row: $(grep crypto <<<"$view")"
 grep 'limit=100' <<<"$view" | grep -qE ' -$' && ok "the new row without busy figures: '-'" || bad "new row: $(grep limit=100 <<<"$view")"
+EL=$(tail -1 "$EH/.cache/srs/bench-history.tsv" 2>/dev/null)
+[ "$(awk -F'\t' '{print NF}' <<<"$EL")" = 10 ] && [ "$(cut -f3,4 <<<"$EL")" = "$(printf 'a?b\t-')" ] \
+    && ok "an empty result is written '-' and a tab inside a field '?': still 10 columns" || bad "empty-result line: $EL"
+[ "$(g W)" = "9 10 9 58 49 0 6" ] && ok "history whole numbers rounded down, never up to the warning rule: $(g W)" || bad "rounding: $(g W)"
+echo "== 4.3: the real runs above sampled the made-up quiet /proc, not the real one"
+for t in benchmark-ac ipi-delay; do
+    l=$(grep -a "	$t	" "$H" | tail -1)
+    [ "$(cut -f6-8 <<<"$l")" = "$(printf '0\t-\t-')" ] && ok "$t: other_cpu_pct 0, busiest -" || bad "$t: $(cut -f6-8 <<<"$l")"
+done
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "bench-history-cpu-test: all passed" || echo "bench-history-cpu-test: SOME FAILED"
 exit $fail

@@ -506,6 +506,7 @@ static void cmp_render(srs_out *o, void *ctx)
     int c, row, vk = -1, first = 360, any_note = 0, fp16_ran = 0, any_lib = 0;
     char buf[GPUCMP_MAXCOL][48], tb[160];
     so_siv_header(o, "GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].backend == GB_VULKAN) vk = c;
     for (row = 0; row < GC_N; row++) {   /* 4.1: the first column as wide as the longest title shown (about 7 px a character) */
         int any = 0, w;

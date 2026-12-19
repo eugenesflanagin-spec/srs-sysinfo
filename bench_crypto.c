@@ -422,6 +422,7 @@ static void crypto_render(srs_out *o, void *c)
     int t;
     char h2[32];
     so_siv_header(o, "Crypto benchmark (AES-128 encryption and SHA-256 hashing, MB/s)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     if (x->stopped) { so_err(o, "Stopped before the end - the cells with \"-\" were not measured"); so_par(o); }
     so_tabs(o, tabs, 2);
     snprintf(h2, sizeof h2, "%d threads", x->threads);

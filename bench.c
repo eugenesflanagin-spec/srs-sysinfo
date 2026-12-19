@@ -298,6 +298,7 @@ static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double 
     time_t now = time(NULL);
     snprintf(t, sizeof t, "CPU Benchmark [%s]", mode_ids[m] + 10);
     so_siv_header(o, t);
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 3);
     so_kv(o, "Mode", C_TEAL, mode_desc[m]);
     strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
@@ -328,45 +329,42 @@ static int bench_busy(busy_result *r)
     return busy_last(r);
 }
 
-/* a TSV field: never empty (sec_tools.c splits with strtok_r, which skips empty fields), no tab, newline or control byte */
-static const char *hist_field(char *b, size_t n, const char *s)
+/* no tab, newline or control byte in a name or a TSV field (busy_scan already cleans a program's name: the same rule once more) */
+static void clean_ctl(char *b)
 {
-    size_t i;
-    if (!s || !*s) return "-";
-    snprintf(b, n, "%s", s);
-    for (i = 0; b[i]; i++) if ((unsigned char)b[i] < 0x20 || b[i] == 0x7f) b[i] = '?';
-    return b;
+    for (; *b; b++) if ((unsigned char)*b < 0x20 || *b == 0x7f) *b = '?';
+}
+
+/* 4.3: the "Warning: another program ..." line of the run being rendered: bench_save_render sets it around its render calls
+   (thread-local: a GPU and a CPU benchmark may render at the same moment in the window), bench_busy_note prints it */
+static _Thread_local char g_busy_line[300];
+
+void bench_busy_note(srs_out *o)
+{
+    if (!o || !g_busy_line[0]) return;
+    so_t(o, C_ORANGE, g_busy_line);
+    so_par(o);
+    so_par(o);
 }
 
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o)
 {
-    char path[1100], bw[300] = "";
+    char path[1100];
     FILE *f;
     srs_out to;
     busy_result br;
     const char *ln = srs_live_note();   /* 4.0 chain D (IR-10): live CPU settings, one line at the end of every benchmark and GPU test report */
-    /* 4.3: another program busy during the run - one orange line after the result, before the live note (the title is the
-       render function's own first line, so the line cannot go above the result without changing every engine) */
+    /* 4.3: another program busy during the run - the render function prints the line right under its title (bench_busy_note) */
+    g_busy_line[0] = 0;
     if (bench_busy(&br)) {
-        char t[sizeof br.prog];
-        hist_field(t, sizeof t, br.prog);   /* (busy_scan already cleans a name; this is the same rule once more) */
-        snprintf(br.prog, sizeof br.prog, "%s", br.prog[0] ? t : "");
-        if (busy_warning(&br, bw + 9, sizeof bw - 9)) memcpy(bw, "Warning: ", 9);
-        else bw[0] = 0;
+        clean_ctl(br.prog);
+        if (busy_warning(&br, g_busy_line + 9, sizeof g_busy_line - 9)) memcpy(g_busy_line, "Warning: ", 9);
+        else g_busy_line[0] = 0;
     }
     snprintf(path, sizeof path, "%s/bench-%s.txt", cache_dir(), name);
-    if ((f = fopen(path, "w"))) {
-        so_text_init(&to, f);
-        fn(&to, ctx);
-        if (bw[0]) { so_t(&to, C_ORANGE, bw); so_par(&to); }
-        if (ln[0]) { so_t(&to, C_ORANGE, ln); so_par(&to); }
-        fclose(f);
-    }
-    if (o) {
-        fn(o, ctx);
-        if (bw[0]) { so_t(o, C_ORANGE, bw); so_par(o); }
-        if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); }
-    }
+    if ((f = fopen(path, "w"))) { so_text_init(&to, f); fn(&to, ctx); if (ln[0]) { so_t(&to, C_ORANGE, ln); so_par(&to); } fclose(f); }
+    if (o) { fn(o, ctx); if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); } }
+    g_busy_line[0] = 0;
 }
 
 #if defined(__linux__)
@@ -785,6 +783,7 @@ static void ipi_fn(srs_out *o, void *c)
     int i, j, tabs[64], nt = x->n < 63 ? x->n : 63;
     for (i = 0; i < nt; i++) tabs[i] = 60 + i * 50;
     so_siv_header(o, "CPU IPI Delay (core-to-core cache-line round trip / 2, ns)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_kvf(o, "Rounds per pair", C_GRAY, "%d", x->rounds);
     so_par(o);
     so_tabs(o, tabs, nt);
@@ -995,6 +994,7 @@ static void lat_fn(srs_out *o, void *c)
     long csz[4];
     cache_sizes(csz);
     so_siv_header(o, "Memory Latency (random dependent loads, 64-byte lines)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     if (x->stopped == 1) { so_err(o, "Stopped before the end - the larger blocks were not measured"); so_par(o); }
     if (x->stopped == 2) { so_err(o, "Stopped before the end - the larger blocks were not measured on 2 MiB pages"); so_par(o); }
     so_tabs(o, tabs, 3);
@@ -1172,31 +1172,58 @@ void bench_history_mem(const char *mem_mts, const char *mb_bytes)
     snprintf(g_hist_mb, sizeof g_hist_mb, "%s", mb_bytes ? mb_bytes : "");
 }
 
+/* a whole number for the history: rounded DOWN, so a stored value at or above the warning rule (warn) always means the
+   result line warned; the 1e-6 only absorbs floating-point noise (58 % can come out as 57.99999999999999), never lifts a
+   value that was below warn to warn */
+static double hist_whole(double v, double warn)
+{
+    double w = floor(v + 1e-6);
+    if (v < warn && w >= warn) w = warn - 1;
+    return w > 0 ? w : 0;   /* a quiet run is "0", never "-0" */
+}
+
+/* one TSV field: never empty (sec_tools.c splits with strtok_r, which skips empty fields: an empty result would move the
+   busy columns), no tab, newline or control byte */
+static void put_field(FILE *f, const char *s, int last)
+{
+    if (!s || !*s) fputc('-', f);
+    else for (; *s; s++) fputc((unsigned char)*s < 0x20 || *s == 0x7f ? '?' : *s, f);
+    fputc(last ? '\n' : '\t', f);
+}
+
 void bench_history_add(const char *test, const char *params, const char *result)
 {
-    char path[1100], t[32], pct[16] = "-", core[16] = "-", prog[sizeof ((busy_result *)0)->prog], mts[32], mb[32];
+    char path[1100], t[32], pct[16] = "-", core[16] = "-";
     const char *busiest = "-";
     busy_result br;
     FILE *f;
     time_t now = time(NULL);
     /* 4.3: the busy figures (an engine that writes its line before it renders still gets them: this ends the run) */
     if (bench_busy(&br)) {
-        snprintf(pct, sizeof pct, "%.0f", br.total_pct > 0 ? br.total_pct : 0.0);   /* a quiet run is "0", never "-0" */
+        snprintf(pct, sizeof pct, "%.0f", hist_whole(br.total_pct, BUSY_TOTAL_WARN_PCT));
         if (br.prog[0]) {
-            busiest = hist_field(prog, sizeof prog, br.prog);
-            snprintf(core, sizeof core, "%.0f", br.prog_core_pct > 0 ? br.prog_core_pct : 0.0);
+            busiest = br.prog;
+            snprintf(core, sizeof core, "%.0f", hist_whole(br.prog_core_pct, BUSY_CORE_WARN_PCT));
         }
     }
-    hist_field(mts, sizeof mts, g_hist_mts[0] ? g_hist_mts : "-");
-    hist_field(mb, sizeof mb, g_hist_mb[0] ? g_hist_mb : "-");
-    g_hist_mts[0] = g_hist_mb[0] = 0;   /* used once: a later run never inherits them */
     snprintf(path, sizeof path, "%s/bench-history.tsv", cache_dir());
-    if (!(f = fopen(path, "a"))) return;
-    /* a new file gets the 10-name header; a file written before 4.3 keeps its 5-name one (it is never rewritten) */
-    if (ftell(f) == 0) fputs("time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\n", f);
-    strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t, test, params, result, bench_build_tag(), pct, busiest, core, mts, mb);
-    fclose(f);
+    if ((f = fopen(path, "a"))) {
+        /* a new file gets the 10-name header; a file written before 4.3 keeps its 5-name one (it is never rewritten) */
+        if (ftell(f) == 0) fputs("time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\n", f);
+        strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
+        put_field(f, t, 0);
+        put_field(f, test, 0);
+        put_field(f, params, 0);
+        put_field(f, result, 0);
+        put_field(f, bench_build_tag(), 0);
+        put_field(f, pct, 0);
+        put_field(f, busiest, 0);
+        put_field(f, core, 0);
+        put_field(f, g_hist_mts, 0);
+        put_field(f, g_hist_mb, 1);
+        fclose(f);
+    }
+    g_hist_mts[0] = g_hist_mb[0] = 0;   /* used once: a later run never inherits them */
 }
 
 /* which code the compiler was allowed to use: the same CPU gives different scores from a generic

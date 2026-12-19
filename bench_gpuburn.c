@@ -640,6 +640,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
     static const int tabs[] = { 200, 330, 450, 580 }, tabs2[] = { 210 };
     int i;
     so_siv_header(o, "GPU Burnin - VRAM pattern (video memory filled with patterns, read back and compared)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 4);
     so_row(o, 5, (const char *const[]){ "GPU", "Result", "Wrong values", "Parts checked", "Bandwidth" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
@@ -718,6 +719,7 @@ static void gburn_render(srs_out *o, void *ctx)
     int i;
     if (x->c.load == GPUBURN_LOAD_VRAM) { gburn_render_vram(o, x); return; }
     so_siv_header(o, "GPU Burnin (matrix multiplication stress test with a compute-error count)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 4);
     so_row(o, 5, (const char *const[]){ "GPU", "Result", "Errors found", "Multiplications", "Average speed" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });

@@ -82,6 +82,7 @@ static void prime_render(srs_out *o, void *c)
     static const int tabs[] = { 200 };
     prctx *x = c;
     so_siv_header(o, "Prime sieve (count the prime numbers up to a limit)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 1);
     so_kvf(o, "Limit", C_VALUE, "%llu", (unsigned long long)x->n);
     so_kvf(o, "Threads", C_VALUE, "%d", x->threads);
