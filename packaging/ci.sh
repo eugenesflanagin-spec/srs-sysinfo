@@ -26,6 +26,7 @@ umask 022
 # the headless gates, in this order (each is a make target; see the Makefile for what each one runs)
 GATES=(check-licence check-items check-guide test-power test-packaging test-reports cpu-cli test-cpu-see test-search
        test-bootcheck test-bootend test-busy test-bench-cmp)   # 4.3: Boot Check, the last start-up, busy PC, vs last / best
+GATES+=(test-x3d)   # 4.3 F: the X3D V-Cache panel, where interrupts land, AOD detection
 METAINFO=packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
