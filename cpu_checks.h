@@ -117,6 +117,9 @@ typedef struct { double secs, passes, joules, per_joule, avg_w, avg_mhz; long lo
 /* warn joins the check's own note (200), the machine-check words (240), one busy program's words (200) and another program's
    total use (300: with "the result could not be saved (...)" twice) with "; " between them: never cut (4.3 Task 17) */
 #define CPK_WARN_LEN (200 + 240 + 200 + 300 + 8)
+#define CPK_IRQ_NOTES 32            /* 4.3 Task 29: cores with an interrupt note kept per check */
+#define CPK_IRQ_NOTE_LEN 240        /* one note: irq_core_note's sentence (about 150 characters) and "(CPU N)" */
+typedef struct { int core; char text[CPK_IRQ_NOTE_LEN]; } cpk_irq;   /* 4.3 Task 29: one core's interrupt note */
 typedef struct {
     int running, kind, step, nsteps; double step_left_s;
     char status[200], warn[CPK_WARN_LEN]; int stopped, wrong; char end_why[200];
@@ -133,6 +136,11 @@ typedef struct {
     /* 4.3 Task 20: Efficiency's "work per joule" row with its vs last / vs best (bench_cmp.h), worked out once when the check
        ends: a small text table and its note lines, as the report shows them ("" = no score, or not an Efficiency check) */
     char eff_cmp[900];
+    /* 4.3 Task 29: the interrupt note of a core (irq_map.h's irq_core_note over the step that loaded that core alone: Clock
+       stretch, V/F's one-core steps), at most CPK_IRQ_NOTES cores; the first note a core gets is kept. Informational only:
+       never in warn, status, cpk_result, a verdict or the record. Read it with cpk_irq_note */
+    int nirq;
+    cpk_irq irq[CPK_IRQ_NOTES];
 } cpk_status;
 
 #define CPK_ASK (-2)
@@ -232,6 +240,10 @@ char *cpk_report_text(const cpk_status *st);
    or there are no readings */
 const char *cpk_mce_line(const cpk_status *st);
 int   cpk_save(const cpk_status *st, char *path, size_t pn);
+/* 4.3 Task 29: Core <core>'s interrupt note ("core 3 also handled most of the NVMe interrupts during this test (41,000) - results on
+   this core can be a little lower"), "" = none. The report prints it as "Interrupts: ..." under the core's line; the Checks tab
+   adds it to the core's Details */
+const char *cpk_irq_note(const cpk_status *st, int core);
 
 /* review M-9: memory of one check's points. A point is ~11 KB, so one check keeps at most CPK_MAX_POINTS of them: past that, each step keeps
    every stride-th sample and FOLDS the others into the kept one before it (cpk_fold_point: machine-check counts add up, a wrong result,

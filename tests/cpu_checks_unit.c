@@ -1584,6 +1584,160 @@ static void t_stretch_clk_req_c1(void)
     }
 }
 
+/* ---- 4.3 Task 29: the interrupt note under a core's line ---- */
+extern int cpk_test_irq_reads;   /* cpu_checks.c: /proc/interrupts snapshots taken */
+
+/* a made-up /proc/interrupts of the 2 x 2 tree (CPUs 0-3), shaped like the kernel's (tests/irq_fixtures/make-fixtures.sh):
+   the timer, an NVMe drive with queues nvme0q1 .. nvme0q4 on CPUs 0 .. 3 (counts q[]), the local timer line */
+static void irq_file(const char *path, const unsigned long q[4])
+{
+    FILE *f = fopen(path, "w");
+    int i, j;
+    if (!f) return;
+    fputs("    ", f);
+    for (i = 0; i < 4; i++) fprintf(f, " %10s", i == 0 ? "CPU0" : i == 1 ? "CPU1" : i == 2 ? "CPU2" : "CPU3");
+    fprintf(f, "\n%4d: %10d %10d %10d %10d  %-24s %-10s %s\n", 0, 50, 0, 0, 0, "IR-IO-APIC", "2-edge", "timer");
+    for (i = 0; i < 4; i++) {
+        char t[16], nm[16];
+        fprintf(f, "%4d:", 31 + i);
+        for (j = 0; j < 4; j++) fprintf(f, " %10lu", j == i ? q[i] : 0UL);
+        snprintf(t, sizeof t, "%d-edge", i + 1);
+        snprintf(nm, sizeof nm, "nvme0q%d", i + 1);
+        fprintf(f, "  %-24s %-10s %s\n", "IR-PCI-MSIX-0000:01:00.0", t, nm);
+    }
+    fprintf(f, "LOC: %10d %10d %10d %10d   Local timer interrupts\n", 9000, 9000, 9000, 9000);
+    fclose(f);
+}
+
+/* one Clock stretch check of Core 1 alone (its first thread, CPU 1) - or V/F (vf = 1), whose steps then all load Core 1
+   alone - with a made-up /proc/interrupts (SRS_TEST_PROC_ROOT): the stand-in step renames the "after" file over the
+   "before" one once step <at> is under way (cpk_status.step = at: its "before" snapshot is taken), so that step's
+   snapshots are that pair (the other steps read one file twice: nothing changed). 1 = it ran and ended */
+static int irq_check(int vf, int at, const unsigned long after[4], cpk_status *st, int *swapped, int *reads)
+{
+    static const unsigned long before[4] = { 100, 100, 100, 100 };
+    cpk_cfg c;
+    char d[300], p[400], q[400], why[300] = "";
+    int r0, ok;
+    double t0;
+    snprintf(d, sizeof d, "%s/irq", base);
+    mkdir(d, 0755);
+    snprintf(p, sizeof p, "%s/proc", d);
+    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/proc/interrupts", d);
+    snprintf(q, sizeof q, "%s/proc/interrupts.after", d);
+    irq_file(p, before);
+    irq_file(q, after);
+    setenv("SRS_TEST_PROC_ROOT", d, 1);
+    memset(&c, 0, sizeof c);
+    c.kind = vf ? CPK_VF : CPK_STRETCH;
+    c.ncores = 1;
+    c.cores[0] = 1;
+    *swapped = 0;
+    r0 = cpk_test_irq_reads;
+    if (cpk_start(&c, why, sizeof why)) { printf("        not started: %s\n", why); unsetenv("SRS_TEST_PROC_ROOT"); return 0; }
+    t0 = mono();
+    while (cpk_tick(st) && mono() - t0 < 30) {
+        if (!*swapped && st->step == at) *swapped = !rename(q, p);
+        nap(0.01);
+    }
+    ok = !st->running;
+    unsetenv("SRS_TEST_PROC_ROOT");
+    *reads = cpk_test_irq_reads - r0;
+    return ok;
+}
+
+/* the "Interrupts: " line in Core <core>'s block of a report (from its "Core <core>" line to the next "Core " line or
+   blank line): the text after "Interrupts: " ("" = none; static buffer) */
+static const char *irq_under(const char *rep, int core)
+{
+    static char line[600];
+    char start[24];
+    const char *p, *end, *n, *e;
+    size_t l;
+    line[0] = 0;
+    snprintf(start, sizeof start, "\nCore %d", core);   /* "Core 1:" (Clock stretch) or "Core 1 (observed ..." (V/F) */
+    for (p = rep; p && (p = strstr(p, start)); p++) if (p[strlen(start)] == ':' || p[strlen(start)] == ' ') break;
+    if (!p) return line;
+    p++;
+    end = p + strlen(p);
+    for (e = strchr(p, '\n'); e; e = strchr(e + 1, '\n'))   /* the block ends at the next core or a blank line */
+        if (!strncmp(e + 1, "Core ", 5) || e[1] == '\n') { end = e; break; }
+    if (!(n = strstr(p, "Interrupts: ")) || n > end) return line;
+    n += strlen("Interrupts: ");
+    l = strcspn(n, "\n");
+    if (l >= sizeof line) l = sizeof line - 1;
+    memcpy(line, n, l);
+    line[l] = 0;
+    return line;
+}
+
+static void t_cpk_irq_note(void)
+{
+    static const unsigned long hot[4] = { 200, 41100, 200, 200 }, spread[4] = { 10350, 10350, 10350, 10350 };
+    cpk_status st;
+    cpk_stretch_row r[4];
+    char res_hot[2000] = "", res_quiet[2000] = "", *rep, *rep2;
+    const char *u;
+    int sw = 0, reads = 0, rc_hot = -9, rc_quiet = -8, n, v_hot = -1, s0;
+    /* the fixture pair: CPU 1 (Core 1's first thread, the one Clock stretch loads) took 41,000 of the drive's 41,300 */
+    CHECK(irq_check(0, 1, hot, &st, &sw, &reads), "t_cpk_irq_note: the Clock stretch check of Core 1 ends");
+    CHECK(sw, "t_cpk_irq_note: the stand-in step swapped /proc/interrupts during Core 1's step");
+    CHECK(reads == 2, "t_cpk_irq_note: one /proc/interrupts read before the step and one after (none during it)");
+    n = cpk_stretch_rows(st.pts, st.npts, r, 4);
+    if (n == 1) v_hot = r[0].verdict;
+    CHECK(n == 1 && r[0].core == 1 && !r[0].wrong && !r[0].did_not_run && !st.wrong && !st.stopped, "t_cpk_irq_note: Core 1's row ran cleanly");
+    rep = cpk_report_text(&st);
+    u = irq_under(rep, 1);
+    CHECK(strstr(u, "core 1 also handled most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower"),
+          "t_cpk_irq_note: the note is a line under Core 1's line in the report (the CLI prints it, the saved file has it)");
+    if (!strstr(u, "core 1 also")) printf("%s\n", rep ? rep : "(no report)");
+    CHECK(!strstr(st.warn, "interrupt") && !strstr(st.status, "interrupt"), "t_cpk_irq_note: never in the warning or the status line");
+    rc_hot = cpk_result(&st, res_hot, sizeof res_hot, "\n", NULL);
+    CHECK(!strstr(res_hot, "interrupt"), "t_cpk_irq_note: never in the result words");
+    CHECK(!strcmp(cpk_irq_note(&st, 1), u) && !cpk_irq_note(&st, 0)[0],
+          "t_cpk_irq_note: cpk_irq_note gives Core 1's note (the GUI's Details), none for Core 0");
+    free(rep);
+    /* the quiet pair: the same drive's interrupts spread evenly over the 4 CPUs (Core 1 had a quarter): no note */
+    CHECK(irq_check(0, 1, spread, &st, &sw, &reads) && sw && reads == 2, "t_cpk_irq_note: quiet pair: ended, swapped during the step, two reads");
+    n = cpk_stretch_rows(st.pts, st.npts, r, 4);
+    CHECK(n == 1 && r[0].core == 1 && r[0].verdict == v_hot && !st.wrong && !st.stopped, "t_cpk_irq_note: quiet pair: Core 1's verdict is the same as with the note");
+    rep2 = cpk_report_text(&st);
+    CHECK(rep2 && !strstr(rep2, "interrupts during this test") && !cpk_irq_note(&st, 1)[0], "t_cpk_irq_note: quiet pair: no note");
+    rc_quiet = cpk_result(&st, res_quiet, sizeof res_quiet, "\n", NULL);
+    CHECK(rc_hot == rc_quiet && !strcmp(res_hot, res_quiet), "t_cpk_irq_note: the result (its code and words) is the same with and without the note");
+    free(rep2);
+    /* V/F: every step loads Core 1 alone; the swap in step 2 (one core, Integer) gives the note under Core 1's line */
+    CHECK(irq_check(1, 2, hot, &st, &sw, &reads) && sw && reads == 2 * st.nsteps, "t_cpk_irq_note: V/F: ended, swapped during step 2, two reads per step");
+    rep = cpk_report_text(&st);
+    CHECK(strstr(irq_under(rep, 1), "core 1 also handled most of the NVMe interrupts during this test (41,000)"), "t_cpk_irq_note: V/F: the note under Core 1's line");
+    if (!strstr(irq_under(rep, 1), "core 1 also")) printf("%s\n", rep ? rep : "(no report)");
+    free(rep);
+    /* Boost loads several cores at once: no snapshot at all */
+    {
+        cpk_cfg c;
+        char why[300];
+        char d[300];
+        snprintf(d, sizeof d, "%s/irq", base);
+        setenv("SRS_TEST_PROC_ROOT", d, 1);
+        cfg_boost(&c);
+        s0 = cpk_test_irq_reads;
+        CHECK(cpk_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15) && cpk_test_irq_reads == s0 && !cpk_irq_note(&st, 1)[0],
+              "t_cpk_irq_note: Boost (several cores per step): no snapshot, no note");
+        unsetenv("SRS_TEST_PROC_ROOT");
+    }
+    /* SRS_TESTING=1 without SRS_TEST_PROC_ROOT: no snapshot at all (the real /proc/interrupts is never read) */
+    {
+        cpk_cfg c;
+        char why[300];
+        memset(&c, 0, sizeof c);
+        c.kind = CPK_STRETCH; c.ncores = 1; c.cores[0] = 1;
+        s0 = cpk_test_irq_reads;
+        CHECK(cpk_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15) && cpk_test_irq_reads == s0,
+              "t_cpk_irq_note: no hook under SRS_TESTING=1: no /proc/interrupts read");
+    }
+}
+
 static void t_stretch_stop(void)
 {
     cpk_cfg c;
@@ -2597,6 +2751,7 @@ int main(void)
     t_cfield_by_key();
     t_spin_sane();
     t_stretch_clk_req_c1();
+    t_cpk_irq_note();
     t_stretch_stop();
     t_stretch_pm_reads();
     t_vf_fit();

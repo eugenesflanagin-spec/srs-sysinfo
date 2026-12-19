@@ -421,6 +421,15 @@ static void render_boost(const cpk_status *st)
     C.plot_kind = CPK_BOOST;
 }
 
+/* 4.3 Task 29: the core's interrupt note at the end of its Details (and so in its tooltip, which table_row escapes: the device
+   names come from /proc/interrupts). Plain text cells: no markup */
+static void add_irq(char *det, size_t n, const cpk_status *st, int core)
+{
+    const char *t = cpk_irq_note(st, core);
+    size_t l = strlen(det);
+    if (t[0] && l + 1 < n) snprintf(det + l, n - l, "%sInterrupts: %s", l ? " " : "", t);
+}
+
 static void render_stretch(const cpk_status *st)
 {
     static const char *const h[8] = { "Core", "Verdict", "Requested MHz", "Effective MHz", "Gap", "Best MHz", "Machine checks", "Details" };
@@ -429,7 +438,7 @@ static void render_stretch(const cpk_status *st)
     table_reset(8, h);
     fake_gap(r, n);
     for (i = 0; i < n; i++) {
-        char core[16], verdict[120], rq[32], ef[32], gap[32], best[32], e[48], det[700], *cells[8];
+        char core[16], verdict[120], rq[32], ef[32], gap[32], best[32], e[48], det[700 + 16 + CPK_IRQ_NOTE_LEN], *cells[8];
         int sev = 0;
         double g = cpk_stretch_gap(&r[i]);   /* the gap that decides (the smaller of the two measures, C-2) */
         snprintf(core, sizeof core, "Core %d", r[i].core);
@@ -440,7 +449,8 @@ static void render_stretch(const cpk_status *st)
         if (r[i].mce < 0) snprintf(e, sizeof e, "not watched");
         else if (r[i].mce_missed) snprintf(e, sizeof e, "at least %d", r[i].mce);
         else snprintf(e, sizeof e, "%d", r[i].mce);
-        cpk_stretch_words(&r[i], det, sizeof det);
+        cpk_stretch_words(&r[i], det, 700);
+        add_irq(det, sizeof det, st, r[i].core);
         if (r[i].wrong) { snprintf(verdict, sizeof verdict, "wrong result"); sev = 2; }
         else if (r[i].did_not_run) { snprintf(verdict, sizeof verdict, "did not run"); sev = 1; }
         else if (r[i].stopped_early) { snprintf(verdict, sizeof verdict, "stopped (no result)"); sev = 1; }
@@ -477,7 +487,7 @@ static void render_vf(const cpk_status *st)
     C.nvf = n;
     C.vf_open = 0;
     for (i = 0; i < n; i++) {
-        char core[16], pts[16], top[32], tv[32], sl[32], e[48], det[800], *cells[7];
+        char core[16], pts[16], top[32], tv[32], sl[32], e[48], det[800 + 16 + CPK_IRQ_NOTE_LEN], *cells[7];
         int sev = 0;
         snprintf(core, sizeof core, "Core %d", v[i].core);
         snprintf(pts, sizeof pts, "%d", v[i].nread);
@@ -491,7 +501,8 @@ static void render_vf(const cpk_status *st)
         else snprintf(e, sizeof e, v[i].mce > 0 ? "%d" : "0", v[i].mce);
         if (v[i].incomplete || v[i].mce_unwatched) sev = sev < 1 ? 1 : sev;
         if (v[i].wrong || v[i].mce > 0) sev = 2;
-        cpk_vf_words(&v[i], det, sizeof det);
+        cpk_vf_words(&v[i], det, 800);
+        add_irq(det, sizeof det, st, v[i].core);
         cells[0] = core; cells[1] = pts; cells[2] = top; cells[3] = tv; cells[4] = sl; cells[5] = e; cells[6] = det;
         table_row(sev, (const char *const *)cells);
     }

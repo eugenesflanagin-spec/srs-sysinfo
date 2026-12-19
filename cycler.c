@@ -22,7 +22,14 @@
  * SRS_TEST_CYCLER_HANG=<load id> (core_test.c: that load's worker sleeps 2 s without a pass and without looking at Stop),
  * SRS_TEST_CYCLER_BOOT (run_record.c) and
  * SRS_TEST_CYCLER_WATCHDOG=<seconds> (instead of 10), SRS_TEST_CYCLER_FAULT_AT_STOP=1 (the pass cut short by Stop reports one
- * wrong result: a wrong result found just before Stop).
+ * wrong result: a wrong result found just before Stop), SRS_TEST_PROC_ROOT (irq_map.c's made-up /proc/interrupts; under
+ * SRS_TESTING=1 without it no interrupt snapshot is taken at all).
+ *
+ * 4.3 Task 29: the interrupt note. Each step reads /proc/interrupts once per loaded CPU just before its load starts and once
+ * just after it ends (irq_snap_take; never during the step); irq_core_note says when that CPU also handled most of one
+ * device's interrupts ("core 3 also handled most of the NVMe interrupts during this test (41,000) - ..."). cc_render draws
+ * it on its own line under the core's row. Informational only: never a row state, a verdict, a colour or the run record
+ * (so never Resume or Boot Check). cycler.h has no row field for it, so it lives here, for this process's own run only.
  *
  * One run at a time on the PC: a run holds flock(LOCK_EX) on core-cycler.lock in the state folder for as long as it goes
  * (the lock = "its owner is alive", whatever happens to pid numbers). The record carries the pid, the boot_id and the
@@ -44,6 +51,7 @@
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (its child process or srs-burnerd) */
 #include "load_gate.h"      /* 4.0: lg_blocked(LG_CYCLER) - the CO search, Memory Test, a CPU check (contract section 7) */
 #include "live_note.h"      /* 4.0 chain D: srs_live_note() */
+#include "irq_map.h"        /* 4.3 Task 29: irq_snap_take, irq_core_note */
 
 #include <ctype.h>
 
@@ -614,6 +622,50 @@ static void poll_mce_rec(void)
  * ====================================================================== */
 static int stopping(void) { return __atomic_load_n(&g.stop, __ATOMIC_ACQUIRE); }
 
+/* ---- 4.3 Task 29: the interrupt note (see the top of the file) ---- */
+#define IRQ_CPUS 4                      /* loaded CPUs of one step read at most (a core's threads) */
+static char g_irq[CT_MAX_CORES][240];   /* g_mu: row -> its note, "" = none; cleared when a run starts or resumes (begin) */
+static int g_irq_core[CT_MAX_CORES];    /* g_mu: the core of that row when its note was written */
+extern int cc_test_irq_reads;
+int cc_test_irq_reads;                  /* tests: /proc/interrupts snapshots taken */
+
+/* may a snapshot read /proc/interrupts? Always, except under SRS_TESTING=1 without irq_map.c's made-up root (its own rule:
+   SRS_TEST_PROC_ROOT absolute, under 200 characters): a test never reads the real file */
+static int irq_ok(void)
+{
+    const char *r = getenv("SRS_TEST_PROC_ROOT");
+    return !testing() || (r && r[0] == '/' && strlen(r) < 200);
+}
+
+/* the step's loaded CPUs, read once each (s[0 .. n)); returns n, 0 = none read */
+static int irq_take(const int *cpus, int ncpu, irq_snap *s)
+{
+    int i, n = ncpu < IRQ_CPUS ? ncpu : IRQ_CPUS;
+    if (!s || !irq_ok()) return 0;
+    for (i = 0; i < n; i++) {
+        irq_snap_take(cpus[i], &s[i]);
+        __atomic_add_fetch(&cc_test_irq_reads, 1, __ATOMIC_RELAXED);
+    }
+    return n;
+}
+
+/* the first loaded CPU's note over the step, worded for the row's core: irq_core_note names the CPU ("core 9 ..."); when
+   that is not the core's number, "core 4 (CPU 9) ...". 1 = a note */
+static int irq_note(const irq_snap *a, const irq_snap *b, int n, const int *cpus, int core, char *out, size_t on)
+{
+    char t[240], pre[24];
+    int i;
+    size_t l;
+    for (i = 0; i < n; i++) {
+        if (!irq_core_note(&a[i], &b[i], cpus[i], t, sizeof t)) continue;
+        l = (size_t)snprintf(pre, sizeof pre, "core %d ", cpus[i]);
+        if (cpus[i] != core && !strncmp(t, pre, l)) snprintf(out, on, "core %d (CPU %d) %s", core, cpus[i], t + l);
+        else snprintf(out, on, "%s", t);
+        return 1;
+    }
+    return 0;
+}
+
 /* g_mu held */
 static void set_status_step(int ri, int ts, int load, double left)
 {
@@ -655,8 +707,10 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
     step_ctx sc;
     ctest_req rq;
     ctest_out out;
-    int rc;
+    int rc, nirq = 0;
     cc_row *r = &g.st.row[ri];
+    irq_snap *irq = NULL;   /* 4.3 Task 29: [0, IRQ_CPUS) before the load, [IRQ_CPUS, 2 IRQ_CPUS) after (about 70 KB each) */
+    char inote[240] = "";
 
     pthread_mutex_lock(&g_mu);
     g.step_t0 = now_s();
@@ -669,6 +723,7 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
         record_fail_end();
         return 2;
     }
+    if (irq_ok() && (irq = malloc(2 * IRQ_CPUS * sizeof *irq))) nirq = irq_take(cpus, ncpu, irq);   /* before the time stamp below */
     pthread_mutex_lock(&g_mu);
     g.step_t0 = now_s();   /* ctest_run's own start follows at once: a machine-check error's time counts from here */
     pthread_mutex_unlock(&g_mu);
@@ -690,8 +745,16 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
     rq.arg = &sc;
     rq.fault_at_stop = g.fault_at_stop;
     ctest_run(&rq, &out);
+    if (nirq && irq_take(cpus, nirq, irq + IRQ_CPUS) == nirq) irq_note(irq, irq + IRQ_CPUS, nirq, cpus, r->core, inote, sizeof inote);
+    free(irq);
 
     pthread_mutex_lock(&g_mu);
+    /* the note of a step whose load ran (a pass, a failure, Stop): the row's first note in this run is kept. Never a state */
+    if (inote[0] && ri >= 0 && ri < CT_MAX_CORES && !g_irq[ri][0] && out.verdict != CTEST_NOPIN && out.verdict != CTEST_NOLOAD &&
+        out.verdict != CTEST_NOTHREAD && out.verdict != CTEST_BADREQ) {
+        snprintf(g_irq[ri], sizeof g_irq[ri], "%s", inote);
+        g_irq_core[ri] = r->core;
+    }
     switch (out.verdict) {
     case CTEST_PASS: rc = 0; break;
     case CTEST_STOP: rc = 2; break;
@@ -1023,6 +1086,7 @@ static int begin(char *why, size_t n, int old_unchecked, const char *old_why, in
     g.st.stopped = 0;
     g.st.late_skipped = 0;
     g.st.rec_kind = CC_REC_NONE;
+    memset(g_irq, 0, sizeof g_irq);   /* 4.3 Task 29: a new (or resumed) run: no interrupt note yet */
     g.st.end_why[0] = 0;
     g.rec_err[0] = 0;
     g.st.step_left_s = g.st.late_left_s = 0;
@@ -1384,6 +1448,17 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         else snprintf(cc[7], sizeof cc[7], "-");
         so_row(o, 8, (const char *const[]){ cc[0], cc[1], cc[2], cc[3], cc[4], cc[5], cc[6], cc[7] },
                (const int[]){ C_VALUE, C_GRAY, C_GRAY, col, col == C_RED ? C_RED : C_GRAY, r->mce ? C_RED : C_BLACK, C_TEAL, C_BLACK });
+        if (st->rec_kind == CC_REC_NONE && i < CT_MAX_CORES) {   /* 4.3 Task 29: this process's own run (cc_tick), never a record */
+            char note[240];
+            pthread_mutex_lock(&g_mu);
+            snprintf(note, sizeof note, "%s", g_irq_core[i] == r->core ? g_irq[i] : "");
+            pthread_mutex_unlock(&g_mu);
+            if (note[0]) {
+                so_t(o, C_GRAY, "        Interrupts: ");
+                so_t(o, C_GRAY, note);
+                so_par(o);
+            }
+        }
     }
     so_par(o);
     if (st->errors_checked) {

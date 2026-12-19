@@ -6,6 +6,13 @@
  * array allocated once at the start (it never moves), and are never changed after they are published, so cpk_tick hands
  * the array itself to the caller. The runner lets go of cpu-check.lock itself when the check ends; cpk_tick joins it.
  *
+ * 4.3 Task 29: the interrupt note. A step that loads one core alone (every Clock stretch step, V/F's one-core steps) reads
+ * /proc/interrupts for that core's loaded CPU once just before the step starts and once just after its load ends
+ * (irq_snap_take; never during the step, never for Boost or Efficiency, whose steps load several cores); irq_core_note's
+ * sentence is kept per core (cpk_irq_note) and printed under the core's line. Informational only: never in warn, the
+ * status, cpk_result, a verdict or the record. Under SRS_TESTING=1 a snapshot needs irq_map.c's made-up root
+ * (SRS_TEST_PROC_ROOT): without it none is taken, so a test never reads the real /proc/interrupts.
+ *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "cpu_checks.h"
@@ -17,6 +24,7 @@
 #include "tjson.h"
 #include "live_note.h"   /* 4.0 chain D: srs_live_note() */
 #include "bench_cmp.h"   /* 4.3 Task 20: Efficiency's vs last / vs best (bench_cmp.c is in T43LIB: link-clean) */
+#include "irq_map.h"     /* 4.3 Task 29: irq_snap_take, irq_core_note (irq_map.c is in T43LIB: link-clean) */
 
 #include <dirent.h>
 #include <errno.h>
@@ -598,6 +606,7 @@ static struct {
     char eff_cmp[900];          /* 4.3 Task 20: see cpk_status */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
     cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
+    int nirq; cpk_irq irq[CPK_IRQ_NOTES];   /* 4.3 Task 29: the cores' interrupt notes (under mu) */
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
 /* warn = the parts that are set, "; " between them; CPK_WARN_LEN holds them all whole (each part at its longest, three
@@ -1370,6 +1379,7 @@ static char *stretch_report_text(const cpk_status *st)
         fprintf(f, "Core %d: %s\n          effective %s, requested %s, timed chain %s; machine checks %s%s%s%s\n", r[i].core, w, eff, req, wk, mc,
                 r[i].mce_boundary ? " (some around the step boundary)" : "", r[i].wrong ? "; WRONG RESULT or not responding" : "",
                 r[i].stopped_early ? "; stopped early (a partial step)" : "");
+        if (cpk_irq_note(st, r[i].core)[0]) fprintf(f, "          Interrupts: %s\n", cpk_irq_note(st, r[i].core));   /* 4.3 Task 29 */
     }
     if (!nr) fputs("(no rows)\n", f);
     mce_line_file(f, st);
@@ -1400,6 +1410,7 @@ static char *vf_report_text(const cpk_status *st)
     for (i = 0; i < nv; i++) {
         cpk_vf_words(&v[i], w, sizeof w);
         fprintf(f, "%s\n", w);
+        if (cpk_irq_note(st, v[i].core)[0]) fprintf(f, "          Interrupts: %s\n", cpk_irq_note(st, v[i].core));   /* 4.3 Task 29 */
     }
     mce_line_file(f, st);
     fputs("Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
@@ -1565,6 +1576,55 @@ int cpk_save(const cpk_status *st, char *path, size_t pn)
 
 /* ---------------------------------------------------------------- the runner */
 
+/* ---- 4.3 Task 29: the interrupt note (see the top of the file) ---- */
+extern int cpk_test_irq_reads;
+int cpk_test_irq_reads;   /* tests: /proc/interrupts snapshots taken */
+
+/* may a snapshot read /proc/interrupts? Always, except under SRS_TESTING=1 without irq_map.c's made-up root (its own rule:
+   SRS_TEST_PROC_ROOT absolute, under 200 characters): a test never reads the real file */
+static int irq_ok(void)
+{
+    const char *r = getenv("SRS_TEST_PROC_ROOT");
+    return !testing() || (r && r[0] == '/' && strlen(r) < 200);
+}
+
+static void irq_take(int cpu, irq_snap *s)
+{
+    irq_snap_take(cpu, s);
+    __atomic_add_fetch(&cpk_test_irq_reads, 1, __ATOMIC_RELAXED);
+}
+
+/* the note over a step, worded for the core: irq_core_note names the CPU ("core 9 ..."); when that is not the core's number,
+   "core 4 (CPU 9) ...". 1 = a note */
+static int irq_note(const irq_snap *a, const irq_snap *b, int cpu, int core, char *out, size_t on)
+{
+    char t[CPK_IRQ_NOTE_LEN], pre[24];
+    size_t l;
+    if (!irq_core_note(a, b, cpu, t, sizeof t)) return 0;
+    l = (size_t)snprintf(pre, sizeof pre, "core %d ", cpu);
+    if (cpu != core && !strncmp(t, pre, l)) snprintf(out, on, "core %d (CPU %d) %s", core, cpu, t + l);
+    else snprintf(out, on, "%s", t);
+    return 1;
+}
+
+/* g.mu held: a core's first note is kept (V/F loads a core alone in more than one step) */
+static void irq_keep_locked(int core, const char *text)
+{
+    int i;
+    for (i = 0; i < g.nirq; i++) if (g.irq[i].core == core) return;
+    if (g.nirq >= CPK_IRQ_NOTES) return;
+    g.irq[g.nirq].core = core;
+    snprintf(g.irq[g.nirq].text, sizeof g.irq[g.nirq].text, "%s", text);
+    g.nirq++;
+}
+
+const char *cpk_irq_note(const cpk_status *st, int core)
+{
+    int i;
+    for (i = 0; st && i < st->nirq && i < CPK_IRQ_NOTES; i++) if (st->irq[i].core == core) return st->irq[i].text;
+    return "";
+}
+
 static int step_tick(void *arg, double elapsed_s, double left_s)
 {
     (void)arg; (void)elapsed_s;
@@ -1633,8 +1693,11 @@ static void *runner(void *arg)
         char cw[200];
         int wrong = 0, dnr = 0, early = 0, stretch = g.kind == CPK_STRETCH, eff = g.kind == CPK_EFF, lo = g.st_lo[k - 1], hi = g.st_hi[k - 1];
         double t0s, spin = -1;
-        char wk_why[160] = "";
+        char wk_why[160] = "", inote[CPK_IRQ_NOTE_LEN] = "";
+        irq_snap *irq = NULL;   /* 4.3 Task 29: [0] before the step, [1] after its load (about 70 KB each) */
         if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&g.mu); g.stopped = 1; pthread_mutex_unlock(&g.mu); break; }
+        if ((stretch || g.kind == CPK_VF) && hi - lo == 1 && irq_ok() && (irq = malloc(2 * sizeof *irq)))
+            irq_take(g.sel_cpu[lo], &irq[0]);   /* one core alone: its loaded CPU, before the step is shown as started */
         pthread_mutex_lock(&g.mu);
         g.step = k; g.load = g.st_load[k - 1]; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
         if (stretch) snprintf(g.status, sizeof g.status, "%s: core %d of %d (Core %d), one thread", kind_name(g.kind), k, g.nsteps, g.sel_core[k - 1]);
@@ -1680,9 +1743,17 @@ static void *runner(void *arg)
             rq.stop = &g.stop; rq.tick = step_tick;
             ctest_run(&rq, &out);
         }
+        if (irq) {   /* the load ran (a pass, a wrong result, a hang, Stop): read again, and the note if there is one */
+            if (out.verdict == CTEST_PASS || out.verdict == CTEST_STOP || out.verdict == CTEST_WRONG || out.verdict == CTEST_HANG) {
+                irq_take(g.sel_cpu[lo], &irq[1]);
+                irq_note(&irq[0], &irq[1], g.sel_cpu[lo], g.sel_core[lo], inote, sizeof inote);
+            }
+            free(irq);
+        }
         pthread_mutex_lock(&g.mcmu);   /* "load = -1" under mcmu: the sampler cannot be counting this step's log meanwhile */
         pthread_mutex_lock(&g.mu);
         g.load = -1;
+        if (inote[0]) irq_keep_locked(g.sel_core[lo], inote);
         if (stretch) snprintf(cw, sizeof cw, "Core %d", g.sel_core[k - 1]);   /* one core per step: never "one of Cores ..." */
         else cores_words(cw, sizeof cw, lo, hi);
         switch (out.verdict) {
@@ -1964,6 +2035,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.stopped = g.wrong = g.mce_total = 0;
     g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.kind_warn[0] = 0;
     g.busy_warn[0] = g.busy_prog[0] = 0; g.busy_core_pct = 0;
+    g.nirq = 0;   /* 4.3 Task 29: no interrupt note yet */
     snprintf(g.kind_warn, sizeof g.kind_warn, "%s", knote);
     g.have_cpu0 = 0; g.other_max = 0;
     g.nsrs = 0; g.srs_scan = 0; memset(&g.other_win, 0, sizeof g.other_win);
@@ -2006,6 +2078,8 @@ int cpk_tick(cpk_status *st)
     snprintf(st->live_note, sizeof st->live_note, "%s", g.live_note);
     snprintf(st->busy_prog, sizeof st->busy_prog, "%s", g.busy_prog); st->busy_core_pct = g.busy_core_pct;
     st->npts = g.npts; st->pts = g.pts;
+    st->nirq = g.nirq;
+    memcpy(st->irq, g.irq, (size_t)g.nirq * sizeof g.irq[0]);
     pthread_mutex_unlock(&g.mu);
     return st->running;
 }
