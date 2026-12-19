@@ -17,14 +17,15 @@
 
 ### Tests
 
-- `tests/bench_cmp_unit.c` (`make test-bench-cmp`, 313 checks):
+- `tests/bench_cmp_unit.c` (`make test-bench-cmp`, 316 checks):
   - `t_cond_note`: the exact note "conditions differed: tuned profile powersave → throughput-performance". It also
     covers these cases:
     - when this run's own saved line has no conditions, there is no note (even if conditions were captured in the
       process);
     - when the run is not in the file, its conditions come from the run-start copy, or else are read now.
   - `t_cond_note_long`: when many conditions differ, the note fits its 200-byte field and keeps only whole parts
-    ("governor powersave → performance"). The parts that do not fit are left out, without a "..." mark.
+    ("governor powersave → performance"). When parts do not fit, they are left out and the note ends with "; ...",
+    like the settings note's ", ...". A note that fits whole has no mark.
   - `t_cond_old_rows`: a 9-column file gives no note and no error, and the numbers are unchanged.
   - `t_cond_same`: no note when the conditions are the same. A `cond` that does not decode, `-`, or a token too long to
     keep whole counts as unknown: the run still counts, but there is no note.
@@ -104,7 +105,8 @@ powersave → throughput-performance", or empty). Task 36 sets the exact key nam
     - either side is `-` or does not decode;
     - the comparison is `legacy`;
     - nothing differs.
-  - Long texts keep whole parts only; nothing is cut inside the "→".
+  - A long text keeps whole parts only, so nothing is cut inside the "→". When parts were left out, it ends with
+    "; ...", like `settings_note`'s ", ...", and still fits the 200 bytes.
 - **How to show it.** Show it like `settings_note`: one plain line under the row's comparison when it is not empty, in
   the GUI, in the text output and in the report. When both notes are set, show both. It is a note and never colours a
   cell. In JSON, put it next to the settings note.

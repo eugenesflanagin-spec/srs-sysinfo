@@ -994,13 +994,16 @@ static void t_cond_note(void)
     CHECK(c.have_last && c.cond_note[0] == 0);
 }
 
-/* many differences: the note keeps whole parts only (never cut inside the arrow) and fits its field */
+/* many differences: the note keeps whole parts only (never cut inside the arrow), ends with "; ..." when parts were left
+   out (like settings_note's ", ..."), and fits its field; a note that fits whole has no mark */
 static void t_cond_note_long(void)
 {
     bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
+    bcmp_row r1 = mkrow("aes-hw 1 thread", 55, BCMP_HIGHER_BETTER);
     bcmp_cmp c;
     char line[1200], *p, *part, *save = NULL, body[200];
-    int parts = 0, whole = 1;
+    size_t len;
+    int parts = 0, whole = 1, mark = 0;
     fresh("cond_note_long");
     snprintf(line, sizeof line, "2026-12-15 12:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t100\t1\t"
              "gov=powersave;epp=power;boost=0;min=400;max=3000;hwmax=5053;tuned=a-very-long-made-up-tuned-profile-name-one;"
@@ -1011,18 +1014,32 @@ static void t_cond_note_long(void)
              "sched=scx_lavd;thp=always;io=-\n", OPT, bcmp_flavour());
     append_file("bench-rows.tsv", line);
     CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
-    CHECK(strlen(c.cond_note) < sizeof c.cond_note);
+    len = strlen(c.cond_note);
+    CHECK(len < sizeof c.cond_note);
     CHECK(!strncmp(c.cond_note, "conditions differed: tuned profile a-very-long-made-up-tuned-profile-name-one \xe2\x86\x92 "
                    "a-very-long-made-up-tuned-profile-name-two; governor powersave \xe2\x86\x92 performance", 150));
-    /* every part is whole: "<what> <then> → <now>", and some parts were left out (the full text is far longer) */
+    /* the mark: parts were left out (the full text is far longer) */
+    CHECK(len > 5 && STREQ(c.cond_note + len - 5, "; ..."));
+    CHECK(!strstr(c.cond_note, "THP"));   /* the last kind in the order did not fit */
+    /* every part before the mark is whole: "<what> <then> → <now>" */
     snprintf(body, sizeof body, "%s", c.cond_note + strlen("conditions differed: "));
     for (part = strtok_r(body, ";", &save); part; part = strtok_r(NULL, ";", &save)) {
+        if (STREQ(part, " ...")) { mark++; continue; }
+        if (mark) whole = 0;   /* nothing after the mark */
         parts++;
         p = strstr(part, " \xe2\x86\x92 ");
         if (!p || !p[5] || p[5] == ' ') whole = 0;
     }
-    CHECK(whole && parts >= 2 && parts < 8);
-    CHECK(!strstr(c.cond_note, "THP"));   /* the last kind in the order did not fit */
+    CHECK(whole && mark == 1 && parts >= 2 && parts < 8);
+    /* a two-part note that fits: no mark */
+    snprintf(line, sizeof line, "2026-12-15 12:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw 1 thread\t50\t1\t%s\n", OPT, bcmp_flavour(),
+             "gov=powersave;epp=-;boost=1;min=-;max=-;hwmax=-;tuned=powersave;sched=-;thp=-;io=-");
+    append_file("bench-rows.tsv", line);
+    snprintf(line, sizeof line, "2026-12-15 13:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw 1 thread\t55\t1\t%s\n", OPT, bcmp_flavour(),
+             "gov=performance;epp=-;boost=1;min=-;max=-;hwmax=-;tuned=throughput-performance;sched=-;thp=-;io=-");
+    append_file("bench-rows.tsv", line);
+    CHECK(bcmp_compare("crypto", OPT, &r1, &c) == 1);
+    CHECK(STREQ(c.cond_note, NOTE_PS_TP "; governor powersave \xe2\x86\x92 performance"));
 }
 
 /* a file from before Task 35 (9 columns): read as before, no note, no error */

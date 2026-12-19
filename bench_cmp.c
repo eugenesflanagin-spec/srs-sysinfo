@@ -430,11 +430,23 @@ static void cond_note(const char *then_tok, const char *self, bcmp_cmp *c)
         self = tok;
     }
     if (rc_decode(self, &now) != 0) return;
-    /* rc_diff adds whole parts only (never cuts inside the arrow); parts that do not fit are left out */
-    if (rc_diff(&then, &now, c->cond_note + pre, sizeof c->cond_note - pre) > 0 && c->cond_note[pre])
+    /* rc_diff adds whole parts only (never cuts inside the arrow) and stops at the first that does not fit, but returns
+       the full count. Its parts are joined by "; " and no value holds a ';' (both sides came through rc_decode, which
+       splits on it), so counting "; " counts the parts written. When some were left out: whole parts into 5 bytes less,
+       then "; ..." (like settings_note's ", ..."); the note still fits cond_note */
+    {
+        size_t room = sizeof c->cond_note - pre;
+        char *body = c->cond_note + pre;
+        int k = rc_diff(&then, &now, body, room), parts = 1;
+        const char *q = body;
+        if (k <= 0 || !body[0]) { c->cond_note[0] = 0; return; }
+        while ((q = strstr(q, "; "))) { parts++; q += 2; }
+        if (parts < k) {
+            rc_diff(&then, &now, body, room - 5);
+            snprintf(body + strlen(body), room - strlen(body), "%s", body[0] ? "; ..." : "...");
+        }
         memcpy(c->cond_note, COND_PRE, pre);
-    else
-        c->cond_note[0] = 0;
+    }
 }
 
 int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c)
