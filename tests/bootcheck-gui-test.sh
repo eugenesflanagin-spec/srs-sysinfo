@@ -12,7 +12,8 @@
 # one row (only that item kept); the boot unit's status line (off: shown; on: not shown); no good settings ("Mark as my good
 # settings?"); nothing stored (opening the page makes no folder and writes no options); Show older boots (the list, any
 # boot against the one before it); a checkbox (boot-check.conf written only when it is clicked); the Overview row's
-# words; identifiers hidden (the command line's UUID), never a boot ID.
+# words; the classic view without --gui-new (what the notification starts); identifiers hidden (the command line's UUID),
+# never a boot ID.
 #
 # SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
 # folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
@@ -86,13 +87,14 @@ good() {
     snap "$D/good.snap" 0 $IDG 3 'item root 1 bios.version 1817' 'item root 1 mem.interleave on' 'item user 1 cpu.co.3 -15' \
         'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet'
 }
-# gui TAG [VAR=VALUE ...]: srs-gui on the Boot Check page under xvfb-run; its dump in $TMP/dump-TAG (DUMP=)
+# gui TAG [VAR=VALUE ...]: srs-gui on the Boot Check page under xvfb-run; its dump in $TMP/dump-TAG (DUMP=). With --gui-new
+# unless GUI_NEW is set (GUI_NEW= : exactly what the notification starts, srs-gui --gui-open=bootcheck)
 gui() {
     local tag=$1; shift
     DUMP=$TMP/dump-$tag
     rm -f "$DUMP"
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_BOOTCHECK_DUMP="$DUMP" "$@" \
-        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new --gui-open=bootcheck >"$TMP/gui-$tag.out" 2>&1
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" ${GUI_NEW---gui-new} --gui-open=bootcheck >"$TMP/gui-$tag.out" 2>&1
     GRC=$?
     [ "$GRC" = 0 ] || bad "$tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-$tag.out")"
     [ -s "$DUMP" ] || { bad "$tag: no dump"; : >"$DUMP"; }
@@ -155,6 +157,7 @@ exec {LFD}>&-
 has 'message Nothing of this start-up has been read yet, so there is nothing to mark as good; try again in a minute.' \
     && ok "the CLI's refusal sentence" || bad "refusal: $(grep '^message' "$DUMP")"
 has 'button-accept Mark as my good settings?' && ok "no good settings: the button reads Mark as my good settings?" || bad "button: $(grep '^button-accept' "$DUMP")"
+has 'overview -2 hidden' && ok "Overview row hidden: no good settings and a normal ending (nothing to look at)" || bad "overview: $(grep '^overview' "$DUMP")"
 
 echo "== Keep on one row"
 fresh keep; stored; good
@@ -179,6 +182,8 @@ gui empty
 [ ! -e "$XDG_CONFIG_HOME/srs/boot-check.conf" ] && ok "no boot-check.conf" || bad "boot-check.conf written"
 grep -q '^parts-boot read now from srs-root' "$DUMP" && ok "the boot settings: read now from srs-root's data, not stored yet" || bad "parts: $(grep '^parts' "$DUMP")"
 has 'overview -2 hidden' && ok "Overview row hidden (nothing stored for this start-up)" || bad "overview: $(grep '^overview' "$DUMP")"
+has 'item bios.version|BIOS version|1817' && ok "read now from the made-up srs-root data: BIOS version 1817" || bad "bios item: $(grep '^item bios' "$DUMP")"
+grep -q '^item cpu.model|.*|Made-Up AMD Ryzen Test 8-Core Processor$' "$DUMP" && ok "read now from the made-up /proc: the CPU model" || bad "cpu item: $(grep '^item cpu.model' "$DUMP")"
 
 echo "== Show older boots"
 fresh older; stored; good
@@ -190,10 +195,17 @@ has 'older-row cpu.co.3|Curve Optimizer core 3|-15|+5' && has 'older-row mem.int
 
 echo "== a checkbox writes the options only when clicked"
 fresh check; stored; good
+printf 'notify_clean=0\nnotify_software=1\n' >"$XDG_CONFIG_HOME/srs/boot-check.conf"
 gui check SRS_TEST_BOOTCHECK_CLICK=clean
-grep -qx 'notify_clean=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null && grep -qx 'notify_software=0' "$XDG_CONFIG_HOME/srs/boot-check.conf" \
-    && ok "Also tell me after a normal shutdown: notify_clean=1 saved" || bad "boot-check.conf: $(cat "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null)"
-has 'check-clean 1' && ok "the checkbox shows it" || bad "check: $(grep '^check-' "$DUMP")"
+grep -qx 'notify_clean=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null && grep -qx 'notify_software=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" \
+    && ok "Also tell me after a normal shutdown: notify_clean=1 saved, notify_software=1 kept" || bad "boot-check.conf: $(cat "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null)"
+has 'check-clean 1' && has 'check-software 1' && ok "the checkboxes show both" || bad "check: $(grep '^check-' "$DUMP")"
+
+echo "== the classic view, no --gui-new (what the notification's Open Boot Check starts)"
+fresh classic; stored; good
+printf '[SRSDEF]\nTheme=Light\nClassic View=1\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+GUI_NEW= gui classic
+has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && ok "srs-gui --gui-open=bootcheck from the classic view opens the page" || bad "classic: $(head -3 "$DUMP")"
 
 srs_rt_check && nok=$((nok + 1)) || { bad "the real runtime folder changed"; }
 echo "bootcheck-gui-test: $nok ok, $nbad FAIL"

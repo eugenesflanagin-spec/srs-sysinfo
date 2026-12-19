@@ -38,6 +38,15 @@ int (*bootcheck_bootroot_on)(void);
 #define BCG_BOOTROOT_OFF "Refresh root data at boot is off: BIOS, memory timings and the last start-up's ending need it"
 #define BCG_AGAIN "Press \"These are my good settings\" again"
 
+/* the page's labels; it sits under the tab's own button row (Re_fresh, _Copy, _Guide, Open in _window), so its letters
+   are checked with that row's */
+/* MNEMONIC-MENU: bootcheck-page */
+static const char *const LBL_ACCEPT[2] = { "_Mark as my good settings?", "_These are my good settings" };
+static const char *const LBL_OLDER = "Show _older boots...";
+static const char *const LBL_AGAIN = "_Read again";
+static const char *const LBL_CHECK[2] = { "Also tell me after a normal _shutdown", "Also tell me about _kernel and boot-option changes" };
+/* MNEMONIC-END */
+
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
 
 enum { J_READ, J_ACCEPT, J_KEEP, J_OLDER };
@@ -169,6 +178,7 @@ static void set_busy(page *p, int busy)
     gtk_widget_set_sensitive(p->older, !busy);
     gtk_widget_set_sensitive(p->again, !busy);
     gtk_widget_set_sensitive(p->changes, !busy);
+    for (int i = 0; i < 2; i++) gtk_widget_set_sensitive(p->ck[i], !busy);
 }
 
 /* one job at a time: a press while one runs is refused (the buttons are greyed then anyway) */
@@ -424,7 +434,7 @@ static void show_all(page *p)
     }
     /* the buttons and the options (set without saving) */
     {
-        const char *al = p->have_good ? "_These are my good settings" : "_Mark as my good settings?";
+        const char *al = LBL_ACCEPT[p->have_good ? 1 : 0];
         gtk_button_set_label(GTK_BUTTON(p->accept), al);
         plain(al, b, sizeof b);
         dumpf(p, "button-accept %s", b);
@@ -702,14 +712,14 @@ GtkWidget *bootcheck_page_new(void)
     p->changes = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_box_pack_start(GTK_BOX(v), p->changes, FALSE, FALSE, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    p->accept = gtk_button_new_with_mnemonic("_Mark as my good settings?");
+    p->accept = gtk_button_new_with_mnemonic(LBL_ACCEPT[0]);
     gtk_widget_set_tooltip_text(p->accept, "Store this start-up's settings as your good settings: later start-ups are compared with them "
                                            "(sysreport-search boot-check --accept)");
     g_signal_connect(p->accept, "clicked", G_CALLBACK(on_accept), p);
-    p->older = gtk_button_new_with_mnemonic("Show _older boots...");
+    p->older = gtk_button_new_with_mnemonic(LBL_OLDER);
     gtk_widget_set_tooltip_text(p->older, "The stored start-ups (up to 30), each compared with the one before it");
     g_signal_connect(p->older, "clicked", G_CALLBACK(on_older), p);
-    p->again = gtk_button_new_with_mnemonic("_Read again");
+    p->again = gtk_button_new_with_mnemonic(LBL_AGAIN);
     gtk_widget_set_tooltip_text(p->again, "Read this start-up again now (nothing is stored)");
     g_signal_connect(p->again, "clicked", G_CALLBACK(on_again), p);
     gtk_box_pack_start(GTK_BOX(row), p->accept, FALSE, FALSE, 0);
@@ -719,10 +729,13 @@ GtkWidget *bootcheck_page_new(void)
     p->msg = lbl("", NULL);
     gtk_widget_set_no_show_all(p->msg, TRUE);
     gtk_box_pack_start(GTK_BOX(v), p->msg, FALSE, FALSE, 0);
-    p->ck[0] = gtk_check_button_new_with_mnemonic("Also tell me after a normal _shutdown");
+    p->ck[0] = gtk_check_button_new_with_mnemonic(LBL_CHECK[0]);
     gtk_widget_set_tooltip_text(p->ck[0], "The login notification also says how the last start-up ended when it ended normally");
-    p->ck[1] = gtk_check_button_new_with_mnemonic("Also tell me about _kernel and boot-option changes");
+    p->ck[1] = gtk_check_button_new_with_mnemonic(LBL_CHECK[1]);
     gtk_widget_set_tooltip_text(p->ck[1], "Software changes (kernel, command line, microcode, scheduler, firmware) also notify on their own");
+    bc_opts_load(&p->op);   /* the saved options at once (set before the handlers: opening saves nothing) */
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p->ck[0]), p->op.notify_clean);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p->ck[1]), p->op.notify_software);
     for (int i = 0; i < 2; i++) {
         p->ck_h[i] = g_signal_connect(p->ck[i], "toggled", G_CALLBACK(on_check), p);
         gtk_box_pack_start(GTK_BOX(v), p->ck[i], FALSE, FALSE, 0);
@@ -760,7 +773,7 @@ int bootcheck_overview_row(char *text, size_t n)
         const be_result *e = &now->end;
         int have_good = bc_good(good) == 0;
         bc_opts_load(&op);
-        if (!have_good) { snprintf(text, n, "No good settings marked yet"); lv = -1; }
+        if (!have_good) { snprintf(text, n, "No good settings marked yet"); lv = -2; }   /* (hidden unless the ending is bad) */
         else {
             int c;
             bc_compare(good, now, d);
@@ -771,7 +784,7 @@ int bootcheck_overview_row(char *text, size_t n)
         if (now->parts & BC_PART_END) {
             size_t l = strlen(text);
             if (be_notifies(e, 0)) { snprintf(text + l, n - l, "; the last start-up did not end normally"); lv = 2; }
-            else if (e->cls == BE_CLEAN) snprintf(text + l, n - l, "; the last start-up ended normally");
+            else if (e->cls == BE_CLEAN && lv != -2) snprintf(text + l, n - l, "; the last start-up ended normally");
         }
     }
     free(now); free(good); free(d);

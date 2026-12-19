@@ -13,9 +13,9 @@ Boot Check: srs-gui's page and its Overview row (4.3 part A, Task 9). Read only 
 - Opening the page stores nothing, makes no folder and never counts as being told; its reading runs in the background
   (up to a minute when the system journal has to be read) and the buttons wait for it. Identifiers are masked; boot IDs
   are never shown.
-- **The Overview's "Is my PC OK?" list has a Boot Check line** once this start-up is stored: "No changes", "N settings
-  changed since your good settings" or "No good settings marked yet", and whether the last start-up ended normally. It
-  uses only what is stored.
+- **The Overview's "Is my PC OK?" list has a Boot Check line** once this start-up is stored and good settings are
+  marked: "No changes" or "N settings changed since your good settings", and whether the last start-up ended normally
+  (without good settings, only when it did not). It uses only what is stored.
 - The command line, the `[bootcheck]` report item and the page now share one copy of the reading and the sentences.
 
 ### Release notes

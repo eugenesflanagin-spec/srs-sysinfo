@@ -8373,7 +8373,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         tb_add(tb, tool_btn(t, NULL, "_Hide unused", "!hide", "Hide or show sensors that read nothing (press again to show them)"));
         tb_add(tb, slog_gui_button());   /* 4.2.1: the CSV sensor log (sensor_log_gui.c; no Alt+letter is free) */
     }   /* MNEMONIC-END */
-    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page */
+    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page, bootcheck-page */
     t->reset_btn = tool_btn(t, "view-sort-ascending-symbolic", "Reset view", "!resetview",
                             "Put the tables back in the item's own order. Click a column heading to sort by it: "
                             "first click smallest or A first (\u25B2), second click largest or Z first (\u25BC).");
@@ -8605,6 +8605,19 @@ static void open_explain(void)
     t = tab_add(cat, "problems", 1);
     gtk_window_present(GTK_WINDOW(g_home->w->win));
     if (t && t->stack) explain_page_focus_line(gtk_stack_get_child_by_name(GTK_STACK(t->stack), "problems"));
+}
+
+/* 4.3: Boot Check (--gui-open=bootcheck: the login notification's "Open Boot Check"): Operating system > Boot Check on its
+   page. The page is only in the main window: from the classic view that window is opened first (as open_explain) */
+static void open_bootcheck(void)
+{
+    int cat;
+    if (!g_home) home_open(0);
+    if (!g_home) return;
+    cat = cat_of_id("bootcheck");
+    home_go(cat);
+    tab_add(cat, "bootcheck", 1);
+    gtk_window_present(GTK_WINDOW(g_home->w->win));
 }
 
 static void on_go_cat(GtkButton *b, gpointer d) { (void)b; home_go(GPOINTER_TO_INT(d)); }
@@ -10090,6 +10103,7 @@ int main(int argc, char **argv)
             else if (!strcmp(t, "idlookup")) open_tool(W_IDLOOKUP, 0);
             else if (!strcmp(t, "find")) open_tool(W_FIND, 0);
             else if (!strcmp(t, "explain")) open_explain();   /* 3.1: Problems and errors, the Explain a line box */
+            else if (!strcmp(t, "bootcheck")) open_bootcheck();   /* 4.3: the Boot Check page, also from the classic view */
             else if (!strcmp(t, "menu")) popup_menu(g_main->win);
             else if (!strcmp(t, "cudatoolkit")) g_idle_add(ctk_open_idle, GINT_TO_POINTER(0));   /* Options > NVIDIA CUDA toolkit */
             else if (!strcmp(t, "cudaask")) g_idle_add(ctk_open_idle, GINT_TO_POINTER(1));       /* the question before a CUDA run */

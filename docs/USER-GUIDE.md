@@ -622,6 +622,7 @@ The Overview starts with a line about the PC (board, Linux distribution, time si
 | **Memory in use** | Memory used by programs (cache does not count) | below 90 % / 90-94 % / 95 % and up |
 | **Sensor alarms** | Alarm flags of the hardware monitor chips | none / any flag set / - |
 | **CPU throttling** | Thermal throttling counters (shown only on CPUs that count them, such as Intel) | never / slowed down at least once / - |
+| **Boot Check** (4.3) | This start-up's stored Boot Check snapshot against your good settings, and how the last start-up ended ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)); shown only once this start-up is stored and good settings are marked, or when the last start-up did not end normally | no changes / settings changed since your good settings / the last start-up did not end normally |
 
 **Where the limits come from.** Each sensor's own limit wherever it publishes one:
 
@@ -2088,9 +2089,10 @@ terminal: `sysreport-search boot-check` ([CLI reference](CLI-REFERENCE.md#boot-c
 Reading can take up to a minute when srs-root's boot data is not there (SRS then reads the system journal itself); the
 buttons are greyed until it is done.
 
-**On the Overview.** *Is my PC OK?* gets a **Boot Check** line once this start-up is stored: "No changes", "N settings
-changed since your good settings" or "No good settings marked yet", followed by "the last start-up ended normally" or
-"the last start-up did not end normally". It uses only what is stored, so it adds no work to the Overview's refresh.
+**On the Overview.** *Is my PC OK?* gets a **Boot Check** line once this start-up is stored and your good settings are
+marked: "No changes" or "N settings changed since your good settings", followed by "the last start-up ended normally" or
+"the last start-up did not end normally". Without good settings the line appears only when the last start-up did not end
+normally. It uses only what is stored, so it adds no work to the Overview's refresh.
 
 For the BIOS, memory and ending items Boot Check needs srs-root's data from this start-up: Options -> *Refresh root data at
 boot* (the boot unit), or Menu -> Run as root once after each start-up. Without it those rows say "not read yet for this
