@@ -5,8 +5,10 @@
  * Tasks 26 / 30 / 34 / 37 add their functions. Built and run by: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include "x3d_cache.h"
 #include "irq_map.h"
@@ -14,8 +16,12 @@
 
 int main(void)
 {
+    char cwd[PATH_MAX], root[PATH_MAX + 64];
     setenv("SRS_TESTING", "1", 1);
-    setenv("SRS_TEST_SYSFS_ROOT", "tests/x3d_fixtures/no-such-root", 1);
+    /* absolute, as the test-root rule wants (a relative root counts as none and would read this PC's /sys) */
+    if (!getcwd(cwd, sizeof cwd)) { puts("x3d-t43-probe: no working folder"); return 1; }
+    snprintf(root, sizeof root, "%s/tests/x3d_fixtures/no-such-root", cwd);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
     setenv("SRS_TEST_PROC_ROOT", "tests/irq_fixtures/no-such-root", 1);
 
     x3d_info x;

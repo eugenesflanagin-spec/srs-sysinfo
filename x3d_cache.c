@@ -1,38 +1,380 @@
 /* x3d_cache.c - the X3D V-Cache panel (SRS 4.3, stream F1). See x3d_cache.h.
  *
- * Task 24: stubs that compile and find nothing (x3d_read returns -1, the item says "not built yet"); Task 25 fills them in.
+ * Reads, never writes: the L3 of every online CPU (/sys/devices/system/cpu/cpuN/cache/index3: id, size,
+ * shared_cpu_list; topology/core_id), the CPU's model name (/proc/cpuinfo), the amd_x3d_vcache driver's
+ * amd_x3d_mode file and amd-pstate's prefcore. No module is loaded, no driver bound, nothing is changed.
+ *
  * Facts from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): the L3 rule of
- * scripts/framework/ccd.sh and the amd_x3d_mode paths of src/sysfs.c and src/daemon/modes.c. Facts only, no code.
- * Writes through the srs_out callbacks only (no so_* call), so test links without sec_core.c still resolve.
+ * scripts/framework/ccd.sh (the CCDs are the distinct L3 caches, the V-Cache CCD is the one with the larger L3, equal L3
+ * of 64 MB or more on every CCD means V-Cache on all, the V-Cache CCD may be listed second) and the amd_x3d_mode paths of
+ * src/sysfs.c and src/daemon/modes.c. Facts only: the code below is SRS's own, nothing was copied.
+ *
+ * Writes through the srs_out callbacks only and calls no so_*, plat_* or bench.c function, so the test links that use
+ * only $(T43LIB) (tests/x3d_probe.c) still resolve. The test root follows plat_test_root's rule with its own copy.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "x3d_cache.h"
 #include "sec.h"
 
+#include <ctype.h>
+#include <dirent.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#define X3D_MAX_CPUS 8192
+
+/* the made-up root of a test: SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT under 200 characters (plat_test_root) */
+static const char *x3d_test_root(void)
+{
+    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
+    if (!t || strcmp(t, "1") || !r || r[0] != '/' || strlen(r) >= 200) return "";
+    return r;
+}
+
+/* first line of a small file, blanks at both ends cut off; 0 = read */
+static int read_line(const char *path, char *out, size_t n)
+{
+    FILE *f;
+    size_t l;
+    char *s;
+    if (!n) return -1;
+    out[0] = 0;
+    if (!(f = fopen(path, "r"))) return -1;
+    if (!fgets(out, (int)n, f)) { fclose(f); out[0] = 0; return -1; }
+    fclose(f);
+    for (s = out; *s && isspace((unsigned char)*s); s++) {}
+    if (s != out) memmove(out, s, strlen(s) + 1);
+    l = strlen(out);
+    while (l && isspace((unsigned char)out[l - 1])) out[--l] = 0;
+    return 0;
+}
+
+static int is_dir(const char *path)
+{
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    closedir(d);
+    return 1;
+}
+
+/* "98304K" -> 98304; "96M" -> 98304; a number without a unit is bytes; -1 = not a size */
+static long long size_kb(const char *s)
+{
+    char *e;
+    long long v = strtoll(s, &e, 10);
+    if (e == s || v < 0) return -1;
+    switch (*e) {
+    case 'K': case 'k': return v;
+    case 'M': case 'm': return v * 1024;
+    case 'G': case 'g': return v * 1024 * 1024;
+    case 0: return v / 1024;
+    default: return -1;
+    }
+}
+
+/* the CPU's model name from <root>/proc/cpuinfo ("" when not there) */
+static void read_model(const char *root, char *out, size_t n)
+{
+    char path[512], line[512];
+    FILE *f;
+    out[0] = 0;
+    snprintf(path, sizeof path, "%s/proc/cpuinfo", root);
+    if (!(f = fopen(path, "r"))) return;
+    while (fgets(line, sizeof line, f)) {
+        char *c, *v;
+        size_t l;
+        if (strncmp(line, "model name", 10) || !(c = strchr(line, ':'))) continue;
+        for (v = c + 1; *v == ' ' || *v == '\t'; v++) {}
+        l = strlen(v);
+        while (l && isspace((unsigned char)v[l - 1])) v[--l] = 0;
+        snprintf(out, n, "%s", v);
+        break;
+    }
+    fclose(f);
+}
+
+static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+/* the first "<dir>/<entry>/amd_x3d_mode" in name order whose entry starts with prefix ("" = any); 0 = found */
+static int find_mode_in(const char *dir, const char *prefix, char *out, size_t n)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    char **names = NULL;
+    size_t cnt = 0, cap = 0, i;
+    int found = -1;
+    if (!d) return -1;
+    while ((e = readdir(d))) {
+        char **p;
+        if (e->d_name[0] == '.' || strncmp(e->d_name, prefix, strlen(prefix))) continue;
+        if (cnt == cap) {
+            cap = cap ? cap * 2 : 16;
+            if (!(p = realloc(names, cap * sizeof *names))) break;
+            names = p;
+        }
+        if (!(names[cnt] = strdup(e->d_name))) break;
+        cnt++;
+    }
+    closedir(d);
+    if (cnt) qsort(names, cnt, sizeof *names, name_cmp);
+    for (i = 0; i < cnt; i++) {
+        if (found) {
+            snprintf(out, n, "%s/%s/amd_x3d_mode", dir, names[i]);
+            if (!access(out, F_OK)) found = 0;
+        }
+        free(names[i]);
+    }
+    free(names);
+    if (found && n) out[0] = 0;
+    return found;
+}
+
+/* path of the amd_x3d_mode file: the driver's devices first, then /sys/devices/platform/AMDI*; 0 = found */
+static int find_mode(const char *root, char *out, size_t n)
+{
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s/sys/bus/platform/drivers/amd_x3d_vcache", root);
+    if (!find_mode_in(dir, "", out, n)) return 0;
+    snprintf(dir, sizeof dir, "%s/sys/devices/platform", root);
+    return find_mode_in(dir, "AMDI", out, n);
+}
+
+typedef struct { int cpu, l3id, core; long long kb; char list[64]; } x3d_cpu;
+
+static int cpu_cmp(const void *a, const void *b)
+{
+    const x3d_cpu *x = a, *y = b;
+    return (x->cpu > y->cpu) - (x->cpu < y->cpu);
+}
+
+/* the same L3: the same id, or (no id file) the same shared_cpu_list */
+static int same_l3(const x3d_cpu *c, const x3d_ccd *d)
+{
+    if (c->l3id >= 0 || d->l3_id >= 0) return c->l3id == d->l3_id;
+    return !strcmp(c->list, d->cpus);
+}
+
+/* every online CPU with an L3, sorted by CPU number; returns the count (0 = none), *out malloc'd */
+static int read_cpus(const char *root, x3d_cpu **out)
+{
+    char dir[512], path[1024], v[128];
+    DIR *d;
+    struct dirent *e;
+    x3d_cpu *a = NULL;
+    int n = 0, cap = 0;
+    *out = NULL;
+    snprintf(dir, sizeof dir, "%s/sys/devices/system/cpu", root);
+    if (!(d = opendir(dir))) return 0;
+    while ((e = readdir(d)) && n < X3D_MAX_CPUS) {
+        const char *s = e->d_name;
+        x3d_cpu c;
+        char *end;
+        long num;
+        if (strncmp(s, "cpu", 3) || !isdigit((unsigned char)s[3])) continue;
+        num = strtol(s + 3, &end, 10);
+        if (*end || num < 0 || num > 1000000) continue;
+        memset(&c, 0, sizeof c);
+        c.cpu = (int)num;
+        snprintf(path, sizeof path, "%s/%s/online", dir, s);
+        if (!read_line(path, v, sizeof v) && !strcmp(v, "0")) continue;              /* offline: left out */
+        snprintf(path, sizeof path, "%s/%s/cache/index3/size", dir, s);
+        if (read_line(path, v, sizeof v) || (c.kb = size_kb(v)) <= 0) continue;      /* no L3: left out */
+        snprintf(path, sizeof path, "%s/%s/cache/index3/id", dir, s);
+        c.l3id = read_line(path, v, sizeof v) || !isdigit((unsigned char)v[0]) ? -1 : atoi(v);
+        snprintf(path, sizeof path, "%s/%s/cache/index3/shared_cpu_list", dir, s);
+        if (read_line(path, c.list, sizeof c.list)) c.list[0] = 0;                   /* cut safely to 63 characters */
+        snprintf(path, sizeof path, "%s/%s/topology/core_id", dir, s);
+        c.core = read_line(path, v, sizeof v) || !isdigit((unsigned char)v[0]) ? -2 - c.cpu : atoi(v);
+        if (n == cap) {
+            x3d_cpu *p;
+            cap = cap ? cap * 2 : 64;
+            if (!(p = realloc(a, (size_t)cap * sizeof *a))) break;
+            a = p;
+        }
+        a[n++] = c;
+    }
+    closedir(d);
+    if (n) qsort(a, (size_t)n, sizeof *a, cpu_cmp);
+    else { free(a); a = NULL; }
+    *out = a;
+    return n;
+}
 
 int x3d_read_at(const char *root, x3d_info *x)
 {
-    (void)root;
-    if (x) { memset(x, 0, sizeof *x); x->prefcore = -1; }
-    return -1;
+    x3d_cpu *c = NULL;
+    int nc, i, j, k, nv = 0, model_ok;
+    long long maxkb = 0;
+    char model[256], path[640], v[64];
+
+    if (!x) return -1;
+    memset(x, 0, sizeof *x);
+    x->prefcore = -1;
+    if (!root) root = "";
+
+    /* the CCDs: the distinct L3 caches of the online CPUs, in the order of their ids */
+    nc = read_cpus(root, &c);
+    for (i = 0; i < nc; i++) {
+        x3d_ccd *d = NULL;
+        for (j = 0; j < x->nccd; j++) if (same_l3(&c[i], &x->ccd[j])) { d = &x->ccd[j]; break; }
+        if (!d) {
+            if (x->nccd >= X3D_MAX_CCD) continue;
+            d = &x->ccd[x->nccd++];
+            d->l3_id = c[i].l3id;
+            d->l3_kb = c[i].kb;
+            snprintf(d->cpus, sizeof d->cpus, "%s", c[i].list);
+        }
+        d->nthreads++;
+        for (k = 0; k < i; k++) if (c[k].core == c[i].core && same_l3(&c[k], d)) break;   /* a core counted once */
+        if (k == i) d->ncores++;
+    }
+    free(c);
+    for (i = 1; i < x->nccd; i++) {                       /* ascending L3 id (insertion sort: stable, few CCDs) */
+        x3d_ccd t = x->ccd[i];
+        for (j = i; j > 0 && x->ccd[j - 1].l3_id > t.l3_id; j--) x->ccd[j] = x->ccd[j - 1];
+        x->ccd[j] = t;
+    }
+
+    /* which CCDs carry V-Cache (x3d-toggle's ccd.sh rule, with the model name as a second check) */
+    read_model(root, model, sizeof model);
+    for (i = 0; i < x->nccd; i++) if (x->ccd[i].l3_kb > maxkb) maxkb = x->ccd[i].l3_kb;
+    /* the model name, when readable, must say "X3D" - or, on more than one CCD, "AMD" (EPYC "X" parts carry no "X3D");
+       so an Intel or other big single L3 is never called V-Cache. Not readable: the L3 rule alone */
+    model_ok = !model[0] || strstr(model, "X3D") || (x->nccd > 1 && strstr(model, "AMD"));
+    if (x->nccd && model_ok && maxkb >= X3D_VCACHE_MIN_KB)
+        for (i = 0; i < x->nccd; i++)
+            if (x->ccd[i].l3_kb == maxkb) { x->ccd[i].vcache = 1; nv++; }   /* all equal: every CCD */
+    x->any_vcache = nv > 0;
+    x->all_vcache = nv > 0 && nv == x->nccd;
+
+    /* the cache preference switch, the driver, amd-pstate's preferred cores */
+    if (!find_mode(root, path, sizeof path)) {
+        x->mode_have = 1;
+        if (read_line(path, x->mode, sizeof x->mode)) x->mode[0] = 0;
+    }
+    snprintf(path, sizeof path, "%s/sys/bus/platform/drivers/amd_x3d_vcache", root);
+    x->driver_loaded = is_dir(path);
+    snprintf(path, sizeof path, "%s/sys/devices/system/cpu/amd_pstate/prefcore", root);
+    if (!read_line(path, v, sizeof v)) x->prefcore = !strcmp(v, "enabled") ? 1 : !strcmp(v, "disabled") ? 0 : -1;
+
+    return x->nccd ? 0 : -1;
 }
 
 int x3d_read(x3d_info *x)
 {
-    return x3d_read_at(NULL, x);
-}
-
-void x3d_render(struct srs_out *o, const x3d_info *x)
-{
-    (void)x;
-    if (!o) return;
-    o->text(o, C_GRAY, 0, 0, "not built yet");
-    o->par(o);
+    return x3d_read_at(x3d_test_root(), x);
 }
 
 int x3d_mode_value(char *out, size_t n)
 {
+    char path[640], v[64];
     if (out && n) out[0] = 0;
-    return 0;
+    if (find_mode(x3d_test_root(), path, sizeof path) || read_line(path, v, sizeof v)) return 0;
+    if (out && n) snprintf(out, n, "%s", v);
+    return 1;
+}
+
+/* ---- the [x3d] item body ---- */
+
+static void line(srs_out *o, int color, const char *s)
+{
+    o->text(o, color, 0, 0, s);
+    o->par(o);
+}
+
+static void mb(char *out, size_t n, long long kb)
+{
+    if (kb % 1024) snprintf(out, n, "%lld KB", kb);
+    else snprintf(out, n, "%lld MB", kb / 1024);
+}
+
+/* append to b (size n), cut at the end */
+static void addf(char *b, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void addf(char *b, size_t n, const char *fmt, ...)
+{
+    size_t l = strlen(b);
+    va_list ap;
+    if (l + 1 >= n) return;
+    va_start(ap, fmt);
+    vsnprintf(b + l, n - l, fmt, ap);
+    va_end(ap);
+}
+
+static const char *mode_text(const x3d_info *x) { return x->mode[0] ? x->mode : "not readable"; }
+
+void x3d_render(struct srs_out *o, const x3d_info *x)
+{
+    char b[1024], sz[32];
+    int i, n;
+
+    if (!o) return;
+    if (!x || x->nccd <= 0) { line(o, C_GRAY, "The CPU's cache layout could not be read from /sys."); return; }
+    if (!x->any_vcache) { line(o, C_VALUE, "This CPU has no 3D V-Cache."); return; }
+    n = x->nccd;
+
+    if (n == 1) {   /* one CCD (7800X3D, 9800X3D ...): the switch is shown, and that it does nothing here */
+        const x3d_ccd *d = &x->ccd[0];
+        mb(sz, sizeof sz, d->l3_kb);
+        snprintf(b, sizeof b, "3D V-Cache: yes. CCDs: 1. L3: %s on CCD 0 (%d %s, threads %s). ", sz, d->ncores,
+                 d->ncores == 1 ? "core" : "cores", d->cpus[0] ? d->cpus : "?");
+        if (x->mode_have)
+            addf(b, sizeof b, "Cache preference switch (amd_x3d_mode): %s. On a one-CCD CPU this switch has no effect.", mode_text(x));
+        else addf(b, sizeof b, "With one CCD there is nothing for a cache preference switch to choose between.");
+        line(o, C_VALUE, b);
+        return;
+    }
+
+    /* two or more CCDs: which has V-Cache, L3 and cores per CCD, the switch and what it means */
+    b[0] = 0;
+    if (x->all_vcache) {
+        if (n == 2) addf(b, sizeof b, "3D V-Cache: yes, both CCDs have V-Cache. CCDs: 2.");
+        else addf(b, sizeof b, "3D V-Cache: yes, all %d CCDs have V-Cache. CCDs: %d.", n, n);
+    } else {
+        int first = 1;
+        addf(b, sizeof b, "3D V-Cache: yes, on ");
+        for (i = 0; i < n; i++) if (x->ccd[i].vcache) { addf(b, sizeof b, "%sCCD %d", first ? "" : " and ", i); first = 0; }
+        addf(b, sizeof b, ". CCDs: %d.", n);
+    }
+    line(o, C_VALUE, b);
+
+    b[0] = 0;
+    for (i = 0; i < n; i++) {
+        mb(sz, sizeof sz, x->ccd[i].l3_kb);
+        addf(b, sizeof b, "%sCCD %d: %s%s", i ? "; " : "L3 per CCD: ", i, sz, x->ccd[i].vcache ? ", V-Cache" : "");
+    }
+    addf(b, sizeof b, ".");
+    line(o, C_VALUE, b);
+
+    b[0] = 0;
+    for (i = 0; i < n; i++)
+        addf(b, sizeof b, "%sCCD %d: %d %s, threads %s", i ? "; " : "Cores per CCD: ", i, x->ccd[i].ncores,
+             x->ccd[i].ncores == 1 ? "core" : "cores", x->ccd[i].cpus[0] ? x->ccd[i].cpus : "?");
+    addf(b, sizeof b, ".");
+    line(o, C_VALUE, b);
+
+    if (x->all_vcache) {   /* 9950X3D2-style: nothing to prefer, so no "prefers the V-Cache CCD" */
+        const char *every = n == 2 ? "both CCDs" : "every CCD";
+        if (x->mode_have)
+            snprintf(b, sizeof b, "Cache preference switch (amd_x3d_mode): %s. With V-Cache on %s this switch has nothing to "
+                     "choose between.", mode_text(x), every);
+        else snprintf(b, sizeof b, "With V-Cache on %s there is nothing for a cache preference switch to choose between.", every);
+        line(o, C_VALUE, b);
+        return;
+    }
+    if (!x->mode_have) {
+        if (!x->driver_loaded)
+            line(o, C_ORANGE, "Cache preference switch: the amd_x3d_vcache driver is not loaded (needed only on two-CCD X3D chips).");
+        else line(o, C_ORANGE, "Cache preference switch: the amd_x3d_vcache driver is loaded but shows no amd_x3d_mode setting.");
+        return;
+    }
+    snprintf(b, sizeof b, "Cache preference switch (amd_x3d_mode): %s.", mode_text(x));
+    line(o, C_VALUE, b);
+    line(o, C_VALUE, "What it means - cache: the scheduler prefers the V-Cache CCD; frequency: it prefers the faster CCD.");
+    if (x->prefcore == 1) line(o, C_VALUE, "Preferred cores (amd-pstate): on.");
+    else if (x->prefcore == 0)
+        line(o, C_ORANGE, "Preferred cores (amd-pstate): off - set CPPC Dynamic Preferred Cores to Driver in the BIOS for the "
+             "switch to work.");
 }
