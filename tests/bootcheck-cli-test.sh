@@ -290,6 +290,10 @@ has "Settings changed since your good settings" && has "BIOS version 1820 (was 1
 [ -e "$C/notify-pending.txt" ] && bad "a pending file is left behind" || ok "no pending file left behind"
 [ "$(gui_calls)" = 1 ] && ok "the stand-in was not run" || bad "the stand-in ran"
 wait_late "srs-gui missing"
+"$TIMEOUT" 60 "$SRS" boot-check --notify >"$TMP/out" 2>"$TMP/err"; rc=$?; clean_err "next login"
+[ $rc = 0 ] && [ "$(gui_calls)" = 2 ] && grep -qx "due bios.version" "$GUI_DIR/pending-2.txt" 2>/dev/null \
+    && ok "the next login (srs-gui there again) tells the same change" || bad "next login: exit $rc, calls $(gui_calls): $(cat "$TMP/err")"
+wait_late "next login"
 
 echo "== srs-root's boot data comes late: the desktop items now, the boot items once it comes"
 export SRS_TEST_BOOTCHECK_BOOT_ID=$ID5 SRS_TEST_BOOTCHECK_SETTLE_S=2 SRS_TEST_BOOTCHECK_LATE_S=6 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.5
@@ -304,11 +308,11 @@ wait $NPID; rc=$?; clean_err "late"
 [ $rc = 0 ] && ok "the login step: exit 0" || bad "late: exit $rc: $(cat "$TMP/err")"
 wait_late "late root data"
 secs=$((SECONDS - t0))
-[ "$(gui_calls)" = 3 ] && ok "srs-gui called twice more (the login step, then the late watch)" || bad "late: srs-gui called $(gui_calls) times in all (want 3)"
-P2=$GUI_DIR/pending-2.txt P3=$GUI_DIR/pending-3.txt
+[ "$(gui_calls)" = 4 ] && ok "srs-gui called twice more (the login step, then the late watch)" || bad "late: srs-gui called $(gui_calls) times in all (want 4)"
+P2=$GUI_DIR/pending-3.txt P3=$GUI_DIR/pending-4.txt
 grep -qx "due gpu1.power_cap_w" "$P2" && ! grep -q "^due bios" "$P2" && ok "first: the desktop item (gpu1.power_cap_w), no boot item" || bad "the login step's pending file: $(grep '^due' "$P2" 2>/dev/null)"
 grep -qx "due bios.version" "$P3" && ! grep -q "^due gpu" "$P3" && ok "then: only the boot item (bios.version)" || bad "the late pending file: $(grep '^due' "$P3" 2>/dev/null)"
-[ "$(sed -n 3p "$GUI_DIR/argv")" = "--boot-check-notify $C/notify-pending-late.txt" ] && ok "the late one has its own pending file" || bad "late argv: $(sed -n 3p "$GUI_DIR/argv")"
+[ "$(sed -n 4p "$GUI_DIR/argv")" = "--boot-check-notify $C/notify-pending-late.txt" ] && ok "the late one has its own pending file" || bad "late argv: $(sed -n 4p "$GUI_DIR/argv")"
 grep -qx 'parts 7' "$C"/boots/*-$ID5.snap 2>/dev/null && ok "the boot part (and srs-root's ending) stored when it came" || bad "late: stored parts $(grep '^parts' "$C"/boots/*-$ID5.snap 2>/dev/null)"
 [ $secs -le 15 ] && ok "done in ${secs} s (the late watch ended)" || bad "late: ${secs} s"
 export SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_LATE_S=2 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.3
@@ -322,7 +326,10 @@ run --accept; clean_err "accept during --notify"
 t1=$(date +%s.%N)
 el=$(python3 -I -c "import sys; print('%.2f' % (float(sys.argv[2]) - float(sys.argv[1])))" "$t0" "$t1")
 python3 -I -c "import sys; sys.exit(0 if float(sys.argv[1]) < 2 else 1)" "$el" && ok "--accept returned in ${el} s (never waits for the settle)" || bad "--accept took ${el} s"
-{ [ $rc = 0 ] || [ $rc = 1 ]; } && has "Marked this start-up's settings as your good settings." && ok "--accept: marked (exit $rc: the desktop items, read now, still differ)" || bad "--accept during --notify: exit $rc: $out $(cat "$TMP/err")"
+[ $rc = 1 ] && has "Marked this start-up's settings as your good settings." && ok "--accept: marked; exit 1 (a desktop item, read now, still differs)" || bad "--accept during --notify: exit $rc: $out $(cat "$TMP/err")"
+sec=$(section "Changed since your good settings" "Changed since the previous start-up")
+printf '%s\n' "$sec" | grep -q "^GPU 1 power limit  *250 W  *was 304 W (setting)" && [ "$(printf '%s\n' "$sec" | grep -c " was ")" = 1 ] \
+    && ok "--accept during --notify: only the desktop item left as changed (GPU 1 power limit, not stored by --accept)" || bad "--accept during --notify: changes left: $sec"
 has "The login step is still reading this start-up's desktop settings" && ok "it says the login step is still reading the desktop settings" || bad "no login-step note: $out"
 kill -0 $NPID 2>/dev/null && ok "the --notify was still settling meanwhile" || bad "the --notify had already ended"
 wait $NPID; nrc=$?

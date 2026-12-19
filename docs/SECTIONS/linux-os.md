@@ -1183,10 +1183,11 @@ finish or ended abruptly: see **Reset history** for the start-ups before it.
 and DIMMs, the AGESA version, the memory controller's clocks and timings, and `boot-check/` with this start-up's ID and
 the previous start-up's shutdown and warning lines, written by Run as root or by the boot unit); `/proc/cpuinfo`
 (model, microcode), `/proc/cmdline`, `/sys/devices/system/cpu/cpufreq` (boost, EPP, driver); the PM table through
-ryzen_smu (PBO limits, Fmax, FCLK/UCLK/MCLK, measured eCLK); the Curve Optimizer through SRS's GPU service
+ryzen_smu (PBO limits, FCLK/UCLK/MCLK); the base clock (eCLK) measured against CPPC's nominal clock; the Curve Optimizer through SRS's GPU service
 (`srs-burnerd`, `cpu_co_read`); amdgpu's `pp_od_clk_voltage`, `power1_cap` and `vbios_version` of each awake card;
 the modules' SPD through the spd5118 driver (which EXPO / XMP profile matches the live speed and timings);
-`/proc/sys/kernel/osrelease`, the running sched_ext scheduler, Mesa and amdgpu firmware versions. The stored start-ups and good settings are
+`/proc/sys/kernel/osrelease`, the running sched_ext scheduler, and the amdgpu firmware versions. The boost clock limit (Fmax)
+and the Mesa version are not read yet ("not readable here"). The stored start-ups and good settings are
 in `~/.cache/srs/boot-check` and `~/.local/share/srs/boot-check`. Nothing is written by the item. Boot IDs are used for
 matching and never shown.
 
