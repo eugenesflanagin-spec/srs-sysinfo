@@ -202,6 +202,7 @@ static void t_cmp_unreadable_never_changes(void)
 static void t_cmp_added_removed(void)
 {
     bc_snap *a = newsnap(), *b = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    a->parts = b->parts = BC_PART_ROOT;
     item(a, "board", 1, "X"); item(b, "board", 1, "X"); item(b, "gpu1.vbios", 1, "113-V1");
     CHECK(bc_compare(a, b, d) == 1 && d->d[0].state == BC_D_ADDED && !strcmp(d->d[0].key, "gpu1.vbios") && !strcmp(d->d[0].now, "113-V1") && !d->d[0].was[0], "added");
     CHECK(bc_compare(b, a, d) == 1 && d->d[0].state == BC_D_REMOVED && !strcmp(d->d[0].was, "113-V1") && !d->d[0].now[0], "removed");
@@ -244,6 +245,31 @@ static void t_label(void)
     label_is("unknown.key", "unknown.key");
 }
 
+static void t_cmp_parts(void)
+{
+    bc_snap *g = newsnap(), *n = newsnap(); bc_diffs *d = calloc(1, sizeof *d);
+    bc_snap_set(g, "board", BC_PART_ROOT, 1, "X"); bc_snap_set(g, "cpu.co.3", BC_PART_USER, 1, "-20"); g->parts = BC_PART_ROOT | BC_PART_USER;
+    bc_snap_set(n, "cpu.co.3", BC_PART_USER, 1, "-20"); n->parts = BC_PART_USER;
+    CHECK(bc_compare(g, n, d) == 0 && d->unreadable > 0, "root part missing in now: no REMOVED (n=%d unreadable=%d)", d->n, d->unreadable);
+    CHECK(bc_compare(n, g, d) == 0 && d->unreadable > 0, "root part missing in base: no ADDED");
+    bc_snap_set(g, "gpu1.vbios", BC_PART_USER, 1, "113-V1");
+    CHECK(bc_compare(g, n, d) == 1 && d->d[0].state == BC_D_REMOVED && !strcmp(d->d[0].key, "gpu1.vbios"), "card taken out (user part on both) still REMOVED");
+    free(g); free(n); free(d);
+}
+
+static void t_snap_read_nul(void)
+{
+    char p[512]; path_of(p, sizeof p, "nul.txt");
+    FILE *f = fopen(p, "w");
+    fwrite("srs-boot-check 1\nitem root 1 board A\0B\nparts 3\nitem root 1 bios.version 1817\n", 1, 77, f);
+    fclose(f);
+    bc_snap *s = newsnap();
+    CHECK(bc_snap_read(p, s) == 0 && s->parts == 3, "line after a NUL line is kept (parts)");
+    CHECK(bc_snap_get(s, "bios.version") && !strcmp(bc_snap_get(s, "bios.version")->val, "1817"), "later item kept");
+    CHECK(!bc_snap_get(s, "board"), "the NUL line itself is dropped");
+    free(s);
+}
+
 int main(void)
 {
     t_short_exact();
@@ -256,6 +282,9 @@ int main(void)
     t_cmp_added_removed();
     t_cmp_software_kind();
     t_label();
+    t_cmp_parts();
+    t_snap_read_nul();
+    { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
 }

@@ -2,7 +2,9 @@
  *
  * The item table (kind, tolerance, label per key), the text snapshot file (one line per item, written through a temp file
  * and renamed, read back defensively: bounded copies, '#' comments, unknown keys kept) and the tolerance-aware compare.
- * An item that could not be read (ok 0) is never a change. Pure: no hardware, only the snapshot file it is given.
+ * An item that could not be read (ok 0), or whose part (root/user) the other snapshot does not have, is never a change.
+ * File lines: header, seq, boot_id, t_root, t_user, parts, item, end, end.why/waiting/detail/fch/tail, and end.counts
+ * ("end.counts <mce_corr> <mce_other> <pstore> <gpu_resets> <from_root>", written only when one is nonzero). Pure: no hardware, only the snapshot file it is given.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -263,14 +265,17 @@ int bc_snap_read(const char *path, bc_snap *s)
     if (!f) return -1;
     bc_snap *t = calloc(1, sizeof *t);
     if (!t) { fclose(f); return -1; }
-    char line[1024];
-    int header = 0, have_parts = 0, have_end = 0, lines = 0, bad = 0, skipping = 0;
-    while (!bad && fgets(line, sizeof line, f)) {
-        size_t l = strlen(line);
-        int full = l && line[l - 1] == '\n';
-        if (skipping) { skipping = !full; continue; }   /* the rest of an over-long line */
-        if (!full && !feof(f)) skipping = 1;
-        while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+    char *buf = NULL;
+    size_t cap = 0;
+    int header = 0, have_parts = 0, have_end = 0, lines = 0, bad = 0;
+    ssize_t r;
+    while (!bad && (r = getline(&buf, &cap, f)) > 0) {
+        if (memchr(buf, 0, (size_t)r)) continue;   /* a line with a NUL in it is dropped; the next one is read */
+        size_t l = (size_t)r;
+        while (l && (buf[l - 1] == '\n' || buf[l - 1] == '\r')) l--;
+        if (l > 1023) l = 1023;   /* over-long: the rest is cut */
+        buf[l] = 0;
+        char *line = buf;
         if (++lines > 4000) break;
         if (!l || line[0] == '#') continue;
         char *p = line, *w = tok(&p);
@@ -319,6 +324,7 @@ int bc_snap_read(const char *path, bc_snap *s)
         }
         /* any other line: ignored */
     }
+    free(buf);
     fclose(f);
     if (bad || !header || !have_parts) { free(t); return -1; }
     if (!have_end) t->parts &= ~BC_PART_END;
@@ -370,7 +376,7 @@ int bc_compare(const bc_snap *base, const bc_snap *now, bc_diffs *out)
     for (int i = 0; i < base->n; i++) {
         const bc_item *a = &base->it[i], *b = bc_snap_get(now, a->key);
         if (!b) {
-            if (a->ok) add_diff(out, a, BC_D_REMOVED, a->val, "");
+            if (a->ok && (now->parts & a->part)) add_diff(out, a, BC_D_REMOVED, a->val, "");
             else out->unreadable++;
         } else if (!a->ok || !b->ok) out->unreadable++;
         else if (!bc_same(a, b)) add_diff(out, a, BC_D_CHANGED, a->val, b->val);
@@ -378,7 +384,7 @@ int bc_compare(const bc_snap *base, const bc_snap *now, bc_diffs *out)
     for (int i = 0; i < now->n; i++) {
         const bc_item *b = &now->it[i];
         if (bc_snap_get(base, b->key)) continue;
-        if (b->ok) add_diff(out, b, BC_D_ADDED, "", b->val);
+        if (b->ok && (base->parts & b->part)) add_diff(out, b, BC_D_ADDED, "", b->val);
         else out->unreadable++;
     }
     return out->n;
