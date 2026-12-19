@@ -46,6 +46,20 @@ SECHDRS   += gpu_energy.h sensor_log.h
 # (bench_cmp.c). Task 1 made them stubs with the shared headers; streams A - D fill them in without editing this file
 SECS      += bootcheck_snap.c bootcheck_state.c bootcheck_collect.c bootcheck_il.c bootcheck_render.c bootend.c busy.c bench_cmp.c
 SECHDRS   += bootcheck.h bootend.h busy.h bench_cmp.h
+# 4.3 streams: stream F/G append their new .c files here (Tasks 24/30/34/37), never to individual link lines.
+# T43LIB is the 4.3 report-engine files plus the readers their code links against (reset_hist.c and what it reads with).
+# Every hand-listed test link below that names a file a 4.3 stream changes (bench*.c, cpu_checks.c, cycler.c, core_test.c,
+# cpu_tune.c, cpu_pstate.c, reset_hist.c, the memtest engine's bench_cachemem.c) adds $(call t43,<that line's own files>):
+# T43LIB minus the files the line already names, so nothing is linked twice. Those links use -Wl,--gc-sections, so only the
+# 4.3 functions a test really reaches are kept (ASan keeps every global, so a 4.3 file's globals must not point at code
+# outside T43LIB). Not in T43LIB on purpose, because tests stand in for them: sec_core.c (the so_* output: several tests
+# define their own so_*, others have no sec_* item tables), plat_posix.c, and bench.c (bench_lock_other, bench_save_render).
+# So 4.3 code that the bench / CPU-check / memtest tests reach must not call so_*, plat_* or bench.c functions
+# (bench_build_tag) itself: hand those in from the caller, or keep them in functions those tests never reach
+T43LIB    := bootcheck_snap.c bootcheck_state.c bootcheck_collect.c bootcheck_il.c bootcheck_render.c bootend.c busy.c bench_cmp.c \
+             reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c runenv.c
+T43HDRS   := bootcheck.h bootend.h busy.h bench_cmp.h reset_hist.h mce_monitor.h mce_watch.h explain.h explain_data.inc cpu_topo.h tjson.h runenv.h
+t43        = $(filter-out $(1),$(T43LIB))
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -369,9 +383,9 @@ test-find: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIS
 # runs of 5 s, 2 threads, nice 19; SRS_TEST_SKIP_LAVAPIPE=1 skips it). The page is in tests/burner-search-gui-test.sh.
 # 3.0 phase 9 triple check: GPU Burnin's VRAM load (worker_vram, its controller, the pattern, the fill size) through a FAKE
 # back end in host memory (tests/gpuburn_vram_unit.c: no Vulkan, no GPU)
-$(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c bench_gpuburn.h gpuburn_vram.h gpu_backend.h shaders/gpu/vram_pat.comp
+$(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c bench_gpuburn.h gpuburn_vram.h gpu_backend.h shaders/gpu/vram_pat.comp $(T43LIB) $(T43HDRS)
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c -lpthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c $(call t43,tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c) -lpthread
 # 4.0 (owner 2026-12-09): ROCm OpenCL on an RDNA4 card - the detection from made-up strings, gb_opencl.open's refusal before the
 # choice and GPU Compute's gate on made-up columns (tests/gpu_rocm_unit.c: no OpenCL, no Vulkan, no GPU; the OpenCL library is pointed at a missing file)
 $(DIST)/test/gpu-rocm-unit: tests/gpu_rocm_unit.c bench_gpucompare.c bench_gpucompare.h gpu_backend.c gpu_rocm.c gpu_libscan.c gpu_backend.h gpu_fill.h gpu_libscan.h gpuburn_cl.c gpu_kernels.h
@@ -401,9 +415,9 @@ test-rocm: $(DIST)/test/gpu-coopmat-unit
 # 3.2 Core Cycler: CPU topology, machine-check parsing, the checked loads and whole engine runs on a made-up 2-core tree
 # (1 s per load, one CPU loaded at a time; tests/cycler_unit.c stands in for burn_active / gpu_busy, and - 4.0, the gate is
 # load_gate.c's - for bench_lock_other)
-$(DIST)/test/cycler-unit: tests/cycler_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h mce_watch.c mce_watch.h explain.c explain.h tjson.c tjson.h tests/fixtures/mce-amd-zen4-decode.txt tests/fixtures/mce-amd-shared.txt cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h cycler.c cycler.h sec_core.c sec.h plat_posix.c core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h
+$(DIST)/test/cycler-unit: tests/cycler_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h mce_watch.c mce_watch.h explain.c explain.h tjson.c tjson.h tests/fixtures/mce-amd-zen4-decode.txt tests/fixtures/mce-amd-shared.txt cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h cycler.c cycler.h sec_core.c sec.h plat_posix.c core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cycler_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c cycler.c sec_core.c plat_posix.c core_test.c run_record.c load_gate.c -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cycler_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c cycler.c sec_core.c plat_posix.c core_test.c run_record.c load_gate.c $(call t43,tests/cycler_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c cycler.c sec_core.c plat_posix.c core_test.c run_record.c load_gate.c) -lm -ldl
 # (3.2, design 13: cpu_smu.c - the CO read - against the made-up ryzen_smu driver of tests/fake_sysfs.c, preloaded)
 $(DIST)/test/cpu-smu-unit: tests/cpu_smu_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
 	@mkdir -p $(@D)
@@ -604,9 +618,9 @@ test-reports: native $(DIST)/test/reset-hist-unit
 # 4.2.1: Reset history (reset_hist.c): its pure parts on made-up journal text (tests/reset_hist_unit.c), and `sysreport-search
 # resets`, `-save=[resets]` and the window's item against a stand-in journalctl and made-up pstore folders
 # (tests/reset-history-test.sh; never the real journal)
-$(DIST)/test/reset-hist-unit: tests/reset_hist_unit.c reset_hist.c reset_hist.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c
+$(DIST)/test/reset-hist-unit: tests/reset_hist_unit.c reset_hist.c reset_hist.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/reset_hist_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/reset_hist_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c $(call t43,tests/reset_hist_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c) -lm -ldl -pthread
 
 # 4.2.1 F2: the timed CSV sensor log - its engine on made-up readings (tests/sensor_log_unit.c), then the command
 # (sysreport-search sensors) on a made-up hwmon / drm tree (tests/sensor-log-test.sh), then the Sensors tab's button under
@@ -659,9 +673,9 @@ clean:
 # (Task 3a, A-SHARED) load_gate.c, the one cross-chain load gate (contract section 7), with every lock-file row held by a
 # child process in a scratch state folder; the real run_record.c and bench.c's bench_lock_other, stand-ins for
 # burn_active / gpu_busy / gtr_running (tests/load_gate_harness.c). Starts no load
-$(DIST)/test/load-gate-harness: tests/load_gate_harness.c load_gate.c load_gate.h run_record.c run_record.h bench.c bench.h burner.h bench_gpu.h gpu_tune_run.h sec.h burner_search.h
+$(DIST)/test/load-gate-harness: tests/load_gate_harness.c load_gate.c load_gate.h run_record.c run_record.h bench.c bench.h burner.h bench_gpu.h gpu_tune_run.h sec.h burner_search.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/load_gate_harness.c load_gate.c run_record.c bench.c -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/load_gate_harness.c load_gate.c run_record.c bench.c $(call t43,tests/load_gate_harness.c load_gate.c run_record.c bench.c) -lm -ldl
 test-load-gate: $(DIST)/test/load-gate-harness
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/load-gate-test.sh $(DIST)/test/load-gate-harness
 # (Task 4) co_search.c, the CO search's decisions: pure (no I/O), so its unit needs nothing made up; with it the CPU SMU
@@ -683,9 +697,9 @@ test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/te
 # (Task 9) cpu_tune.c, the window's and command line's side of the CPU CO session, in a tiny harness (tests/cpu_tune_harness.c) that
 # tests/cpu-tune-test.sh drives against srs-burnerd's test build and the made-up SMU. The harness links gpu_tune.c for gtune_bd_send
 # and the ini helpers; it never opens a socket by itself
-$(DIST)/test/cpu-tune-harness: tests/cpu_tune_harness.c cpu_tune.c cpu_tune.h cpu_agree.h gpu_tune.c gpu_tune.h burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c
+$(DIST)/test/cpu-tune-harness: tests/cpu_tune_harness.c cpu_tune.c cpu_tune.h cpu_agree.h gpu_tune.c gpu_tune.h burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c $(call t43,tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c) -lm -ldl
 # (Task 6) the same unit built with the CPU agreement's version at 2 (chain D bumps it): t_cpu_conf_version_param reads "cpu_agreement = 1"
 # as "not accepted (version 1; this build needs 2)". The unit never includes cpu_agree.h or srs_burnerd.c, so the macro can differ
 $(DIST)/test/burnerd-unit-cpu-v2: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
@@ -701,30 +715,30 @@ $(DIST)/test/cpw-limits-unit: tests/cpw_limits_unit.c tests/cpu_smu_unit.c tests
 # ==== chain D - Task 4: the kernel power files (boost, EPP, a core's highest clock) ====
 # cpu_pstate.c (reads) is in SECS and BURNERDLIB; cpu_pstate_w.c (the three writers) is in BURNERD / BURNERDLIB and in this
 # test ONLY - never in SECS, so srs-gui and sysreport-search have no cpufreq writer (tests/never-list-test.sh checks the nm)
-$(DIST)/test/cpu-pstate-unit: tests/cpu_pstate_unit.c tests/fake_hw_d.c tests/fake_hw_d.h cpu_pstate.c cpu_pstate_w.c cpu_pstate.h cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
+$(DIST)/test/cpu-pstate-unit: tests/cpu_pstate_unit.c tests/fake_hw_d.c tests/fake_hw_d.h cpu_pstate.c cpu_pstate_w.c cpu_pstate.h cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -Itests -Wl,--export-dynamic-symbol=fake_hw_d_write -Wl,--export-dynamic-symbol=fake_hw_d_open -o $@ tests/cpu_pstate_unit.c tests/fake_hw_d.c cpu_pstate.c cpu_pstate_w.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -Itests -Wl,--export-dynamic-symbol=fake_hw_d_write -Wl,--export-dynamic-symbol=fake_hw_d_open -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_pstate_unit.c tests/fake_hw_d.c cpu_pstate.c cpu_pstate_w.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c $(call t43,tests/cpu_pstate_unit.c tests/fake_hw_d.c cpu_pstate.c cpu_pstate_w.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c) -pthread
 # ==== chain D - Task 8: the client's side of the CPU writes (cpu_tune.c's chain D functions) in D's own harness (the same tests/cpu_tune_harness.c
 # built with -DCTUNE_D_HARNESS, so A's cpu-tune-harness rule and its link line stay as they were), driven by tests/cpu-write-test.sh
 # against srs-burnerd's D test build (srs-burnerd-dtest) on the made-up cpufreq tree, and against tests/fake-srs-burnerd.py (mode cpu17 = an older service)
 CWHLIB := tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c \
           cpu_pstate.c cpu_clock.c mce_watch.c explain.c run_record.c load_gate.c bench.c cpu_pm.c cpu_mon.c cpu_hwread_client.c
-$(DIST)/test/cpu-write-harness: $(CWHLIB) cpu_tune.h cpu_agree.h cpu_pstate.h load_gate.h mce_watch.h run_record.h cpu_clock.h
+$(DIST)/test/cpu-write-harness: $(CWHLIB) cpu_tune.h cpu_agree.h cpu_pstate.h load_gate.h mce_watch.h run_record.h cpu_clock.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCTUNE_D_HARNESS -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(CWHLIB) -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCTUNE_D_HARNESS -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(CWHLIB) $(call t43,$(CWHLIB)) -lm -ldl -pthread
 # ==== chain D - Task 9: CPU profiles (cpu_profile.c, pure code: parse / check / format / files / plan), tests/cpu_profile_unit.c with a made-up
 # XDG_CONFIG_HOME; it links the same set as the harness, minus the harness's main
 CPUPROFLIB := $(filter-out tests/cpu_tune_harness.c,$(CWHLIB)) burner_profile.c cpu_profile.c
-$(DIST)/test/cpu-profile-unit: tests/cpu_profile_unit.c $(CPUPROFLIB) cpu_profile.h burner_profile.h cpu_tune.h
+$(DIST)/test/cpu-profile-unit: tests/cpu_profile_unit.c $(CPUPROFLIB) cpu_profile.h burner_profile.h cpu_tune.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_profile_unit.c $(CPUPROFLIB) -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_profile_unit.c $(CPUPROFLIB) $(call t43,tests/cpu_profile_unit.c $(CPUPROFLIB)) -lm -ldl -pthread
 # ==== chain D - Task 16: the one "live CPU settings in effect" line at the end of the other loads' reports. tests/live_note_unit.c: the Stress & Burnin
 # report and every benchmark / GPU-test report (bench_save_render), with a stub for the service's status; the Core Cycler, CPU checks and Memory Test
 # have their cases in cycler-unit, cpu-checks-unit and memtest-unit; tests/live-note-search-test.sh and the end of tests/cpu-tune-cli-test.sh: the real chain (a held CPU session on srs-burnerd's
 # D test build, then a tiny made-up benchmark and a made-up search through sysreport-search)
-$(DIST)/test/live-note-unit: tests/live_note_unit.c live_note.h burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c
+$(DIST)/test/live-note-unit: tests/live_note_unit.c live_note.h burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/live_note_unit.c burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/live_note_unit.c burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c $(call t43,tests/live_note_unit.c burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c) -lm -ldl -pthread
 test-cpu-write: $(DIST)/test/live-note-unit $(DIST)/test/cpu-profile-unit $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/live-note-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-profile-unit
@@ -755,9 +769,9 @@ test-burnerd-cpu-v2: $(DIST)/test/burnerd-unit-cpu-v2
 # gpu_busy, gtr_running and bench_lock_other are its stand-ins
 CORUNLIB := co_run.c co_search.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c \
             runenv.c cycler.c core_test.c run_record.c load_gate.c mce_watch.c explain.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c plat_posix.c
-$(DIST)/test/co-run-unit: tests/co_search_unit.c $(CORUNLIB) co_run.h co_search.h cpu_tune.h cpu_agree.h cycler.h load_gate.h run_record.h core_test.h mce_watch.h cpu_loads.h sec.h
+$(DIST)/test/co-run-unit: tests/co_search_unit.c $(CORUNLIB) co_run.h co_search.h cpu_tune.h cpu_agree.h cycler.h load_gate.h run_record.h core_test.h mce_watch.h cpu_loads.h sec.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCO_RUN_UNIT -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/co_search_unit.c $(CORUNLIB) -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCO_RUN_UNIT -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/co_search_unit.c $(CORUNLIB) $(call t43,tests/co_search_unit.c $(CORUNLIB)) -lm -ldl -pthread
 # (Task 12) sysreport-search co-search on the command line: whole searches against srs-burnerd's test build on the made-up SMU
 # (1 s Integer loads, a scratch HOME / state / runtime folder; never the real service or SMU)
 co-search-cli: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
@@ -787,22 +801,22 @@ memtest-compile-check: $(MEMTEST_SRCS) $(MEMTEST_HDRS)
 	    $(CCA64) $(WFLAGS) -Werror -O2 $(LINUX) -I. -c -o /dev/null $$f; else echo "memtest-compile-check: aarch64 skipped (no cross headers)"; fi; \
 	  echo "memtest-compile-check: $$f ok"; \
 	done
-$(DIST)/test/memtest-profile-unit: tests/memtest_profile_unit.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+$(DIST)/test/memtest-profile-unit: tests/memtest_profile_unit.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS) $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_profile_unit.c memtest_profile.c $(MEMTEST_LINK) -lm
-$(DIST)/test/memtest-fuzz-replay: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_profile_unit.c memtest_profile.c $(MEMTEST_LINK) $(call t43,tests/memtest_profile_unit.c memtest_profile.c $(MEMTEST_LINK)) -lm
+$(DIST)/test/memtest-fuzz-replay: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS) $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) -DMT_FUZZ_REPLAY $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) -lm
+	$(CC) $(WFLAGS) $(TESTSAN) -DMT_FUZZ_REPLAY $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(call t43,tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK)) -lm
 # the 12 tests on small in-process buffers (2 x 32 MiB at most), with the test-build counters (-DMTEST_COUNTERS), and the
 # fault-model x test matrix (spec 11.2) against the independent oracle in tests/memtest_oracle.h
-$(DIST)/test/memtest-algo-unit: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+$(DIST)/test/memtest-algo-unit: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS) $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) -lm
+	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) $(call t43,tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK)) -lm
 # the negative control (spec 11.3): the same unit with every verify compare skipped (-DMTEST_VERIFY_OFF) runs only the
 # matrix rows, and passes only when every row fails its exact count
-$(DIST)/test/memtest-algo-unit-noverify: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+$(DIST)/test/memtest-algo-unit-noverify: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS) $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS -DMTEST_VERIFY_OFF $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) -lm
+	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS -DMTEST_VERIFY_OFF $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) $(call t43,tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK)) -lm
 # Task 5: sizing, the safety-net decision, mce_class / mce_memfail in mce_watch.c, EDAC and the system readers
 # (tests/memtest_unit.c; fixtures in tests/kmsg_fixtures/memtest-*.txt). Reads only a made-up root.
 # Task 6: the engine child. memtest-unit is also the engine: its main runs mtk_engine_main for --memtest-engine, so the
@@ -813,9 +827,9 @@ MEMTEST_ENG_LINK := memtest_engine.c memtest_profile.c $(MEMTEST_LINK)
 # (burn_active, gpu_busy, gtr_running, bench_lock_other) are stand-ins in tests/memtest_unit.c, its lock files are real.
 # cycler.c is not linked.
 MEMTEST_CTL_LINK := memtest.c run_record.c load_gate.c
-$(DIST)/test/memtest-unit: tests/memtest_unit.c tests/memtest_oracle.h $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK) $(MEMTEST_HDRS) sec.h explain.h tjson.h bench.h bench_gpu.h burner.h gpu_tune_run.h $(wildcard tests/kmsg_fixtures/memtest-*.txt)
+$(DIST)/test/memtest-unit: tests/memtest_unit.c tests/memtest_oracle.h $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK) $(MEMTEST_HDRS) sec.h explain.h tjson.h bench.h bench_gpu.h burner.h gpu_tune_run.h $(wildcard tests/kmsg_fixtures/memtest-*.txt) $(T43LIB) $(T43HDRS)
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/memtest_unit.c $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK) -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/memtest_unit.c $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK) $(call t43,tests/memtest_unit.c $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK)) -lm -ldl
 # profiles: the INI reader, the .srsmt format, TM5 import, the five built-ins (tests/memtest_profile_unit.c, fixtures in
 # tests/memtest_fixtures), then the fuzz replay of tests/memtest_corpus (20000 fixed-seed mutations); then the tests
 # themselves and the fault matrix (tests/memtest_algo_unit.c), then the verify-off negative control
@@ -828,9 +842,9 @@ test-memtest: memtest-compile-check $(DIST)/test/memtest-unit $(DIST)/test/memte
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-algo-unit-noverify
 # libFuzzer on the profile readers (needs clang; not a gate): one thread, FUZZ_SECONDS, on a copy of the seeds. Sanitizer
 # coverage keeps bench_cachemem.c's unused code alive under GNU ld's --gc-sections, so lld links it when it is installed.
-fuzz-memtest: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+fuzz-memtest: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS) $(T43LIB) $(T43HDRS)
 	@mkdir -p $(DIST)/fuzz-memtest/corpus
-	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE $(LINUX) -I. $(if $(shell command -v ld.lld),-fuse-ld=lld) $(MEMTEST_GC) -o $(DIST)/fuzz-memtest/memtest-fuzz tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) -lm
+	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE $(LINUX) -I. $(if $(shell command -v ld.lld),-fuse-ld=lld) $(MEMTEST_GC) -o $(DIST)/fuzz-memtest/memtest-fuzz tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(call t43,tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK)) -lm
 	cp -n tests/memtest_corpus/* $(DIST)/fuzz-memtest/corpus/
 	cd $(DIST)/fuzz-memtest && ./memtest-fuzz -max_total_time=$(FUZZ_SECONDS) -jobs=1 -workers=1 -max_len=32768 -rss_limit_mb=1024 corpus
 .PHONY: test-memtest memtest-compile-check fuzz-memtest
@@ -870,9 +884,9 @@ $(DIST)/test/mce-monitor-unit: tests/mce_monitor_unit.c mce_monitor.c mce_monito
 # task 6: cpu_checks.c, the checks runner and Boost by core count (tests/cpu_checks_unit.c: a made-up 2 x 2 topology, PM table and
 # kernel log, loads under 1 s per step through SRS_TEST_CPUSEE_SECS; the real load_gate.c / run_record.c / core_test.c with
 # stand-ins for burn_active, gpu_busy, gtr_running and bench_lock_other; run under fake-sysfs.so, whose log must hold no BLOCKED)
-$(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h cpu_mon.c cpu_mon.h cpu_hwread.c cpu_hwread_client.c cpu_hwread.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc tjson.c tjson.h cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h sec_core.c sec.h runenv.c plat_posix.c
+$(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h cpu_mon.c cpu_mon.h cpu_hwread.c cpu_hwread_client.c cpu_hwread.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc tjson.c tjson.h cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h sec_core.c sec.h runenv.c plat_posix.c $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_hwread.c cpu_hwread_client.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_hwread.c cpu_hwread_client.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c $(call t43,tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_hwread.c cpu_hwread_client.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c) -lm -ldl -pthread
 # task 9: the CPU hardware reads - cpu_hwread.c (the allow-lists, in the service and in SRS), cpu_hwread_client.c (SRS's client),
 # burnerd_hwread.c (srs-burnerd's cpu_pm_read / umc_read; msr_read task 10, ec_read task 11). tests/cpu_hwread_unit.c: the lists,
 # the request reader's new fields, the per-user PM cache through bd_answer on a made-up root (SRS_TESTING=1, no real /sys);
@@ -923,9 +937,9 @@ test-cpu-write-gui: native $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-sysf
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-write-gui-test.sh $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq
 # A's earlier-boot sentence (co_run.c cor_earlier_text, IR-7) with chain D's words registered through cor_earlier_hook, on a CO-search record's
 # service record that carries D's kinds; and the window's crash sentence (ctune_crash_sentence) on the same record
-$(DIST)/test/cpw-earlier-unit: tests/cpw_earlier_unit.c $(CORUNLIB) co_run.h cpu_tune.h
+$(DIST)/test/cpw-earlier-unit: tests/cpw_earlier_unit.c $(CORUNLIB) co_run.h cpu_tune.h $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpw_earlier_unit.c $(CORUNLIB) -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpw_earlier_unit.c $(CORUNLIB) $(call t43,tests/cpw_earlier_unit.c $(CORUNLIB)) -lm -ldl -pthread
 .PHONY: test-cpu-write-gui
 
 # ==== 4.2 chain C: Report a Problem. tests/report-issue-test.sh: sysreport-search --report-issue (the issue-form chooser
@@ -946,28 +960,30 @@ test-slc-gui: native
 # Task 1 (the shared scaffold) set these targets up so no stream needs to edit this file: each unit links the WHOLE report
 # engine ($(CORE) plat_posix.c $(SECS), cli.c's main left out with SRS_NO_MAIN) under ASan + UBSan, so a stream may call any
 # function of SECS without changing a link line. The units run from the repository root with SRS_BURNERD_SOCKET pointing at
-# nothing (never the real GPU / CPU service) and FAKE_SYSFS_SO naming the made-up sysfs shim.
-# The test scripts run only once they exist; each is called as
+# nothing (never the real GPU / CPU service) and FAKE_SYSFS_SO naming the made-up sysfs shim (bootcheck-unit also gets
+# FAKE_NOTIFYD). The test scripts run only once they exist; each is called as
 #   SCRIPT SYSREPORT-SEARCH SRS-GUI   (tests/busy-bench-test.sh: SCRIPT SYSREPORT-SEARCH)
-# with SRS_BURNERD_SOCKET, FAKE_SYSFS_SO and FAKE_NOTIFYD (tests/fake_notifyd.c, a stand-in notification daemon) in the
-# environment, all paths absolute. make test-asan also runs tests/bootcheck-cli-test.sh with the ASan build of
-# sysreport-search as its only argument. No GPU, no service, no load beyond the scripts' own.
-T43ENV   = SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) FAKE_SYSFS_SO=$(abspath $(DIST)/test/fake-sysfs.so) FAKE_NOTIFYD=$(abspath $(DIST)/test/fake-notifyd)
+# with SRS_BURNERD_SOCKET and FAKE_SYSFS_SO in the environment (the Boot Check scripts also FAKE_NOTIFYD:
+# tests/fake_notifyd.c, a stand-in notification daemon), all paths absolute. make test-asan also runs
+# tests/bootcheck-cli-test.sh with the ASan build of sysreport-search as its only argument. No GPU, no service, no load
+# beyond the scripts' own.
+T43ENV   = SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) FAKE_SYSFS_SO=$(abspath $(DIST)/test/fake-sysfs.so)
+T43NOTIFYD = FAKE_NOTIFYD=$(abspath $(DIST)/test/fake-notifyd)
 T43UNIT  = ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(T43ENV)
 T43DEPS  = $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS)
 T43LINK  = $(CC) $(WFLAGS) $(TESTSAN) $(LINUX) $(CPPFLAGS) -I. -DSRS_NO_MAIN -ffunction-sections -fdata-sections -Wl,--gc-sections \
            -o $@ $< $(CORE) plat_posix.c $(SECS) -lm -ldl -pthread
 T43BOOTCHECK := tests/bootcheck-cli-test.sh tests/srs-root-bootcheck-test.sh tests/bootcheck-notify-test.sh tests/bootcheck-gui-test.sh
 test-bootcheck: native $(DIST)/test/bootcheck-unit $(DIST)/test/fake-notifyd $(DIST)/test/fake-sysfs.so
-	$(T43UNIT) $(DIST)/test/bootcheck-unit
+	$(T43UNIT) $(T43NOTIFYD) $(DIST)/test/bootcheck-unit
 	@for t in $(T43BOOTCHECK); do [ -f $$t ] || { echo "== $$t (not written yet)"; continue; }; echo "== $$t"; \
-	    $(T43ENV) ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 $$t $(abspath $(NATIVE)/sysreport-search) $(abspath $(NATIVE)/srs-gui) || exit 1; done
+	    $(T43ENV) $(T43NOTIFYD) $$t $(abspath $(NATIVE)/sysreport-search) $(abspath $(NATIVE)/srs-gui) || exit 1; done
 test-bootend: $(DIST)/test/bootend-unit $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(DIST)/test/bootend-unit
 test-busy: $(DIST)/test/busy-unit $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(DIST)/test/busy-unit
 	@t=tests/busy-bench-test.sh; [ -f $$t ] || { echo "== $$t (not written yet)"; exit 0; }; echo "== $$t"; \
-	    $(T43ENV) ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 $$t $(abspath $(NATIVE)/sysreport-search)
+	    $(T43ENV) $$t $(abspath $(NATIVE)/sysreport-search)
 test-bench-cmp: $(DIST)/test/bench-cmp-unit $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(DIST)/test/bench-cmp-unit
 .PHONY: test-bootcheck test-bootend test-busy test-bench-cmp
