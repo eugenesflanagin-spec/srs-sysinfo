@@ -850,7 +850,9 @@ static void dimms(int *count, int *mts, char *type, size_t tn, int *channels)
 
 static const char *const cm_row_name[CM_NLEVEL] = { "Memory (RAM)", "L1 cache", "L2 cache", "L3 cache" };
 
-typedef struct { cm_result r; double base; int mib, cancelled; char when[32], fclk[96]; } cmctx;
+/* low: 4.3 (spec 5.3) "RAM ... much lower than your usual ..." lines (nlow of them), made once before the result is
+   rendered (bench_save_render renders it twice: the saved file and the window / terminal) */
+typedef struct { cm_result r; double base; int mib, cancelled, nlow; char when[32], fclk[96], low[2][BENCH_MEM_LOW_LEN]; } cmctx;
 
 static void cm_render(srs_out *o, void *c)
 {
@@ -899,6 +901,7 @@ static void cm_render(srs_out *o, void *c)
         so_kv(o, "Check", C_RED, m);
     }
     if (x->cancelled) so_kv(o, "Status", C_ORANGE, "Stopped before the end - the empty cells were not measured");
+    for (lv = 0; lv < x->nlow; lv++) so_kv(o, "Check", C_ORANGE, x->low[lv]);
     so_kvf(o, "Threads / code", C_VALUE, "%d threads, %s vector code", x->r.threads, cm_isa_name(x->r.isa));
     if (x->r.mem_write) so_kv(o, "RAM write method", C_VALUE, x->r.mem_write == CM_MW_CLZERO ?
                               "CLZERO (whole zeroed cache lines), one thread per core" : "streaming stores");
@@ -941,8 +944,9 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
 {
     cmctx *x = calloc(1, sizeof *x);
     time_t now = time(NULL);
-    char params[96], res[200];
-    int rc, lv, te;
+    char params[96], res[200], type[32], ms[16] = "";
+    int rc, lv, te, mts = 0, nd = 0, nch = 0;
+    busy_result br;
     if (!x) return -1;
     x->mib = c->mb > 1e6;
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
@@ -953,6 +957,20 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
     x->base = base_clock_mhz();
     fclk(x->fclk, sizeof x->fclk);
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    /* 4.3 (spec 5.3): RAM write / copy much lower than the user's usual at this memory speed (memory interleaving or a
+       channel off in the BIOS), from the history BEFORE this run's line is added. A busy run never says it (busy_end
+       is what bench_save_render would call next; a run that was not measured counts as not busy) */
+    dimms(&nd, &mts, type, sizeof type, &nch);
+    busy_end(NULL);
+    if (mts > 0) {
+        double uw, uc, k = (x->mib ? 1048576.0 : 1e6) / 1e9;   /* the run's MB/s (or MiB/s) -> GB/s */
+        char hp[1100];
+        bench_history_path(hp, sizeof hp);
+        if (bench_mem_usual(hp, mts, x->mib ? 1048576 : 1000000, &uw, &uc))
+            x->nlow = bench_mem_low(busy_last(&br) && br.warn, mts, uw, uc, x->r.v[CM_MEM][CM_WRITE] * k,
+                                    x->r.v[CM_MEM][CM_COPY] * k, x->low);
+        snprintf(ms, sizeof ms, "%d", mts);
+    }
     bench_save_render("cachemem", cm_render, x, o);
     snprintf(params, sizeof params, "threads=%d seconds=%.1f code=%s%s", x->r.threads, c->seconds, cm_isa_name(x->r.isa),
              c->run_mask ? " partial" : "");
@@ -966,6 +984,7 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
         }
     }
     if (x->cancelled) strncat(res, " STOPPED", sizeof res - strlen(res) - 1);
+    bench_history_mem(ms, x->mib ? "1048576" : "1000000");   /* 4.3: the memory speed ("-" unknown) and the MB unit, in bytes */
     bench_history_add("cachemem", params, res);
     free(x);
     return rc;

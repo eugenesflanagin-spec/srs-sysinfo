@@ -93,6 +93,21 @@ void bench_history_add(const char *test, const char *params, const char *result)
 /* 4.3: the next bench_history_add's mem_mts and mb_bytes (set by Cache & Memory just before its line); used once, then
    "-" again. NULL or "" = "-"; at most 31 bytes each. */
 void bench_history_mem(const char *mem_mts, const char *mb_bytes);
+/* 4.3 (spec 5.3): the file bench_history_add writes to (~/.cache/srs/bench-history.tsv; /tmp/.cache/srs without HOME) */
+void bench_history_path(char *out, size_t n);
+/* 4.3 (spec 5.3, pure: reads only hist_path): "your usual" RAM write and copy bandwidth, in GB/s (1,000,000,000 bytes a
+   second, whatever MB the runs used): the medians (3 or 5 rows: the middle one; 4: the mean of the middle two) over the
+   last 5 Cache & Memory ("cachemem") lines of the file with mem_mts == mts and mb_bytes == mb_unit (1000000 or 1048576)
+   that were not busy (other_cpu_pct >= BUSY_TOTAL_WARN_PCT or busiest_core_pct >= BUSY_CORE_WARN_PCT; "-" = not busy),
+   not STOPPED, not partial, and measured both RAM write and copy. A line before 4.3 (5 columns) or a broken one is
+   skipped. 1 = found (at least 3 such lines); 0 = no usual yet (the outputs are not touched). */
+int bench_mem_usual(const char *hist_path, int mts, int mb_unit, double *write_gbs, double *copy_gbs);
+/* 4.3 (spec 5.3, pure): the result lines "RAM write speed / copy speed is much lower than your usual N GB/s - check memory
+   interleaving and channels in the BIOS" (write first) when this run was not busy, the memory speed is known (mts > 0),
+   and that value is measured (> 0) and more than 30 % below the usual (> 0). All values in GB/s. Returns 0, 1 or 2. */
+#define BENCH_MEM_LOW_LEN 160
+int bench_mem_low(int busy_now, int mts, double usual_w, double usual_c, double now_w, double now_c,
+                  char out[2][BENCH_MEM_LOW_LEN]);
 /* "gcc 15.2.1, x86-64-v3 (AVX2), optimised": results only compare between alike builds */
 const char *bench_build_tag(void);
 

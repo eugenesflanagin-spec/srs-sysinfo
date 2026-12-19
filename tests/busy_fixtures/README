@@ -26,5 +26,14 @@ short   the same trees as run, but wall_s = 0.5: a CPU check's busy window (busy
 quiet   a run on a quiet PC, in the same begin/ + end/ + wall_s (10 s) layout (tests/busy-bench-test.sh): 4 CPUs; only
         this process (pid 500, 500 ticks) and systemd (pid 1, no ticks) run, and stat's busy time grows by exactly this
         process's 500 ticks of 4000. Any run under it: valid, warn 0, total 0 %, no busiest other program ("").
+history made-up Benchmark History files (bench-history.tsv, ten tab columns) for bench_mem_usual (Task 18, Cache &
+        Memory "much lower than your usual"). mixed.tsv: six good Cache & Memory lines at 6000 MT/s, MB unit 1000000 -
+        the oldest (write and copy 99000 MB/s) is outside the newest 5, whose medians are write 60000, copy 82000 MB/s
+        (60 and 82 GB/s); one of the 5 is just under both busy rules (9 % of the CPU, 49 % of one core). Between them,
+        lines that must never count, each with write and copy 1000 so a wrong one moves the median: busy (10 % of the
+        CPU; 50 % of one core), STOPPED, partial, write not measured (0), memory speed "-" and "6000x", another test
+        (latency), a result with no RAM part, a broken 3-column line and a 5-column line from before 4.3. Also three
+        4800 MT/s lines (medians 41000 / 51000) and three MiB lines (mb_bytes 1048576, medians 57220 / 78200 MiB/s).
+        two.tsv: only two good lines (too few for a usual).
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

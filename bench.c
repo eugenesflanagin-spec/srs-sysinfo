@@ -1164,12 +1164,90 @@ int bench_latency(long max_bytes, srs_out *o)
     return c.stopped ? 1 : 0;
 }
 
-static char g_hist_mts[32], g_hist_mb[32];   /* bench_history_mem: the next line's mem_mts and mb_bytes ("" = "-") */
+/* bench_history_mem: the next line's mem_mts and mb_bytes ("" = "-"); thread-local like g_busy_line, so a benchmark
+   that ends on another thread at the same moment never takes them */
+static _Thread_local char g_hist_mts[32], g_hist_mb[32];
 
 void bench_history_mem(const char *mem_mts, const char *mb_bytes)
 {
     snprintf(g_hist_mts, sizeof g_hist_mts, "%s", mem_mts ? mem_mts : "");
     snprintf(g_hist_mb, sizeof g_hist_mb, "%s", mb_bytes ? mb_bytes : "");
+}
+
+void bench_history_path(char *out, size_t n) { snprintf(out, n, "%s/bench-history.tsv", cache_dir()); }
+
+/* a whole history field as a number: "6000" yes; "-", "", "6000x" no */
+static int hist_int(const char *s, long *v)
+{
+    char *e;
+    if (!s || !*s) return 0;
+    *v = strtol(s, &e, 10);
+    return e != s && *e == 0;
+}
+
+static int dbl_cmp(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+static double median_of(double *v, int n)   /* sorts v; n odd: the middle one, n even: the mean of the middle two */
+{
+    qsort(v, (size_t)n, sizeof *v, dbl_cmp);
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
+int bench_mem_usual(const char *hist_path, int mts, int mb_unit, double *write_gbs, double *copy_gbs)
+{
+    double w[5], c[5];
+    int n = 0;
+    char *l = NULL;
+    size_t cap = 0;
+    FILE *f;
+    if (!hist_path || mts <= 0 || (mb_unit != 1000000 && mb_unit != 1048576) || !(f = fopen(hist_path, "r"))) return 0;
+    while (getline(&l, &cap, f) > 0) {
+        /* time test settings result build other_cpu_pct busiest busiest_core_pct mem_mts mb_bytes: split on the tabs
+           (bench_history_add never writes an empty field; strtok would hide one in a broken line) */
+        char *col[10], *t = l;
+        int k = 0;
+        long v;
+        double r, wv, cv;
+        l[strcspn(l, "\r\n")] = 0;
+        col[0] = l;
+        while (k < 9 && (t = strchr(t, '\t'))) { *t++ = 0; col[++k] = t; }
+        if (k < 9) continue;   /* a line before 4.3 (5 columns), the header's old form, or a broken line */
+        col[9][strcspn(col[9], "\t")] = 0;   /* a later version's extra columns */
+        if (strcmp(col[1], "cachemem") || strstr(col[2], "partial") || strstr(col[3], "STOPPED")) continue;
+        if (!hist_int(col[8], &v) || v != mts || !hist_int(col[9], &v) || v != mb_unit) continue;
+        /* busy (ruling R4: the result line's own rule, busy.h); "-" = not measured = not busy */
+        if (strcmp(col[5], "-") && atof(col[5]) >= BUSY_TOTAL_WARN_PCT) continue;
+        if (strcmp(col[7], "-") && atof(col[7]) >= BUSY_CORE_WARN_PCT) continue;
+        /* the RAM part of the result: "mem <read> <write> <copy> <latency>ns | L1 ...", in MB/s of mb_bytes; 0 = not measured */
+        if (strncmp(col[3], "mem ", 4) || sscanf(col[3] + 4, "%lf %lf %lf", &r, &wv, &cv) != 3 || !(wv > 0) || !(cv > 0)) continue;
+        if (n == 5) { memmove(w, w + 1, 4 * sizeof *w); memmove(c, c + 1, 4 * sizeof *c); n = 4; }   /* the newest 5 */
+        w[n] = wv; c[n] = cv; n++;
+    }
+    free(l);
+    fclose(f);
+    if (n < 3) return 0;
+    *write_gbs = median_of(w, n) * mb_unit / 1e9;
+    *copy_gbs = median_of(c, n) * mb_unit / 1e9;
+    return 1;
+}
+
+int bench_mem_low(int busy_now, int mts, double usual_w, double usual_c, double now_w, double now_c,
+                  char out[2][BENCH_MEM_LOW_LEN])
+{
+    const char *what[2] = { "write speed", "copy speed" };
+    double u[2] = { usual_w, usual_c }, v[2] = { now_w, now_c };
+    int i, n = 0;
+    if (busy_now || mts <= 0) return 0;   /* a busy run is slow for another reason; without the speed there is no "usual" */
+    for (i = 0; i < 2; i++)
+        /* more than 30 % lower: v < 0.7 u, written as 10 v < 7 u so exactly 30 % is never a line by rounding */
+        if (u[i] > 0 && v[i] > 0 && v[i] * 10 < u[i] * 7)
+            snprintf(out[n++], BENCH_MEM_LOW_LEN, "RAM %s is much lower than your usual %.0f GB/s - check memory interleaving "
+                     "and channels in the BIOS", what[i], u[i]);
+    return n;
 }
 
 /* a whole number for the history: rounded DOWN, so a stored value at or above the warning rule (warn) always means the
@@ -1206,7 +1284,7 @@ void bench_history_add(const char *test, const char *params, const char *result)
             snprintf(core, sizeof core, "%.0f", hist_whole(br.prog_core_pct, BUSY_CORE_WARN_PCT));
         }
     }
-    snprintf(path, sizeof path, "%s/bench-history.tsv", cache_dir());
+    bench_history_path(path, sizeof path);
     if ((f = fopen(path, "a"))) {
         /* a new file gets the 10-name header; a file written before 4.3 keeps its 5-name one (it is never rewritten) */
         if (ftell(f) == 0) fputs("time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\n", f);

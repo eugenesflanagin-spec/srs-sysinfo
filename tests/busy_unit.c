@@ -4,6 +4,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../busy.h"
 #include "../cpu_checks.h"   /* busy_win_begin / busy_win_end (Task 17) */
+#include "../bench.h"        /* bench_mem_usual / bench_mem_low (Task 18) */
 
 #include <limits.h>
 #include <math.h>
@@ -339,6 +340,78 @@ static void t_window_leaves_run_alone(void)
     hook(NULL);
 }
 
+/* ---- Task 18 (spec 5.3): "your usual" RAM bandwidth from made-up history files (tests/busy_fixtures/history) ---- */
+static int usual(const char *file, int mts, int mb, double *w, double *c)
+{
+    char p[PATH_MAX + 32];
+    snprintf(p, sizeof p, "%s/history/%s", g_fix, file);
+    *w = *c = -1;
+    return bench_mem_usual(p, mts, mb, w, c);
+}
+
+/* mixed.tsv: 6 good 6000 MT/s MB rows (the oldest, 99000, outside the last 5), every kind of row that must not count
+   between them (busy 10 % / 50 %, STOPPED, partial, write 0, "-" / "6000x" speed, another test, no RAM part, broken,
+   5 columns, MiB, 4800 MT/s) and one just under both busy rules (9 % / 49 %), which counts */
+static void t_mem_usual_median(void)
+{
+    double w, c;
+    CHECK(usual("mixed.tsv", 6000, 1000000, &w, &c) == 1, "mixed 6000 MB: no usual");
+    CHECK(NEAR(w, 60.0), "mixed 6000 MB: write %.3f GB/s, want 60 (median of 61 58 60 62 59)", w);
+    CHECK(NEAR(c, 82.0), "mixed 6000 MB: copy %.3f GB/s, want 82 (median of 81 84 80 83 82)", c);
+}
+
+static void t_mem_usual_other_speed_and_unit(void)
+{
+    double w, c;
+    CHECK(usual("mixed.tsv", 4800, 1000000, &w, &c) == 1 && NEAR(w, 41.0) && NEAR(c, 51.0),
+          "mixed 4800 MB: %.3f / %.3f GB/s, want 41 / 51 (only the 4800 rows)", w, c);
+    /* MiB runs: 57220 and 78200 MiB/s are 59.9998 and 81.9986 GB/s */
+    CHECK(usual("mixed.tsv", 6000, 1048576, &w, &c) == 1 && NEAR(w, 57220 * 1048576.0 / 1e9) && NEAR(c, 78200 * 1048576.0 / 1e9),
+          "mixed 6000 MiB: %.4f / %.4f GB/s, want 59.9998 / 81.9986", w, c);
+    CHECK(usual("mixed.tsv", 5600, 1000000, &w, &c) == 0 && w == -1 && c == -1, "mixed 5600: a usual with no 5600 rows");
+    CHECK(usual("mixed.tsv", 0, 1000000, &w, &c) == 0, "speed unknown (0): a usual");
+    CHECK(usual("mixed.tsv", 6000, 1000, &w, &c) == 0, "mb_bytes 1000: a usual");
+}
+
+static void t_mem_usual_needs_three(void)
+{
+    double w, c;
+    CHECK(usual("two.tsv", 6000, 1000000, &w, &c) == 0 && w == -1 && c == -1, "two rows: a usual (%.1f / %.1f)", w, c);
+    CHECK(usual("no-such-file.tsv", 6000, 1000000, &w, &c) == 0, "missing file: a usual");
+}
+
+static void t_mem_usual_lines(void)
+{
+    char out[2][BENCH_MEM_LOW_LEN];
+    int n;
+    memset(out, 0, sizeof out);
+    n = bench_mem_low(0, 6000, 60, 82, 60, 82 * 0.69, out);   /* copy 31 % lower */
+    CHECK(n == 1, "copy 31 %% lower: %d lines, want 1", n);
+    CHECK(!strcmp(out[0], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"),
+          "copy line: [%s]", out[0]);
+    n = bench_mem_low(0, 6000, 60, 82, 60 * 0.71, 82, out);   /* write 29 % lower */
+    CHECK(n == 0, "write 29 %% lower: %d lines, want 0", n);
+    n = bench_mem_low(0, 6000, 60, 82, 42, 82, out);          /* exactly 30 %: not MORE than 30 % */
+    CHECK(n == 0, "write exactly 30 %% lower: %d lines, want 0", n);
+    n = bench_mem_low(0, 6000, 60, 82, 30, 40, out);
+    CHECK(n == 2, "both lower: %d lines, want 2", n);
+    CHECK(n == 2 && !strcmp(out[0], "RAM write speed is much lower than your usual 60 GB/s - check memory interleaving and channels in the BIOS")
+          && !strcmp(out[1], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"), "both: [%s] [%s]", out[0], out[1]);
+    CHECK(bench_mem_low(1, 6000, 60, 82, 30, 40, out) == 0, "busy now: a line");
+    CHECK(bench_mem_low(0, 0, 60, 82, 30, 40, out) == 0, "memory speed unknown: a line");
+    CHECK(bench_mem_low(0, 6000, 60, 82, 0, 0, out) == 0, "not measured (0): a line");
+    CHECK(bench_mem_low(0, 6000, 0, 0, 30, 40, out) == 0, "no usual (0): a line");
+}
+
+static void t_mem_usual_then_line(void)   /* the two together, as Cache & Memory uses them */
+{
+    char out[2][BENCH_MEM_LOW_LEN];
+    double w, c;
+    int n = -1;
+    if (usual("mixed.tsv", 6000, 1000000, &w, &c)) n = bench_mem_low(0, 6000, w, c, 59.5, 56.0, out);
+    CHECK(n == 1 && !strcmp(out[0], "RAM copy speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"), "mixed + copy 56: %d lines", n);
+}
+
 int main(void)
 {
     if (!realpath("tests/busy_fixtures", g_fix)) { printf("busy-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
@@ -362,6 +435,11 @@ int main(void)
     }
     t_testing_without_hook_reads_nothing();
     t_sampler_reads_per_second();
+    t_mem_usual_median();
+    t_mem_usual_other_speed_and_unit();
+    t_mem_usual_needs_three();
+    t_mem_usual_lines();
+    t_mem_usual_then_line();
     hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
