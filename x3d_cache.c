@@ -9,6 +9,10 @@
  * of 64 MB or more on every CCD means V-Cache on all, the V-Cache CCD may be listed second) and the amd_x3d_mode paths of
  * src/sysfs.c and src/daemon/modes.c. Facts only: the code below is SRS's own, nothing was copied.
  *
+ * "Run on" (stream F4, Task 30): x3d_run_choices / x3d_run_parse / x3d_run_cpus / x3d_run_label at the end. They read the
+ * CCDs found by x3d_read and cpuN/online, nothing else. Idea from x3d-toggle (its src/stress.c moves a load from one CCD
+ * to the other, its scripts/framework/ccd.sh builds a CPU mask per CCD); idea only, no code adapted.
+ *
  * Writes through the srs_out callbacks only and calls no so_*, plat_* or bench.c function, so the test links that use
  * only $(T43LIB) (tests/x3d_probe.c) still resolve. The test root follows plat_test_root's rule with its own copy.
  *
@@ -384,4 +388,97 @@ void x3d_render(struct srs_out *o, const x3d_info *x)
     else if (x->prefcore == 0)
         line(o, C_ORANGE, "Preferred cores (amd-pstate): off - set CPPC Dynamic Preferred Cores to Driver in the BIOS for the "
              "switch to work.");
+}
+
+/* ---- "Run on" (F4): whole CPU / one CCD ---- */
+
+static int nccd_of(const x3d_info *x) { return !x || x->nccd < 0 ? 0 : x->nccd > X3D_MAX_CCD ? X3D_MAX_CCD : x->nccd; }
+
+void x3d_run_label(const x3d_info *x, int ccd, char *out, size_t n)
+{
+    if (!out || !n) return;
+    if (ccd == X3D_RUN_ALL) { snprintf(out, n, "whole CPU"); return; }
+    snprintf(out, n, "CCD %d%s", ccd, ccd >= 0 && ccd < nccd_of(x) && x->ccd[ccd].vcache ? " (V-Cache)" : "");
+}
+
+int x3d_run_choices(const x3d_info *x, int *ccd, char label[][40], int max)
+{
+    int n = 0, i, nc = nccd_of(x);
+    if (nc < 2 || !ccd || !label || max <= 0) return 0;      /* one CCD: nothing to choose, the choice is hidden */
+    ccd[n] = X3D_RUN_ALL;
+    x3d_run_label(x, X3D_RUN_ALL, label[n], sizeof label[n]);
+    n++;
+    for (i = 0; i < nc && n < max; i++, n++) {
+        ccd[n] = i;
+        x3d_run_label(x, i, label[n], sizeof label[n]);
+    }
+    return n;
+}
+
+int x3d_run_parse(const char *arg, const x3d_info *x, int *ccd)
+{
+    const char *d;
+    int v = 0, nc = nccd_of(x);
+    if (!arg || !x || !ccd) return -1;
+    if (!strcmp(arg, "all")) { *ccd = X3D_RUN_ALL; return 0; }
+    if (strncmp(arg, "ccd", 3) || !arg[3] || (arg[3] == '0' && arg[4])) return -1;   /* "ccd01": refused */
+    for (d = arg + 3; *d; d++) {                              /* digits only, nothing after; stops before any overflow */
+        if (!isdigit((unsigned char)*d)) return -1;
+        v = v * 10 + (*d - '0');
+        if (v >= X3D_MAX_CCD) return -1;
+    }
+    if (nc < 2 || v >= nc) return -1;                         /* only "all" on a one-CCD CPU; a CCD this CPU lacks */
+    *ccd = v;
+    return 0;
+}
+
+/* set the CPUs of a shared_cpu_list text ("0-7,16-23") in a bitmap of X3D_MAX_CPUS bits. Stops at the first entry that is
+   not a number or a range low-high below X3D_MAX_CPUS. A text that fills x3d_ccd.cpus may have been cut while reading:
+   then its last entry is left out, so a cut "44" (of "445") is never taken for CPU 44 */
+static void list_bits(const char *s, unsigned char *bits)
+{
+    char t[sizeof ((x3d_ccd *)0)->cpus];
+    char *p, *e;
+    size_t l;
+    snprintf(t, sizeof t, "%s", s);
+    l = strlen(t);
+    if (l >= sizeof t - 1) {
+        char *c = strrchr(t, ',');
+        if (!c) return;
+        *c = 0;
+    }
+    for (p = t; *p; ) {
+        long lo, hi;
+        if (!isdigit((unsigned char)*p)) return;
+        lo = strtol(p, &e, 10);
+        hi = lo;
+        if (*e == '-') {
+            p = e + 1;
+            if (!isdigit((unsigned char)*p)) return;
+            hi = strtol(p, &e, 10);
+        }
+        if (lo < 0 || hi < lo || hi >= X3D_MAX_CPUS) return;
+        for (long c = lo; c <= hi; c++) bits[c / 8] |= (unsigned char)(1u << (c % 8));
+        if (*e == ',') e++;
+        else if (*e) return;
+        p = e;
+    }
+}
+
+int x3d_run_cpus(const x3d_info *x, int ccd, int *cpus, int max)
+{
+    unsigned char bits[X3D_MAX_CPUS / 8];
+    const char *root = x3d_test_root();
+    char path[512], v[16];
+    int i, n = 0, nc = nccd_of(x);
+    if (!cpus || max <= 0 || (ccd != X3D_RUN_ALL && (ccd < 0 || ccd >= nc))) return 0;
+    memset(bits, 0, sizeof bits);
+    for (i = 0; i < nc; i++) if (ccd == X3D_RUN_ALL || ccd == i) list_bits(x->ccd[i].cpus, bits);
+    for (i = 0; i < X3D_MAX_CPUS && n < max; i++) {
+        if (!(bits[i / 8] & (1u << (i % 8)))) continue;
+        snprintf(path, sizeof path, "%s/sys/devices/system/cpu/cpu%d/online", root, i);
+        if (!read_line(path, v, sizeof v) && !strcmp(v, "0")) continue;     /* offline now: left out (no file = online) */
+        cpus[n++] = i;
+    }
+    return n;
 }

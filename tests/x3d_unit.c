@@ -2,7 +2,8 @@
  * (x3d_cache.h, irq_map.h, aod.h) on made-up /sys and /proc trees. Task 25: the X3D V-Cache panel, one test per fixture
  * under tests/x3d_fixtures/ (made by tests/x3d_fixtures/make-fixtures.sh, committed). Task 26: where interrupts land, on
  * the made-up /proc trees and samples under tests/irq_fixtures/ (made by its make-fixtures.sh) with the stand-in
- * tests/irq_fixtures/fake-systemctl. Task 27 adds its own.
+ * tests/irq_fixtures/fake-systemctl. Task 27 adds its own. Task 30: the "Run on" CCD helpers (on the two-CCD trees above)
+ * and the amd-pstate extras (the pstate-* trees under tests/x3d_fixtures/).
  * Nothing of this PC is read: every reader gets a made-up root. Build and run: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -22,6 +23,7 @@
 #include "x3d_cache.h"
 #include "irq_map.h"
 #include "aod.h"
+#include "pstate_extra.h"
 
 static int npass, nfail;
 
@@ -389,6 +391,285 @@ static void t_x3d_mode_value(void)   /* Boot Check's reader: honours SRS_TEST_SY
     CHECK_INT(x3d_mode_value(v, sizeof v), 0);
     CHECK_INT(x3d_read(&a), -1);
     CHECK_INT(x3d_mode_value(NULL, 0), 0);
+}
+
+/* ---- Task 30: "Run on" (F4) ---- */
+
+/* x3d_read against one fixture, with SRS_TEST_SYSFS_ROOT pointing at the same tree (x3d_run_cpus reads cpuN/online there) */
+static int read_run(const char *name, x3d_info *x)
+{
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", fix(name), 1);
+    memset(x, 0x5a, sizeof *x);
+    return x3d_read(x);
+}
+
+static void t_run_choices_1ccd(void)   /* one CCD (the author's 7800X3D): the choice is hidden */
+{
+    x3d_info x;
+    int ccd[8];
+    char label[8][40];
+    CHECK_INT(read_run("1ccd-7800x3d", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 0);
+    CHECK_INT(read_run("intel", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 0);
+    CHECK_INT(x3d_run_choices(NULL, ccd, label, 8), 0);
+}
+
+static void t_run_choices_2ccd_x3d(void)   /* V-Cache on CCD 0 */
+{
+    x3d_info x;
+    int ccd[8];
+    char label[8][40], l[40];
+    CHECK_INT(read_run("2ccd-9950x3d", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 3);
+    CHECK_INT(ccd[0], X3D_RUN_ALL);
+    CHECK_STR(label[0], "whole CPU");
+    CHECK_INT(ccd[1], 0);
+    CHECK_STR(label[1], "CCD 0 (V-Cache)");
+    CHECK_INT(ccd[2], 1);
+    CHECK_STR(label[2], "CCD 1");
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 2), 2);   /* max honoured */
+    CHECK_STR(label[1], "CCD 0 (V-Cache)");
+    x3d_run_label(&x, X3D_RUN_ALL, l, sizeof l);
+    CHECK_STR(l, "whole CPU");
+    x3d_run_label(&x, 0, l, sizeof l);
+    CHECK_STR(l, "CCD 0 (V-Cache)");
+    x3d_run_label(&x, 1, l, sizeof l);
+    CHECK_STR(l, "CCD 1");
+    x3d_run_label(&x, 1, l, 4);                          /* cut safely */
+    CHECK_STR(l, "CCD");
+}
+
+static void t_run_choices_vcache_second(void)   /* the V-Cache CCD is listed second; and V-Cache on both */
+{
+    x3d_info x;
+    int ccd[8];
+    char label[8][40];
+    CHECK_INT(read_run("2ccd-vcache-second", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 3);
+    CHECK_STR(label[0], "whole CPU");
+    CHECK_STR(label[1], "CCD 0");
+    CHECK_STR(label[2], "CCD 1 (V-Cache)");
+    CHECK_INT(read_run("2ccd-9950x3d2", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 3);
+    CHECK_STR(label[1], "CCD 0 (V-Cache)");
+    CHECK_STR(label[2], "CCD 1 (V-Cache)");
+}
+
+static void t_run_choices_9950(void)   /* a two-CCD chip without V-Cache: the choice is offered, no "(V-Cache)" */
+{
+    x3d_info x;
+    int ccd[8], i, n;
+    char label[8][40];
+    CHECK_INT(read_run("2ccd-9950", &x), 0);
+    CHECK_INT(n = x3d_run_choices(&x, ccd, label, 8), 3);
+    CHECK_STR(label[0], "whole CPU");
+    CHECK_STR(label[1], "CCD 0");
+    CHECK_STR(label[2], "CCD 1");
+    for (i = 0; i < n && i < 8; i++) CHECK_LACKS(label[i], "V-Cache");
+}
+
+static void t_run_parse(void)
+{
+    x3d_info one, two;
+    int c;
+    CHECK_INT(read_run("1ccd-7800x3d", &one), 0);
+    CHECK_INT(read_run("2ccd-9950x3d", &two), 0);
+    c = 7; CHECK_INT(x3d_run_parse("all", &two, &c), 0); CHECK_INT(c, X3D_RUN_ALL);
+    c = 7; CHECK_INT(x3d_run_parse("all", &one, &c), 0); CHECK_INT(c, X3D_RUN_ALL);   /* "all" is good everywhere */
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &two, &c), 0); CHECK_INT(c, 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd1", &two, &c), 0); CHECK_INT(c, 1);
+    c = 7; CHECK_INT(x3d_run_parse("ccd1", &one, &c), -1); CHECK_INT(c, 7);   /* settings copied from a two-CCD PC */
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &one, &c), -1); CHECK_INT(c, 7);   /* one CCD: only "all" (Run on is hidden) */
+    c = 7; CHECK_INT(x3d_run_parse("ccd2", &two, &c), -1); CHECK_INT(c, 7);
+    CHECK_INT(x3d_run_parse("ccd", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd-1", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd+1", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd1x", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd01", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd00", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd 1", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd99999999999999999999", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("all ", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("", &two, &c), -1);
+    CHECK_INT(x3d_run_parse("whole", &two, &c), -1);
+    CHECK_INT(x3d_run_parse(NULL, &two, &c), -1);
+    CHECK_INT(x3d_run_parse("ccd1", NULL, &c), -1);
+    CHECK_INT(x3d_run_parse("all", &two, NULL), -1);
+    CHECK_INT(c, 7);
+}
+
+static void t_run_cpus(void)
+{
+    x3d_info x;
+    int cpus[64], i, n;
+    /* 2ccd-9950: CCD 1 = 16 CPUs; CCD 0's list "0-7,16-23" names CPU 7, whose online file says 0: left out */
+    CHECK_INT(read_run("2ccd-9950", &x), 0);
+    CHECK_STR(x.ccd[0].cpus, "0-7,16-23");
+    CHECK_INT(n = x3d_run_cpus(&x, 1, cpus, 64), 16);
+    for (i = 0; i < 8 && i < n; i++) CHECK_INT(cpus[i], 8 + i);
+    for (i = 8; i < 16 && i < n; i++) CHECK_INT(cpus[i], 16 + i);
+    CHECK_INT(n = x3d_run_cpus(&x, 0, cpus, 64), 15);
+    for (i = 0; i < n; i++) CHECK(cpus[i] != 7);
+    CHECK_INT(cpus[6], 6);
+    CHECK_INT(cpus[7], 16);
+    CHECK_INT(n = x3d_run_cpus(&x, X3D_RUN_ALL, cpus, 64), 31);   /* every online CPU, ascending, no CPU twice */
+    for (i = 1; i < n; i++) CHECK(cpus[i] > cpus[i - 1]);
+    CHECK_INT(cpus[0], 0);
+    CHECK_INT(cpus[30], 31);
+    CHECK_INT(x3d_run_cpus(&x, 1, cpus, 5), 5);               /* max honoured */
+    CHECK_INT(cpus[4], 12);
+    CHECK_INT(x3d_run_cpus(&x, 2, cpus, 64), 0);              /* not a CCD of this CPU */
+    CHECK_INT(x3d_run_cpus(&x, -5, cpus, 64), 0);
+    CHECK_INT(x3d_run_cpus(&x, 1, cpus, 0), 0);
+    CHECK_INT(x3d_run_cpus(NULL, 1, cpus, 64), 0);
+    /* 2ccd-9950x3d: CPU 31 is offline and already missing from CCD 1's list */
+    CHECK_INT(read_run("2ccd-9950x3d", &x), 0);
+    CHECK_INT(x3d_run_cpus(&x, 1, cpus, 64), 15);
+    CHECK_INT(x3d_run_cpus(&x, 0, cpus, 64), 16);
+    /* bounded parsing of made-up lists (the info is filled by hand; cpuN/online of 2ccd-9950x3d still applies) */
+    memset(&x, 0, sizeof x);
+    x.nccd = 2;
+    snprintf(x.ccd[0].cpus, sizeof x.ccd[0].cpus, "3,1,1-2");          /* unsorted, a CPU twice */
+    snprintf(x.ccd[1].cpus, sizeof x.ccd[1].cpus, "5-2");              /* backwards: nothing */
+    CHECK_INT(n = x3d_run_cpus(&x, 0, cpus, 64), 3);
+    CHECK_INT(cpus[0], 1); CHECK_INT(cpus[1], 2); CHECK_INT(cpus[2], 3);
+    CHECK_INT(x3d_run_cpus(&x, 1, cpus, 64), 0);
+    snprintf(x.ccd[1].cpus, sizeof x.ccd[1].cpus, "0-99999999");       /* far past any CPU number: nothing */
+    CHECK_INT(x3d_run_cpus(&x, 1, cpus, 64), 0);
+    snprintf(x.ccd[1].cpus, sizeof x.ccd[1].cpus, "2,x,4");            /* junk: stops there */
+    CHECK_INT(n = x3d_run_cpus(&x, 1, cpus, 64), 1);
+    CHECK_INT(cpus[0], 2);
+    /* a list cut at 63 characters: the cut last entry is dropped, never read as a smaller CPU number */
+    memcpy(x.ccd[1].cpus, "0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48,50", 63);
+    x.ccd[1].cpus[63] = 0;                                                /* "...,42,44": the "44" may be cut from "445" */
+    CHECK_INT(strlen(x.ccd[1].cpus), 63);
+    CHECK_INT(n = x3d_run_cpus(&x, 1, cpus, 64), 22);
+    CHECK_INT(cpus[n > 0 ? n - 1 : 0], 42);
+}
+
+/* ---- Task 30: the amd-pstate extras (F5) ---- */
+
+static int pse_at(const char *name, pse_info *p)
+{
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", fix(name), 1);
+    memset(p, 0x5a, sizeof *p);          /* pse_read must set every field */
+    return pse_read(p);
+}
+
+static char *pse_text(const pse_info *p)   /* malloc'd text of pse_render */
+{
+    cap_buf b = { 0 };
+    srs_out o;
+    memset(&o, 0, sizeof o);
+    o.text = cap_text; o.tab = cap_tab; o.par = cap_par; o.tabs = cap_tabs; o.ctx = &b;
+    cap_add(&o, "");
+    pse_render(&o, p);
+    return b.s;
+}
+
+static void t_pse_both(void)   /* dynamic EPP on (global file); 3000 MHz on every core: one line */
+{
+    pse_info *p = malloc(sizeof *p);
+    char *t;
+    int i;
+    if (!p) { nfail++; return; }
+    pse_at("pstate-extras", p);
+    CHECK_INT(p->dyn_have, 1);
+    CHECK_INT(p->dyn_on, 1);
+    CHECK_INT(p->nfloor, 16);
+    for (i = 0; i < 16 && i < p->nfloor; i++) { CHECK_INT(p->floor_cpu[i], i); CHECK_INT(p->floor_khz[i], 3000000); }
+    t = pse_text(p);
+    CHECK_STR(t, "Dynamic EPP (amd-pstate): on.\nFloor frequency (amd-pstate): 3000 MHz on every core.\n");
+    free(t);
+    free(p);
+}
+
+static void t_pse_floor_mixed(void)   /* per-core list; policy0/dynamic_epp "0"; no affected_cpus; the cpuN/cpufreq fallback */
+{
+    pse_info *p = malloc(sizeof *p);
+    char *t;
+    static const int want_cpu[] = { 0, 1, 2, 3, 4, 5, 6 };
+    static const long want_khz[] = { 3000000, 3000000, 3500000, 3000000, 3500000, 3500000, 3500000 };
+    int i;
+    if (!p) { nfail++; return; }
+    pse_at("pstate-floor-mixed", p);
+    CHECK_INT(p->dyn_have, 1);
+    CHECK_INT(p->dyn_on, 0);
+    CHECK_INT(p->nfloor, 7);
+    for (i = 0; i < 7 && i < p->nfloor; i++) { CHECK_INT(p->floor_cpu[i], want_cpu[i]); CHECK_INT(p->floor_khz[i], want_khz[i]); }
+    t = pse_text(p);
+    CHECK_STR(t, "Dynamic EPP (amd-pstate): off.\n"
+                 "Floor frequency (amd-pstate), per core: 3000 MHz on CPUs 0-1,3; 3500 MHz on CPUs 2,4-6.\n");
+    free(t);
+    free(p);
+}
+
+static void t_pse_none(void)   /* amd-pstate without either extra: nothing written (no "not available" noise) */
+{
+    pse_info *p = malloc(sizeof *p);
+    char *t;
+    if (!p) { nfail++; return; }
+    pse_at("pstate-none", p);
+    CHECK_INT(p->dyn_have, 0);
+    CHECK_INT(p->nfloor, 0);
+    t = pse_text(p);
+    CHECK_STR(t, "");
+    free(t);
+    pse_at("no-such-tree", p);          /* nothing readable at all */
+    CHECK_INT(p->dyn_have, 0);
+    CHECK_INT(p->nfloor, 0);
+    t = pse_text(p);
+    CHECK_STR(t, "");
+    free(t);
+    pse_render(NULL, p);                /* no crash */
+    t = pse_text(NULL);
+    CHECK_STR(t, "");
+    free(t);
+    free(p);
+}
+
+static void t_pse_other_forms(void)   /* EPP "dynamic" (the rework's form); "1"; one policy for two CPUs; an unknown value */
+{
+    pse_info *p = malloc(sizeof *p);
+    char *t;
+    if (!p) { nfail++; return; }
+    pse_at("pstate-epp-dynamic", p);
+    CHECK_INT(p->dyn_have, 1);
+    CHECK_INT(p->dyn_on, 1);
+    CHECK_INT(p->nfloor, 0);
+    t = pse_text(p);
+    CHECK_STR(t, "Dynamic EPP (amd-pstate): on.\n");
+    free(t);
+    pse_at("pstate-shared-policy", p);
+    CHECK_INT(p->dyn_have, 1);
+    CHECK_INT(p->dyn_on, 1);
+    CHECK_INT(p->nfloor, 2);
+    CHECK_INT(p->floor_cpu[0], 0);
+    CHECK_INT(p->floor_cpu[1], 1);
+    CHECK_INT(p->floor_khz[1], 2000000);
+    t = pse_text(p);
+    CHECK_STR(t, "Dynamic EPP (amd-pstate): on.\nFloor frequency (amd-pstate): 2000 MHz on every core.\n");
+    free(t);
+    pse_at("pstate-dyn-unknown", p);    /* a value SRS does not know: shown, never as "on" */
+    CHECK_INT(p->dyn_have, 1);
+    CHECK_INT(p->dyn_on, -1);
+    CHECK_INT(p->nfloor, 0);
+    t = pse_text(p);
+    CHECK_STR(t, "Dynamic EPP (amd-pstate): not readable.\n");
+    free(t);
+    /* a mixed list of 1024 CPUs stays bounded (filled by hand: 0, 1, 0, 1 ... kHz values) */
+    memset(p, 0, sizeof *p);
+    for (int i = 0; i < PSE_MAX_CPU; i++) { p->floor_cpu[i] = i; p->floor_khz[i] = i % 2 ? 3500000 : 3000000; }
+    p->nfloor = PSE_MAX_CPU;
+    t = pse_text(p);
+    CHECK_HAS(t, "Floor frequency (amd-pstate), per core: 3000 MHz on CPUs 0,2,4,");
+    CHECK(strlen(t) < 2100);
+    CHECK_HAS(t, "...");
+    free(t);
+    free(p);
 }
 
 /* ---- Task 26: where interrupts land (irq_map.h) on made-up /proc trees under tests/irq_fixtures/ ---- */
@@ -1084,6 +1365,16 @@ int main(void)
     t_x3d_arm_no_model_name();
     t_x3d_no_root();
     t_x3d_mode_value();
+    t_run_choices_1ccd();
+    t_run_choices_2ccd_x3d();
+    t_run_choices_vcache_second();
+    t_run_choices_9950();
+    t_run_parse();
+    t_run_cpus();
+    t_pse_both();
+    t_pse_floor_mixed();
+    t_pse_none();
+    t_pse_other_forms();
 
     if (!realpath("tests/irq_fixtures", irqdir)) { puts("x3d-unit: run from the source folder (tests/irq_fixtures not found)"); return 1; }
     if (strlen(irqdir) + sizeof "/4cpu-offline" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */

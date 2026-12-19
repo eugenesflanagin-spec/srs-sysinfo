@@ -65,6 +65,12 @@ SECS      += x3d_cache.c irq_map.c aod.c
 SECHDRS   += x3d_cache.h irq_map.h aod.h
 T43LIB    += x3d_cache.c irq_map.c aod.c
 T43HDRS   += x3d_cache.h irq_map.h aod.h
+# 4.3 F (Task 30): the amd-pstate extras (dynamic EPP, floor frequency) of the CPU section, read-only. In SECS and T43LIB
+# like Task 24's files (the CPU section's hook may be reached from a T43LIB test link)
+SECS      += pstate_extra.c
+SECHDRS   += pstate_extra.h
+T43LIB    += pstate_extra.c
+T43HDRS   += pstate_extra.h
 t43        = $(filter-out $(1),$(T43LIB))
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);

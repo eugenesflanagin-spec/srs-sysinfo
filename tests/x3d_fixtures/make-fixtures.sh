@@ -23,6 +23,19 @@
 #                       "vendor_id" lines (arm64 kernels print "CPU implementer" ...) - not V-Cache
 #   arm-2l3-no-model-name  the same with two equal 114 MB L3 caches (Grace-Grace-like, 4 threads each) - not V-Cache
 #
+# The amd-pstate extras (Task 30, stream F5). Neither file is in a released kernel; the shapes follow the public patch
+# series ("[PATCH v6 1/5] cpufreq/amd-pstate: Add dynamic energy performance preference"; "[PATCH v4 06/12] amd-pstate:
+# Add sysfs support for floor_freq and floor_count"; the July 2026 rework that makes "dynamic" a value of
+# energy_performance_preference). Every tree is an amd-pstate PC (status, policies with affected_cpus and an EPP):
+#   pstate-extras       16 CPUs; amd_pstate/dynamic_epp "enabled"; amd_pstate_floor_freq 3000000 (kHz) on every policy
+#   pstate-floor-mixed  8 CPUs; policy0/dynamic_epp "0" (the documented path, no global file); floors 3000000 on CPUs
+#                       0, 1, 3 and 3500000 on CPUs 2, 4, 5, 6 - policy5 has no affected_cpus (CPU 5 by its number),
+#                       CPU 6's floor only in cpu6/cpufreq/ (the fallback); CPU 7 has none
+#   pstate-none         4 CPUs, amd-pstate without either extra (EPP "balance_performance"): nothing is shown
+#   pstate-epp-dynamic  4 CPUs; no dynamic_epp file, policy0's energy_performance_preference is "dynamic" (the rework)
+#   pstate-shared-policy  2 CPUs in one policy (affected_cpus "0 1"); policy0/dynamic_epp "1"; floor 2000000
+#   pstate-dyn-unknown  2 CPUs; amd_pstate/dynamic_epp holds a value SRS does not know ("auto"): "not readable"
+#
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -90,7 +103,8 @@ two_ccd() {
 }
 
 for f in 1ccd-7800x3d 2ccd-9950x3d 2ccd-vcache-second 2ccd-9950x3d2 2ccd-9950 intel no-driver xeon-big-l3 xeon-2socket no-cpuinfo \
-         arm-no-model-name arm-2l3-no-model-name; do rm -rf "./$f"; done
+         arm-no-model-name arm-2l3-no-model-name pstate-extras pstate-floor-mixed pstate-none pstate-epp-dynamic \
+         pstate-shared-policy pstate-dyn-unknown; do rm -rf "./$f"; done
 
 r=1ccd-7800x3d
 i=0
@@ -171,5 +185,71 @@ while [ "$i" -lt 8 ]; do
     i=$((i + 1))
 done
 cpuinfo_arm "$r" 8
+
+# pstate_cpus <root> <n>: cpu0..n-1 (no "online" file for cpu0), amd_pstate status "active", prefcore "enabled"
+pstate_cpus() {
+    i=0
+    while [ "$i" -lt "$2" ]; do
+        mkdir -p "$1/sys/devices/system/cpu/cpu$i"
+        [ "$i" = 0 ] || printf '1\n' > "$1/sys/devices/system/cpu/cpu$i/online"
+        i=$((i + 1))
+    done
+    mkdir -p "$1/sys/devices/system/cpu/amd_pstate"
+    printf 'active\n' > "$1/sys/devices/system/cpu/amd_pstate/status"
+    printf 'enabled\n' > "$1/sys/devices/system/cpu/amd_pstate/prefcore"
+}
+
+# policy <root> <n> <affected_cpus|-> <epp> [floor kHz]: cpufreq/policyN of the amd-pstate-epp driver
+policy() {
+    d="$1/sys/devices/system/cpu/cpufreq/policy$2"
+    mkdir -p "$d"
+    [ "$3" = - ] || printf '%s\n' "$3" > "$d/affected_cpus"
+    printf 'amd-pstate-epp\n' > "$d/scaling_driver"
+    printf '%s\n' "$4" > "$d/energy_performance_preference"
+    printf 'default performance balance_performance balance_power power\n' > "$d/energy_performance_available_preferences"
+    [ -z "${5:-}" ] || printf '%s\n' "$5" > "$d/amd_pstate_floor_freq"
+}
+
+r=pstate-extras
+pstate_cpus "$r" 16
+printf 'enabled\n' > "$r/sys/devices/system/cpu/amd_pstate/dynamic_epp"
+i=0
+while [ "$i" -lt 16 ]; do policy "$r" "$i" "$i" balance_performance 3000000; i=$((i + 1)); done
+
+r=pstate-floor-mixed
+pstate_cpus "$r" 8
+policy "$r" 0 0 balance_performance 3000000
+printf '0\n' > "$r/sys/devices/system/cpu/cpufreq/policy0/dynamic_epp"
+policy "$r" 1 1 balance_performance 3000000
+policy "$r" 2 2 balance_performance 3500000
+policy "$r" 3 3 balance_performance 3000000
+policy "$r" 4 4 balance_performance 3500000
+policy "$r" 5 - balance_performance 3500000
+policy "$r" 6 6 balance_performance
+mkdir -p "$r/sys/devices/system/cpu/cpu6/cpufreq"
+printf '3500000\n' > "$r/sys/devices/system/cpu/cpu6/cpufreq/amd_pstate_floor_freq"
+policy "$r" 7 7 balance_performance
+
+r=pstate-none
+pstate_cpus "$r" 4
+i=0
+while [ "$i" -lt 4 ]; do policy "$r" "$i" "$i" balance_performance; i=$((i + 1)); done
+
+r=pstate-epp-dynamic
+pstate_cpus "$r" 4
+policy "$r" 0 0 dynamic
+i=1
+while [ "$i" -lt 4 ]; do policy "$r" "$i" "$i" dynamic; i=$((i + 1)); done
+
+r=pstate-shared-policy
+pstate_cpus "$r" 2
+policy "$r" 0 "0 1" balance_performance 2000000
+printf '1\n' > "$r/sys/devices/system/cpu/cpufreq/policy0/dynamic_epp"
+
+r=pstate-dyn-unknown
+pstate_cpus "$r" 2
+printf 'auto\n' > "$r/sys/devices/system/cpu/amd_pstate/dynamic_epp"
+policy "$r" 0 0 balance_performance
+policy "$r" 1 1 balance_performance
 
 echo "x3d fixtures written in $here"
