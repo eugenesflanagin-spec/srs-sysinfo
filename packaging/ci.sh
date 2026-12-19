@@ -5,7 +5,7 @@
 #
 #   packaging/ci.sh deps        install the build and test tools (Ubuntu 24.04 / Debian; uses sudo when not root)
 #   packaging/ci.sh build       make -B native CFLAGS="-O2 -Werror": no compiler warning is allowed
-#   packaging/ci.sh gates       the headless tests (list below), then the metainfo check
+#   packaging/ci.sh gates       the headless tests (list below), then the metainfo check; all run, then it fails if any did
 #   packaging/ci.sh asan        the AddressSanitizer + UBSan build and its tests (make test-asan)
 #   packaging/ci.sh all         deps, build, gates
 #
@@ -47,17 +47,24 @@ build() {
     make -B native CFLAGS="-O2 -Werror"
 }
 
+# every gate runs even when an earlier one fails, so one run lists every problem; the job fails at the end if any did
 gates() {
-    local t
+    local t failed=()
     unset VK_LOADER_DRIVERS_DISABLE VK_ICD_FILENAMES VK_DRIVER_FILES
     for t in "${GATES[@]}"; do
         echo "::group::make $t"
-        make "$t"
+        if ! make "$t"; then failed+=("make $t"); fi
         echo "::endgroup::"
     done
     echo "::group::appstreamcli validate --no-net"
-    appstreamcli validate --no-net "$METAINFO"
+    if ! appstreamcli validate --no-net "$METAINFO"; then failed+=("appstreamcli validate"); fi
     echo "::endgroup::"
+    if [ ${#failed[@]} -gt 0 ]; then
+        for t in "${failed[@]}"; do echo "::error::FAILED: $t"; done
+        echo "${#failed[@]} of $(( ${#GATES[@]} + 1 )) gates FAILED: ${failed[*]}" >&2
+        return 1
+    fi
+    echo "all $(( ${#GATES[@]} + 1 )) gates passed"
 }
 
 asan() {

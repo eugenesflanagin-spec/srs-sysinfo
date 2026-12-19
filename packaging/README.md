@@ -429,7 +429,8 @@ fresh `ubuntu-24.04` runner:
   - `appstreamcli validate --no-net` on the metainfo.
 - **AddressSanitizer + UBSan:** `make test-asan`.
 
-Every step calls `packaging/ci.sh` (`deps`, `build`, `gates`, `asan`).
+Every step calls `packaging/ci.sh` (`deps`, `build`, `gates`, `asan`). `gates` runs every test even after one fails, so
+one run lists every problem; the job then fails and names each failed gate.
 
 **What the tests use.** They run on made-up hardware: `fake-sysfs.so`, made-up `/sys` folders and stand-in programs, with
 `SRS_TESTING=1`. Windows open under Xvfb on a private D-Bus bus. A runner has no graphics card, so the Vulkan driver is
@@ -454,6 +455,9 @@ docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash -c '
   cp -a /src /work && cd /work && packaging/ci.sh deps && useradd -m ci && chown -R ci /work &&
   su ci -c "cd /work && packaging/ci.sh build && packaging/ci.sh gates"'
 ```
+
+With **podman** instead of Docker, the container may lack the `/dev/stdin` and `/dev/stderr` links that one
+`test-cpu-see` row uses; add them first (`ln -s /proc/self/fd/0 /dev/stdin; ln -s /proc/self/fd/2 /dev/stderr`).
 
 ## Fedora Copr
 
