@@ -13,6 +13,14 @@
  *           (39f53479d3a045ac8e11786248231fbf with UNIT=), or journald's own "Journal stopped" (d93fb3c9c24d451a97cea615ce59c00b)
  *           when no "Journal started" (f77379a8490b408bbe5f6940505a777b) follows it in that start-up;
  *           the kind (restart / power off / halt) from logind's or systemd's line, else plain "clean shutdown";
+ *           (4.3) clean needs the shutdown to have finished: a completion line at or after the shutdown line - an unmount or
+ *           swapoff stop job (9d1aaa27d60140bd96365438aad20286 with JOB_TYPE=stop, UNIT *.mount / *.swap), "Reached target"
+ *           umount / final / shutdown / reboot / poweroff / halt / kexec, or that "Journal stopped" ("certain"); a shutdown line
+ *           with no completion line and no hang line is still clean, but less certain (a PC that logs at notice level), unless
+ *           this PC's earlier shutdowns logged completion lines (habit_completion): then it did not finish;
+ *   unfinished (4.3) a shutdown line, then a stop job that timed out (d9b373ed55a64feb8242e02dbe79a49c with UNIT_RESULT=timeout)
+ *           with no completion line at or after it, or no line at all after the request on a PC whose shutdowns normally log
+ *           completion lines (a frozen PID 1 writes nothing);
  *   began   such a line, but the journal goes on more than RH_BEGAN_SECS after it (a shutdown that took long or stalled);
  *   abrupt  none of them, though this start-up's kernel lines were readable (a crash, a reset or a power loss);
  *   unknown none of them and no kernel lines either (this user may not read the system journal, or it was not kept);
@@ -38,7 +46,8 @@
 #define RH_JOURNAL_SECS 10    /* each journalctl run's time limit */
 #define RH_TOTAL_SECS 30      /* the whole reading's time limit */
 
-enum { RH_RUNNING, RH_RESTART, RH_POWEROFF, RH_HALT, RH_KEXEC, RH_CLEAN, RH_BEGAN, RH_ABRUPT, RH_UNKNOWN };
+enum { RH_RUNNING, RH_RESTART, RH_POWEROFF, RH_HALT, RH_KEXEC, RH_CLEAN, RH_BEGAN, RH_ABRUPT, RH_UNKNOWN,
+       RH_UNFINISHED };   /* (4.3) "shutdown started but did not finish" */
 
 typedef struct {
     char id[33];               /* the boot ID (matching only; never printed) */
@@ -60,6 +69,14 @@ typedef struct {
     int mce_more;              /* more reports than SRS counts (RH_MCE_MAX) */
     int pstore;                /* pstore records that belong to this start-up */
     int end;                   /* RH_* (rh_classify) */
+    long long done_us;         /* (4.3) the last completion line: an unmount/swapoff stop job (9d1aaa27, JOB_TYPE=stop, UNIT *.mount /
+                                  *.swap, any JOB_RESULT), "Reached target" umount/final/shutdown/reboot/poweroff/halt/kexec (39f53479),
+                                  or Journal stopped (0 = none). rh_marker keeps the newest of any time; after rh_classify only one at
+                                  or after the shutdown line (or a "Journal stopped" that ends the start-up) is kept */
+    long long hang_us;         /* (4.3) the last stop-job timeout after the shutdown line (d9b373ed, UNIT_RESULT=timeout; 0 = none;
+                                  rh_marker keeps the newest of any time, rh_classify clears one before the shutdown line) */
+    char hang_unit[96];        /* its unit ("" = none) */
+    int certain;               /* (4.3, rh_classify) clean kinds: 1 = a completion line was seen, 0 = none (less certain) */
 } rh_boot;
 
 typedef struct {
@@ -77,6 +94,9 @@ typedef struct {
     int nboot;                 /* newest first after rh_classify */
     rh_boot boot[RH_MAX_BOOTS];
     int markers_read;          /* 1 = the shutdown-line query ran */
+    int habit_completion;      /* (4.3) 1 = at least one of the start-ups -2 .. -6 (journalctl's index) that had a shutdown line also
+                                  had a completion line after it; 0 = none did or not known. Set by rh_collect from its own start-ups
+                                  (or by the caller before rh_classify); rh_classify reads it for every start-up, never sets it */
     int pstore_sys, pstore_var;   /* per folder: 1 listed, 0 not there, -1 needs root, -2 not read (test mode) */
     int npstore, pstore_more;
     rh_pstore ps[RH_MAX_PSTORE];
@@ -94,7 +114,8 @@ void rh_collect(rh_report *r, int nboots);
 /* the boot list: `journalctl --list-boots -o json` (a JSON array) or the plain table (with or without its header; times in
    UTC, the ones TZ=UTC gives). Keeps the newest `wanted` start-ups, oldest first. Returns how many, -1 = not a boot list */
 int  rh_parse_boots(rh_report *r, const char *text, int wanted);
-/* one JSON line of the shutdown-line query: its _BOOT_ID, MESSAGE_ID, UNIT, MESSAGE and __REALTIME_TIMESTAMP */
+/* one JSON line of the shutdown-line query: its _BOOT_ID, MESSAGE_ID, UNIT, JOB_TYPE, UNIT_RESULT, MESSAGE and
+   __REALTIME_TIMESTAMP (JOB_TYPE=stop and UNIT_RESULT=timeout are checked here, so unfiltered lines are fine) */
 void rh_marker(rh_report *r, const char *json);
 /* one start-up's kernel lines (journalctl -k -b ID -o cat): the reset reason and the machine checks */
 void rh_kernel_text(rh_boot *b, const char *text);
@@ -102,6 +123,12 @@ void rh_kernel_text(rh_boot *b, const char *text);
 void rh_pstore_add(rh_report *r, const char *name, long long t, long long size, int var);
 /* how each start-up ended, the pstore records to their start-ups, newest first */
 void rh_classify(rh_report *r);
+/* (4.3) journalctl with argv (argv[0] = "journalctl", a fixed list, no shell) the way rh_collect runs it: a small fixed
+   environment, RH_JOURNAL_SECS time limit, SRS_TESTING=1 runs only SRS_TEST_RESETS_JOURNALCTL. Its output lines go to out
+   ('\n' after each, NUL-terminated), whole lines only, the first ones that fit in n bytes (the rest are left out). Returns how
+   many lines are in out, -1 = it could not be run (no journalctl, an error status with no output, the time limit, test mode
+   without the stand-in) or out/n unusable */
+int  rh_journal_lines(const char *const *argv, char *out, size_t n);
 /* the words for an end (RH_*) */
 const char *rh_end_words(int end);
 /* 1 = a reset reason value has a bit that points at a fault (thermal trip, CPU shutdown, watchdog, sync flood, parity,

@@ -48,16 +48,27 @@ IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
  -1 $C Sun 2026-03-01 10:05:00 UTC Sun 2026-03-01 11:00:00 UTC
   0 $D Sun 2026-03-01 11:05:00 UTC Sun 2026-03-01 11:30:00 UTC
 EOF
-# A: logind powers down; B: the initrd's journal stop and start only (ended abruptly); C: logind restarts
+# A: logind powers down, a stop job times out, then /home's unmount stop job (4.3: the shutdown finished; the author's 12-19
+# shape); B: the initrd's journal stop and start only (ended abruptly); C: logind restarts, then the journal stops
 cat >|"$TMP/markers.json" <<EOF
 {"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:00:03)","MESSAGE_ID":"d93fb3c9c24d451a97cea615ce59c00b","MESSAGE":"Journal stopped"}
 {"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:00:04)","MESSAGE_ID":"f77379a8490b408bbe5f6940505a777b","MESSAGE":"Journal started"}
 {"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:50)","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40","MESSAGE":"System is powering down."}
+{"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:55)","MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","UNIT":"example-loader.service","UNIT_RESULT":"timeout","MESSAGE":"example-loader.service: Failed with result 'timeout'."}
+{"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:58)","MESSAGE_ID":"9d1aaa27d60140bd96365438aad20286","UNIT":"home.mount","JOB_TYPE":"stop","JOB_RESULT":"failed","MESSAGE":"Failed unmounting /home."}
 {"_BOOT_ID":"$B","__REALTIME_TIMESTAMP":"$(t 09:05:03)","MESSAGE_ID":"d93fb3c9c24d451a97cea615ce59c00b","MESSAGE":"Journal stopped"}
 {"_BOOT_ID":"$B","__REALTIME_TIMESTAMP":"$(t 09:05:04)","MESSAGE_ID":"f77379a8490b408bbe5f6940505a777b","MESSAGE":"Journal started"}
 {"_BOOT_ID":"$C","__REALTIME_TIMESTAMP":"$(t 10:59:40)","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40","MESSAGE":"System is rebooting."}
 {"_BOOT_ID":"$C","__REALTIME_TIMESTAMP":"$(t 10:59:58)","MESSAGE_ID":"d93fb3c9c24d451a97cea615ce59c00b","MESSAGE":"Journal stopped"}
 EOF
+# 4.3: the same journal with other endings. notice: A's request only (a PC that logs at notice level: no completion line in
+# any earlier start-up, so "less certain"); hang: C's restart waits for a stop job that times out, nothing after it; frozen:
+# C's restart request and nothing after it, on a PC whose earlier shutdown (A) logged a completion line
+grep -v -e d9b373ed55a64feb8242e02dbe79a49c -e 9d1aaa27d60140bd96365438aad20286 "$TMP/markers.json" >|"$TMP/markers-notice.json"
+grep -v "\"$C\".*d93fb3c9c24d451a97cea615ce59c00b" "$TMP/markers.json" >|"$TMP/markers-frozen.json"
+{ cat "$TMP/markers-frozen.json"
+  echo "{\"_BOOT_ID\":\"$C\",\"__REALTIME_TIMESTAMP\":\"$(t 10:59:50)\",\"MESSAGE_ID\":\"d9b373ed55a64feb8242e02dbe79a49c\",\"UNIT\":\"example-hang.service\",\"UNIT_RESULT\":\"timeout\",\"MESSAGE\":\"example-hang.service: Failed with result 'timeout'.\"}"
+} >|"$TMP/markers-hang.json"
 printf 'Linux version 6.99.0 (made-up)\nACPI: made-up line\n' >|"$TMP/k-$A.txt"
 printf 'Linux version 6.99.0 (made-up)\nx86/amd: Previous system reset reason [0x00200800]: ACPI power state transition occurred\n' >|"$TMP/k-$B.txt"
 cat >|"$TMP/k-$C.txt" <<'EOF'
@@ -75,7 +86,7 @@ x86/amd: Previous system reset reason [0x00300800]: software wrote 0xE to reset 
 x86/amd: Previous system reset reason [0x00300800]: ACPI power state transition occurred
 EOF
 # the stand-in journalctl (SRS runs it with a fixed environment, so every path is written into it)
-mkstand() {   # mkstand FILE [no-json|json-ignored|missing|slow|list-fails]
+mkstand() {   # mkstand FILE [no-json|json-ignored|missing|slow|list-fails] [MARKERS-SUFFIX (4.3: -notice, -hang, -frozen)]
     {
         echo '#!/bin/sh'
         [ "${2:-}" = missing ] && echo 'exit 127'
@@ -88,7 +99,7 @@ mkstand() {   # mkstand FILE [no-json|json-ignored|missing|slow|list-fails]
         else echo "    case \" \$* \" in *\" -o json \"*) cat \"$TMP/boots.json\" ;; *) cat \"$TMP/boots.txt\" ;; esac ;;"; fi
         [ "${2:-}" = slow ] && echo "  *\" -k -b \"*) sleep 2; for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
         echo "  *\" -k -b \"*) for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
-        echo "  *MESSAGE_ID=*) cat \"$TMP/markers.json\" ;;"
+        echo "  *MESSAGE_ID=*) cat \"$TMP/markers${3:-}.json\" ;;"
         echo 'esac'
         echo 'exit 0'
     } >|"$1"
@@ -100,6 +111,9 @@ mkstand "$TMP/journalctl-jsonignored" json-ignored
 mkstand "$TMP/journalctl-missing" missing
 mkstand "$TMP/journalctl-slow" slow
 mkstand "$TMP/journalctl-listfails" list-fails
+mkstand "$TMP/journalctl-notice" "" -notice
+mkstand "$TMP/journalctl-hang" "" -hang
+mkstand "$TMP/journalctl-frozen" "" -frozen
 mkdir -p "$TMP/pstore/sys" "$TMP/pstore/var"
 echo made-up >|"$TMP/pstore/sys/dmesg-efi-177235380000001"; touch -d "2026-03-01 09:30:00 UTC" "$TMP/pstore/sys/dmesg-efi-177235380000001"
 
@@ -128,8 +142,10 @@ grep -q "$A\|$B\|$C\|$D" "$TMP/out1" && bad "a boot ID is printed" || ok "no boo
 
 echo "== the arguments SRS gave journalctl"
 has "$TMP/args.log" "--list-boots -o json --no-pager -q" "the boot list as JSON first"
-grep -E -- '^-o json --no-pager -q --output-fields=MESSAGE,MESSAGE_ID,UNIT --since=@[0-9]+ MESSAGE_ID=98268866d1d54a499c4e98921d93bc40 \+ MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b \+ MESSAGE_ID=f77379a8490b408bbe5f6940505a777b \+ MESSAGE_ID=39f53479d3a045ac8e11786248231fbf UNIT=shutdown.target' "$TMP/args.log" >/dev/null \
+grep -E -- '^-o json --no-pager -q --output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT --since=@[0-9]+ MESSAGE_ID=98268866d1d54a499c4e98921d93bc40 \+ MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b \+ MESSAGE_ID=f77379a8490b408bbe5f6940505a777b \+ MESSAGE_ID=39f53479d3a045ac8e11786248231fbf UNIT=shutdown.target' "$TMP/args.log" >/dev/null \
     && ok "one query for the shutdown lines: fixed fields and matches, since the oldest start-up" || { bad "the shutdown-line query"; cat "$TMP/args.log"; }
+grep -E -- ' UNIT=final\.target UNIT=umount\.target \+ MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 JOB_TYPE=stop \+ MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c UNIT_RESULT=timeout$' "$TMP/args.log" >/dev/null \
+    && ok "  ... 4.3: with umount.target, unmount/swapoff stop jobs (JOB_TYPE=stop) and stop-job timeouts (UNIT_RESULT=timeout)" || { bad "the shutdown-line query's 4.3 terms"; cat "$TMP/args.log"; }
 for id in $A $B $C $D; do grep -qx -- "-k -b $id -o cat --no-pager -q" "$TMP/args.log" || bad "no kernel-line query for a start-up"; done; ok "one kernel-line query per start-up (-k -b ID -o cat)"
 grep -E -- '(^| )(-g|--grep)( |=|$)' "$TMP/args.log" >/dev/null && bad "a pattern search was used" || ok "no pattern search (works on journalctl builds without PCRE2)"
 [ "$(wc -l <"$TMP/args.log")" = 6 ] && ok "6 journalctl runs in all (list, shutdown lines, 4 start-ups)" || bad "$(wc -l <"$TMP/args.log") journalctl runs"
@@ -190,6 +206,22 @@ else
     has "$TMP/out6" "/sys/fs/pstore needs root to list" "the summary says it needs root"
     grep -E '^2026-03-01 09:05 .* needs root$' "$TMP/out6" >/dev/null && ok "  ... and so do the rows" || bad "  ... B's row: $(grep '^2026-03-01 09:05' "$TMP/out6")"
 fi
+
+echo "== 4.3: a finished shutdown, a less certain one, one that hung"
+# (out1 above: A's request, a timeout, then /home's unmount stop job -> "Clean power off", no doubt in its row)
+grep -E '^2026-03-01 08:00 .*no .finished. line' "$TMP/out1" >/dev/null && bad "A (finished: an unmount after the timeout) is shown as less certain" || ok "A: the unmount after the timeout makes it a finished power off"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-notice SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out10" 2>&1; rc=$?
+grep -E "^2026-03-01 08:00 +2026-03-01 09:00 +Clean power off \(no 'finished' line logged\) +0x00200800 " "$TMP/out10" >/dev/null \
+    && ok "notice level: A's request alone -> \"Clean power off (no 'finished' line logged)\" (exit $rc)" || bad "notice level, A's row: $(grep '^2026-03-01 08:00' "$TMP/out10")"
+has "$TMP/out10" "How they ended  2 clean, 1 ended abruptly" "  ... still counted as clean"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-hang SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out11" 2>&1; rc=$?
+grep -E '^2026-03-01 10:05 +2026-03-01 11:00 +Shutdown started but did not finish \(waiting for example-hang\.service\) +0x00300800 ' "$TMP/out11" >/dev/null \
+    && ok "hang: C's restart waited for a stop job that timed out -> did not finish, the unit named (exit $rc)" || bad "hang, C's row: $(grep '^2026-03-01 10:05' "$TMP/out11")"
+has "$TMP/out11" "How they ended  1 clean, 1 ended abruptly, 1 where a shutdown did not finish" "  ... the summary counts it"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-frozen SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out12" 2>&1; rc=$?
+grep -E '^2026-03-01 10:05 +2026-03-01 11:00 +Shutdown started but did not finish +0x00300800 ' "$TMP/out12" >/dev/null \
+    && ok "frozen: a restart request, nothing after it, on a PC whose earlier shutdown logged a completion -> did not finish (exit $rc)" || bad "frozen, C's row: $(grep '^2026-03-01 10:05' "$TMP/out12")"
+grep -E '^2026-03-01 10:05 .*waiting for' "$TMP/out12" >/dev/null && bad "  ... a unit is named" || ok "  ... no unit named"
 
 echo "== a saved report"
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" '-save=[resets]' >|"$TMP/out7" 2>&1

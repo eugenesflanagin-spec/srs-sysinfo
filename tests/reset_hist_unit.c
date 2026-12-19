@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 /* the page goes through sec_core.c's text output; its section registry is not part of this test */
 const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
@@ -85,6 +87,286 @@ static char *page(const rh_report *r)
 #define JSTART "f77379a8490b408bbe5f6940505a777b"
 
 static const char *KERNEL_PLAIN = "Linux version 6.99.0 (made-up)\nCommand line: quiet\nACPI: made-up line\n";
+
+/* ---- 4.3 (Task 11): a finished shutdown or one that hung ---- */
+#define UNITSTOP "9d1aaa27d60140bd96365438aad20286"     /* systemd: a unit stopped ("Unmounted /home.", "Failed unmounting /home.") */
+#define UNITRESULT "d9b373ed55a64feb8242e02dbe79a49c"   /* systemd: "X: Failed with result 'timeout'." */
+
+/* a marker line with JOB_TYPE / UNIT_RESULT (NULL = left out) */
+static void marker2(rh_report *r, const char *id, const char *mid, const char *unit, const char *job_type, const char *unit_result,
+                    const char *msg, long long t_s)
+{
+    char j[900];
+    size_t u = 0;
+    u += (size_t)snprintf(j + u, sizeof j - u, "{\"_BOOT_ID\":\"%s\",\"__REALTIME_TIMESTAMP\":\"%lld\",\"MESSAGE_ID\":\"%s\"", id, US(t_s), mid);
+    if (unit) u += (size_t)snprintf(j + u, sizeof j - u, ",\"UNIT\":\"%s\"", unit);
+    if (job_type) u += (size_t)snprintf(j + u, sizeof j - u, ",\"JOB_TYPE\":\"%s\",\"JOB_RESULT\":\"done\"", job_type);
+    if (unit_result) u += (size_t)snprintf(j + u, sizeof j - u, ",\"UNIT_RESULT\":\"%s\"", unit_result);
+    snprintf(j + u, sizeof j - u, ",\"MESSAGE\":\"%s\"}", msg);
+    rh_marker(r, j);
+}
+
+/* three start-ups (B1, B2 ended; B3 running), every one with kernel lines; the shutdown lines are read. B2 is the one judged:
+   it runs START(1) .. END(1) (+0.65 s) */
+static void three(rh_report *r, int habit)
+{
+    char *j = json_boots(3);
+    memset(r, 0, sizeof *r);
+    rh_parse_boots(r, j, 20);
+    free(j);
+    r->ok = 1; r->wanted = 20; r->markers_read = 1;
+    r->habit_completion = habit;
+    rh_kernel_text(&r->boot[0], KERNEL_PLAIN); rh_kernel_text(&r->boot[1], KERNEL_PLAIN); rh_kernel_text(&r->boot[2], KERNEL_PLAIN);
+}
+
+/* B2's row on the page (from its start time to the line's end) */
+static int row_has(const char *p, const char *s)
+{
+    const char *row = p ? strstr(p, "2026-01-10 01:02") : NULL, *nl;
+    if (!row) return 0;
+    nl = strchr(row, '\n');
+    row = strstr(row, s);
+    return row && (!nl || row < nl);
+}
+
+static void t_rh_timeout_then_unmount_is_clean(rh_report *r)
+{
+    /* the author's 12-19 shape: power off, a stop job that timed out (scx_loader), then "Failed unmounting /home." (a stop job) */
+    rh_boot *b;
+    char *p;
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
+    marker2(r, B2, UNITRESULT, "scx_loader.service", NULL, "timeout", "scx_loader.service: Failed with result 'timeout'.", END(1) - 30);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Failed unmounting /home.", END(1) - 1);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_POWEROFF && b->certain == 1, "t_rh_timeout_then_unmount_is_clean: power off, certain (got %d, certain %d)", b->end, b->certain);
+    CHECK(b->done_us == US(END(1) - 1), "  ... done_us is the unmount line (got %lld)", b->done_us);
+    p = page(r);
+    CHECK(row_has(p, "Clean power off") && !row_has(p, "no 'finished' line"), "  ... the row: Clean power off, no doubt in it");
+    free(p);
+}
+
+static void t_rh_clean_notice_level(rh_report *r)
+{
+    rh_boot *b;
+    char *p;
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_POWEROFF && b->certain == 0 && b->done_us == 0, "t_rh_clean_notice_level: power off, less certain (got %d, certain %d)", b->end, b->certain);
+    p = page(r);
+    CHECK(row_has(p, "Clean power off (no 'finished' line logged)"), "  ... the row says no 'finished' line was logged");
+    CHECK(p && strstr(p, "How they ended  1 clean, 1 ended abruptly\n"), "  ... it still counts as clean");
+    free(p);
+}
+
+static void t_rh_unfinished(rh_report *r)
+{
+    rh_boot *b;
+    char *p;
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 85);
+    marker2(r, B2, UNITRESULT, "bootvine.service", NULL, "timeout", "bootvine.service: Failed with result 'timeout'.", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && !strcmp(b->hang_unit, "bootvine.service") && b->hang_us == US(END(1) - 5),
+          "t_rh_unfinished: did not finish, waiting for bootvine.service (got %d '%s')", b->end, b->hang_unit);
+    CHECK(!strcmp(rh_end_words(RH_UNFINISHED), "Shutdown started but did not finish"), "  ... rh_end_words (got '%s')", rh_end_words(RH_UNFINISHED));
+    p = page(r);
+    CHECK(row_has(p, "Shutdown started but did not finish (waiting for bootvine.service)"), "  ... the row names the unit");
+    CHECK(p && strstr(p, "How they ended  0 clean, 1 ended abruptly, 1 where a shutdown did not finish"), "  ... and the summary counts it");
+    CHECK(p && strstr(p, "Shutdown started but did not finish: "), "  ... and the footer explains it");
+    free(p);
+}
+
+static void t_rh_frozen_pid1_habit(rh_report *r)
+{
+    rh_boot *b;
+    char *p;
+    three(r, 1);   /* this PC's earlier shutdowns logged completion lines */
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 85);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && b->hang_unit[0] == 0, "t_rh_frozen_pid1_habit: habit 1 -> did not finish, no unit (got %d '%s')", b->end, b->hang_unit);
+    CHECK(r->habit_completion == 1, "  ... rh_classify leaves habit_completion as it was");
+    p = page(r);
+    CHECK(row_has(p, "Shutdown started but did not finish") && !row_has(p, "waiting for"), "  ... the row names no unit");
+    free(p);
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 85);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_RESTART && b->certain == 0, "t_rh_frozen_pid1_habit: habit 0 -> clean restart, less certain (got %d, certain %d)", b->end, b->certain);
+    CHECK(r->habit_completion == 0, "  ... habit_completion stays 0");
+}
+
+static void t_rh_timeout_before_shutdown_ignored(rh_report *r)
+{
+    rh_boot *b;
+    three(r, 0);
+    marker2(r, B2, UNITRESULT, "foo.service", NULL, "timeout", "foo.service: Failed with result 'timeout'.", START(1) + 600);
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 20);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_RESTART && b->certain == 0 && b->hang_us == 0 && b->hang_unit[0] == 0,
+          "t_rh_timeout_before_shutdown_ignored: a timeout before the request does not count (got %d '%s')", b->end, b->hang_unit);
+    three(r, 1);   /* (with the habit it is unfinished, but still names no unit: the early timeout is not what it waited for) */
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 20);
+    marker2(r, B2, UNITRESULT, "foo.service", NULL, "timeout", "foo.service: Failed with result 'timeout'.", START(1) + 600);   /* (lines in any order) */
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && b->hang_unit[0] == 0, "  ... habit 1: unfinished, no unit named (got %d '%s')", b->end, b->hang_unit);
+    three(r, 0);   /* a timeout that is not a timeout: another UNIT_RESULT, or none */
+    marker(r, B2, LOGIND, NULL, "System is rebooting.", END(1) - 20);
+    marker2(r, B2, UNITRESULT, "bar.service", NULL, "exit-code", "bar.service: Failed with result 'exit-code'.", END(1) - 10);
+    marker2(r, B2, UNITRESULT, "baz.service", NULL, NULL, "baz.service: Failed.", END(1) - 9);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_RESTART && b->hang_unit[0] == 0, "  ... UNIT_RESULT other than timeout is no hang line (got %d '%s')", b->end, b->hang_unit);
+}
+
+static void t_rh_journal_stopped_still_clean(rh_report *r)
+{
+    rh_boot *b;
+    /* journald's last stop alone (no shutdown line): clean shutdown, and a completion */
+    three(r, 1);
+    marker(r, B2, JSTART, NULL, "Journal started", START(1) + 4);
+    marker(r, B2, JSTOP, NULL, "Journal stopped", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_CLEAN && b->certain == 1 && b->done_us == US(END(1) - 5), "t_rh_journal_stopped_still_clean: stop alone -> clean shutdown, certain (got %d %d)", b->end, b->certain);
+    /* a power off, a timeout, then the journal stopped: the shutdown finished */
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
+    marker2(r, B2, UNITRESULT, "slow.service", NULL, "timeout", "slow.service: Failed with result 'timeout'.", END(1) - 30);
+    marker(r, B2, JSTOP, NULL, "Journal stopped", END(1) - 2);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_POWEROFF && b->certain == 1, "  ... power off, timeout, Journal stopped -> clean power off, certain (got %d %d)", b->end, b->certain);
+    /* the initrd's stop (a start after it) is no completion: with the habit, a request alone did not finish */
+    three(r, 1);
+    marker(r, B2, JSTOP, NULL, "Journal stopped", START(1) + 2);
+    marker(r, B2, JSTART, NULL, "Journal started", START(1) + 3);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && b->done_us == 0, "  ... the initrd's stop is not a completion (got %d, done %lld)", b->end, b->done_us);
+}
+
+static void t_rh_unmount_then_timeout_unfinished(rh_report *r)
+{
+    /* controller ruling 4: a hang line later than the last completion line -> did not finish */
+    rh_boot *b;
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 50);
+    marker2(r, B2, UNITRESULT, "late.service", NULL, "timeout", "late.service: Failed with result 'timeout'.", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && !strcmp(b->hang_unit, "late.service"), "t_rh_unmount_then_timeout_unfinished: unmount, then a later timeout -> did not finish (got %d '%s')", b->end, b->hang_unit);
+    three(r, 0);   /* the same second: the completion is at (not before) the timeout -> clean */
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 60);
+    marker2(r, B2, UNITRESULT, "late.service", NULL, "timeout", "late.service: Failed with result 'timeout'.", END(1) - 5);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_POWEROFF && b->certain == 1, "  ... a completion at the same time as the timeout: clean (got %d %d)", b->end, b->certain);
+}
+
+static void t_rh_completion_lines(rh_report *r)
+{
+    rh_boot *b;
+    char longunit[200];
+    /* a USB stick unmounted during the session is no completion: only lines at or after the request count */
+    three(r, 1);
+    marker2(r, B2, UNITSTOP, "run-media-made\\x2dup-STICK.mount", "stop", NULL, "Unmounted /run/media/made-up/STICK.", START(1) + 600);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && b->done_us == 0, "completion: an unmount before the request does not count (got %d, done %lld)", b->end, b->done_us);
+    /* not a completion: a stop job of a service, a mount's restart job, a mount line with no JOB_TYPE */
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    marker2(r, B2, UNITSTOP, "sshd.service", "stop", NULL, "Stopped OpenSSH Daemon.", END(1) - 10);
+    marker2(r, B2, UNITSTOP, "data.mount", "restart", NULL, "Unmounted /data.", END(1) - 9);
+    marker2(r, B2, UNITSTOP, "data2.mount", NULL, NULL, "Unmounted /data2.", END(1) - 8);
+    marker2(r, B2, UNITSTOP, "x.mountpoint.service", "stop", NULL, "Stopped x.", END(1) - 7);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && b->done_us == 0, "completion: a service stop, a restart job, no JOB_TYPE, a '.mount' inside a name: none count (got %d)", b->end);
+    /* completions: a swapoff, "Reached target" umount.target, and a long escaped mount name */
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    marker2(r, B2, UNITSTOP, "dev-disk-by\\x2duuid-0000.swap", "stop", NULL, "Deactivated swap /dev/disk/by-uuid/0000.", END(1) - 10);
+    rh_classify(r);
+    CHECK(by_id(r, B2)->end == RH_POWEROFF && by_id(r, B2)->certain == 1, "completion: a swapoff stop job");
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    marker2(r, B2, UNITSTART, "umount.target", NULL, NULL, "Reached target Unmount All Filesystems.", END(1) - 10);
+    rh_classify(r);
+    CHECK(by_id(r, B2)->end == RH_POWEROFF && by_id(r, B2)->certain == 1, "completion: Reached target umount.target (not a shutdown line of its own; the kind stays power off)");
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    memset(longunit, 'a', 150); snprintf(longunit + 150, sizeof longunit - 150, ".mount");
+    marker2(r, B2, UNITSTOP, longunit, "stop", NULL, "Unmounted /aaa.", END(1) - 10);
+    rh_classify(r);
+    CHECK(by_id(r, B2)->end == RH_POWEROFF && by_id(r, B2)->certain == 1, "completion: a 156-character mount unit name still ends in .mount");
+    /* a long hang unit name: cut to fit, never past hang_unit */
+    three(r, 0);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    memset(longunit, 'b', 150); snprintf(longunit + 150, sizeof longunit - 150, ".service");
+    marker2(r, B2, UNITRESULT, longunit, NULL, "timeout", "Failed with result 'timeout'.", END(1) - 10);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && strlen(b->hang_unit) == sizeof b->hang_unit - 1, "a 158-character hang unit: kept, cut to %zu (got %zu)", sizeof b->hang_unit - 1, strlen(b->hang_unit));
+    /* "Reached target reboot.target" is the shutdown line and the completion at once */
+    three(r, 1);
+    marker2(r, B2, UNITSTART, "reboot.target", NULL, NULL, "Reached target System Reboot.", END(1) - 2);
+    rh_classify(r);
+    CHECK(by_id(r, B2)->end == RH_RESTART && by_id(r, B2)->certain == 1, "Reached target reboot.target: clean restart, certain");
+    /* a shutdown that ran on stays "began" (unchanged), even with a timeout after it */
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 1200);
+    marker2(r, B2, UNITRESULT, "slow.service", NULL, "timeout", "slow.service: Failed with result 'timeout'.", END(1) - 1100);
+    rh_classify(r);
+    CHECK(by_id(r, B2)->end == RH_BEGAN, "a request 20 minutes before the log ends: still 'began' (got %d)", by_id(r, B2)->end);
+    /* no shutdown line at all, a timeout and an unmount: still abrupt (only a shutdown line starts a shutdown) */
+    three(r, 1);
+    marker2(r, B2, UNITRESULT, "x.service", NULL, "timeout", "x.service: Failed with result 'timeout'.", END(1) - 10);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 5);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_ABRUPT && b->hang_us == 0 && b->hang_unit[0] == 0 && b->done_us == 0, "no shutdown line: abrupt, no hang or completion kept (got %d)", b->end);
+}
+
+static void t_rh_journal_lines(void)
+{
+    char dir[300], path[400], out[64];
+    const char *td = getenv("TMPDIR");
+    const char *argv[] = { "journalctl", "-b", "-1", "-o", "cat", NULL };
+    FILE *f;
+    int k;
+    snprintf(dir, sizeof dir, "%s/rhjl.XXXXXX", td && td[0] == '/' ? td : "/tmp");
+    if (!mkdtemp(dir)) { CHECK(0, "t_rh_journal_lines: mkdtemp"); return; }
+    snprintf(path, sizeof path, "%s/journalctl", dir);
+    if (!(f = fopen(path, "w"))) { CHECK(0, "t_rh_journal_lines: the stand-in could not be written"); rmdir(dir); return; }
+    fprintf(f, "#!/bin/sh\nprintf 'one %%s\\n' \"$*\"\nprintf 'two\\nthree\\n'\nprintf 'a line that will not fit in the rest of the buffer at all\\n'\n");
+    fclose(f);
+    chmod(path, 0700);
+    setenv("SRS_TESTING", "1", 1);
+    unsetenv("SRS_TEST_RESETS_JOURNALCTL");
+    CHECK(rh_journal_lines(argv, out, sizeof out) == -1, "rh_journal_lines: test mode without the stand-in: -1 (the real journal is never read)");
+    setenv("SRS_TEST_RESETS_JOURNALCTL", path, 1);
+    k = rh_journal_lines(argv, out, sizeof out);
+    CHECK(k == 3 && !strcmp(out, "one -b -1 -o cat\ntwo\nthree\n"), "rh_journal_lines: the lines that fit, whole, with the fixed argv (got %d '%s')", k, out);
+    CHECK(rh_journal_lines(argv, NULL, 10) == -1 && rh_journal_lines(argv, out, 0) == -1, "rh_journal_lines: no buffer: -1");
+    unsetenv("SRS_TEST_RESETS_JOURNALCTL");
+    unsetenv("SRS_TESTING");
+    unlink(path);
+    rmdir(dir);
+}
 
 int main(void)
 {
@@ -310,6 +592,17 @@ int main(void)
     p = page(r);
     CHECK(p && strstr(p, "Not read: there is no journalctl on this PC") && !strstr(p, "How it ended"), "no boot list: the reason, no table");
     free(p);
+
+    /* ---- 4.3 (Task 11) ---- */
+    t_rh_timeout_then_unmount_is_clean(r);
+    t_rh_clean_notice_level(r);
+    t_rh_unfinished(r);
+    t_rh_frozen_pid1_habit(r);
+    t_rh_timeout_before_shutdown_ignored(r);
+    t_rh_journal_stopped_still_clean(r);
+    t_rh_unmount_then_timeout_unfinished(r);
+    t_rh_completion_lines(r);
+    t_rh_journal_lines();
 
     free(r);
     printf("reset-hist-unit: %d checks, %d failed\n", g_n, g_fail);
