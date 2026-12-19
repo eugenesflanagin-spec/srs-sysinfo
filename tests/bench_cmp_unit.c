@@ -1,9 +1,12 @@
-/* tests/bench_cmp_unit.c - SRS 4.3: unit tests of vs last / vs best (bench_cmp.h), Task 19.
+/* tests/bench_cmp_unit.c - SRS 4.3: unit tests of vs last / vs best (bench_cmp.h), Tasks 19, 32 and 35.
  * Build and run: make test-bench-cmp (from the repository root: the fixtures are read from tests/bench_cmp_fixtures/).
  *
  * Never touches the real ~/.cache/srs: the first thing main() does is make a scratch folder under $TMPDIR and point HOME
  * and XDG_CACHE_HOME at it; every case then gets its own fresh folder under that. Every case installs fake Boot Check
- * hooks (the defaults would read the real boot ID and the real Boot Check snapshots).
+ * hooks (the defaults would read the real boot ID and the real Boot Check snapshots). The run conditions (runcond.h, Task
+ * 35) are read from made-up trees only: main() sets SRS_TESTING=1 and SRS_TEST_SYSFS_ROOT to an empty folder under the
+ * scratch folder (and leaves SRS_TEST_THP_DIR unset, so THP is not read), and every case starts with no rc_capture copy;
+ * the cond cases point the root at their own made-up trees. Nothing reads this PC's /sys or /etc/tuned.
  *
  * Fixture rows files carry @FLAVOUR@ where the build flavour goes; it is replaced by bcmp_flavour() at run time, so the
  * fixtures match whatever build runs them. History fixtures carry @BUILD@ (bench_build_tag's text for this build),
@@ -13,6 +16,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bench_cmp.h"
+#include "runcond.h"
 
 #include <errno.h>
 #include <math.h>
@@ -29,7 +33,7 @@
 #define BNOW "33333333333333333333333333333333"
 
 static int g_fail, g_checks;
-static char g_root[512], g_home[700], g_srs[760];
+static char g_root[512], g_home[700], g_srs[760], g_noroot[600];
 static const char *g_case = "";
 
 #define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; \
@@ -129,6 +133,10 @@ static void fresh(const char *name)
     g_boot_ok = 1; g_snaps_ok = 1; g_snap_calls = 0; g_long_note = 0;
     memset(g_snap_ids, 0, sizeof g_snap_ids);
     bcmp_set_hooks(&g_fake);
+    /* no run conditions: the empty made-up root, and no rc_capture copy (a capture of nothing keeps none) */
+    setenv("SRS_TEST_SYSFS_ROOT", g_noroot, 1);
+    unsetenv("SRS_TEST_THP_DIR");
+    rc_capture(NULL);
 }
 
 /* bench_build_tag's text for a flavour token ("x86-64-v4" -> "gcc 15.2, x86-64-v4 (AVX-512), optimised") */
@@ -298,7 +306,7 @@ static void t_cmp_malformed_rows(void)
     fresh("malformed_rows");
     put_fixture("rows-malformed.tsv", "bench-rows.tsv");
     CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
-    /* every newer line is malformed (7 fields, "abc", nan, 0, -5, dir 2, busy "x", "170x", 10 fields): only 100 counts */
+    /* every newer line is malformed (7 fields, "abc", nan, 0, -5, dir 2, busy "x", "170x", 11 fields): only 100 counts */
     CHECK(c.have_last && c.have_best);
     CHECK(NEAR(c.vs_last_pct, 5.0, 1e-9));
     CHECK(NEAR(c.vs_best_pct, 5.0, 1e-9));
@@ -786,11 +794,12 @@ static void t_save_then_compare(void)
     a[1] = mkrow("latency", 50, -7);   /* dir clamped to -1 */
     bcmp_save("crypto", "threads=8 seconds=10 full=10% max=2GB", a, 2);
     CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0);
-    CHECK(!strncmp(buf, "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\n", 52));
+    CHECK(!strncmp(buf, "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond\n", 57));
     CHECK(count_lines(buf) == 3);
-    snprintf(expect, sizeof expect, "\tcrypto\tthreads=8 seconds=10\t%s\t%s\t0\taes-hw all threads\t100\t1\n", bcmp_flavour(), BNOW);
+    /* no run conditions known (the empty made-up root, no capture): cond "-" */
+    snprintf(expect, sizeof expect, "\tcrypto\tthreads=8 seconds=10\t%s\t%s\t0\taes-hw all threads\t100\t1\t-\n", bcmp_flavour(), BNOW);
     CHECK(strstr(buf, expect) != NULL);
-    snprintf(expect, sizeof expect, "\tcrypto\tthreads=8 seconds=10\t%s\t%s\t0\tlatency\t50\t-1\n", bcmp_flavour(), BNOW);
+    snprintf(expect, sizeof expect, "\tcrypto\tthreads=8 seconds=10\t%s\t%s\t0\tlatency\t50\t-1\t-\n", bcmp_flavour(), BNOW);
     CHECK(strstr(buf, expect) != NULL);
     if (count_lines(buf) >= 3) {   /* time stamp: "YYYY-MM-DD HH:MM:SS.mmm", the same on both lines */
         const char *l2 = strchr(buf, '\n') + 1, *l3 = strchr(l2, '\n') + 1;
@@ -815,7 +824,7 @@ static void t_save_then_compare(void)
     a[0] = mkrow("", 7.25, BCMP_NO_DIRECTION);
     bcmp_save("", "", a, 1);
     read_file("bench-rows.tsv", buf, sizeof buf);
-    snprintf(expect, sizeof expect, "\t-\t-\t%s\t-\t0\t-\t7.25\t0\n", bcmp_flavour());
+    snprintf(expect, sizeof expect, "\t-\t-\t%s\t-\t0\t-\t7.25\t0\t-\n", bcmp_flavour());
     CHECK(strstr(buf, expect) != NULL);
     /* rows that are not results are not written */
     a[0] = mkrow("bad", 0, 1);
@@ -895,6 +904,291 @@ static void t_home_follows_env(void)
     CHECK(bcmp_compare("crypto", OPT, &r, &c) == 0);
 }
 
+/* ------------------------------------------------------------------ run conditions (Task 35) */
+#define TOK_PS "gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-"
+#define TOK_TP "gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=throughput-performance;sched=scx_lavd;thp=always;io=-"
+#define NOTE_PS_TP "conditions differed: tuned profile powersave \xe2\x86\x92 throughput-performance"
+
+/* a made-up "/" under the scratch folder where tuned runs with this profile (etc/tuned/active_profile + run/tuned/tuned.pid)
+   and sched_ext runs scx_lavd (sys/kernel/sched_ext); no CPU folders, so rc_read knows only those two (THP only through
+   SRS_TEST_THP_DIR). Returns the root (one of 4 static buffers). */
+static const char *tuned_tree(const char *name, const char *profile)
+{
+    static char roots[4][600];
+    static int next;
+    char *r = roots[next++ % 4], p[700];
+    FILE *f;
+    snprintf(r, 600, "%s/tree-%s", g_root, name);
+    mkdir(r, 0755);
+    snprintf(p, sizeof p, "%s/etc", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/etc/tuned", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/run", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/run/tuned", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/etc/tuned/active_profile", r);
+    if ((f = fopen(p, "w"))) { fprintf(f, "%s\n", profile); fclose(f); } else g_fail++;
+    snprintf(p, sizeof p, "%s/run/tuned/tuned.pid", r);
+    if ((f = fopen(p, "w"))) { fputs("1234\n", f); fclose(f); } else g_fail++;
+    snprintf(p, sizeof p, "%s/sys", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/kernel", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/kernel/sched_ext", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/kernel/sched_ext/root", r); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/kernel/sched_ext/state", r);
+    if ((f = fopen(p, "w"))) { fputs("enabled\n", f); fclose(f); } else g_fail++;
+    snprintf(p, sizeof p, "%s/sys/kernel/sched_ext/root/ops", r);
+    if ((f = fopen(p, "w"))) { fputs("lavd_1.1.4_x86_64_linux_gnu\n", f); fclose(f); } else g_fail++;
+    return r;
+}
+
+/* the last field of the last line of a file's text */
+static void last_field(const char *buf, char *out, size_t n)
+{
+    size_t l = strlen(buf);
+    const char *end, *start;
+    out[0] = 0;
+    if (!l) return;
+    end = buf + l;
+    if (end[-1] == '\n') end--;
+    for (start = end; start > buf && start[-1] != '\t' && start[-1] != '\n'; start--) {}
+    snprintf(out, n, "%.*s", (int)(end - start), start);
+}
+
+/* the newest group is this run (tuned throughput-performance); the last other run had powersave */
+static void t_cond_note(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
+    bcmp_row r1 = mkrow("aes-hw 1 thread", 55, BCMP_HIGHER_BETTER);
+    bcmp_row other = mkrow("aes-hw all threads", 106, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    fresh("cond_note");
+    put_fixture("rows-cond.tsv", "bench-rows.tsv");
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (105.0 - 104) / 104 * 100, 1e-9));
+    CHECK(STREQ(c.cond_note, NOTE_PS_TP));
+    CHECK(strlen(c.cond_note) < sizeof c.cond_note);
+    /* the settings note is separate and unchanged (boot B1 against this boot) */
+    CHECK(STREQ(c.settings_note, "settings changed since that run: FCLK, CO"));
+    /* the run itself has no conditions ("-"): no note, even with a capture in the process (the self group decides) */
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("tp", "throughput-performance"), 1);
+    rc_capture(NULL);
+    CHECK(rc_last(NULL) == 1);
+    CHECK(bcmp_compare("crypto", OPT, &r1, &c) == 1);
+    CHECK(c.have_last && c.cond_note[0] == 0);
+    /* a value that is not the newest group's: the run is not in the file, its conditions are rc_last's copy */
+    CHECK(bcmp_compare("crypto", OPT, &other, &c) == 1);
+    CHECK(NEAR(c.vs_last_pct, (106.0 - 105) / 105 * 100, 1e-9));   /* last = 105, throughput-performance: same */
+    CHECK(c.cond_note[0] == 0);
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("ps", "powersave"), 1);
+    rc_capture(NULL);
+    CHECK(bcmp_compare("crypto", OPT, &other, &c) == 1);
+    CHECK(STREQ(c.cond_note, "conditions differed: tuned profile throughput-performance \xe2\x86\x92 powersave"));
+    /* no copy kept: rc_read now (the made-up root says powersave) */
+    setenv("SRS_TEST_SYSFS_ROOT", g_noroot, 1);
+    rc_capture(NULL);
+    CHECK(rc_last(NULL) == 0);
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("ps", "powersave"), 1);
+    CHECK(bcmp_compare("crypto", OPT, &other, &c) == 1);
+    CHECK(STREQ(c.cond_note, "conditions differed: tuned profile throughput-performance \xe2\x86\x92 powersave"));
+    /* nothing known now either: no note */
+    setenv("SRS_TEST_SYSFS_ROOT", g_noroot, 1);
+    CHECK(bcmp_compare("crypto", OPT, &other, &c) == 1);
+    CHECK(c.have_last && c.cond_note[0] == 0);
+}
+
+/* many differences: the note keeps whole parts only (never cut inside the arrow) and fits its field */
+static void t_cond_note_long(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    char line[1200], *p, *part, *save = NULL, body[200];
+    int parts = 0, whole = 1;
+    fresh("cond_note_long");
+    snprintf(line, sizeof line, "2026-12-15 12:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t100\t1\t"
+             "gov=powersave;epp=power;boost=0;min=400;max=3000;hwmax=5053;tuned=a-very-long-made-up-tuned-profile-name-one;"
+             "sched=scx_bpfland;thp=never;io=-\n", OPT, bcmp_flavour());
+    append_file("bench-rows.tsv", line);
+    snprintf(line, sizeof line, "2026-12-15 13:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t105\t1\t"
+             "gov=performance;epp=performance;boost=1;min=3000;max=5053;hwmax=5053;tuned=a-very-long-made-up-tuned-profile-name-two;"
+             "sched=scx_lavd;thp=always;io=-\n", OPT, bcmp_flavour());
+    append_file("bench-rows.tsv", line);
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(strlen(c.cond_note) < sizeof c.cond_note);
+    CHECK(!strncmp(c.cond_note, "conditions differed: tuned profile a-very-long-made-up-tuned-profile-name-one \xe2\x86\x92 "
+                   "a-very-long-made-up-tuned-profile-name-two; governor powersave \xe2\x86\x92 performance", 150));
+    /* every part is whole: "<what> <then> → <now>", and some parts were left out (the full text is far longer) */
+    snprintf(body, sizeof body, "%s", c.cond_note + strlen("conditions differed: "));
+    for (part = strtok_r(body, ";", &save); part; part = strtok_r(NULL, ";", &save)) {
+        parts++;
+        p = strstr(part, " \xe2\x86\x92 ");
+        if (!p || !p[5] || p[5] == ' ') whole = 0;
+    }
+    CHECK(whole && parts >= 2 && parts < 8);
+    CHECK(!strstr(c.cond_note, "THP"));   /* the last kind in the order did not fit */
+}
+
+/* a file from before Task 35 (9 columns): read as before, no note, no error */
+static void t_cond_old_rows(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    fresh("cond_old_rows");
+    put_fixture("rows-last-best.tsv", "bench-rows.tsv");
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("tp", "throughput-performance"), 1);
+    rc_capture(NULL);   /* this run's conditions are known; the old lines' are not */
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.have_last && c.have_best && !c.legacy);
+    CHECK(NEAR(c.vs_last_pct, (105.0 - 104) / 104 * 100, 1e-9));
+    CHECK(NEAR(c.vs_best_pct, (105.0 - 110) / 110 * 100, 1e-9));
+    CHECK(c.cond_note[0] == 0);
+}
+
+static void t_cond_same(void)
+{
+    bcmp_row r = mkrow("aes-c all threads", 3100, BCMP_HIGHER_BETTER);
+    bcmp_row g = mkrow("sha-hw all threads", 210, BCMP_HIGHER_BETTER);
+    bcmp_row d = mkrow("sha-c all threads", 310, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    char line[1200];
+    fresh("cond_same");
+    put_fixture("rows-cond.tsv", "bench-rows.tsv");
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);   /* powersave both times */
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (3100.0 - 3000) / 3000 * 100, 1e-9));
+    CHECK(c.cond_note[0] == 0);
+    /* a 10-column line whose cond does not decode is still a run; no note */
+    CHECK(bcmp_compare("crypto", OPT, &g, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, 5.0, 1e-9) && c.cond_note[0] == 0);
+    /* a "-" cond: no note */
+    CHECK(bcmp_compare("crypto", OPT, &d, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (310.0 - 300) / 300 * 100, 1e-9) && c.cond_note[0] == 0);
+    /* a cond too long to keep whole is not cut (a cut token could decode with wrong values): read as "-", no note */
+    {
+        bcmp_row lr = mkrow("sha-hw 1 thread", 21, BCMP_HIGHER_BETTER);
+        char pad[400];
+        memset(pad, 'a', sizeof pad - 1);
+        pad[sizeof pad - 1] = 0;
+        snprintf(line, sizeof line, "2026-12-15 12:00:00.000\tcrypto\t%s\t%s\t-\t0\tsha-hw 1 thread\t20\t1\t%s;zz=%s\n",
+                 OPT, bcmp_flavour(), TOK_PS, pad);
+        append_file("bench-rows.tsv", line);
+        snprintf(line, sizeof line, "2026-12-15 13:00:00.000\tcrypto\t%s\t%s\t-\t0\tsha-hw 1 thread\t21\t1\t%s\n",
+                 OPT, bcmp_flavour(), TOK_TP);
+        append_file("bench-rows.tsv", line);
+        CHECK(bcmp_compare("crypto", OPT, &lr, &c) == 1);
+        CHECK(c.have_last && NEAR(c.vs_last_pct, 5.0, 1e-9) && c.cond_note[0] == 0);
+    }
+}
+
+/* conditions are a note, not an option: runs under other conditions still match, for last, best and the noise band */
+static void t_cond_does_not_split_matches(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 105, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    char line[600];
+    int i;
+    fresh("cond_does_not_split_matches");
+    put_fixture("rows-cond.tsv", "bench-rows.tsv");   /* 100 PS, 110 TP, 104 PS, then this run 105 TP */
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (105.0 - 104) / 104 * 100, 1e-9));   /* the powersave run */
+    CHECK(c.have_best && NEAR(c.vs_best_pct, (105.0 - 110) / 110 * 100, 1e-9));   /* the throughput-performance run */
+    CHECK(NEAR(c.noise_pct, BCMP_NOISE_DEFAULT_PCT, 1e-12));
+    /* 5 earlier runs under mixed conditions: the band comes from all of them */
+    fresh("cond_does_not_split_matches2");
+    for (i = 0; i < 5; i++) {
+        static const double v[5] = { 100, 102, 98, 101, 99 };
+        snprintf(line, sizeof line, "2026-12-15 1%d:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t%g\t1\t%s\n", i,
+                 OPT, bcmp_flavour(), v[i], i % 2 ? TOK_TP : (i == 4 ? "-" : TOK_PS));
+        append_file("bench-rows.tsv", line);
+    }
+    r.v = 100;
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(NEAR(c.noise_pct, 1.0 * 1.4826 / 100 * 100, 1e-9));   /* median 100, MAD 1 */
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (100.0 - 99) / 99 * 100, 1e-9));
+    CHECK(c.have_best && NEAR(c.vs_best_pct, (100.0 - 102) / 102 * 100, 1e-9));
+    CHECK(c.cond_note[0] == 0);   /* the last run's cond is "-" */
+}
+
+/* bcmp_save writes the 10th column from rc_last, else rc_read now, else "-"; the next compare reads it back */
+static void t_cond_save_roundtrip(void)
+{
+    bcmp_row a = mkrow("aes-hw all threads", 100, BCMP_HIGHER_BETTER), b = a;
+    bcmp_cmp c;
+    char buf[4096], last[600], thp[700];
+    FILE *f;
+    fresh("cond_save_roundtrip");
+    /* a capture at the run's start (tuned powersave, THP madvise through thp_info.c's hook) */
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("ps", "powersave"), 1);
+    snprintf(thp, sizeof thp, "%s/thp", g_root);
+    mkdir(thp, 0755);
+    setenv("SRS_TEST_THP_DIR", thp, 1);
+    snprintf(thp, sizeof thp, "%s/thp/enabled", g_root);
+    if ((f = fopen(thp, "w"))) { fputs("always [madvise] never\n", f); fclose(f); } else g_fail++;
+    rc_capture(NULL);
+    /* ... and by the time of the save the tree says throughput-performance: the copy wins */
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("tp", "throughput-performance"), 1);
+    bcmp_save("crypto", OPT, &a, 1);
+    CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0);
+    CHECK(!strncmp(buf, "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond\n", 57));
+    last_field(buf, last, sizeof last);
+    CHECK(STREQ(last, "gov=-;epp=-;boost=-;min=-;max=-;hwmax=-;tuned=powersave;sched=scx_lavd;thp=madvise;io=-"));
+    CHECK(bcmp_compare("crypto", OPT, &a, &c) == 0);   /* only the run itself */
+    /* the next run, no copy kept: rc_read now (throughput-performance) */
+    unsetenv("SRS_TEST_THP_DIR");
+    setenv("SRS_TEST_SYSFS_ROOT", g_noroot, 1);
+    rc_capture(NULL);
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("tp", "throughput-performance"), 1);
+    nap_ms(5);
+    b.v = 104;
+    bcmp_save("crypto", OPT, &b, 1);
+    read_file("bench-rows.tsv", buf, sizeof buf);
+    last_field(buf, last, sizeof last);
+    CHECK(STREQ(last, "gov=-;epp=-;boost=-;min=-;max=-;hwmax=-;tuned=throughput-performance;sched=scx_lavd;thp=-;io=-"));
+    /* compared in a fresh state too (nothing known now): this run's cond is its saved line's */
+    setenv("SRS_TEST_SYSFS_ROOT", g_noroot, 1);
+    CHECK(bcmp_compare("crypto", OPT, &b, &c) == 1);
+    CHECK(NEAR(c.vs_last_pct, 4.0, 1e-9));
+    /* rc_diff: THP madvise then, not known now = no difference; tuned differs */
+    CHECK(STREQ(c.cond_note, NOTE_PS_TP));
+    /* nothing readable, no copy: "-" */
+    nap_ms(5);
+    b.v = 103;
+    bcmp_save("crypto", OPT, &b, 1);
+    read_file("bench-rows.tsv", buf, sizeof buf);
+    last_field(buf, last, sizeof last);
+    CHECK(STREQ(last, "-"));
+    CHECK(count_lines(buf) == 4);
+    CHECK(bcmp_compare("crypto", OPT, &b, &c) == 1);
+    CHECK(c.have_last && c.cond_note[0] == 0);
+}
+
+/* an old file (9-column header and lines) that 4.3 then adds 10-column lines to: never rewritten, both kinds read */
+static void t_cond_mixed_file(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 104, BCMP_HIGHER_BETTER);
+    bcmp_row r2 = mkrow("aes-c all threads", 3100, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    char buf[4096], last[600];
+    const char *l2;
+    fresh("cond_mixed_file");
+    put_fixture("rows-mixed.tsv", "bench-rows.tsv");   /* 9-col header, 100 and 3000 (9 col), 110 (10 col, powersave) */
+    setenv("SRS_TEST_SYSFS_ROOT", tuned_tree("tp", "throughput-performance"), 1);
+    rc_capture(NULL);
+    bcmp_save("crypto", OPT, &r, 1);
+    bcmp_save("crypto", OPT, &r2, 1);
+    CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0);
+    CHECK(!strncmp(buf, "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\n", 52));   /* the old header kept */
+    CHECK(strstr(buf + 1, "time\t") == NULL);   /* and no second one */
+    CHECK(count_lines(buf) == 6);
+    last_field(buf, last, sizeof last);
+    CHECK(STREQ(last, "gov=-;epp=-;boost=-;min=-;max=-;hwmax=-;tuned=throughput-performance;sched=scx_lavd;thp=-;io=-"));
+    l2 = strchr(buf, '\n') + 1;   /* the first data line is still the 9-column one */
+    CHECK(!strncmp(l2, "2026-12-14 10:00:00.000\t", 24) && strstr(l2, "\t100\t1\n") == strchr(l2, '\n') - 6);
+    /* the last run is the 10-column powersave line: a note; the best is the same run */
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(NEAR(c.vs_last_pct, (104.0 - 110) / 110 * 100, 1e-9) && NEAR(c.vs_best_pct, (104.0 - 110) / 110 * 100, 1e-9));
+    CHECK(STREQ(c.cond_note, NOTE_PS_TP));
+    /* the last run of this row is a 9-column line: no note */
+    CHECK(bcmp_compare("crypto", OPT, &r2, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (3100.0 - 3000) / 3000 * 100, 1e-9) && c.cond_note[0] == 0);
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -903,6 +1197,14 @@ int main(void)
     if (!mkdtemp(g_root)) { perror("mkdtemp"); return 2; }
     setenv("HOME", g_root, 1);
     setenv("XDG_CACHE_HOME", g_root, 1);
+    /* the run conditions: a made-up, empty "/" (runcond.c reads /sys and /etc only under it), THP not read */
+    snprintf(g_noroot, sizeof g_noroot, "%s/no-root", g_root);
+    /* runcond.c takes a test root only under 200 characters (else it reads the real "/"); the trees add up to ~40 */
+    if (strlen(g_noroot) + 40 >= 200) { fprintf(stderr, "TMPDIR too long for the made-up roots: %s\n", g_root); return 2; }
+    if (mkdir(g_noroot, 0755)) { perror(g_noroot); return 2; }
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", g_noroot, 1);
+    unsetenv("SRS_TEST_THP_DIR");
     printf("bench-cmp-unit: scratch %s, flavour \"%s\"\n", g_root, bcmp_flavour());
 
     t_cmp_last_best();
@@ -931,6 +1233,13 @@ int main(void)
     t_fresh_state_newest_is_run();
     t_two_saves_in_a_row();
     t_home_follows_env();
+    t_cond_note();
+    t_cond_note_long();
+    t_cond_old_rows();
+    t_cond_same();
+    t_cond_does_not_split_matches();
+    t_cond_save_roundtrip();
+    t_cond_mixed_file();
 
     bcmp_set_hooks(NULL);
     printf("bench-cmp-unit: %d checks, %d failed\n", g_checks, g_fail);

@@ -9,4 +9,4 @@ time	test	options	flavour	boot_id	busy	row	value	dir
 2026-12-03 11:00:05.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	150	2
 2026-12-03 11:00:06.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	x	aes-hw all threads	160	1
 2026-12-03 11:00:07.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	170x	1
-2026-12-03 11:00:08.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	180	1	extra
+2026-12-03 11:00:08.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	180	1	-	extra
