@@ -1,0 +1,12 @@
+#!/bin/sh
+# tests/irq_fixtures/fake-systemctl - the stand-in for "systemctl is-active irqbalance.service" in tests/x3d_unit.c
+# (irq_map.c runs it through SRS_TEST_SYSTEMCTL when SRS_TESTING=1). Prints the state named by SRS_FAKE_IRQBALANCE
+# (default "inactive"); "hang" waits 5 s to prove the 2-second limit; other arguments print "bad-args".
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+if [ "$#" -ne 2 ] || [ "$1" != is-active ] || [ "$2" != irqbalance.service ]; then echo bad-args; exit 1; fi
+case "${SRS_FAKE_IRQBALANCE:-inactive}" in
+    hang) exec sleep 5 ;;
+    active) echo active ;;
+    *) echo "${SRS_FAKE_IRQBALANCE:-inactive}"; exit 3 ;;
+esac

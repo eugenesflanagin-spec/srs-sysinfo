@@ -59,6 +59,26 @@ SECHDRS   += bootcheck.h bootend.h busy.h bench_cmp.h
 T43LIB    := bootcheck_snap.c bootcheck_state.c bootcheck_collect.c bootcheck_il.c bootcheck_render.c bootend.c busy.c bench_cmp.c \
              reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c runenv.c
 T43HDRS   := bootcheck.h bootend.h busy.h bench_cmp.h reset_hist.h mce_monitor.h mce_watch.h explain.h explain_data.inc cpu_topo.h tjson.h runenv.h
+# 4.3 F (Task 24): the X3D V-Cache panel, where interrupts land, AOD detection. In SECS and in T43LIB, because C's hooks
+# (Task 29) call irq_map.c / x3d_cache.c from cycler.c and the CPU checks, whose test links use T43LIB
+SECS      += x3d_cache.c irq_map.c aod.c
+SECHDRS   += x3d_cache.h irq_map.h aod.h
+T43LIB    += x3d_cache.c irq_map.c aod.c
+T43HDRS   += x3d_cache.h irq_map.h aod.h
+# 4.3 F (Task 30): the amd-pstate extras (dynamic EPP, floor frequency) of the CPU section, read-only. In SECS and T43LIB
+# like Task 24's files (the CPU section's hook may be reached from a T43LIB test link)
+SECS      += pstate_extra.c
+SECHDRS   += pstate_extra.h
+T43LIB    += pstate_extra.c
+T43HDRS   += pstate_extra.h
+# 4.3 G (Task 34): the run conditions of a benchmark (governor, EPP, boost, clock range, tuned, sched_ext, THP, I/O
+# scheduler). In SECS and T43LIB like F's files: C's bench hooks (Task 36) and D's bench_cmp.c (Task 35) call it from code
+# whose tests link T43LIB. It reads through cpu_pstate.c (cpw_ps_read) and thp_info.c, two leaf files (libc only), so they
+# join T43LIB too (already in SECS); the t43 filter-out keeps the lines that name them from linking them twice
+SECS      += runcond.c
+SECHDRS   += runcond.h
+T43LIB    += runcond.c cpu_pstate.c thp_info.c
+T43HDRS   += runcond.h cpu_pstate.h thp_info.h
 t43        = $(filter-out $(1),$(T43LIB))
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
@@ -997,6 +1017,24 @@ $(DIST)/test/busy-unit: tests/busy_unit.c $(T43DEPS)
 	@mkdir -p $(@D)
 	$(T43LINK)
 $(DIST)/test/bench-cmp-unit: tests/bench_cmp_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
+# 4.3 F (Task 24 on): the X3D V-Cache panel, the interrupt map and AOD detection on made-up /sys and /proc trees
+# x3d-t43-probe: the link probe - the F / G functions other streams call from code whose tests link only $(T43LIB), linked
+# from $(T43LIB) alone with the hand-listed lines' flags (no sec_core.c, plat_posix.c, bench.c)
+test-x3d: $(DIST)/test/x3d-unit $(DIST)/test/x3d-t43-probe $(DIST)/test/fake-sysfs.so $(DIST)/test/runcond-unit
+	$(T43UNIT) $(DIST)/test/x3d-unit
+	$(T43UNIT) $(DIST)/test/x3d-t43-probe
+	$(T43UNIT) $(DIST)/test/runcond-unit
+.PHONY: test-x3d
+$(DIST)/test/x3d-unit: tests/x3d_unit.c $(T43DEPS)
+	@mkdir -p $(@D)
+	$(T43LINK)
+$(DIST)/test/x3d-t43-probe: tests/x3d_probe.c $(T43LIB) $(T43HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/x3d_probe.c $(T43LIB) -lm -ldl
+# 4.3 G (Task 34): the run conditions reader on the made-up trees under tests/runcond_fixtures/
+$(DIST)/test/runcond-unit: tests/runcond_unit.c $(T43DEPS)
 	@mkdir -p $(@D)
 	$(T43LINK)
 $(DIST)/test/fake-notifyd: tests/fake_notifyd.c
