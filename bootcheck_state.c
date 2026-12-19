@@ -1,11 +1,13 @@
 /* bootcheck_state.c - Boot Check's per-boot store, good settings and once-per-change state (SRS 4.3). See bootcheck.h.
  *
  * Task 1 (the shared scaffold): bc_short is complete (stream D's tests need it); the rest are stubs that compile and do
- * nothing useful. Stream A fills them in (Task 6).
+ * nothing useful. Stream A fills them in (Task 6); bc_boot_id is complete (Task 5: bc_collect_* and bc_settle need it).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bootcheck.h"
 
+#include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* the short names of the settings, identity and measured items, for "settings changed since that run: FCLK, CO" */
@@ -45,10 +47,30 @@ int bc_dirs(char *cache, size_t cn, char *data, size_t dn)
     return -1;
 }
 
+/* the kernel's boot ID without dashes, lower case; exactly 32 hex digits or -1. Test hook (SRS_TESTING=1 only):
+   SRS_TEST_BOOTCHECK_BOOT_ID stands in for /proc/sys/kernel/random/boot_id (same rules) */
 int bc_boot_id(char id[33])
 {
-    if (id) id[0] = 0;
-    return -1;
+    const char *t = getenv("SRS_TESTING"), *e = getenv("SRS_TEST_BOOTCHECK_BOOT_ID");
+    char raw[128] = "";
+    int n = 0;
+    if (!id) return -1;
+    id[0] = 0;
+    if (t && !strcmp(t, "1") && e && *e) snprintf(raw, sizeof raw, "%s", e);
+    else {
+        FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
+        if (!f) return -1;
+        if (!fgets(raw, sizeof raw, f)) raw[0] = 0;
+        fclose(f);
+    }
+    for (const char *p = raw; *p && *p != '\n'; p++) {
+        if (*p == '-') continue;
+        if (!isxdigit((unsigned char)*p) || n >= 32) { id[0] = 0; return -1; }
+        id[n++] = (char)tolower((unsigned char)*p);
+    }
+    id[n] = 0;
+    if (n != 32) { id[0] = 0; return -1; }
+    return 0;
 }
 
 int bc_update(bc_snap *now, int want, char *why, size_t wn)

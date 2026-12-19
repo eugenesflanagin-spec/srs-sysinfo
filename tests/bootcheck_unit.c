@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <limits.h>
+#include <time.h>
 #include <sys/stat.h>
 
 static int g_fail, g_n;
@@ -305,6 +307,353 @@ static void t_il_decode(void)
     }
 }
 
+/* ---- Task 5: reading this start-up's snapshot (root part, user part, settle) ----
+ * Every test here runs on made-up data only: SRS_TESTING=1 (set in main), the root caches and /proc stand-ins in
+ * tests/bootcheck_fixtures/, a made-up /sys built in the scratch folder (SRS_TEST_SYSFS_ROOT: CPU list, cpufreq, ryzen_smu
+ * driver folder, two amdgpu cards, sched_ext), a made-up ryzen_smu folder with a PM table (SRS_RSMU_DIR), made-up SPD
+ * images (SRS_SPD_DIR), a made-up boot ID (SRS_TEST_BOOTCHECK_BOOT_ID), SRS_BASE_CLOCK_MHZ (never the real TSC) and the
+ * Makefile's SRS_BURNERD_SOCKET pointing at nothing. Each asserts fixture values, so it is proven the seam took effect. */
+#define FIX_BOOT_ID "0123456789abcdef0123456789abcdef"
+static void mkp(const char *path)   /* mkdir -p */
+{
+    char b[600]; snprintf(b, sizeof b, "%s", path);
+    for (char *q = b + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(b, 0700); *q = '/'; }
+    mkdir(b, 0700);
+}
+static void putf(const char *dir, const char *rel, const char *text)   /* DIR/REL, its folders made */
+{
+    char p[700]; snprintf(p, sizeof p, "%s/%s", dir, rel);
+    char d[700]; snprintf(d, sizeof d, "%s", p); *strrchr(d, '/') = 0; mkp(d);
+    put_file(p, text);
+}
+static const char *fixture(const char *name)   /* absolute path of tests/bootcheck_fixtures/NAME */
+{
+    static char out[4][PATH_MAX]; static int k;
+    char rel[300]; snprintf(rel, sizeof rel, "tests/bootcheck_fixtures/%s", name);
+    char *o = out[k++ & 3];
+    if (!realpath(rel, o)) { printf("fixture %s missing (run from the repository root)\n", rel); exit(2); }
+    return o;
+}
+static void put_le32(unsigned char *b, unsigned v) { b[0] = v & 255; b[1] = v >> 8 & 255; b[2] = v >> 16 & 255; b[3] = v >> 24 & 255; }
+static void put_f(float *t, int i, float v) { t[i] = v; }
+
+/* the made-up /sys (SRS_TEST_SYSFS_ROOT), ryzen_smu folder (SRS_RSMU_DIR) and SPD folder (SRS_SPD_DIR), built once */
+static const char *sysroot(void)
+{
+    static char root[300];
+    if (root[0]) return root;
+    snprintf(root, sizeof root, "%s/sys-amd", scratch());
+    /* the ryzen_smu driver folder: a Raphael (codename 20) with rsmu_cmd, so cs_precheck passes and only the service is missing */
+    putf(root, "sys/kernel/ryzen_smu_drv/codename", "20\n");
+    putf(root, "sys/kernel/ryzen_smu_drv/rsmu_cmd", "0\n");
+    /* four CPUs, two cores; amd-pstate-epp active, boost on, balance_performance */
+    for (int c = 0; c < 4; c++) {
+        char rel[200], v[32];
+        snprintf(rel, sizeof rel, "sys/devices/system/cpu/cpu%d/topology/core_id", c); snprintf(v, sizeof v, "%d\n", c / 2); putf(root, rel, v);
+        static const char *const pf[][2] = { { "scaling_driver", "amd-pstate-epp\n" }, { "scaling_governor", "powersave\n" },
+            { "energy_performance_preference", "balance_performance\n" }, { "scaling_max_freq", "5050000\n" },
+            { "cpuinfo_max_freq", "5050000\n" }, { "scaling_min_freq", "400000\n" }, { "cpuinfo_min_freq", "400000\n" } };
+        for (size_t i = 0; i < sizeof pf / sizeof *pf; i++) { snprintf(rel, sizeof rel, "sys/devices/system/cpu/cpufreq/policy%d/%s", c, pf[i][0]); putf(root, rel, pf[i][1]); }
+    }
+    putf(root, "sys/devices/system/cpu/cpufreq/boost", "1\n");
+    putf(root, "sys/devices/system/cpu/amd_pstate/status", "active\n");
+    putf(root, "sys/kernel/sched_ext/root/ops", "madeup_lavd\n");
+    /* card0: an awake RDNA 4 card with an OverDrive table, hwmon, VBIOS and firmware versions; card1: asleep */
+    static const char *const card[][2] = { { "vendor", "0x1002\n" }, { "device", "0x7550\n" }, { "subsystem_vendor", "0x1eae\n" },
+        { "subsystem_device", "0x8811\n" }, { "revision", "0xc0\n" } };
+    for (int n = 0; n < 2; n++) {
+        char rel[200];
+        for (size_t i = 0; i < sizeof card / sizeof *card; i++) { snprintf(rel, sizeof rel, "sys/class/drm/card%d/device/%s", n, card[i][0]); putf(root, rel, card[i][1]); }
+        snprintf(rel, sizeof rel, "sys/class/drm/card%d/device/uevent", n);
+        /* card1 (asleep) has the LOWER PCI address: Boot Check numbers cards by address, so it is gpu0 and card0 is gpu1 */
+        putf(root, rel, n ? "DRIVER=amdgpu\nPCI_SLOT_NAME=0000:02:00.0\n" : "DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n");
+        snprintf(rel, sizeof rel, "sys/class/drm/card%d/device/power/runtime_status", n);
+        putf(root, rel, n ? "suspended\n" : "active\n");
+        snprintf(rel, sizeof rel, "sys/class/drm/card%d/device/vbios_version", n);
+        putf(root, rel, n ? "113-MADEUP-ASLEEP\n" : "113-MADEUP-100\n");
+    }
+    putf(root, "sys/class/drm/card0/device/pp_od_clk_voltage",
+         "OD_SCLK_OFFSET:\n220Mhz\nOD_MCLK:\n0: 600Mhz\n1: 1350MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\n"
+         "MCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-95mV\n");
+    static const char *const hw[][2] = { { "name", "amdgpu\n" }, { "power1_cap", "374000000\n" }, { "power1_cap_min", "212000000\n" },
+        { "power1_cap_max", "374000000\n" }, { "power1_cap_default", "304000000\n" }, { "temp1_label", "edge\n" }, { "temp1_input", "27000\n" } };
+    for (size_t i = 0; i < sizeof hw / sizeof *hw; i++) { char rel[200]; snprintf(rel, sizeof rel, "sys/class/drm/card0/device/hwmon/hwmon4/%s", hw[i][0]); putf(root, rel, hw[i][1]); }
+    putf(root, "sys/class/drm/card0/device/fw_version/smc_fw_version", "0x00684200\n");
+    putf(root, "sys/class/drm/card0/device/fw_version/sos_fw_version", "0x00270042\n");
+    putf(root, "sys/class/drm/card0/device/fw_version/mes_fw_version", "0x00000080\n");
+    return root;
+}
+static const char *rsmudir(void)   /* a decodable 0x540104 PM table: FCLK 2033, UCLK = MCLK 3000, PPT 162 W, TDC 120 A, EDC 180 A */
+{
+    static char dir[300];
+    if (dir[0]) return dir;
+    snprintf(dir, sizeof dir, "%s/rsmu", scratch());
+    mkp(dir);
+    char p[400]; unsigned char v[4]; FILE *f;
+    put_le32(v, 0x540104u);
+    snprintf(p, sizeof p, "%s/pm_table_version", dir); f = fopen(p, "wb"); if (f) { fwrite(v, 1, 4, f); fclose(f); }
+    putf(dir, "codename", "20\n");
+    static float t[426];
+    put_f(t, 2, 162); put_f(t, 3, 60); put_f(t, 8, 120); put_f(t, 61, 180);
+    put_f(t, 70, 2033); put_f(t, 74, 3000); put_f(t, 78, 3000);
+    snprintf(p, sizeof p, "%s/pm_table", dir); f = fopen(p, "wb"); if (f) { fwrite(t, sizeof t[0], 426, f); fclose(f); }
+    return dir;
+}
+static const char *spddir(void)   /* one DDR5 module: JEDEC 4800, EXPO 1 = 6000 30-38-38-96 */
+{
+    static char dir[300];
+    if (dir[0]) return dir;
+    snprintf(dir, sizeof dir, "%s/spd", scratch());
+    char d[400]; snprintf(d, sizeof d, "%s/1-0051", dir); mkp(d);
+    unsigned char e[1024]; memset(e, 0, sizeof e);
+    e[2] = 0x12; e[4] = 0x04; e[6] = 0x20; e[234] = 0x08; e[235] = 0x23;
+    e[20] = 416 & 255; e[21] = 416 >> 8;   /* tCK 416 ps: 4800 */
+    e[30] = 16640 & 255; e[31] = 16640 >> 8;   /* tAA 16.64 ns: CL40 */
+    memcpy(e + 832, "EXPO", 4); e[836] = 0x10; e[837] = 0x01;
+    e[842] = 0x27; e[843] = 0x27; e[844] = 0x48;   /* 1.35 V, 1.35 V, 1.8 V */
+    e[846] = 333 & 255; e[847] = 333 >> 8;   /* tCK 333 ps: 6000 */
+    static const int ps[4] = { 10000, 12667, 12667, 32000 };   /* tAA, tRCD, tRP, tRAS -> 30, 38, 38, 96 */
+    for (int i = 0; i < 4; i++) { e[848 + 2 * i] = ps[i] & 255; e[849 + 2 * i] = ps[i] >> 8; }
+    char p[500]; snprintf(p, sizeof p, "%s/eeprom", d);
+    FILE *f = fopen(p, "wb"); if (f) { fwrite(e, 1, sizeof e, f); fclose(f); }
+    return dir;
+}
+static void env_amd(const char *proc)   /* every seam at made-up data */
+{
+    setenv("SRS_TEST_BOOTCHECK_PROC", fixture(proc), 1);
+    setenv("SRS_TEST_SYSFS_ROOT", sysroot(), 1);
+    setenv("SRS_RSMU_DIR", rsmudir(), 1);
+    setenv("SRS_SPD_DIR", spddir(), 1);
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
+}
+static void val_is(const bc_snap *s, const char *key, int ok, int part, const char *want)
+{
+    const bc_item *it = bc_snap_get(s, key);
+    CHECK(it && it->ok == ok && it->part == part && !strcmp(it->val, want), "%s: ok %d part %d \"%s\", want ok %d part %d \"%s\"",
+          key, it ? it->ok : -9, it ? it->part : -9, it ? it->val : "(absent)", ok, part, want);
+}
+
+static const char *const ROOT_KEYS[] = { "board", "bios.version", "bios.date", "bios.agesa", "mem.dimms", "mem.mts", "mem.expo",
+    "mem.timing.tCL", "mem.timing.tRCDRD", "mem.timing.tRCDWR", "mem.timing.tRP", "mem.timing.tRAS", "mem.timing.tRC",
+    "mem.interleave", "cpu.microcode", "os.kernel", "os.cmdline" };
+#define NROOT ((int)(sizeof ROOT_KEYS / sizeof *ROOT_KEYS))
+
+static void t_collect_root_fixture(void)
+{
+    env_amd("proc-amd");
+    bc_snap *s = newsnap();
+    bc_collect_root(fixture("root-amd"), s);
+    CHECK(s->n == NROOT, "exactly %d root items (got %d)", NROOT, s->n);
+    for (int i = 0; i < NROOT; i++) CHECK(bc_snap_get(s, ROOT_KEYS[i]) != NULL, "root item %s present", ROOT_KEYS[i]);
+    for (int i = 0; i < s->n; i++) CHECK(s->it[i].part == BC_PART_ROOT, "%s is a root item", s->it[i].key);
+    CHECK((s->parts & BC_PART_ROOT) && !(s->parts & BC_PART_USER) && s->t_root == 1797670800, "root part complete, t_root from boot.txt (parts %d, t_root %lld)", s->parts, s->t_root);
+    CHECK(!strcmp(s->boot_id, FIX_BOOT_ID), "boot id filled (\"%s\")", s->boot_id);
+    val_is(s, "bios.version", 1, BC_PART_ROOT, "1817");
+    val_is(s, "bios.date", 1, BC_PART_ROOT, "12/05/2026");
+    val_is(s, "bios.agesa", 1, BC_PART_ROOT, "ComboAm5PI 1.3.0.1f");
+    val_is(s, "board", 1, BC_PART_ROOT, "Made-Up Boards Inc. TEST X870-BOARD WIFI");
+    val_is(s, "mem.dimms", 1, BC_PART_ROOT, "2 x 16 GB MU5-6000C30-16G");
+    val_is(s, "mem.mts", 1, BC_PART_ROOT, "6000 MT/s");
+    val_is(s, "mem.expo", 1, BC_PART_ROOT, "EXPO profile 1");
+    val_is(s, "mem.timing.tCL", 1, BC_PART_ROOT, "30");
+    val_is(s, "mem.timing.tRCDRD", 1, BC_PART_ROOT, "38");
+    val_is(s, "mem.timing.tRP", 1, BC_PART_ROOT, "38");
+    val_is(s, "mem.timing.tRAS", 1, BC_PART_ROOT, "96");
+    val_is(s, "mem.timing.tRC", 1, BC_PART_ROOT, "134");
+    val_is(s, "mem.interleave", 0, BC_PART_ROOT, "no read-only path on this CPU");
+    val_is(s, "cpu.microcode", 1, BC_PART_ROOT, "0x0a601209");
+    val_is(s, "os.kernel", 1, BC_PART_ROOT, "7.4.0-madeup1");
+    val_is(s, "os.cmdline", 1, BC_PART_ROOT, "BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet");
+    /* the SPD not readable: EXPO unknown, the rest unchanged */
+    setenv("SRS_SPD_DIR", "/nonexistent/srs-test-no-spd", 1);
+    bc_snap *t = newsnap();
+    bc_collect_root(fixture("root-amd"), t);
+    CHECK(t->n == NROOT && bc_snap_get(t, "mem.expo") && !bc_snap_get(t, "mem.expo")->ok, "no SPD: mem.expo not readable");
+    val_is(t, "mem.mts", 1, BC_PART_ROOT, "6000 MT/s");
+    /* a test without the SPD seam never reads the real modules */
+    unsetenv("SRS_SPD_DIR");
+    bc_collect_root(fixture("root-amd"), t);
+    CHECK(bc_snap_get(t, "mem.expo") && !bc_snap_get(t, "mem.expo")->ok && strstr(bc_snap_get(t, "mem.expo")->val, "test"), "no SPD seam in a test: not read (\"%s\")", bc_snap_get(t, "mem.expo") ? bc_snap_get(t, "mem.expo")->val : "");
+    free(s); free(t);
+}
+
+static void t_collect_root_other_boot(void)
+{
+    env_amd("proc-amd");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "fedcba9876543210fedcba9876543210", 1);
+    bc_snap *s = newsnap();
+    bc_collect_root(fixture("root-amd"), s);
+    CHECK(s->n == NROOT, "other boot: still every root item (got %d)", s->n);
+    for (int i = 0; i < NROOT; i++) val_is(s, ROOT_KEYS[i], 0, BC_PART_ROOT, "not read yet for this start-up");
+    CHECK(!(s->parts & BC_PART_ROOT) && s->t_root == 0, "other boot: root part not complete (parts %d, t_root %lld)", s->parts, s->t_root);
+    /* no root cache at all (never collected): the same */
+    bc_snap *t = newsnap();
+    bc_collect_root("/nonexistent/srs-test-no-root-cache", t);
+    CHECK(t->n == NROOT && !(t->parts & BC_PART_ROOT), "no root cache: every root item, part not complete");
+    val_is(t, "bios.version", 0, BC_PART_ROOT, "not read yet for this start-up");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
+    free(s); free(t);
+}
+
+/* a root cache with only boot.txt and dmesg.txt: the missing files' items say why; an over-long command line keeps its
+   start and a checksum of the whole (a change past the cut is still a change) */
+static void t_collect_root_sparse(void)
+{
+    env_amd("proc-amd");
+    char dir[400], line[1200], tail[2][8] = { "AAAA", "BBBB" }, got[2][BC_VAL];
+    for (int k = 0; k < 2; k++) {
+        snprintf(dir, sizeof dir, "%s/root-sparse-%d", scratch(), k);
+        putf(dir, "boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670801\n");
+        size_t o = (size_t)snprintf(line, sizeof line, "[    0.010000] Kernel command line: BOOT_IMAGE=/vmlinuz-linux");
+        for (int i = 0; i < 40; i++) o += (size_t)snprintf(line + o, sizeof line - o, " opt%02d=on", i);
+        snprintf(line + o, sizeof line - o, " last=%s\n", tail[k]);
+        putf(dir, "dmesg.txt", line);
+        bc_snap *s = newsnap();
+        bc_collect_root(dir, s);
+        const bc_item *c = bc_snap_get(s, "os.cmdline");
+        CHECK(c && c->ok && strlen(c->val) < BC_VAL && strstr(c->val, "BOOT_IMAGE=/vmlinuz-linux opt00=on") && strstr(c->val, "(cut, check "),
+              "long command line cut with a checksum (\"%s\")", c ? c->val : "");
+        snprintf(got[k], sizeof got[k], "%s", c ? c->val : "");
+        CHECK(s->n == NROOT && (s->parts & BC_PART_ROOT) && s->t_root == 1797670801, "sparse cache: every root item, part complete");
+        val_is(s, "bios.version", 0, BC_PART_ROOT, "not in the root data (dmidecode)");
+        val_is(s, "mem.mts", 0, BC_PART_ROOT, "not in the root data (memory controller)");
+        val_is(s, "mem.timing.tCL", 0, BC_PART_ROOT, "not in the root data (memory controller)");
+        val_is(s, "cpu.microcode", 0, BC_PART_ROOT, "not in the kernel's start-up messages");
+        val_is(s, "os.kernel", 0, BC_PART_ROOT, "not in the kernel's start-up messages");
+        val_is(s, "mem.interleave", 0, BC_PART_ROOT, "not read");
+        free(s);
+    }
+    CHECK(strcmp(got[0], got[1]), "a change past the cut changes the value");
+    /* umc.txt of a PC without the ryzen_smu driver */
+    putf(dir, "umc.txt", "# not read: the ryzen_smu driver is not loaded (no /sys/kernel/ryzen_smu_drv/smn)\n");
+    bc_snap *t = newsnap();
+    bc_collect_root(dir, t);
+    val_is(t, "mem.mts", 0, BC_PART_ROOT, "no ryzen_smu driver");
+    val_is(t, "mem.expo", 0, BC_PART_ROOT, "no ryzen_smu driver");
+    val_is(t, "mem.timing.tRC", 0, BC_PART_ROOT, "no ryzen_smu driver");
+    free(t);
+}
+
+static void t_collect_user_no_service(void)
+{
+    env_amd("proc-amd");
+    bc_snap *s = newsnap();
+    bc_collect_user(s);
+    int nco = 0;
+    for (int i = 0; i < s->n; i++) {
+        if (!strncmp(s->it[i].key, "cpu.co.", 7)) nco++;
+        CHECK(s->it[i].part == BC_PART_USER, "%s is a user item", s->it[i].key);
+    }
+    CHECK(nco == 0, "no cpu.co.N items without the service (got %d)", nco);
+    val_is(s, "cpu.co", 0, BC_PART_USER, "no srs-burnerd");
+    CHECK((s->parts & BC_PART_USER) && !(s->parts & BC_PART_ROOT) && s->t_user > 0 && !strcmp(s->boot_id, FIX_BOOT_ID), "user part complete (parts %d)", s->parts);
+    val_is(s, "cpu.model", 1, BC_PART_USER, "Made-Up AMD Ryzen Test 8-Core Processor");
+    val_is(s, "mem.fclk", 1, BC_PART_USER, "2033 MHz");
+    val_is(s, "mem.uclk", 1, BC_PART_USER, "3000 MHz");
+    val_is(s, "mem.mclk", 1, BC_PART_USER, "3000 MHz");
+    val_is(s, "mem.ratio", 1, BC_PART_USER, "1:1");
+    val_is(s, "cpu.pbo.ppt", 1, BC_PART_USER, "162 W");
+    val_is(s, "cpu.pbo.tdc", 1, BC_PART_USER, "120 A");
+    val_is(s, "cpu.pbo.edc", 1, BC_PART_USER, "180 A");
+    val_is(s, "cpu.eclk", 1, BC_PART_USER, "104.00 MHz");
+    val_is(s, "cpu.boost", 1, BC_PART_USER, "on");
+    val_is(s, "cpu.epp", 1, BC_PART_USER, "balance_performance");
+    val_is(s, "cpu.pstate_driver", 1, BC_PART_USER, "amd-pstate-epp (active)");
+    val_is(s, "cpu.fmax", 0, BC_PART_USER, "not readable here");
+    val_is(s, "os.scheduler", 1, BC_PART_USER, "madeup_lavd (sched_ext)");
+    val_is(s, "os.mesa", 0, BC_PART_USER, "not readable here");
+    val_is(s, "os.amdgpu_fw", 1, BC_PART_USER, "SMC 0x00684200, SOS 0x00270042, MES 0x00000080");
+    val_is(s, "gpu1.od.voltage_mv", 1, BC_PART_USER, "-95 mV");
+    val_is(s, "gpu1.od.sclk_off", 1, BC_PART_USER, "220 MHz");
+    val_is(s, "gpu1.od.mclk_max", 1, BC_PART_USER, "1350 MHz");
+    val_is(s, "gpu1.power_cap_w", 1, BC_PART_USER, "374 W");
+    val_is(s, "gpu1.vbios", 1, BC_PART_USER, "113-MADEUP-100");
+    static const char *const g1[] = { "gpu0.od.voltage_mv", "gpu0.od.sclk_off", "gpu0.od.mclk_max", "gpu0.power_cap_w", "gpu0.vbios" };
+    for (size_t i = 0; i < sizeof g1 / sizeof *g1; i++) val_is(s, g1[i], 0, BC_PART_USER, "card asleep");
+    /* the ryzen_smu driver missing (a made-up root without it) */
+    bc_snap *t = newsnap();
+    char nodrv[400]; snprintf(nodrv, sizeof nodrv, "%s/sys-nodrv", scratch()); mkp(nodrv);
+    setenv("SRS_TEST_SYSFS_ROOT", nodrv, 1);
+    setenv("SRS_RSMU_DIR", "/nonexistent/srs-test-no-rsmu", 1);
+    bc_collect_user(t);
+    val_is(t, "cpu.co", 0, BC_PART_USER, "no ryzen_smu driver");
+    val_is(t, "mem.fclk", 0, BC_PART_USER, "no ryzen_smu driver");
+    val_is(t, "cpu.pbo.ppt", 0, BC_PART_USER, "no ryzen_smu driver");
+    /* SRS_TESTING=1 without a made-up /sys: nothing real is read (no card, no cpufreq) */
+    unsetenv("SRS_TEST_SYSFS_ROOT");
+    bc_snap *u = newsnap();
+    bc_collect_user(u);
+    CHECK(!bc_snap_get(u, "gpu0.vbios") && !bc_snap_get(u, "gpu1.vbios") && bc_snap_get(u, "cpu.boost") && !bc_snap_get(u, "cpu.boost")->ok, "no made-up /sys: no card read, cpufreq not read");
+    CHECK(bc_snap_get(u, "os.amdgpu_fw") && !bc_snap_get(u, "os.amdgpu_fw")->ok, "no made-up /sys: amdgpu firmware not read");
+    /* a made-up root of 200 characters or more is not used (gpu_tune.c would read the real cards with it): nothing read */
+    { char lng[260]; memset(lng, 'x', sizeof lng); lng[0] = '/'; lng[230] = 0;
+      setenv("SRS_TEST_SYSFS_ROOT", lng, 1);
+      bc_snap *w = newsnap();
+      bc_collect_user(w);
+      CHECK(!bc_snap_get(w, "gpu0.vbios") && bc_snap_get(w, "os.amdgpu_fw") && !strcmp(bc_snap_get(w, "os.amdgpu_fw")->val, "test mode: the real PC is not read"),
+            "an over-long made-up root: no card read (\"%s\")", bc_snap_get(w, "os.amdgpu_fw") ? bc_snap_get(w, "os.amdgpu_fw")->val : "");
+      free(w); }
+    env_amd("proc-amd");
+    free(s); free(t); free(u);
+}
+
+static void t_collect_user_intel(void)
+{
+    env_amd("proc-intel");   /* SRS_RSMU_DIR still names a table that WOULD decode (2033 MHz): it must not be read */
+    bc_snap *s = newsnap();
+    bc_collect_user(s);
+    val_is(s, "cpu.model", 1, BC_PART_USER, "Made-Up Intel Core Test CPU");
+    static const char *const amd[] = { "mem.fclk", "mem.uclk", "mem.mclk", "mem.ratio", "cpu.co", "cpu.pbo.ppt", "cpu.pbo.tdc", "cpu.pbo.edc" };
+    for (size_t i = 0; i < sizeof amd / sizeof *amd; i++) val_is(s, amd[i], 0, BC_PART_USER, "not an AMD CPU");
+    for (int i = 0; i < s->n; i++) CHECK(strncmp(s->it[i].key, "cpu.co.", 7), "no CO core item on Intel (%s)", s->it[i].key);
+    val_is(s, "gpu1.power_cap_w", 1, BC_PART_USER, "374 W");
+    free(s);
+}
+
+static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static void t_settle_cap(void)
+{
+    char home[400]; snprintf(home, sizeof home, "%s/home-empty", scratch()); mkp(home);
+    setenv("HOME", home, 1);
+    env_amd("proc-amd");
+    setenv("SRS_TEST_BOOTCHECK_SETTLE_S", "2", 1);
+    char why[160] = "x";
+    double t0 = mono_s();
+    int w = bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
+    double el = mono_s() - t0;
+    CHECK(w >= 1 && w <= 3 && el >= 1.5 && el <= 3.5, "settle capped at 2 s (returned %d, took %.2f s)", w, el);
+    CHECK(!strcmp(why, "boot data not there yet"), "settle why (\"%s\")", why);
+    /* boot.txt there with this boot's ID: no wait for it; two identical reads 1 s apart end it */
+    char home2[400]; snprintf(home2, sizeof home2, "%s/home-found", scratch());
+    putf(home2, ".cache/srs/root/boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670800\n");
+    setenv("HOME", home2, 1);
+    setenv("SRS_TEST_BOOTCHECK_SETTLE_S", "1", 1);
+    snprintf(why, sizeof why, "x");
+    t0 = mono_s();
+    w = bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
+    el = mono_s() - t0;
+    CHECK(w <= 2 && el <= 2.5 && !why[0], "settle with boot data: done within the cap (returned %d, took %.2f s, why \"%s\")", w, el, why);
+    /* another boot's boot.txt does not count */
+    putf(home2, ".cache/srs/root/boot-check/boot.txt", "boot_id=fedcba9876543210fedcba9876543210\ncollected=1797670800\n");
+    snprintf(why, sizeof why, "x");
+    w = bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
+    CHECK(!strcmp(why, "boot data not there yet"), "another boot's boot.txt: still waiting (\"%s\")", why);
+    unsetenv("SRS_TEST_BOOTCHECK_SETTLE_S");
+    setenv("HOME", scratch(), 1);
+}
+
+static void t_boot_id(void)
+{
+    char id[33];
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "01234567-89AB-cdef-0123-456789ABCDEF", 1);
+    CHECK(bc_boot_id(id) == 0 && !strcmp(id, FIX_BOOT_ID), "boot id: dashes removed, lower case (\"%s\")", id);
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "0123456789abcdef0123456789abcdeZ", 1);
+    CHECK(bc_boot_id(id) == -1 && !id[0], "boot id: not hex refused");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", "0123456789abcdef", 1);
+    CHECK(bc_boot_id(id) == -1, "boot id: too short refused");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
+}
+
 int main(void)
 {
     t_short_exact();
@@ -320,6 +669,24 @@ int main(void)
     t_cmp_parts();
     t_snap_read_nul();
     t_il_decode();
+    /* Task 5: made-up data only, every state folder in the scratch folder (never the real ~/.cache/srs and friends) */
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_BASE_CLOCK_MHZ", "104", 1);   /* cpu_clock measures once per process: never the real TSC here */
+    { char d[400];
+      setenv("HOME", scratch(), 1);
+      snprintf(d, sizeof d, "%s/xdg-cache", scratch()); mkp(d); setenv("XDG_CACHE_HOME", d, 1);
+      snprintf(d, sizeof d, "%s/xdg-data", scratch()); mkp(d); setenv("XDG_DATA_HOME", d, 1);
+      snprintf(d, sizeof d, "%s/xdg-config", scratch()); mkp(d); setenv("XDG_CONFIG_HOME", d, 1);
+      snprintf(d, sizeof d, "%s/xdg-runtime", scratch()); mkp(d); setenv("XDG_RUNTIME_DIR", d, 1);
+      snprintf(d, sizeof d, "%s/pm-limit", scratch()); mkp(d); setenv("SRS_TEST_PM_LIMIT_DIR", d, 1); }
+    if (!getenv("SRS_BURNERD_SOCKET")) setenv("SRS_BURNERD_SOCKET", "/nonexistent/srs-test-no-srs-burnerd.sock", 1);
+    t_boot_id();
+    t_collect_root_fixture();
+    t_collect_root_other_boot();
+    t_collect_root_sparse();
+    t_collect_user_no_service();
+    t_collect_user_intel();
+    t_settle_cap();
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;
