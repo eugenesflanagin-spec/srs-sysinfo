@@ -6,7 +6,12 @@
  * Nothing of this PC is read: every reader gets a made-up root. Build and run: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +21,7 @@
 #include "sec.h"
 #include "x3d_cache.h"
 #include "irq_map.h"
+#include "aod.h"
 
 static int npass, nfail;
 
@@ -916,6 +922,148 @@ static void t_core_note_ignores_LOC(void)   /* the timer and per-CPU lines never
     free(s); free(t);
 }
 
+/* ---- AMD's overclocking interface (AOD, Task 27) ---- */
+static char aoddir[PATH_MAX];
+static const char *aodfix(const char *name)
+{
+    static char p[PATH_MAX + 64];
+    snprintf(p, sizeof p, "%s/%s", aoddir, name);
+    return p;
+}
+static int aod_at(const char *name, aod_info *a)   /* aod_read against one made-up tree */
+{
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", aodfix(name), 1);
+    memset(a, 0x5a, sizeof *a);          /* aod_read must set every field */
+    return aod_read(a);
+}
+#define AOD_WORDS_NO_DRIVER "AMD's overclocking interface is present on this board; Linux has no driver for it yet (one was " \
+    "proposed upstream in October 2026). When it arrives, SRS can show settings that apply at the next start-up."
+
+static void t_aod_absent(void)   /* only another WMI device (not AMD's) in the folder: nothing shown */
+{
+    aod_info a;
+    char l[400];
+    CHECK_INT(aod_at("absent", &a), 0);
+    CHECK_INT(a.present, 0);
+    CHECK_INT(a.driver_bound, 0);
+    CHECK_INT(a.nattr, 0);
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "");
+    CHECK_INT(aod_at("no-such-root", &a), 0);   /* no tree at all */
+    CHECK_INT(a.present, 0);
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "");
+}
+
+static void t_aod_present_no_driver(void)
+{
+    aod_info a;
+    char l[400];
+    CHECK_INT(aod_at("present-no-driver", &a), 1);
+    CHECK_INT(a.present, 1);
+    CHECK_INT(a.driver_bound, 0);
+    CHECK_STR(a.driver, "");
+    CHECK_INT(a.nattr, 0);               /* the WMI core's own files are not settings */
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, AOD_WORDS_NO_DRIVER);
+}
+
+static void t_aod_guid_case(void)   /* lower-case GUID, no -N suffix; and the -N suffix in the upper-case trees */
+{
+    aod_info a;
+    char l[400];
+    CHECK_INT(aod_at("guid-case", &a), 1);
+    CHECK_INT(a.present, 1);
+    CHECK_INT(a.driver_bound, 0);
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, AOD_WORDS_NO_DRIVER);
+    CHECK_INT(aod_at("present-no-driver", &a), 1);   /* ...-4E8F-3 */
+    CHECK_INT(a.present, 1);
+}
+
+static void aod_chmod_attrs(const char *dev, mode_t m)
+{
+    static const char *const n[] = { "ppt_limit", "tdc_limit", "edc_limit" };
+    char p[PATH_MAX + 128];
+    for (size_t i = 0; i < sizeof n / sizeof *n; i++) {
+        snprintf(p, sizeof p, "%s/%s", dev, n[i]);
+        if (chmod(p, m)) { nfail++; printf("FAIL %s: chmod %s: %s\n", __func__, p, strerror(errno)); }
+    }
+}
+
+/* attributes are listed by name only: the three fixture files are mode 0200 (write-only) and an inotify watch on the device
+   folder must see no open of any of them (a failed fopen would be silent, and root ignores the mode) */
+static void t_aod_driver_attrs(void)
+{
+    char dev[PATH_MAX + 128], buf[4096] __attribute__((aligned(8)));
+    aod_info a;
+    char l[400];
+    int ino, opened = 0;
+    ssize_t r;
+    snprintf(dev, sizeof dev, "%s/sys/bus/wmi/devices/95F20B61-3D44-41F8-87E1-03CBF94C4E8F-3", aodfix("driver-attrs"));
+    aod_chmod_attrs(dev, 0200);
+    ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    CHECK(ino >= 0);
+    CHECK(ino < 0 || inotify_add_watch(ino, dev, IN_OPEN) >= 0);
+    CHECK_INT(aod_at("driver-attrs", &a), 1);
+    while (ino >= 0 && (r = read(ino, buf, sizeof buf)) > 0) {
+        for (char *p = buf; p < buf + r; ) {
+            const struct inotify_event *e = (const struct inotify_event *)p;
+            if (e->len && !(e->mask & IN_ISDIR)) { opened++; printf("  opened: %s\n", e->name); }
+            p += sizeof *e + e->len;
+        }
+    }
+    if (ino >= 0) close(ino);
+    aod_chmod_attrs(dev, 0644);          /* git status stays clean */
+    CHECK_INT(opened, 0);
+    CHECK_INT(a.present, 1);
+    CHECK_INT(a.driver_bound, 1);
+    CHECK_STR(a.driver, "amd-wmi-aod");
+    CHECK_INT(a.nattr, 3);               /* not guid, uevent ..., the driver and subsystem links or power/ */
+    CHECK_STR(a.attr[0], "edc_limit");   /* sorted */
+    CHECK_STR(a.attr[1], "ppt_limit");
+    CHECK_STR(a.attr[2], "tdc_limit");
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 3 settings readable");
+}
+
+static void t_aod_caps_and_truncation(void)   /* made-up folder in a scratch tree: 40 attributes, one very long name */
+{
+    char root[PATH_MAX + 64], dir[PATH_MAX + 200], f[PATH_MAX + 300];
+    aod_info a;
+    snprintf(root, sizeof root, "%s/aod-caps-XXXXXX", getenv("TMPDIR") && getenv("TMPDIR")[0] == '/' ? getenv("TMPDIR") : "/tmp");
+    if (!mkdtemp(root)) { nfail++; puts("FAIL t_aod_caps_and_truncation: mkdtemp"); return; }
+    snprintf(dir, sizeof dir, "%s/sys", root); mkdir(dir, 0700);
+    snprintf(dir, sizeof dir, "%s/sys/bus", root); mkdir(dir, 0700);
+    snprintf(dir, sizeof dir, "%s/sys/bus/wmi", root); mkdir(dir, 0700);
+    snprintf(dir, sizeof dir, "%s/sys/bus/wmi/devices", root); mkdir(dir, 0700);
+    snprintf(dir, sizeof dir, "%s/sys/bus/wmi/devices/95F20B61-3D44-41F8-87E1-03CBF94C4E8F", root); mkdir(dir, 0700);
+    for (int i = 0; i < 40; i++) {
+        snprintf(f, sizeof f, "%s/knob_%02d", dir, i);
+        int fd = open(f, O_WRONLY | O_CREAT, 0200);
+        if (fd >= 0) close(fd);
+    }
+    snprintf(f, sizeof f, "%s/%s", dir, "a_very_long_attribute_name_that_goes_well_past_the_forty_seven_character_limit");
+    { int fd = open(f, O_WRONLY | O_CREAT, 0200); if (fd >= 0) close(fd); }
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    memset(&a, 0x5a, sizeof a);
+    CHECK_INT(aod_read(&a), 1);
+    CHECK_INT(a.nattr, 32);
+    CHECK_INT(strlen(a.attr[0]), 47);    /* sorted first, cut safely */
+    CHECK(!strncmp(a.attr[0], "a_very_long", 11));
+    CHECK_STR(a.attr[1], "knob_00");
+    for (int i = 0; i < 40; i++) { snprintf(f, sizeof f, "%s/knob_%02d", dir, i); unlink(f); }
+    snprintf(f, sizeof f, "%s/%s", dir, "a_very_long_attribute_name_that_goes_well_past_the_forty_seven_character_limit"); unlink(f);
+    rmdir(dir);
+    snprintf(dir, sizeof dir, "%s/sys/bus/wmi/devices", root); rmdir(dir);
+    snprintf(dir, sizeof dir, "%s/sys/bus/wmi", root); rmdir(dir);
+    snprintf(dir, sizeof dir, "%s/sys/bus", root); rmdir(dir);
+    snprintf(dir, sizeof dir, "%s/sys", root); rmdir(dir);
+    rmdir(root);
+}
+
 int main(void)
 {
     if (!realpath("tests/x3d_fixtures", fixdir)) { puts("x3d-unit: run from the source folder (tests/x3d_fixtures not found)"); return 1; }
@@ -953,6 +1101,17 @@ int main(void)
     t_irq_never_real_systemctl();
     t_core_note_rate_and_share();
     t_core_note_ignores_LOC();
+
+    if (!realpath("tests/aod_fixtures", aoddir)) { puts("x3d-unit: run from the source folder (tests/aod_fixtures not found)"); return 1; }
+    if (strlen(aoddir) + sizeof "/present-no-driver" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */
+        printf("x3d-unit: the source folder's path is too long for SRS_TEST_SYSFS_ROOT (under 200 characters): %s\n", aoddir);
+        return 1;
+    }
+    t_aod_absent();
+    t_aod_present_no_driver();
+    t_aod_guid_case();
+    t_aod_driver_attrs();
+    t_aod_caps_and_truncation();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);
     return nfail ? 1 : 0;
 }
