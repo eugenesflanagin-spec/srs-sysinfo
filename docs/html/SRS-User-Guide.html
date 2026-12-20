@@ -4335,17 +4335,17 @@ never shown. The lines Boot Check quotes from the last start-up's
 journal (the ending's sentence, the last warnings) hide IP addresses and
 your user name as well as serials, MAC addresses, UUIDs and the host
 name, for example "sshd: Failed password for XXXXXX from XXX.X.X.XX port
-22 ssh2"; <code>--no-redact</code> shows them. One place does less:
-<strong>Copy</strong> on the Boot Check tab of <strong>All N
-items</strong> hides serials, MAC addresses, UUIDs and the host name,
-but not IP addresses or your user name in those journal lines (the same
-as Copy on the Problems and errors tab) - for a forum post use
-<strong>Save</strong>, the Boot Check page or
-<code>sysreport-search boot-check</code>. A value too long to store (a
-long kernel command line) is cut at a space and ends "... (cut, check
-1a2b3c4d)". Everything stays on your PC:
-<code>~/.cache/srs/boot-check</code> (the last 30 start-ups) and
-<code>~/.local/share/srs/boot-check</code> (your good settings).</p>
+22 ssh2"; <code>--no-redact</code> shows them. <strong>Copy</strong> on
+the Boot Check tab of <strong>All N items</strong> hides them too while
+Options &gt; Redact is on (with Redact off it copies the full text). One
+place does less: Copy on the Problems and errors tab hides serials, MAC
+addresses, UUIDs and the host name, but not IP addresses or your user
+name in the log lines it quotes - for a forum post from that tab use
+<strong>Save</strong>. A value too long to store (a long kernel command
+line) is cut at a space and ends "... (cut, check 1a2b3c4d)". Everything
+stays on your PC: <code>~/.cache/srs/boot-check</code> (the last 30
+start-ups) and <code>~/.local/share/srs/boot-check</code> (your good
+settings).</p>
 <p><strong>Words used here.</strong></p>
 <ul>
 <li><strong>Good settings</strong> - the settings you marked as right
