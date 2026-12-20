@@ -2697,8 +2697,7 @@ when it was not started.
 that shares one L3 cache. `--run-on all` is the whole CPU, the default; it is accepted on every CPU
 and pins nothing. See [Run on one CCD](#run-on-one-ccd---run-on) below `cachemem`; it works the same
 way for both commands. On one CCD the question counts that CCD's CPU threads (`... on 8 CPU threads
-of CCD 1 ...`), and the time follows them. A run on one CCD that is stopped (Ctrl+C) exits 1, like any
-stopped run.
+of CCD 1 ...`), and the time follows them.
 
 ### `ipi` - core-to-core delay
 
