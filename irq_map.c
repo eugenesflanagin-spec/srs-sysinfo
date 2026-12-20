@@ -14,7 +14,8 @@
  * Self-contained on purpose: no so_*, plat_* or bench.c call, because cycler.c and the CPU checks call irq_snap_take /
  * irq_snap_parse / irq_core_note from test links that use $(T43LIB) alone (tests/x3d_probe.c). The test root follows
  * plat_test_root's rule with its own copy: SRS_TEST_PROC_ROOT counts only with SRS_TESTING=1, absolute, under 200
- * characters. irq_render writes through the srs_out callbacks only.
+ * characters, not "/" itself; under SRS_TESTING=1 without such a root nothing is read or run at all (4.3 Task 23).
+ * irq_render writes through the srs_out callbacks only.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
@@ -27,6 +28,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -44,11 +46,16 @@
 
 /* ---- small helpers ---- */
 
-/* the made-up /proc root of a test: SRS_TESTING=1 and an absolute SRS_TEST_PROC_ROOT under 200 characters */
+/* what to put in front of /proc: "" = this PC (not a test), the made-up root of a test (SRS_TESTING=1 and an absolute
+   SRS_TEST_PROC_ROOT under 200 characters that is not "/" itself), NULL = read nothing (SRS_TESTING=1 without a usable
+   root: a test never reads this PC's /proc, as bootcheck_collect.c's sys_root) */
 static const char *proc_root(void)
 {
     const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_PROC_ROOT");
-    if (!t || strcmp(t, "1") || !r || r[0] != '/' || strlen(r) >= 200) return "";
+    char rp[PATH_MAX];
+    if (!t || strcmp(t, "1")) return "";
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200) return NULL;
+    if (realpath(r, rp) && !strcmp(rp, "/")) return NULL;   /* "//", "/tmp/..": the real root, not a made-up one */
     return r;
 }
 
@@ -426,6 +433,7 @@ int irq_read(irq_map *m)
     char path[512], *text;
     int i;
     if (!m) return 0;
+    if (!root) { irq_parse("", m); return 0; }   /* a test without a made-up /proc: nothing read, nothing run */
     snprintf(path, sizeof path, "%s/proc/interrupts", root);
     text = read_all(path, IRQ_MAX_FILE);
     irq_parse(text ? text : "", m);
@@ -692,9 +700,11 @@ int irq_snap_take(int cpu, irq_snap *s)
     char path[512], *text;
     int n;
     long long t;
+    const char *root = proc_root();
     if (!s) return 0;
-    snprintf(path, sizeof path, "%s/proc/interrupts", proc_root());
     t = now_ms();
+    if (!root) { s->ok = 0; s->n = 0; s->cpu = cpu; s->t_ms = t; return 0; }   /* a test without a made-up /proc */
+    snprintf(path, sizeof path, "%s/proc/interrupts", root);
     text = read_all(path, IRQ_MAX_FILE);
     if (!text) { s->ok = 0; s->n = 0; s->cpu = cpu; s->t_ms = t; return 0; }
     n = irq_snap_parse(text, cpu, t, s);

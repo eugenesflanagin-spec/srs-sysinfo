@@ -17,16 +17,22 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
-/* the made-up root of a test: SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT under 200 characters (plat_test_root) */
+/* what to put in front of /sys: "" = this PC (not a test), the made-up root of a test (SRS_TESTING=1 and an absolute
+   SRS_TEST_SYSFS_ROOT under 200 characters that is not "/" itself, plat_test_root), NULL = read nothing (SRS_TESTING=1
+   without a usable root: a test never reads this PC, as bootcheck_collect.c's sys_root) */
 static const char *pp_test_root(void)
 {
     const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
-    if (!t || strcmp(t, "1") || !r || r[0] != '/' || strlen(r) >= 200) return "";
+    char rp[PATH_MAX];
+    if (!t || strcmp(t, "1")) return "";
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200) return NULL;
+    if (realpath(r, rp) && !strcmp(rp, "/")) return NULL;   /* "//", "/tmp/..": the real root, not a made-up one */
     return r;
 }
 
@@ -70,6 +76,7 @@ int pcie_pm_read(pcie_pm *p)
     struct dirent *e;
     struct stat sb;
     memset(p, 0, sizeof *p);
+    if (!root) return -1;   /* a test without a made-up root: nothing read, as a tree with no devices */
     snprintf(path, sizeof path, "%s/sys/module/pcie_aspm/parameters/policy", root);
     if (!pp_line(path, v, sizeof v) && v[0]) pp_bracketed(v, p->aspm_policy, sizeof p->aspm_policy);
     snprintf(dir, sizeof dir, "%s/sys/bus/pci/devices", root);

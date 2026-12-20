@@ -433,6 +433,42 @@ static void t_rc_no_root(void)
     CHECK_STR(line, "");
 }
 
+/* 4.3 Task 23: SRS_TESTING=1 without a usable SRS_TEST_SYSFS_ROOT (unset, relative - even a real fixture's path -, "/"
+   itself, "/tmp/..", 200 characters or more): rc_read reads nothing of this PC (ok 0, every field "not known"), even with
+   the THP hook set; rc_capture then keeps nothing for rc_last */
+static void t_rc_no_test_root(void)
+{
+    char longr[260], thp[PATH_MAX + 128];
+    const char *bad[6];
+    int nb = 0, i;
+    rc_info c;
+    memset(longr, 0, sizeof longr);
+    snprintf(longr, sizeof longr, "/tmp/");
+    while (strlen(longr) < 210) strcat(longr, "a");
+    bad[nb++] = NULL; bad[nb++] = "tests/runcond_fixtures/normal"; bad[nb++] = "/"; bad[nb++] = "/tmp/.."; bad[nb++] = longr;
+    snprintf(thp, sizeof thp, "%s/tests/runcond_fixtures/normal/sys/kernel/mm/transparent_hugepage", g_cwd);
+    for (i = 0; i < nb; i++) {
+        setenv("SRS_TESTING", "1", 1);
+        setenv("SRS_TEST_THP_DIR", thp, 1);
+        if (bad[i]) setenv("SRS_TEST_SYSFS_ROOT", bad[i], 1);
+        else unsetenv("SRS_TEST_SYSFS_ROOT");
+        memset(&c, 0x5a, sizeof c);
+        CHECK_INT(rc_read(&c, "nvme0n1"), -1);
+        CHECK_INT(c.ok, 0);
+        CHECK_STR(c.driver, "");
+        CHECK_STR(c.governor, "");
+        CHECK_INT(c.ncpu, 0);
+        CHECK_INT(c.boost, -1);
+        CHECK_INT(c.max_khz, 0);
+        CHECK_STR(c.tuned, "");
+        CHECK_STR(c.sched, "");
+        CHECK_STR(c.thp, "");
+        CHECK_STR(c.iosched, "");
+        rc_capture(NULL);
+        CHECK_INT(rc_last(&c), 0);
+    }
+}
+
 int main(void)
 {
     if (!getcwd(g_cwd, sizeof g_cwd)) { puts("runcond-unit: no working folder"); return 1; }
@@ -450,6 +486,7 @@ int main(void)
     t_rc_diff();
     t_rc_capture_last();
     t_rc_no_root();
+    t_rc_no_test_root();
     printf("runcond-unit: %d passed, %d failed\n", npass, nfail);
     return nfail ? 1 : 0;
 }

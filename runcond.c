@@ -25,7 +25,8 @@
  *   I/O       /sys/block/<dev>/queue/scheduler, the [chosen] word; <dev> is one /sys/block name (1 to 31 of
  *             A-Z a-z 0-9 . _ : ! -, not "." or ".."), anything else is not read.
  * Test root: SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT under 200 characters that is not "/" itself, used as a
- * made-up "/" for /sys and /etc alike (cpu_topo.c's rule, so cpw_ps_read and ct_cores_at read the same tree).
+ * made-up "/" for /sys and /etc alike (cpu_topo.c's rule, so cpw_ps_read and ct_cores_at read the same tree). Under
+ * SRS_TESTING=1 without such a root rc_read reads nothing at all (ok 0; 4.3 Task 23).
  *
  * Idea (no code) from archmode by the ArchMode Contributors (theofficalnoodles), MIT licence,
  * https://github.com/theofficalnoodles/ArchMode: recording run conditions with benchmark results.
@@ -52,12 +53,16 @@
 
 /* ---- reading ---- */
 
+/* what to put in front of /sys and /etc: "" = this PC (not a test), the made-up root of a test, NULL = read nothing
+   (SRS_TESTING=1 without a usable root: a test never reads this PC, as bootcheck_collect.c's sys_root and busy.c's
+   hook-off rule) */
 static const char *rc_root(void)
 {
     const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
     char rp[PATH_MAX];
-    if (!t || strcmp(t, "1") || !r || r[0] != '/' || !r[1] || strlen(r) >= 200) return "";
-    if (realpath(r, rp) && !strcmp(rp, "/")) return "";   /* "//", "/tmp/..": the real root, not a made-up one */
+    if (!t || strcmp(t, "1")) return "";
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200) return NULL;
+    if (realpath(r, rp) && !strcmp(rp, "/")) return NULL;   /* "//", "/tmp/..": the real root, not a made-up one */
     return r;
 }
 
@@ -197,6 +202,7 @@ int rc_read(rc_info *c, const char *blockdev)
     if (!c) return -1;
     memset(c, 0, sizeof *c);
     c->boost = -1;
+    if (!root) return -1;   /* a test without a made-up tree: nothing read (ok 0) */
     read_cpu(root, c);
     if (rd_line(root, b, sizeof b, "/etc/tuned/active_profile") == 0 && b[0] && tuned_runs(root)) cpy(c->tuned, sizeof c->tuned, b);
     read_sched(root, c);

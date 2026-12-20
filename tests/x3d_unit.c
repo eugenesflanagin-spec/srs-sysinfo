@@ -1101,9 +1101,9 @@ static void t_irqbalance_absent(void)
     free(m);
 }
 
-/* under SRS_TESTING=1 the real systemctl never runs: only an absolute SRS_TEST_SYSTEMCTL under 200 characters, whatever
-   the proc root (none, relative or too long all count as none; /proc is then this PC's, read only). A stand-in that
-   leaves a mark proves an ignored path is never executed */
+/* under SRS_TESTING=1 the real systemctl never runs: only an absolute SRS_TEST_SYSTEMCTL under 200 characters, and only
+   with a usable proc root (none, relative or too long all count as none: then nothing is read or run at all, 4.3 Task 23).
+   A stand-in that leaves a mark proves an ignored path is never executed */
 static void t_irq_never_real_systemctl(void)
 {
     irq_map *m = irq_new();
@@ -1125,6 +1125,10 @@ static void t_irq_never_real_systemctl(void)
     irq_read(m);
     CHECK_STR(m->irqbalance_unit, "");
     CHECK(access(marker, F_OK) != 0);
+    setenv("SRS_TEST_PROC_ROOT", irqfix("16cpu"), 1);                /* a usable root, still a relative stand-in */
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+    CHECK(access(marker, F_OK) != 0);
 
     snprintf(longp, sizeof longp, "%s", irqdir);       /* absolute but 200 characters or more: ignored */
     while ((l = strlen(longp)) < 210) snprintf(longp + l, sizeof longp - l, "/.");
@@ -1132,6 +1136,10 @@ static void t_irq_never_real_systemctl(void)
     CHECK(access(longp, X_OK) == 0);                   /* the path itself works */
     setenv("SRS_TEST_SYSTEMCTL", longp, 1);
     unsetenv("SRS_TEST_PROC_ROOT");
+    irq_read(m);
+    CHECK_STR(m->irqbalance_unit, "");
+    CHECK(access(marker, F_OK) != 0);
+    setenv("SRS_TEST_PROC_ROOT", irqfix("16cpu"), 1);                /* a usable root, still the too-long stand-in */
     irq_read(m);
     CHECK_STR(m->irqbalance_unit, "");
     CHECK(access(marker, F_OK) != 0);
@@ -1482,6 +1490,90 @@ static void t_pcie_no_root(void)   /* nothing readable under the test root: -1, 
     CHECK_STR(l, "");
 }
 
+/* ---- 4.3 Task 23: a test without a usable root reads NOTHING of this PC ---- */
+
+/* this process's read() calls so far (/proc/self/io "syscr", the test's own counter, not the PC); -1 = not offered */
+static long long syscr_now(void)
+{
+    char b[1024], *p;
+    ssize_t r;
+    size_t n = 0;
+    int fd = open("/proc/self/io", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    while (n + 1 < sizeof b && (r = read(fd, b + n, sizeof b - 1 - n)) > 0) n += (size_t)r;
+    close(fd);
+    b[n] = 0;
+    p = strstr(b, "syscr:");
+    return p ? atoll(p + 6) : -1;
+}
+
+/* under SRS_TESTING=1 without a usable SRS_TEST_SYSFS_ROOT / SRS_TEST_PROC_ROOT (unset, empty, relative - even one that
+   names a real fixture -, "/" itself, "//", "/tmp/..", 200 characters or more) every reader of irq_map.c, x3d_cache.c,
+   aod.c, pstate_extra.c and pcie_pm.c gives its "not known / nothing" result (on any Linux the real /proc/interrupts and
+   /sys CPU folders are not empty, so a real read would show). Where the kernel offers /proc/self/io, its read() count
+   must not move either; that counter sees read() only (not opendir, readdir, access, stat or readlink), so the result
+   checks carry those */
+static void t_no_root_reads_nothing(void)
+{
+    char longr[260], rel[64], v[16], label[8][40];
+    const char *bad[8];
+    int nb = 0, i, cpus[64], ccd[8];
+    x3d_info two;
+    memset(longr, 0, sizeof longr);
+    snprintf(longr, sizeof longr, "/tmp/");
+    while (strlen(longr) < 210) strcat(longr, "a");
+    snprintf(rel, sizeof rel, "tests/x3d_fixtures/2ccd-9950");
+    bad[nb++] = NULL; bad[nb++] = ""; bad[nb++] = rel; bad[nb++] = "/"; bad[nb++] = "//"; bad[nb++] = "/tmp/..";
+    bad[nb++] = longr;
+    CHECK_INT(read_fix("2ccd-9950", &two), 0);   /* a made-up two-CCD topology, read through an explicit root */
+    for (i = 0; i < nb; i++) {
+        irq_map *m = irq_new();
+        irq_snap *sn = calloc(1, sizeof *sn);
+        x3d_info x;
+        aod_info a;
+        pse_info ps;
+        pcie_pm pp;
+        long long c0, c1, c2;
+        if (!m || !sn) { puts("x3d-unit: out of memory"); exit(1); }
+        setenv("SRS_TESTING", "1", 1);
+        if (bad[i]) { setenv("SRS_TEST_SYSFS_ROOT", bad[i], 1); setenv("SRS_TEST_PROC_ROOT", bad[i], 1); }
+        else { unsetenv("SRS_TEST_SYSFS_ROOT"); unsetenv("SRS_TEST_PROC_ROOT"); }
+        unsetenv("SRS_TEST_SYSTEMCTL");
+        c0 = syscr_now();
+        c1 = syscr_now();                               /* c1 - c0 = what one look at the counter costs */
+        CHECK_INT(irq_read(m), 0);
+        CHECK_INT(m->n, 0);
+        CHECK_INT(m->irqbalance_running, 0);
+        CHECK_STR(m->irqbalance_unit, "");
+        CHECK_INT(irq_snap_take(0, sn), 0);
+        CHECK_INT(sn->ok, 0);
+        CHECK_INT(x3d_read(&x), -1);
+        CHECK_INT(x.nccd, 0);
+        CHECK_INT(x.prefcore, -1);
+        strcpy(v, "junk");
+        CHECK_INT(x3d_mode_value(v, sizeof v), 0);
+        CHECK_STR(v, "");
+        CHECK_INT(x3d_run_choices(&two, ccd, label, 8), 0);   /* cpuinfo not read: the choice is hidden */
+        CHECK_INT(x3d_run_cpus(&two, 0, cpus, 64), 16);      /* CPU 7's online file not read: listed CPUs count as online */
+        CHECK_INT(aod_read(&a), 0);
+        CHECK_INT(a.present, 0);
+        CHECK_INT(pse_read(&ps), -1);
+        CHECK_INT(ps.dyn_have, 0);
+        CHECK_INT(ps.nfloor, 0);
+        CHECK_INT(pcie_pm_read(&pp), -1);
+        CHECK_INT(pp.ndev, 0);
+        c2 = syscr_now();
+        if (c0 >= 0 && c1 >= 0 && c2 >= 0) {
+            if (c2 - c1 != c1 - c0) printf("FAIL t_no_root_reads_nothing: root #%d made %lld read() calls\n", i, (c2 - c1) - (c1 - c0));
+            CHECK_INT(c2 - c1, c1 - c0);
+        }
+        free(m);
+        free(sn);
+    }
+    unsetenv("SRS_TEST_PROC_ROOT");
+    unsetenv("SRS_TEST_SYSFS_ROOT");
+}
+
 /* ---- Task 37: the battery list's charge limits, through the report engine (tests/battery_fixtures/) ---- */
 static char battdir[PATH_MAX];
 static char *render_item_at(const char *item, const char *tree)   /* malloc'd text of one report item on a made-up root */
@@ -1598,6 +1690,7 @@ int main(void)
     t_pcie_link_files();
     t_pcie_no_policy();
     t_pcie_no_root();
+    t_no_root_reads_nothing();
 
     if (!realpath("tests/battery_fixtures", battdir)) { puts("x3d-unit: run from the source folder (tests/battery_fixtures not found)"); return 1; }
     if (strlen(battdir) + sizeof "/no-such-root" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */

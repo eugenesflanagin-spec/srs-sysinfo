@@ -22,6 +22,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,11 +31,16 @@
 
 #define X3D_MAX_CPUS 8192
 
-/* the made-up root of a test: SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT under 200 characters (plat_test_root) */
+/* what to put in front of /sys: "" = this PC (not a test), the made-up root of a test (SRS_TESTING=1 and an absolute
+   SRS_TEST_SYSFS_ROOT under 200 characters that is not "/" itself, plat_test_root), NULL = read nothing (SRS_TESTING=1
+   without a usable root: a test never reads this PC, as bootcheck_collect.c's sys_root) */
 static const char *x3d_test_root(void)
 {
     const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
-    if (!t || strcmp(t, "1") || !r || r[0] != '/' || strlen(r) >= 200) return "";
+    char rp[PATH_MAX];
+    if (!t || strcmp(t, "1")) return "";
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200) return NULL;
+    if (realpath(r, rp) && !strcmp(rp, "/")) return NULL;   /* "//", "/tmp/..": the real root, not a made-up one */
     return r;
 }
 
@@ -276,14 +282,22 @@ int x3d_read_at(const char *root, x3d_info *x)
 
 int x3d_read(x3d_info *x)
 {
-    return x3d_read_at(x3d_test_root(), x);
+    const char *root = x3d_test_root();
+    if (!root) {   /* a test without a made-up root: nothing read, the "could not be read" result */
+        if (!x) return -1;
+        memset(x, 0, sizeof *x);
+        x->prefcore = -1;
+        return -1;
+    }
+    return x3d_read_at(root, x);
 }
 
 int x3d_mode_value(char *out, size_t n)
 {
     char path[640], v[64];
+    const char *root = x3d_test_root();
     if (out && n) out[0] = 0;
-    if (find_mode(x3d_test_root(), path, sizeof path) || read_line(path, v, sizeof v)) return 0;
+    if (!root || find_mode(root, path, sizeof path) || read_line(path, v, sizeof v)) return 0;
     if (out && n) snprintf(out, n, "%s", v);
     return 1;
 }
@@ -400,8 +414,9 @@ static int nccd_of(const x3d_info *x) { return !x || x->nccd < 0 ? 0 : x->nccd >
 static int run_offered(const x3d_info *x)
 {
     char model[256], vendor[64];
+    const char *root = x3d_test_root();
     if (nccd_of(x) != 2) return 0;
-    if (!read_model(x3d_test_root(), model, sizeof model, vendor, sizeof vendor)) return 0;
+    if (!root || !read_model(root, model, sizeof model, vendor, sizeof vendor)) return 0;
     return strstr(model, "AMD") || !strcmp(vendor, "AuthenticAMD");
 }
 
@@ -487,8 +502,9 @@ int x3d_run_cpus(const x3d_info *x, int ccd, int *cpus, int max)
     for (i = 0; i < nc; i++) if (ccd == X3D_RUN_ALL || ccd == i) list_bits(x->ccd[i].cpus, bits);
     for (i = 0; i < X3D_MAX_CPUS && n < max; i++) {
         if (!(bits[i / 8] & (1u << (i % 8)))) continue;
-        snprintf(path, sizeof path, "%s/sys/devices/system/cpu/cpu%d/online", root, i);
-        if (!read_line(path, v, sizeof v) && !strcmp(v, "0")) continue;     /* offline now: left out (no file = online) */
+        /* offline now: left out (no file = online; a test without a made-up root reads nothing: all count as online) */
+        snprintf(path, sizeof path, "%s/sys/devices/system/cpu/cpu%d/online", root ? root : "", i);
+        if (root && !read_line(path, v, sizeof v) && !strcmp(v, "0")) continue;
         cpus[n++] = i;
     }
     return n;
