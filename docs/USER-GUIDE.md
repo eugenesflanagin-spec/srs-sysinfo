@@ -2213,7 +2213,9 @@ keeps everything. The keys are listed in the CLI reference.
 **Privacy.** The page masks identifiers (such as the disk UUID in the kernel command line) like a saved report; boot IDs
 are never shown. The lines Boot Check quotes from the last start-up's journal (the ending's sentence, the last warnings)
 hide IP addresses and your user name as well as serials, MAC addresses, UUIDs and the host name, for example "sshd:
-Failed password for XXXXXX from XXX.X.X.XX port 22 ssh2"; `--no-redact` shows them. A value too long to store (a long
+Failed password for XXXXXX from XXX.X.X.XX port 22 ssh2"; `--no-redact` shows them. One place does less: **Copy** on the Boot Check tab of **All N items** hides serials, MAC addresses, UUIDs and the
+host name, but not IP addresses or your user name in those journal lines (the same as Copy on the Problems and errors
+tab) - for a forum post use **Save**, the Boot Check page or `sysreport-search boot-check`. A value too long to store (a long
 kernel command line) is cut at a space and ends "... (cut, check 1a2b3c4d)". Everything stays on your PC: `~/.cache/srs/boot-check` (the last 30 start-ups) and
 `~/.local/share/srs/boot-check` (your good settings).
 

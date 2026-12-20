@@ -320,6 +320,9 @@ limits). If you see something wrong, please report it on GitHub (issues), with a
 - **The 4.2.2 notes are corrected:** they said the NVMe power-state read had not run on a real drive; it has, on four
   NVMe drives on the author's PC.
 
+- **Copy on the Boot Check tab** (Operating system > All N items) hides serials, MAC addresses, UUIDs and the host
+  name, but not IP addresses or your user name in the journal lines it quotes (the same as Copy on the Problems and
+  errors tab). A saved report, the Boot Check page, `sysreport-search boot-check` and the notification hide them.
 ### Known limits
 
 - **Memory interleaving, the Mesa version and the boost clock limit (Fmax) are not read in 4.3.** Their rows in Boot

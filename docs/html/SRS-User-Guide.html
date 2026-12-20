@@ -4335,8 +4335,14 @@ never shown. The lines Boot Check quotes from the last start-up's
 journal (the ending's sentence, the last warnings) hide IP addresses and
 your user name as well as serials, MAC addresses, UUIDs and the host
 name, for example "sshd: Failed password for XXXXXX from XXX.X.X.XX port
-22 ssh2"; <code>--no-redact</code> shows them. A value too long to store
-(a long kernel command line) is cut at a space and ends "... (cut, check
+22 ssh2"; <code>--no-redact</code> shows them. One place does less:
+<strong>Copy</strong> on the Boot Check tab of <strong>All N
+items</strong> hides serials, MAC addresses, UUIDs and the host name,
+but not IP addresses or your user name in those journal lines (the same
+as Copy on the Problems and errors tab) - for a forum post use
+<strong>Save</strong>, the Boot Check page or
+<code>sysreport-search boot-check</code>. A value too long to store (a
+long kernel command line) is cut at a space and ends "... (cut, check
 1a2b3c4d)". Everything stays on your PC:
 <code>~/.cache/srs/boot-check</code> (the last 30 start-ups) and
 <code>~/.local/share/srs/boot-check</code> (your good settings).</p>
