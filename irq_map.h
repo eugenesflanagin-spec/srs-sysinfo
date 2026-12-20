@@ -28,6 +28,9 @@ typedef struct { int ok, n, cpu; long long t_ms; int irq[IRQ_MAX]; unsigned long
 int  irq_snap_take(int cpu, irq_snap *s);   /* device IRQs only (numbered lines; LOC/RES/CAL/TLB... never) */
 int  irq_snap_parse(const char *proc_interrupts, int cpu, long long t_ms, irq_snap *s);   /* pure, for tests */
 int  irq_core_note(const irq_snap *a, const irq_snap *b, int cpu, char *out, size_t n);   /* 1 = a note was written */
+/* the same note naming the caller's core: "core 4 (CPU 9) also handled ..." when core != cpu, else exactly irq_core_note's
+   text ("core 9 ..."); core < 0 = the CPU's number alone */
+int  irq_core_note_at(const irq_snap *a, const irq_snap *b, int cpu, int core, char *out, size_t n);
 #define IRQ_NOTE_RATE 1000.0             /* per second on that core, on average over the step */
 #define IRQ_NOTE_SHARE 0.5               /* and at least half of one device's interrupts */
 

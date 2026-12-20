@@ -1174,6 +1174,35 @@ static int note_for(const char *after, int cpu, char *out, size_t n)
     return r;
 }
 
+/* 4.3 Task 23: irq_core_note_at names the caller's core - "core 1 (CPU 3) ..." when they differ; core == CPU or core < 0
+   gives irq_core_note's text byte for byte; no note: "" and 0 */
+static void t_core_note_at(void)
+{
+    irq_snap *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
+    char *ta = slurp("note/before"), *tb = slurp("note/after-41000"), plain[240], at[240];
+    if (!a || !b) { puts("x3d-unit: out of memory"); exit(1); }
+    irq_snap_parse(ta, 3, 0, a);
+    irq_snap_parse(tb, 3, 10000, b);
+    CHECK_INT(irq_core_note(a, b, 3, plain, sizeof plain), 1);
+    strcpy(at, "junk");
+    CHECK_INT(irq_core_note_at(a, b, 3, 3, at, sizeof at), 1);
+    CHECK_STR(at, plain);
+    strcpy(at, "junk");
+    CHECK_INT(irq_core_note_at(a, b, 3, -1, at, sizeof at), 1);
+    CHECK_STR(at, plain);
+    CHECK_INT(irq_core_note_at(a, b, 3, 1, at, sizeof at), 1);
+    CHECK_STR(at, "core 1 (CPU 3) also handled most of the NVMe interrupts during this test (41,000) - results on this core "
+                  "can be a little lower");
+    CHECK_INT(irq_core_note_at(a, b, 3, 1, at, 20), 1);   /* cut safely */
+    CHECK_STR(at, "core 1 (CPU 3) also");
+    irq_snap_parse(ta, 4, 0, a);                           /* another CPU: no note, "" */
+    irq_snap_parse(tb, 4, 10000, b);
+    strcpy(at, "junk");
+    CHECK_INT(irq_core_note_at(a, b, 4, 1, at, sizeof at), 0);
+    CHECK_STR(at, "");
+    free(a); free(b); free(ta); free(tb);
+}
+
 static void t_core_note_rate_and_share(void)
 {
     char note[200];
@@ -1728,6 +1757,7 @@ int main(void)
     t_irqbalance_absent();
     t_irq_never_real_systemctl();
     t_core_note_rate_and_share();
+    t_core_note_at();
     t_core_note_ignores_LOC();
 
     if (!realpath("tests/aod_fixtures", aoddir)) { puts("x3d-unit: run from the source folder (tests/aod_fixtures not found)"); return 1; }

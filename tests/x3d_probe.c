@@ -48,6 +48,7 @@ int main(void)
     (void)irq_snap_take(0, a);
     (void)irq_snap_parse("", 0, 1000, b);
     (void)irq_core_note(a, b, 0, note, sizeof note);
+    (void)irq_core_note_at(a, b, 0, 1, note, sizeof note);
     (void)irq_read(m);
     (void)irq_group(m);
     {   /* irq_render writes through the srs_out callbacks only (no so_*): a do-nothing srs_out */
@@ -100,7 +101,7 @@ int main(void)
         pcie_pm_line(&pp, t, sizeof t);
     }
 
-    puts("x3d-t43-probe ok: x3d_read x3d_mode_value irq_snap_take irq_snap_parse irq_core_note irq_read irq_group irq_render aod_read aod_line "
+    puts("x3d-t43-probe ok: x3d_read x3d_mode_value irq_snap_take irq_snap_parse irq_core_note irq_core_note_at irq_read irq_group irq_render aod_read aod_line "
          "x3d_run_choices x3d_run_parse x3d_run_cpus x3d_run_label pse_read pse_render "
          "rc_read rc_capture rc_last rc_line rc_warning rc_encode rc_decode rc_diff pcie_pm_read pcie_pm_line link against T43LIB alone");
     return 0;

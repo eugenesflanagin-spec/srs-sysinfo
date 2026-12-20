@@ -716,6 +716,12 @@ static const char *snap_name(const void *src, int i) { return ((const irq_snap *
 
 int irq_core_note(const irq_snap *a, const irq_snap *b, int cpu, char *out, size_t n)
 {
+    return irq_core_note_at(a, b, cpu, cpu, out, n);
+}
+
+int irq_core_note_at(const irq_snap *a, const irq_snap *b, int cpu, int core, char *out, size_t n)
+{
+    char who[48];
     unsigned long long *on, *tot;
     int *gid, i, j, best = -1;
     double secs;
@@ -753,8 +759,11 @@ int irq_core_note(const irq_snap *a, const irq_snap *b, int cpu, char *out, size
         kind = kind_of(b->dev[best]);
         queue_key(b->dev[best], key, sizeof key);
         thousands(cnt, sizeof cnt, on[best]);
-        snprintf(out, n, "core %d also handled most of the %s interrupts during this test (%s) - results on this core can "
-                 "be a little lower", cpu, strcmp(kind, "other") ? kind : key, cnt);
+        /* the caller's core label: "core 4 (CPU 9)" when the core's number is not the CPU's, else "core 9" */
+        if (core >= 0 && core != cpu) snprintf(who, sizeof who, "core %d (CPU %d)", core, cpu);
+        else snprintf(who, sizeof who, "core %d", cpu);
+        snprintf(out, n, "%s also handled most of the %s interrupts during this test (%s) - results on this core can "
+                 "be a little lower", who, strcmp(kind, "other") ? kind : key, cnt);
     }
     free(gid); free(on); free(tot);
     return best >= 0;

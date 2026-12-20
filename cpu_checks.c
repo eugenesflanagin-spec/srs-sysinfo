@@ -1595,17 +1595,11 @@ static void irq_take(int cpu, irq_snap *s)
     __atomic_add_fetch(&cpk_test_irq_reads, 1, __ATOMIC_RELAXED);
 }
 
-/* the note over a step, worded for the core: irq_core_note names the CPU ("core 9 ..."); when that is not the core's number,
-   "core 4 (CPU 9) ...". 1 = a note */
+/* the note over a step, worded for the core (irq_core_note_at: "core 4 (CPU 9) ..." when that is not the core's number,
+   else "core 9 ..."). 1 = a note */
 static int irq_note(const irq_snap *a, const irq_snap *b, int cpu, int core, char *out, size_t on)
 {
-    char t[CPK_IRQ_NOTE_LEN], pre[24];
-    size_t l;
-    if (!irq_core_note(a, b, cpu, t, sizeof t)) return 0;
-    l = (size_t)snprintf(pre, sizeof pre, "core %d ", cpu);
-    if (cpu != core && !strncmp(t, pre, l)) snprintf(out, on, "core %d (CPU %d) %s", core, cpu, t + l);
-    else snprintf(out, on, "%s", t);
-    return 1;
+    return irq_core_note_at(a, b, cpu, core, out, on);
 }
 
 /* g.mu held: a core's first note is kept (V/F loads a core alone in more than one step) */

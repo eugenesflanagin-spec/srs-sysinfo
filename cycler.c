@@ -649,20 +649,13 @@ static int irq_take(const int *cpus, int ncpu, irq_snap *s)
     return n;
 }
 
-/* the first loaded CPU's note over the step, worded for the row's core: irq_core_note names the CPU ("core 9 ..."); when
-   that is not the core's number, "core 4 (CPU 9) ...". 1 = a note */
+/* the first loaded CPU's note over the step, worded for the row's core (irq_core_note_at: "core 4 (CPU 9) ..." when that
+   is not the core's number, else "core 9 ..."). 1 = a note */
 static int irq_note(const irq_snap *a, const irq_snap *b, int n, const int *cpus, int core, char *out, size_t on)
 {
-    char t[240], pre[24];
     int i;
-    size_t l;
-    for (i = 0; i < n; i++) {
-        if (!irq_core_note(&a[i], &b[i], cpus[i], t, sizeof t)) continue;
-        l = (size_t)snprintf(pre, sizeof pre, "core %d ", cpus[i]);
-        if (cpus[i] != core && !strncmp(t, pre, l)) snprintf(out, on, "core %d (CPU %d) %s", core, cpus[i], t + l);
-        else snprintf(out, on, "%s", t);
-        return 1;
-    }
+    for (i = 0; i < n; i++)
+        if (irq_core_note_at(&a[i], &b[i], cpus[i], core, out, on)) return 1;
     return 0;
 }
 
