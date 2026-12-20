@@ -1,0 +1,4 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+time	test	options	flavour	boot_id	busy	row	value	dir
+2026-12-02 10:00:00.000	os-latency	samples=1000	@FLAVOUR@	11111111111111111111111111111111	0	getpid	80	-1
+2026-12-02 11:00:00.000	os-latency	samples=1000	@FLAVOUR@	11111111111111111111111111111111	0	getpid	70	-1

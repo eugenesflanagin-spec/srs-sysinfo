@@ -1,0 +1,8 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+time	test	settings	result	build
+2026-10-31 10:00:00	pi	-	1.000 s checked-ok	@BUILD@
+2026-11-01 10:00:00	pi	digits=1000000 method=chudnovsky threads=32	3.100 s checked-ok	@BUILD@
+2026-11-02 10:00:00	pi	digits=100000000 method=chudnovsky threads=32	500.000 s checked-ok	@BUILD@
+2026-11-03 10:00:00	pi	digits=1000000 method=chudnovsky threads=32	0.400 s checked-ok	@OTHERBUILD@
+2026-11-04 10:00:00	pi	digits=1000000 method=chudnovsky threads=32	0.500 s checked-ok	@BUILD_FLIP@
+2026-11-05 10:00:00	pi	digits=1000000 method=chudnovsky threads=32	3.400 s checked-ok	cc mystery

@@ -1,0 +1,12 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+time	test	options	flavour	boot_id	busy	row	value	dir
+2026-12-03 10:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	100	1
+2026-12-03 11:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads
+2026-12-03 11:00:01.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	abc	1
+2026-12-03 11:00:02.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	nan	1
+2026-12-03 11:00:03.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	0	1
+2026-12-03 11:00:04.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	-5	1
+2026-12-03 11:00:05.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	150	2
+2026-12-03 11:00:06.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	x	aes-hw all threads	160	1
+2026-12-03 11:00:07.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	170x	1
+2026-12-03 11:00:08.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	180	1	-	extra
