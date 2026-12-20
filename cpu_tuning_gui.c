@@ -5,6 +5,9 @@
  * Curve Optimizer and Profiles are empty boxes here (a short note each) that later steps and chain D fill through
  * ctw_tab_box() and the weak build hook ctw_install_pages().
  *
+ * 4.3 Task 28: one plain line under the tabs when the board has AMD's overclocking interface (aod.c's aod_line; nothing shown
+ * without it). It is read once per window, by the sampler on its first reading, never on the GTK thread.
+ *
  * Nothing here blocks the GTK thread: the sampler reads the hardware (cpm_sample_read: the PM table through the once-a-second
  * limiter and, when this user cannot open it, SRS's GPU service with its own deadline; mcm_poll: the kernel log), and posts a
  * copy to the main loop. Hidden or closed = no sampling.
@@ -13,6 +16,7 @@
 #define _GNU_SOURCE
 #include "cpu_tuning_gui.h"
 
+#include "aod.h"   /* 4.3 Task 28: AMD's overclocking interface (AOD) line */
 #include "cpu_hwread.h"
 #include "cpu_topo.h"
 #include "sec.h"
@@ -35,6 +39,8 @@ typedef struct {
     int ncores, ncpus[CT_MAX_CORES], cpus[CT_MAX_CORES][CT_MAX_SMT];
     char boost[40];              /* cpufreq boost switch as a word (task 14: read here, in the sampler, never on the GTK thread) */
     int smax_lo, smax_hi;        /* scaling_max_freq of the CPUs, lowest and highest, in MHz (-1 = not read) */
+    int have_aod;                /* 4.3: the first sample carries the AOD line (read once per window) */
+    char aod[400];               /* aod_line: "" = the board has no such interface (nothing shown) */
     unsigned gen;
 } ctw_msg;
 
@@ -56,6 +62,7 @@ static GList *g_thr;
 
 static struct {
     GtkWidget *win, *nb, *box[CTW_TAB_N], *page[CTW_TAB_N], *guide, *copy;
+    GtkWidget *aod;              /* 4.3: the AOD line under the tabs (hidden while it is empty) */
     ctw_samp *samp;
     unsigned gen;
     int samples;                 /* samples the window has applied (tests) */
@@ -139,6 +146,10 @@ static gboolean msg_apply(gpointer p)
         snprintf(G.boost, sizeof G.boost, "%s", m->boost);
         G.smax_lo = m->smax_lo;
         G.smax_hi = m->smax_hi;
+        if (m->have_aod && G.aod) {   /* 4.3: once per window; nothing is shown on a board without the interface */
+            gtk_label_set_text(GTK_LABEL(G.aod), m->aod);
+            gtk_widget_set_visible(G.aod, m->aod[0] != 0);
+        }
         ctwm_update(&m->s, &m->k, m->have_k, (const int (*)[CT_MAX_SMT])m->cpus, m->ncpus);
         ctw_ro_refresh();
     }
@@ -189,7 +200,14 @@ static gpointer samp_main(gpointer p)
         }
         read_sys(sp->root, m, cores, nc);
         if (!opened) {   /* from the oldest kernel line: the counts since boot */
+            aod_info a;
             opened = 1;
+            /* 4.3: AMD's overclocking interface, once per window (WMI device names and links only; no setting is opened). aod.c
+               takes the same made-up root (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT) as sys_root() above */
+            memset(&a, 0, sizeof a);
+            aod_read(&a);
+            aod_line(&a, m->aod, sizeof m->aod);
+            m->have_aod = 1;
             mc = mcm_open(cores, nc, &k);
             if (mcm_wants_journal(mc)) {   /* (n4) a wrapped log: the journal's older lines, read off this thread (I-2) */
                 GThread *th;
@@ -352,6 +370,7 @@ static void on_destroy(GtkWidget *w, gpointer d)
     memset(G.box, 0, sizeof G.box);
     memset(G.page, 0, sizeof G.page);
     G.guide = G.copy = NULL;
+    G.aod = NULL;
     G.have_last = 0;
     G.samples = 0;
     G.gen = 0;
@@ -687,6 +706,15 @@ void ctw_open(GtkWindow *parent)
     G.nb = gtk_notebook_new();
     gtk_notebook_set_scrollable(GTK_NOTEBOOK(G.nb), TRUE);
     gtk_box_pack_start(GTK_BOX(vb), G.nb, TRUE, TRUE, 0);
+    /* 4.3 Task 28: AMD's overclocking interface (AOD): one plain line under the tabs, filled by the sampler's first reading;
+       hidden while empty (a board without the interface shows nothing) */
+    G.aod = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(G.aod), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(G.aod), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(G.aod), 120);
+    gtk_style_context_add_class(gtk_widget_get_style_context(G.aod), "dim-label");
+    gtk_widget_set_no_show_all(G.aod, TRUE);
+    gtk_box_pack_start(GTK_BOX(vb), G.aod, FALSE, FALSE, 0);
     /* MNEMONIC-MENU: cpu-tuning */
     {
         static const char *const labels[CTW_TAB_N] = { "_Monitor", "_Per core", "C_hecks", "_Limits", "Curve _Optimizer", "P_rofiles" };
@@ -891,6 +919,8 @@ static void dump(void)
     fprintf(g_tlog, "\ncurrent tab: %d\n", gtk_notebook_get_current_page(GTK_NOTEBOOK(G.nb)));
     fprintf(g_tlog, "buttons: %s | %s\n", gtk_button_get_label(GTK_BUTTON(G.guide)), gtk_button_get_label(GTK_BUTTON(G.copy)));
     fprintf(g_tlog, "samples: %d\npaused: %d\n", G.samples, G.paused);
+    if (G.aod && gtk_widget_get_visible(G.aod)) fprintf(g_tlog, "aod: %s | %s\n", gtk_label_get_text(GTK_LABEL(G.aod)), gtk_widget_is_visible(G.aod) ? "shown" : "hidden");
+    else fprintf(g_tlog, "aod: (none)\n");
     ctwm_dump(g_tlog);
     ro_dump(g_tlog);
     ctwc_dump(g_tlog);

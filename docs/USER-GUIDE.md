@@ -24,7 +24,7 @@ I wanted a Linux version of SIV (System Information Viewer) for myself, so I bui
 
 Other pages:
 
-- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 571 items,
+- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 573 items,
   field by field, what each value means, what is normal and what is not. Start here to *learn*.
 - [CLI-REFERENCE.md](CLI-REFERENCE.md) - every command-line command and option.
 - [GLOSSARY.md](GLOSSARY.md) - every technical word, in plain English.
@@ -88,7 +88,7 @@ It also has tools:
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
 behaves like SIV, the long-running Windows tool, so they feel at home.
-It has all 538 of SIV 5.87's report items (571 in total with SRS's own extras):
+It has all 538 of SIV 5.87's report items (573 in total with SRS's own extras):
 
 - **364** show real Linux data.
 - **136** are hardware most PCs do not have (Itanium, IPMI, RAID cards...). On a normal PC they
@@ -566,7 +566,7 @@ as **Sensor status** or **SMART drives**; there are 571 of them.
 | Page | What it covers | Tabs |
 |---|---|---|
 | **Overview** | Is the PC healthy, and its key facts | - |
-| **Processor** | The CPU: model, cores and threads, clocks, features, caches | CPU Summary, Processors, CPU Clocks, CPUID Features, Cache Levels, CPUID, Microcode, Speculation Control |
+| **Processor** | The CPU: model, cores and threads, clocks, features, caches | CPU Summary, Processors, X3D V-Cache, Where Interrupts Land, CPU Clocks, CPUID Features, Cache Levels, CPUID, Microcode, Speculation Control |
 | **Memory** | RAM: installed, in use, the sticks and their timings | Memory, DIMMs, SPD (DIMMs), Memory timings, DIMM status/temperatures, Physical memory map, NUMA |
 | **Motherboard & BIOS** | The board and its firmware | Machine, Hardware summary, Firmware, BIOS / SMBIOS tables, UEFI information, ACPI tables, TPM device |
 | **Graphics & Audio** | Graphics cards, monitors, sound | Graphics, GPU information, GPU clock speeds, GPU temperatures, Monitors, OpenCL, Audio devices |
@@ -2122,7 +2122,7 @@ start-up".
 - **How the last start-up ended**, in one sentence, with the last warnings that start-up logged.
 - **Changed since your good settings**: each change with its old value, such as "GPU 1 power limit 304 W, was 374 W
   (setting)". Settings, identity (BIOS, board, CPU, memory modules, VBIOS), measured (the base clock, with a small
-  tolerance) and software (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware).
+  tolerance) and software (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware, and from 4.3 the X3D cache preference switch on PCs whose kernel has it; other PCs have no such item).
 - **Changed since the previous start-up**: the same against the start-up before.
 - **This start-up's settings**: everything read, and for what cannot be read, why ("not readable here (no srs-burnerd)"
   for the Curve Optimizer without SRS's GPU service, "card asleep" for a GPU that is sleeping; SRS does not wake it).
@@ -2239,6 +2239,26 @@ Buttons: Linux, Processors, **Features** (CPU feature flags), **Hypervisor** (vi
 **Groups** (CPU groups / scheduling), **CPU-0, CPU-1, CPU-4, CPU-8** (one CPU's full details),
 **Cache-0 ... Cache-3** (cache levels), **CPU Stress** and **CPU Burnin** (both open Stress & Burnin), **Benchmark**.
 Reference: [processors.md](SECTIONS/processors.md).
+
+**X3D V-Cache** (4.3, item `x3d`; a tab of the Processor page, after Processors): on AMD X3D chips, how many CCDs there
+are, the L3 and cores of each, which CCD has the 3D V-Cache, and the kernel's cache preference switch (`amd_x3d_mode`:
+`cache` = the scheduler prefers the V-Cache CCD, `frequency` = it prefers the faster CCD). On a one-CCD chip (7800X3D,
+9800X3D) it says the switch has no effect; on a two-CCD chip with preferred cores off it tells you to set CPPC Dynamic
+Preferred Cores to Driver in the BIOS. Read-only: SRS never changes the switch. Other CPUs get one grey line, "This CPU
+has no 3D V-Cache.", and the tab is left out as having nothing to show. Boot Check records the switch where it exists
+("X3D cache preference switch", a software setting). Two-CCD chips are untested on the author's PC; reports are welcome.
+
+**Where interrupts land** (4.3, item `irqmap`; the next tab): for every device interrupt (graphics card, NVMe drive,
+USB, network, audio), the cores it may run on, the cores the kernel sends it to now, how many it has had and which core
+handled most of them. NVMe and network queues are shown as one row per device. The first line says whether irqbalance
+is running. The 10 busiest are listed; tick **Show all** on the tab for the rest (on the command line:
+`-save=[irqmap:all]`). Read-only: SRS never moves an interrupt or changes irqbalance.
+
+**amd-pstate extras** (4.3, in **CPU Table**, item `cpu`): **Dynamic EPP (amd-pstate)** - on or off; when on, the
+amd-pstate driver picks the energy/performance preference by itself. **Floor frequency (amd-pstate)** - the floor clock
+amd-pstate reports for each core, as one line when every core has the same value, otherwise per core. Both are shown
+only when the kernel offers them (they are new kernel features, not yet in a released kernel); otherwise nothing is
+shown. Tested on made-up /sys trees only; reports welcome.
 
 ### 7.6 Volumes
 
@@ -7324,6 +7344,13 @@ or `srs-gui --gui-open=cputune`. Opening it changes nothing. One window at a tim
 this section; **Copy report** copies the CPU monitor and the machine-check report as text, masked by **Options > Redact** like every other copy.
 The window reads once a second while it is shown, and nothing while it is hidden or closed.
 
+**AMD's overclocking interface (4.3).** Under the tabs, one plain grey line when the board has AMD's overclocking
+interface (AOD, a WMI device of the BIOS): "AMD's overclocking interface is present on this board; Linux has no driver
+for it yet (one was proposed upstream in October 2026). When it arrives, SRS can show settings that apply at the next
+start-up." Once a driver exists it reads "AMD's overclocking interface: driver <name> loaded: N settings readable". On
+a board without the interface nothing is shown. It is read once when the window opens, in the background; SRS only
+looks (the settings are listed by name, never opened) and changes nothing.
+
 **How far this has been checked (4.0).** The reads were checked on one real PC (reads only): MSRs on all 16 threads, the memory
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read and unloaded again).
 On 2026-12-07 the author's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
@@ -7966,7 +7993,7 @@ In the classic view:
 - **Menu -> Save Report...** (or **Ctrl+S**) saves SIV's default set of items as text.
   Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
   (the default since 3.0), `srs-<hostname>.txt` when you untick it.
-- **Menu -> Save All Items...** saves every one of the 571 items. Default name: `srs-report-all.txt`
+- **Menu -> Save All Items...** saves every one of the 573 items. Default name: `srs-report-all.txt`
   (`srs-<hostname>-all.txt` with Redact off). Since 3.1 every item includes **Problems and errors** (`[problems]`): this start-up's warnings and errors from the kernel log and the journal, with their explanations. Redacted like the rest (the default), and in this item also IP addresses and your user name.
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
@@ -8208,7 +8235,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 
 ## 16. Known limits and differences from SIV
 
-- **Two views, same data.** The main window and the classic view show the same 571 items with the
+- **Two views, same data.** The main window and the classic view show the same 573 items with the
   same text. The classic panels' extra buttons (for example Features, ARP, PnP Dev) are items in
   their own right: in the main window find them under **All N items** on the page, or with the
   search box. **Open in window** shows any tab as the classic panel with its button row.

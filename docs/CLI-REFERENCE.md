@@ -434,7 +434,7 @@ SRS sends nothing itself: only what you type or paste into the form leaves this 
 
 ### `--list`
 
-Lists every item SRS knows (571 lines), one per line:
+Lists every item SRS knows (573 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS
@@ -466,6 +466,10 @@ What each item shows: [Section Reference](SECTIONS/README.md).
 - `-SAVE` works too (case does not matter), as in SIV.
 - Some items take an argument after a colon, the same as the panel buttons:
   `[processor:4]` (CPU-4), `[cache:2]`, `[volumes:/]`, `[ntfs:/]`.
+- 4.3: `[x3d]` (X3D V-Cache: the CCDs, the L3 of each, which has the 3D V-Cache, the cache preference switch) and
+  `[irqmap]` (Where Interrupts Land: the 10 busiest device interrupts, the cores they may use and go to now, irqbalance);
+  `[irqmap:all]` lists every device interrupt. `[cpu]` ends with amd-pstate's dynamic EPP and floor frequency lines
+  when the kernel offers them. All read-only.
 - An unknown id prints `No such item` for that item (exit code still 0).
 - **Redacted by default (3.0).** A saved report masks identifiers, so it is safe to share as it is: serial
   numbers (board, system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
@@ -3556,7 +3560,7 @@ not end normally* and the text begins with the ending in plain words.
 `mem.dimms`, `mem.mts`, `mem.fclk`, `mem.uclk`, `mem.mclk`, `mem.ratio`, `mem.expo`, `mem.timing.NAME` (such as
 `mem.timing.tCL`), `mem.interleave`, `cpu.co.N`, `cpu.pbo.ppt`, `cpu.pbo.tdc`, `cpu.pbo.edc`, `cpu.boost`, `cpu.fmax`,
 `cpu.epp`, `cpu.pstate_driver`, `cpu.eclk`, `cpu.microcode`, `gpuN.vbios`, `gpuN.od.voltage_mv`, `gpuN.od.sclk_off`,
-`gpuN.od.mclk_max`, `gpuN.power_cap_w`, `os.kernel`, `os.cmdline`, `os.scheduler`, `os.mesa`, `os.amdgpu_fw`. GPUs are
+`gpuN.od.mclk_max`, `gpuN.power_cap_w`, `os.kernel`, `os.cmdline`, `os.scheduler`, `os.mesa`, `os.amdgpu_fw`, `os.x3d_mode` (4.3; only where the kernel has the X3D cache preference switch). GPUs are
 numbered by their PCI address, as on the GPU page.
 
 Exit status: 0 nothing to report: no change since your good settings (software changes count only when you turn them

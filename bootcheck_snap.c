@@ -63,6 +63,7 @@ static const bc_row rows[] = {
     { "os.scheduler",       BC_SOFTWARE, 0, "CPU scheduler" },
     { "os.mesa",            BC_SOFTWARE, 0, "Mesa" },
     { "os.amdgpu_fw",       BC_SOFTWARE, 0, "amdgpu firmware" },
+    { "os.x3d_mode",        BC_SOFTWARE, 0, "X3D cache preference switch" },   /* 4.3 Task 28: amd_x3d_vcache's amd_x3d_mode, only where it exists */
 };
 
 /* the row for key; *arg = the part a prefix / per-card row stands for (NULL when there is none) */

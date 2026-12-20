@@ -29,6 +29,11 @@
  *   - "cpu.co" (ok 0) stands for the whole Curve Optimizer group when it cannot be read; bc_compare treats such an unread
  *     group as covering its members (cpu.co.N), so a missing service is never "CO removed";
  *   - GPU items are numbered by PCI address among AMD cards (DRM card numbers can swap between start-ups).
+ *   - os.x3d_mode (4.3 Task 28) is a USER, software-class item (shown on the page, notified only with "Also tell me about
+ *     kernel and boot-option changes"): the amd_x3d_vcache driver's cache preference switch (x3d_cache.c's x3d_mode_value).
+ *     It is added only when that file exists and was read: on a PC without it there is no item at all, so no "added" /
+ *     "removed" noise; an empty file is "not readable here". Read only under this file's own /sys rule (a test without a
+ *     made-up root, or with one x3d_cache.c would not take, reads nothing).
  *
  * Tests (each only with SRS_TESTING=1): SRS_TEST_BOOTCHECK_PROC = a folder standing in for /proc (cpuinfo, cmdline, and
  * sys/kernel/osrelease for the kernel release that uname(2) gives on the real PC);
@@ -51,6 +56,7 @@
 #include "cpu_smu.h"
 #include "cpu_topo.h"
 #include "mem_timings.h"
+#include "x3d_cache.h"   /* 4.3 Task 28: the X3D cache preference switch (os.x3d_mode) */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -736,6 +742,16 @@ void bc_collect_user(bc_snap *s)
     user_pstate(s, sr);
     put(s, "cpu.fmax", BC_PART_USER, 0, "not readable here");   /* cpw_limits never reads it */
     user_sched(s, sr);
+    {   /* 4.3 Task 28: amd_x3d_vcache's cache preference switch, only where the file is. x3d_cache.c takes a made-up root only with
+           SRS_TESTING=1 (and otherwise reads the real /sys): a test root it would not take is never handed over */
+        const char *ts = getenv("SRS_TESTING");
+        char v[BC_VAL];
+        if (sr && (!*sr || (ts && !strcmp(ts, "1"))) && x3d_mode_value(v, sizeof v) == 1) {
+            trim(v);
+            if (v[0]) put(s, "os.x3d_mode", BC_PART_USER, 1, v);
+            else put(s, "os.x3d_mode", BC_PART_USER, 0, "not readable here (the file is empty)");
+        }
+    }
     user_gpu(s, sr);
     put(s, "os.mesa", BC_PART_USER, 0, "not readable here");     /* needs a GPU context (or a package query) */
     s->parts |= BC_PART_USER;

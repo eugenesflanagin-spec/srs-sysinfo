@@ -220,6 +220,7 @@ typedef struct swin {
     int modded;        /* 3.0: the card is "Modified from stock": an orange dot on the tab's label */
     int copy_wait;     /* 3.1: Copy was pressed while Problems and errors' report was still being read: copy when it ends */
     GtkWidget *stack;  /* 3.1: the Problems and errors tab's two pages (Problems, Report) */
+    int show_all;      /* 4.3: the Where Interrupts Land tab's Show all: the item is drawn with its argument "all" */
 } swin;
 
 static GPtrArray *g_wins;
@@ -1956,10 +1957,11 @@ static void render(swin *w)
     srs_out o;
     gctx g;
     const srs_item *it;
-    const char *colon;
+    const char *colon, *arg;
     if (w->kind != W_SECTION) return;
     colon = strchr(w->id, ':');
     it = srs_section_find(w->id);
+    arg = colon ? colon + 1 : w->show_all ? "all" : NULL;   /* 4.3: Show all ([irqmap]) = the item's argument "all" */
     if (w->embedded && g_opt_sort && it) {   /* main-window tab: record, then replay with the tables sorted */
         if (w->rec) g_array_free(w->rec, TRUE);
         w->rec = rec_new();
@@ -1967,14 +1969,14 @@ static void render(swin *w)
         o.text = rc_text; o.tab = rc_tab; o.par = rc_par; o.tabs = rc_tabs;
         o.ctx = w->rec;
         o.gui = 1;
-        o.arg = colon ? colon + 1 : NULL;
+        o.arg = arg;
         srs_section_render(it, &o);
         tbl_replay(w);
         return;
     }
     if (w->rec) { g_array_free(w->rec, TRUE); w->rec = NULL; g_free(w->plain); w->plain = NULL; w->nblk = 0;
                   if (w->reset_btn) gtk_widget_hide(w->reset_btn); }
-    out_begin_live(w, &o, &g, colon ? colon + 1 : NULL);
+    out_begin_live(w, &o, &g, arg);
     if (!it) { so_err(&o, "No such item"); return; }
     srs_section_render(it, &o);
 }
@@ -7038,7 +7040,7 @@ static const catdef g_cats[CAT_N] = {
     { "overview", "Overview", "computer-symbolic", "A quick health check and the key facts about this PC.", { NULL } },
     { "processor", "Processor", "cpu-symbolic|processor-symbolic|system-run-symbolic",
       "The processor (CPU) runs every program. Model, cores and threads, clock speeds, features and caches.",
-      { "cpus", "processors", "cpu-clocks", "features", "cache", "cpuid", "microcode", "speculation", NULL } },
+      { "cpus", "processors", "x3d", "irqmap", "cpu-clocks", "features", "cache", "cpuid", "microcode", "speculation", NULL } },
     { "memory", "Memory", "memory-symbolic|media-flash-symbolic",
       "Memory (RAM) holds the programs and data in use. How much is installed and in use, the memory sticks and their timings.",
       { "memory", "dimms", "spd", "mem-tweak", "dimm-status", "physical", "numa", NULL } },
@@ -7956,6 +7958,13 @@ static void on_tab_btn(GtkButton *b, gpointer d)
     else if (!strcmp(tg, "!copy") && (!t->rendered || pr_waiting(t))) tab_copy(t);   /* not drawn yet (Startup shows its manager first) */
     else do_target(t, tg);
 }
+/* 4.3: Where Interrupts Land's Show all: every device interrupt instead of the 10 busiest (the item drawn again at once) */
+static void on_irq_all(GtkToggleButton *b, gpointer d)
+{
+    swin *t = d;
+    t->show_all = gtk_toggle_button_get_active(b);
+    if (t->rendered) render(t);
+}
 static void on_tab_live(GObject *sw, GParamSpec *ps, gpointer d)
 {
     swin *t = d;
@@ -8529,6 +8538,15 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         tb_add(tb, tool_btn(t, NULL, "_Hide unused", "!hide", "Hide or show sensors that read nothing (press again to show them)"));
         tb_add(tb, slog_gui_button());   /* 4.2.1: the CSV sensor log (sensor_log_gui.c; no Alt+letter is free) */
     }   /* MNEMONIC-END */
+    if (!strcmp(id, "irqmap")) {   /* 4.3: Where Interrupts Land - the 10 busiest, or every device interrupt (no Alt+letter, like Reset view) */
+        GtkWidget *cb = gtk_check_button_new_with_label("Show all");
+        const char *ts = getenv("SRS_TESTING");
+        gtk_widget_set_tooltip_text(cb, "List every device interrupt, not only the 10 busiest");
+        g_object_set_data(G_OBJECT(cb), "target", (gpointer)"!irqall");   /* (its name in the tests' button list) */
+        g_signal_connect(cb, "toggled", G_CALLBACK(on_irq_all), t);
+        tb_add(tb, cb);
+        if (ts && !strcmp(ts, "1") && getenv("SRS_TEST_IRQMAP_SHOW_ALL")) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(cb), TRUE);   /* tests: switched on */
+    }
     /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page, bootcheck-page */
     t->reset_btn = tool_btn(t, "view-sort-ascending-symbolic", "Reset view", "!resetview",
                             "Put the tables back in the item's own order. Click a column heading to sort by it: "

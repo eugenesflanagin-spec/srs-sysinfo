@@ -348,6 +348,101 @@ entry_ok "first start --gui-classic, boot unit on" 'Exec=sysreport-search boot-c
     && ok "--gui-classic first start: no Theme key stored (the classic window's Light is not saved as a choice)" \
     || bad "--gui-classic: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
 
+# ---- 4.3 Task 28: stream F shown in SRS. The [cpu] item's amd-pstate extras, [x3d] and [irqmap] through the command line
+# ($1); the Processor page's tabs (Enthusiast lineup) and Show all; the CPU Tuning window's AOD line. Made-up trees only
+# (F's committed fixtures, read only, and a made-up /proc with device names this PC cannot have); a stand-in systemctl
+# (F's tests/irq_fixtures/fake-systemctl) - this PC's systemctl never runs under SRS_TESTING=1, its /proc/interrupts is
+# never read (an absolute SRS_TEST_PROC_ROOT). The [cpu] table itself still reads this PC's cpufreq (sec_cpu.c's literal
+# /sys path, read only): only the extras' lines are checked.
+SRS=${1:-}
+XFIX=$SRC/tests/x3d_fixtures AFIX=$SRC/tests/aod_fixtures
+IRQP=$TMP/proc-t28   # 12 device interrupts on 4 CPUs, named t28madeup0 .. 11 (the busiest first), and the timer line
+mkdir -p "$IRQP/proc"
+{ printf '           CPU0       CPU1       CPU2       CPU3\n'
+  for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
+      printf ' %3d: %10d %10d %10d %10d  PCI-MSIX-0000:%02x:00.0 0-edge      t28madeup%d\n' $((40 + i)) $(((12 - i) * 1000)) 7 0 0 $((i + 1)) $i
+      mkdir -p "$IRQP/proc/irq/$((40 + i))"
+      echo 0-3 >"$IRQP/proc/irq/$((40 + i))/smp_affinity_list"; echo 0 >"$IRQP/proc/irq/$((40 + i))/effective_affinity_list"
+  done
+  printf 'LOC:          5          5          5          5   Local timer interrupts\n'; } >"$IRQP/proc/interrupts"
+T28ENV="SRS_TEST_PROC_ROOT=$IRQP SRS_TEST_SYSTEMCTL=$SRC/tests/irq_fixtures/fake-systemctl"
+save() {   # save TAG ITEM [VAR=VALUE ...]: sysreport-search -save=[ITEM]=STDOUT into $TMP/save-TAG
+    local tag=$1 item=$2; shift 2
+    fresh "save-$tag"
+    env "$@" timeout 60 "$SRS" "-save=[$item]=STDOUT" --no-redact >"$TMP/save-$tag" 2>"$TMP/save-$tag.err" || bad "save $tag: exit $?: $(tail -3 "$TMP/save-$tag.err")"
+}
+if [ -x "$SRS" ]; then
+    echo "== Task 28: the [cpu] item's amd-pstate extras"
+    save pse cpu SRS_TEST_SYSFS_ROOT="$XFIX/pstate-extras"
+    grep -qxF 'Dynamic EPP (amd-pstate): on.' "$TMP/save-pse" && grep -qxF 'Floor frequency (amd-pstate): 3000 MHz on every core.' "$TMP/save-pse" \
+        && ok "[cpu] with the pstate-extras tree: the dynamic EPP and floor lines (this PC's kernel has neither: the made-up tree was read)" \
+        || bad "pstate extras: $(grep -i 'amd-pstate' "$TMP/save-pse")"
+    save psenone cpu SRS_TEST_SYSFS_ROOT="$XFIX/pstate-none"
+    ! grep -qE 'Dynamic EPP|Floor frequency' "$TMP/save-psenone" && grep -q 'CPU-0' "$TMP/save-psenone" \
+        && ok "[cpu] with the pstate-none tree: the table, and neither line (no \"not available\" noise)" || bad "pstate-none: $(grep -iE 'EPP|Floor|CPU-0' "$TMP/save-psenone" | head -3)"
+    echo "== Task 28: [x3d] and [irqmap] in the report"
+    save x3d x3d SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+    grep -qF 'CCD 0: 96 MB, V-Cache; CCD 1: 32 MB' "$TMP/save-x3d" && grep -q '^\[x3d\]' "$TMP/save-x3d" \
+        && ok "[x3d] on a made-up two-CCD 9950X3D: L3 per CCD (this PC has one CCD)" || bad "x3d: $(head -5 "$TMP/save-x3d")"
+    save x3dintel x3d SRS_TEST_SYSFS_ROOT="$XFIX/intel"
+    grep -qxF 'This CPU has no 3D V-Cache.' "$TMP/save-x3dintel" && ok "[x3d] on a made-up Intel CPU: the one sentence" || bad "x3d intel: $(cat "$TMP/save-x3dintel")"
+    save irq irqmap $T28ENV
+    grep -qF 'Showing the 10 busiest of 12 device interrupts.' "$TMP/save-irq" && grep -qF 't28madeup0' "$TMP/save-irq" && ! grep -qF 't28madeup11' "$TMP/save-irq" \
+        && grep -qF 'irqbalance is not running (service inactive).' "$TMP/save-irq" \
+        && ok "[irqmap] on a made-up /proc: the 10 busiest of 12, the stand-in systemctl's answer" || bad "irqmap: $(cat "$TMP/save-irq" | head -20)"
+    save irqall 'irqmap:all' $T28ENV
+    grep -qF 't28madeup11' "$TMP/save-irqall" && ! grep -qF 'Showing the 10 busiest' "$TMP/save-irqall" \
+        && ok "[irqmap:all]: every one of the 12" || bad "irqmap:all: $(cat "$TMP/save-irqall" | head -20)"
+fi
+
+echo "== Task 28: the Processor page's tabs (Enthusiast lineup): X3D V-Cache and Where Interrupts Land after Processors"
+# tabdump TAG ITEM [VAR=VALUE ...]: srs-gui --gui-new --gui-open=ITEM; SRS_TEST_TAB_DUMP writes the page, the tab, the tab
+# before it, its buttons and its text, then srs-gui ends
+tabdump() {
+    local tag=$1 item=$2; shift 2
+    fresh "tab-$tag"; printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Enthusiast\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    DUMP=$TMP/tab-$tag; rm -f "$DUMP"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_TAB_DUMP="$DUMP" "$@" \
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new "--gui-open=$item" >"$TMP/gui-tab-$tag.out" 2>&1
+    GRC=$?
+    [ "$GRC" = 0 ] || bad "tab $tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-tab-$tag.out")"
+    [ -s "$DUMP" ] || { bad "tab $tag: no dump"; : >"$DUMP"; }
+    srs_glib_check "$TMP/gui-tab-$tag.out" "tab $tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+}
+tabdump x3d x3d SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+has 'page=Processor' && has 'tab=X3D V-Cache' && has 'after=Processors' && ok "X3D V-Cache: a tab of the Processor page, right after Processors" || bad "x3d tab: $(head -4 "$DUMP")"
+grep -qF 'CCD 0: 96 MB, V-Cache; CCD 1: 32 MB' "$DUMP" && ok "  ... its text from the made-up two-CCD tree" || bad "x3d tab text: $(sed -n '6,10p' "$DUMP")"
+tabdump irq irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $T28ENV
+has 'page=Processor' && has 'tab=Where Interrupts Land' && has 'after=X3D V-Cache' && ok "Where Interrupts Land: the next tab, after X3D V-Cache" || bad "irq tab: $(head -4 "$DUMP")"
+grep -q '^buttons=.*!irqall' "$DUMP" && ok "  ... with its Show all switch" || bad "irq buttons: $(grep '^buttons=' "$DUMP")"
+grep -qF 'Showing the 10 busiest of 12 device interrupts.' "$DUMP" && ! grep -qF 't28madeup11' "$DUMP" && ok "  ... the 10 busiest at first" || bad "irq tab text: $(grep -E 't28|Showing' "$DUMP")"
+tabdump irqall irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $T28ENV SRS_TEST_IRQMAP_SHOW_ALL=1
+grep -qF 't28madeup11' "$DUMP" && ! grep -qF 'Showing the 10 busiest' "$DUMP" && ok "Show all switched on: every one of the 12" || bad "show all: $(grep -E 't28|Showing' "$DUMP")"
+
+echo "== Task 28: the CPU Tuning window's AOD line"
+# ctw TAG ROOT: srs-gui --gui-open=cputune with a made-up /sys; its test script dumps the window once the first reading is in
+ctw() {
+    local tag=$1 root=$2
+    fresh "ctw-$tag"
+    L=$TMP/ctw-$tag.log; rm -f "$L"
+    printf 'wait 2500\ndump\nquit\n' >"$TMP/ctw-$tag.script"
+    : >"$TMP/kmsg-t28"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_SYSFS_ROOT="$root" SRS_TEST_CPUSEE_KMSG="$TMP/kmsg-t28" SRS_TEST_CTW_SCRIPT="$TMP/ctw-$tag.script" SRS_TEST_CTW_LOG="$L" \
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new --gui-open=cputune >"$TMP/gui-ctw-$tag.out" 2>&1
+    GRC=$?
+    [ "$GRC" = 0 ] || bad "ctw $tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-ctw-$tag.out")"
+    [ -s "$L" ] || { bad "ctw $tag: no log"; : >"$L"; }
+    srs_glib_check "$TMP/gui-ctw-$tag.out" "ctw $tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+}
+AODNODRV="AMD's overclocking interface is present on this board; Linux has no driver for it yet (one was proposed upstream in October 2026). When it arrives, SRS can show settings that apply at the next start-up."
+ctw nodrv "$AFIX/present-no-driver"
+grep -qxF "aod: $AODNODRV | shown" "$L" && ok "the interface on the board, no driver: the plain line, shown" || bad "aod: $(grep '^aod' "$L")"
+ctw drv "$AFIX/driver-attrs"
+grep -qxF "aod: AMD's overclocking interface: driver amd-wmi-aod loaded: 3 settings readable | shown" "$L" \
+    && ok "a made-up driver (none exists for this PC): its name and 3 settings readable" || bad "aod driver: $(grep '^aod' "$L")"
+ctw absent "$AFIX/absent"
+grep -qxF "aod: (none)" "$L" && ok "no interface on the board: nothing shown" || bad "aod absent: $(grep '^aod' "$L")"
+
 [ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 
 srs_rt_check && nok=$((nok + 1)) || { bad "the real runtime folder changed"; }

@@ -3,6 +3,8 @@
  * [cpu-volts] [cpu-levels] [cpu-timer] [microcode] [speculation] [numa] [nodes] [group]
  * [turbo-boost] [amd-cpu] [amd-smu] [cpu-smu] [amd-pmt*] [amd-tel-*] [amd-thm-*] [amd-tmp]
  * [amd-fus] [cpu-oc-data] [cpu-tweak] [msrs] [msr-setup] [msrs-ibm] [cpu-export]
+ * 4.3 (stream F, shown by Task 28): [x3d] (x3d_cache.c), [irqmap] (irq_map.c), and amd-pstate's dynamic EPP and floor
+ * frequency (pstate_extra.c) at the end of [cpu], only when the kernel offers them.
  * Sources: CPUID (inline), /proc/cpuinfo, /sys/devices/system/cpu, cpufreq/amd_pstate,
  * cpuidle, /sys/devices/system/node, k10temp/zenergy hwmon, /sys/kernel/ryzen_smu_drv (read).
  *
@@ -38,6 +40,9 @@ static unsigned long long __rdtsc(void) { return 0; }
 #include "cpu_topo.h"
 #include "mce_monitor.h"   /* 4.0: the machine-check monitor */
 #include "cpu_hwread.h"   /* 4.0: the MSR Viewer through SRS's GPU service (task 10) */
+#include "x3d_cache.h"    /* 4.3 Task 28: [x3d] */
+#include "irq_map.h"      /* 4.3 Task 28: [irqmap] */
+#include "pstate_extra.h" /* 4.3 Task 28: [cpu]'s amd-pstate extras */
 
 #define SYSCPU "/sys/devices/system/cpu"
 
@@ -228,6 +233,40 @@ static void s_cpu(srs_out *o)
         so_row(o, 15, cells, (const int[]){ C_LABEL, C_VALUE, C_VALUE, C_VALUE, C_VALUE, C_VALUE, C_PURPLE, C_PURPLE, C_BLACK,
                                             C_GRAY, C_GRAY, C_TEAL, C_TEAL, C_ORANGE, C_ORANGE });
     }
+    {   /* 4.3 (F5): amd-pstate's dynamic EPP and floor frequency under the table - only when the kernel offers them (no
+           released kernel does yet), so on other kernels the item is exactly what it was, without even a blank line */
+        pse_info *p = calloc(1, sizeof *p);
+        if (p && pse_read(p) >= 0 && (p->dyn_have || p->nfloor > 0)) { so_par(o); pse_render(o, p); }
+        free(p);
+    }
+}
+
+/* ======================================================================
+ * [x3d]  X3D V-Cache (4.3, x3d_cache.c): the CCDs, the L3 and cores of each, which has the stacked cache, and the
+ * kernel's cache preference switch. A CPU without V-Cache gets its one sentence as a grey note, so the item has nothing
+ * to show there and srs-gui's empty-item check hides it (as other optional items hide)
+ * ====================================================================== */
+static void s_x3d(srs_out *o)
+{
+    x3d_info x;
+    memset(&x, 0, sizeof x);
+    if (x3d_read(&x) == 0 && !x.any_vcache) { so_note(o, "This CPU has no 3D V-Cache."); return; }
+    x3d_render(o, &x);   /* (an unreadable layout is a grey line there too) */
+}
+
+/* ======================================================================
+ * [irqmap]  Where interrupts land (4.3, irq_map.c): per device, the cores it may use, the cores it goes to now, its count
+ * and the busiest core; whether irqbalance runs. The 10 busiest; "irqmap:all" (srs-gui's Show all) lists every one.
+ * Read only (/proc, and systemctl is-active with a 2 s limit)
+ * ====================================================================== */
+static void s_irqmap(srs_out *o)
+{
+    irq_map *m = calloc(1, sizeof *m);   /* about 256 KB: never on the stack */
+    if (!m) { so_err(o, "Out of memory."); return; }
+    irq_read(m);
+    irq_group(m);
+    irq_render(o, m, o->arg && !strcmp(o->arg, "all"));
+    free(m);
 }
 
 /* ======================================================================
@@ -2273,6 +2312,8 @@ const srs_item sec_cpu[] = {
     { "cpu", "xxb", "CPU Table", B_LINUX, 0, "/sys/devices/system/cpu, cpufreq, amd_pstate", s_cpu, 2000, "cpu" },
     { "processors", "hardware", "Processors", B_LINUX, 0, "/sys/devices/system/cpu/*/topology, /proc/cpuinfo", s_processors, 0, "cpu" },
     { "processor", "hardware", "Processor", B_LINUX, 0, "/proc/cpuinfo, cpu*/cache", s_processor, 0, "cpu" },
+    { "x3d", "hardware", "X3D V-Cache", B_LINUX, 0, "/sys/devices/system/cpu/*/cache/index3; amd_x3d_vcache's amd_x3d_mode; amd_pstate prefcore", s_x3d, 0, "cpu" },
+    { "irqmap", "hardware", "Where Interrupts Land", B_LINUX, 0, "/proc/interrupts; /proc/irq/N/smp_affinity_list, effective_affinity_list; irqbalance", s_irqmap, 0, "cpu" },
     { "features", "hardware", "CPUID Features", B_LINUX, 0, "CPUID", s_features, 0, "cpu" },
     { "present", "hardware", "Processor Features Present", B_LINUX, 0, "/proc/cpuinfo flags", s_present, 0, "cpu" },
     { "cpu-bits", "windows", "CPU Description", B_LINUX, 0, "/proc/cpuinfo", s_cpu_bits, 0, "cpu" },

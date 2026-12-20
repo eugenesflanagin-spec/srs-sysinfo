@@ -6,6 +6,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../bootcheck.h"
 #include "../bootcheck_share.h"   /* 4.3 Task 9: the helpers shared by the CLI, the report item and the page */
+#include "../sec.h"               /* 4.3 Task 28: the [x3d] and [irqmap] report items */
 
 #include <errno.h>
 #include <stdio.h>
@@ -640,6 +641,7 @@ static void t_collect_user_no_service(void)
     val_is(s, "cpu.fmax", 0, BC_PART_USER, "not readable here");
     val_is(s, "os.scheduler", 1, BC_PART_USER, "madeup_lavd (sched_ext)");
     val_is(s, "os.mesa", 0, BC_PART_USER, "not readable here");
+    CHECK(!bc_snap_get(s, "os.x3d_mode"), "a made-up /sys without amd_x3d_mode: no X3D switch item at all (no added/removed noise)");
     val_is(s, "cpu.microcode", 1, BC_PART_USER, "0x0a601209");
     val_is(s, "os.kernel", 1, BC_PART_USER, "7.4.0-test");
     val_is(s, "os.cmdline", 1, BC_PART_USER, "BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet");
@@ -666,6 +668,7 @@ static void t_collect_user_no_service(void)
     bc_collect_user(u);
     CHECK(!bc_snap_get(u, "gpu0.vbios") && !bc_snap_get(u, "gpu1.vbios") && bc_snap_get(u, "cpu.boost") && !bc_snap_get(u, "cpu.boost")->ok, "no made-up /sys: no card read, cpufreq not read");
     CHECK(bc_snap_get(u, "os.amdgpu_fw") && !bc_snap_get(u, "os.amdgpu_fw")->ok, "no made-up /sys: amdgpu firmware not read");
+    CHECK(!bc_snap_get(u, "os.x3d_mode"), "no made-up /sys: the X3D switch is not read (never this PC's amd_x3d_mode)");
     /* a made-up root of 200 characters or more is not used (gpu_tune.c would read the real cards with it): nothing read */
     { char lng[260]; memset(lng, 'x', sizeof lng); lng[0] = '/'; lng[230] = 0;
       setenv("SRS_TEST_SYSFS_ROOT", lng, 1);
@@ -673,6 +676,7 @@ static void t_collect_user_no_service(void)
       bc_collect_user(w);
       CHECK(!bc_snap_get(w, "gpu0.vbios") && bc_snap_get(w, "os.amdgpu_fw") && !strcmp(bc_snap_get(w, "os.amdgpu_fw")->val, "test mode: the real PC is not read"),
             "an over-long made-up root: no card read (\"%s\")", bc_snap_get(w, "os.amdgpu_fw") ? bc_snap_get(w, "os.amdgpu_fw")->val : "");
+      CHECK(!bc_snap_get(w, "os.x3d_mode"), "an over-long made-up root: the X3D switch is not read");
       free(w); }
     env_amd("proc-amd");
     free(s); free(t); free(u);
@@ -1604,6 +1608,157 @@ static void t_shared_helpers(void)
     free(a); free(g);
 }
 
+/* ---- Task 28: stream F in Boot Check and the report ----
+ * os.x3d_mode: a SOFTWARE item of the user part, only when amd_x3d_vcache's amd_x3d_mode was read (x3d_mode_value 1); never
+ * on a PC without the file, so other PCs never see "added" / "removed". Made-up roots only: a word this PC's switch can never
+ * say ("t28madeup") proves the made-up file was read, not the real one. */
+static void t_x3d_mode_item(void)
+{
+    char root[400], none[400];
+    env_amd("proc-amd");
+    snprintf(root, sizeof root, "%s/sys-x3d", scratch());
+    putf(root, "sys/bus/platform/drivers/amd_x3d_vcache/AMDI0101:00/amd_x3d_mode", "t28madeup\n");
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    bc_snap *s = newsnap();
+    bc_collect_user(s);
+    val_is(s, "os.x3d_mode", 1, BC_PART_USER, "t28madeup");
+    CHECK(bc_snap_get(s, "os.x3d_mode") && bc_snap_get(s, "os.x3d_mode")->kind == BC_SOFTWARE, "os.x3d_mode is a software item");
+    putf(root, "sys/bus/platform/drivers/amd_x3d_vcache/AMDI0101:00/amd_x3d_mode", "cache\n");
+    bc_snap *c = newsnap();
+    bc_collect_user(c);
+    val_is(c, "os.x3d_mode", 1, BC_PART_USER, "cache");
+    CHECK(bc_kind_of("os.x3d_mode") == BC_SOFTWARE, "bc_kind_of(os.x3d_mode) = software (%d)", bc_kind_of("os.x3d_mode"));
+    label_is("os.x3d_mode", "X3D cache preference switch");
+    /* the platform-device path (a V-Cache driver bound under /sys/devices/platform/AMDI*) */
+    snprintf(none, sizeof none, "%s/sys-x3d-platform", scratch());
+    putf(none, "sys/devices/platform/AMDI0101:00/amd_x3d_mode", "frequency\n");
+    setenv("SRS_TEST_SYSFS_ROOT", none, 1);
+    bc_snap *p = newsnap();
+    bc_collect_user(p);
+    val_is(p, "os.x3d_mode", 1, BC_PART_USER, "frequency");
+    /* no file: no item at all */
+    snprintf(none, sizeof none, "%s/sys-x3d-none", scratch()); mkp(none);
+    setenv("SRS_TEST_SYSFS_ROOT", none, 1);
+    bc_snap *n = newsnap();
+    bc_collect_user(n);
+    CHECK(!bc_snap_get(n, "os.x3d_mode"), "no amd_x3d_mode file: no item (\"%s\")", vof(n, "os.x3d_mode"));
+    CHECK(bc_snap_get(n, "cpu.model") != NULL, "...while the rest of the user part is still read");
+    /* not due with the default options (software changes are shown on the page, not notified); due with the option on */
+    fresh_state("x3dmode");
+    bc_snap *g = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    bc_snap_set(g, "os.x3d_mode", BC_PART_USER, 1, "cache");
+    CHECK(bc_accept_all(g) == 0, "accept all (switch = cache)");
+    bc_snap *w = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    bc_snap_set(w, "os.x3d_mode", BC_PART_USER, 1, "frequency");
+    bc_diffs *due = calloc(1, sizeof *due), *d = calloc(1, sizeof *d);
+    if (!due || !d) exit(2);
+    CHECK(bc_compare(g, w, d) == 1 && d->d[0].kind == BC_SOFTWARE && !strcmp(d->d[0].key, "os.x3d_mode"), "cache -> frequency is one software change (%d)", d->n);
+    CHECK(due_now(w, &OPTS0, due) == 0 && !due_has(due, "os.x3d_mode", NULL), "default options: the switch is NOT due (%d)", due->n);
+    bc_opts on = { 0, 1 };
+    CHECK(due_now(w, &on, due) == 1 && due_has(due, "os.x3d_mode", "frequency"), "\"kernel and boot-option changes\" on: due (%d)", due->n);
+    env_amd("proc-amd");
+    free(s); free(c); free(p); free(n); free(g); free(w); free(due); free(d);
+}
+
+/* a capture of what an item writes: the text, and how many pieces count as a value under the "nothing to show" rule of
+   srs-gui's empty-item scan (gui_tabs.inc em_text: not bold, not a label, grey note or red error, not "-" / "none") */
+typedef struct { char *buf; size_t n, cap; int vals; } t28cap;
+static void t28_add(t28cap *c, const char *s)
+{
+    size_t l = strlen(s);
+    if (c->n + l + 1 > c->cap) { c->cap = (c->n + l + 1) * 2; c->buf = realloc(c->buf, c->cap); if (!c->buf) exit(2); }
+    memcpy(c->buf + c->n, s, l + 1); c->n += l;
+}
+static void t28_text(srs_out *o, int color, int bold, int mono, const char *s)
+{
+    t28cap *c = o->ctx; (void)mono;
+    char t[512]; snprintf(t, sizeof t, "%s", s);
+    char *a = t; while (*a == ' ') a++;
+    if (*a && !bold && color != C_LABEL && color != C_GRAY && color != C_RED && strcmp(a, "-") && strcasecmp(a, "none")) c->vals++;
+    t28_add(c, s);
+}
+static void t28_tab(srs_out *o) { t28_add(o->ctx, "\t"); }
+static void t28_par(srs_out *o) { t28_add(o->ctx, "\n"); }
+static void t28_tabs(srs_out *o, const int *px, int n) { (void)o; (void)px; (void)n; }
+static char *t28_render(const char *id, const char *arg, int *vals)   /* the item's text (free it) */
+{
+    t28cap c = { NULL, 0, 0, 0 };
+    srs_out o; memset(&o, 0, sizeof o);
+    o.text = t28_text; o.tab = t28_tab; o.par = t28_par; o.tabs = t28_tabs; o.ctx = &c; o.gui = 1; o.arg = arg;
+    t28_add(&c, "");
+    const srs_item *it = srs_section_find(id);
+    if (it) srs_section_render(it, &o);
+    if (vals) *vals = c.vals;
+    return c.buf;
+}
+static const char *ffix(const char *dir, const char *name)   /* absolute path of tests/DIR/NAME (F's fixtures, read only) */
+{
+    static char out[4][PATH_MAX]; static int k;
+    char rel[300]; snprintf(rel, sizeof rel, "tests/%s/%s", dir, name);
+    char *o = out[k++ & 3];
+    if (!realpath(rel, o)) { printf("fixture %s missing (run from the repository root)\n", rel); exit(2); }
+    return o;
+}
+
+/* [x3d]: a two-CCD X3D (made up: this PC has one CCD, so the second CCD's 32 MB can only come from the fixture) and a CPU
+   without V-Cache, whose one sentence is a grey note - nothing to show, so srs-gui's empty-item scan hides the item */
+static void t_x3d_report_item(void)
+{
+    const srs_item *it = srs_section_find("x3d");
+    CHECK(it && !strcmp(it->title, "X3D V-Cache") && !strcmp(it->group, "cpu") && it->bucket == B_LINUX && it->fn && !it->live_ms && !it->needs_root,
+          "the [x3d] row: X3D V-Cache, cpu group, Linux data");
+    setenv("SRS_TEST_SYSFS_ROOT", ffix("x3d_fixtures", "2ccd-9950x3d"), 1);
+    int v = -1;
+    char *t = t28_render("x3d", NULL, &v);
+    CHECK(strstr(t, "CCD 0: 96 MB, V-Cache; CCD 1: 32 MB") && strstr(t, "Cache preference switch (amd_x3d_mode): cache.") && v > 0,
+          "two-CCD X3D: the CCDs, the switch, shown as values (%d): %s", v, t);
+    free(t);
+    setenv("SRS_TEST_SYSFS_ROOT", ffix("x3d_fixtures", "intel"), 1);
+    t = t28_render("x3d", NULL, &v);
+    CHECK(!strcmp(t, "This CPU has no 3D V-Cache.\n") && v == 0, "no V-Cache: the one sentence, as a note only (vals %d): \"%s\"", v, t);
+    free(t);
+    setenv("SRS_TEST_SYSFS_ROOT", ffix("x3d_fixtures", "1ccd-7800x3d"), 1);
+    t = t28_render("x3d", NULL, &v);
+    CHECK(strstr(t, "On a one-CCD CPU this switch has no effect.") && v > 0, "one CCD: the plain sentence, a value (%s)", t);
+    free(t);
+    env_amd("proc-amd");
+}
+
+/* [irqmap] on a made-up /proc (12 device interrupts of names this PC cannot have) and a stand-in systemctl: the 10 busiest,
+   and every one with the item's argument "all" (what the GUI's Show all asks for) */
+static void t_irqmap_report_item(void)
+{
+    const srs_item *it = srs_section_find("irqmap");
+    CHECK(it && !strcmp(it->title, "Where Interrupts Land") && !strcmp(it->group, "cpu") && it->bucket == B_LINUX && it->fn && !it->needs_root,
+          "the [irqmap] row: Where Interrupts Land, cpu group, Linux data");
+    char root[400], text[4000], rel[200];
+    snprintf(root, sizeof root, "%s/proc-t28", scratch());
+    size_t o = (size_t)snprintf(text, sizeof text, "           CPU0       CPU1       CPU2       CPU3\n");
+    for (int i = 0; i < 12; i++) {
+        o += (size_t)snprintf(text + o, sizeof text - o, " %3d: %10d %10d %10d %10d  PCI-MSIX-0000:%02x:00.0 0-edge      t28madeup%d\n",
+                              40 + i, (12 - i) * 1000, 7, 0, 0, i + 1, i);
+        snprintf(rel, sizeof rel, "proc/irq/%d/smp_affinity_list", 40 + i); putf(root, rel, "0-3\n");
+        snprintf(rel, sizeof rel, "proc/irq/%d/effective_affinity_list", 40 + i); putf(root, rel, "0\n");
+    }
+    snprintf(text + o, sizeof text - o, "LOC:   5   5   5   5   Local timer interrupts\n");
+    putf(root, "proc/interrupts", text);
+    setenv("SRS_TEST_PROC_ROOT", root, 1);
+    setenv("SRS_TEST_SYSTEMCTL", ffix("irq_fixtures", "fake-systemctl"), 1);
+    unsetenv("SRS_FAKE_IRQBALANCE");
+    int v = -1;
+    char *t = t28_render("irqmap", NULL, &v);
+    CHECK(strstr(t, "irqbalance is not running (service inactive).") != NULL, "the stand-in systemctl answered (%s)", t);
+    CHECK(strstr(t, "t28madeup0") && strstr(t, "t28madeup9") && !strstr(t, "t28madeup10") && !strstr(t, "t28madeup11"), "the 10 busiest only");
+    CHECK(strstr(t, "Showing the 10 busiest of 12 device interrupts.") != NULL, "says 10 of 12 (%s)", t);
+    CHECK(!strstr(t, "Local timer"), "never the timer line");
+    free(t);
+    t = t28_render("irqmap", "all", &v);
+    CHECK(strstr(t, "t28madeup10") && strstr(t, "t28madeup11") && !strstr(t, "Showing the 10 busiest"), "\"all\": every one of the 12 (%s)", t);
+    free(t);
+    unsetenv("SRS_TEST_PROC_ROOT");
+    unsetenv("SRS_TEST_SYSTEMCTL");
+}
+
 /* the folders: XDG first, ~/.cache and ~/.local/share when unset or not absolute; made 0700 */
 static void t_dirs(void)
 {
@@ -1690,6 +1845,10 @@ int main(void)
     t_setting_changes();
     t_opts();
     t_dirs();
+    /* Task 28 */
+    t_x3d_mode_item();
+    t_x3d_report_item();
+    t_irqmap_report_item();
     setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
