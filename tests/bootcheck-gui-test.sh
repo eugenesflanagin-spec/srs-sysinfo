@@ -12,8 +12,10 @@
 # one row (only that item kept); the boot unit's status line (off: shown; on: not shown); no good settings ("Mark as my good
 # settings?"); nothing stored (opening the page makes no folder and writes no options); Show older boots (the list, any
 # boot against the one before it); a checkbox (boot-check.conf written only when it is clicked); the Overview row's
-# words; the classic view without --gui-new (what the notification starts); identifiers hidden (the command line's UUID),
-# never a boot ID.
+# words; srs-root's data coming after the page was read (the button stores it; no note to press again); the last warnings
+# with their identifiers hidden (a made-up UUID and MAC, and this PC's own host name, written into the scratch fixture at
+# run time only); the classic view without --gui-new (what the notification starts); identifiers hidden (the command
+# line's UUID), never a boot ID.
 #
 # SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
 # folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
@@ -200,6 +202,32 @@ gui check SRS_TEST_BOOTCHECK_CLICK=clean
 grep -qx 'notify_clean=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null && grep -qx 'notify_software=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" \
     && ok "Also tell me after a normal shutdown: notify_clean=1 saved, notify_software=1 kept" || bad "boot-check.conf: $(cat "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null)"
 has 'check-clean 1' && has 'check-software 1' && ok "the checkboxes show both" || bad "check: $(grep '^check-' "$DUMP")"
+
+echo "== srs-root's data comes after the page was read: These are my good settings stores it"
+fresh lateroot   # no good settings yet: good.snap can only get srs-root's part from this press
+gui lateroot SRS_TEST_BOOTCHECK_ROOT_LATE=1 SRS_TEST_BOOTCHECK_CLICK=accept   # the page's reading saw no srs-root data
+grep -q '^item root 1 bios.version 1817$' "$D/good.snap" && grep -q '^item root [01] mem.interleave ' "$D/good.snap" \
+    && ok "good.snap has srs-root's part (BIOS version 1817, the interleaving item)" || bad "good.snap: $(cat "$D/good.snap" 2>/dev/null)"
+grep -q '^parts [0-9]*$' "$D/good.snap" && [ $(( $(sed -n 's/^parts //p' "$D/good.snap") & 1 )) = 1 ] \
+    && ok "good.snap's parts include srs-root's" || bad "good.snap parts: $(grep '^parts' "$D/good.snap" 2>/dev/null)"
+has "message Marked this start-up's settings as your good settings." && ok "Marked ..." || bad "message: $(grep '^message' "$DUMP")"
+grep -qE "^message.*(not there yet|once it is there|again)" "$DUMP" && bad "a press-again note is left: $(grep '^message' "$DUMP")" || ok "no press-again note"
+grep -q '^parts-boot read at start-up by srs-root' "$DUMP" && ok "the boot settings now show as stored (read at start-up by srs-root)" || bad "parts-boot: $(grep '^parts-boot' "$DUMP")"
+
+echo "== the last warnings: identifiers hidden in the text"
+fresh tail; stored "$END_LOST"; good
+{ printf 'end.tail kernel: md/raid1: disk uuid 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d failed\n'
+  printf 'end.tail kernel: r8169 eth0: link down on 0a:1b:2c:3d:4e:5f\n'
+  [ ${#HOSTN} -ge 3 ] && printf 'end.tail %s systemd-journald: host %s lost its watchdog\n' "$HOSTN" "$HOSTN"; } >>"$C/boots/000002-$ID.snap"
+gui tail
+NT=3; [ ${#HOSTN} -ge 3 ] || NT=2
+has "tail $NT" && ok "tail: $NT lines" || bad "tail count: $(grep '^tail ' "$DUMP")"
+has 'tail-line kernel: md/raid1: disk uuid XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX failed' && ok "the made-up UUID is masked in the shown text" || bad "uuid line: $(grep '^tail-line' "$DUMP")"
+grep -q '^tail-line kernel: r8169 eth0: link down on 0a:1b:2c:XX:XX:XX$' "$DUMP" && ok "the made-up MAC is masked" || bad "mac line: $(grep '^tail-line' "$DUMP")"
+if [ ${#HOSTN} -ge 3 ]; then
+    grep -q '^tail-line .*systemd-journald: host .* lost its watchdog$' "$DUMP" && ! grep -qiF -- "$HOSTN" "$DUMP" \
+        && ok "the host name is masked in the shown text (both places)" || bad "host line not masked (line kept in the scratch dump only)"
+fi
 
 echo "== the classic view, no --gui-new (what the notification's Open Boot Check starts)"
 fresh classic; stored; good

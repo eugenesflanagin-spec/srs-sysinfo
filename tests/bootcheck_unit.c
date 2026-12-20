@@ -5,7 +5,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../bootcheck.h"
-#include "../bootcheck_gui.h"   /* 4.3 Task 9: the helpers shared by the CLI, the report item and the page */
+#include "../bootcheck_share.h"   /* 4.3 Task 9: the helpers shared by the CLI, the report item and the page */
 
 #include <errno.h>
 #include <stdio.h>

@@ -17,12 +17,19 @@
  *
  * Tests (SRS_TESTING=1 only): SRS_TEST_BOOTCHECK_DUMP=FILE writes the page's rows and labels as text once its reading (and
  * the click below) is done, then srs-gui ends; SRS_TEST_BOOTCHECK_CLICK=accept | keep:KEY | older | clean | software
- * presses that button or checkbox first; SRS_TEST_BOOTCHECK_BOOTROOT=0|1 stands in for "Refresh root data at boot".
+ * presses that button or checkbox first; SRS_TEST_BOOTCHECK_BOOTROOT=0|1 stands in for "Refresh root data at boot";
+ * SRS_TEST_BOOTCHECK_ROOT_LATE=1 makes the page's reading miss srs-root's data (as if it came later; the buttons find it).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
+#include "gpu_tune.h"   /* gtune_badge_pci: the card-name list loaded first (bootcheck_page_new) */
+/* bootcheck.h names a FUNCTION bc_dirs, burner_card.h (through gpu_tune.h) a TYPE bc_dirs: the function is declared under
+   another C name with its link name, as cli.c does, so both headers can be included here */
+int bcg_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
+#define bc_dirs bcg_state_dirs
 #include "bootcheck_gui.h"
+#undef bc_dirs
 #include "explain.h"
 #include "sec.h"
 
@@ -84,7 +91,9 @@ static void page_unref(page *p)
     g_free(p);
 }
 
-/* shown text: identifiers hidden as in the command's output (always on here: the page is not a report the user saves) */
+/* shown text: identifiers hidden as in the command's output (always on here: the page is not a report the user saves).
+   srs_redact_text masks nothing while srs_redact is off (it is off in srs-gui except around a save or a copy), so the flag
+   is set around the call and put back, as explain_gui.c and cpu_tuning_gui.c do; main thread only, like those */
 static void red(char *s, size_t n)
 {
     int was = srs_redact;
@@ -128,7 +137,9 @@ static gpointer job_run(gpointer d)
         const char *br = testing() ? getenv("SRS_TEST_BOOTCHECK_BOOTROOT") : NULL;
         if (bc_boot_id(id)) snprintf(j->msg, sizeof j->msg, "This start-up's ID could not be read, so Boot Check cannot tell which start-up this is.");
         else {
+            const char *late = testing() ? getenv("SRS_TEST_BOOTCHECK_ROOT_LATE") : NULL;
             bc_root_cache(rc, sizeof rc);
+            if (late && atoi(late)) rc[0] = 0;   /* tests: srs-root's data comes after this reading */
             bc_read_now(j->read, id, rc[0] ? rc : "/nonexistent", 1, 1);   /* (the journal as the user when srs-root's data is not there) */
             j->have_read = 1;
             memcpy(j->view, j->read, sizeof *j->view);
@@ -137,6 +148,11 @@ static gpointer job_run(gpointer d)
         j->bootroot = br ? atoi(br) != 0 : bootcheck_bootroot_on ? bootcheck_bootroot_on() : -1;
     } else {   /* These are my good settings / Keep: this start-up's parts are stored first, as the command line does */
         int user = !bc_login_running();
+        /* srs-root's data can come after the page was read (srs-root run by hand, or its boot unit late): read its part
+           now, or the press would store the start-up without it and the note to press again would come back every time.
+           Its values are fixed at boot, so nothing the user saw changes; the page keeps the new reading (job_done) */
+        bc_root_cache(rc, sizeof rc);
+        if (bc_read_root(j->read, rc[0] ? rc : "/nonexistent") > 0) j->have_read = 1;
         memcpy(j->view, j->read, sizeof *j->view);
         if (bc_update(j->view, BC_PART_ROOT | BC_PART_END | (user ? BC_PART_USER : 0), why, sizeof why) < 0) {
             snprintf(j->msg, sizeof j->msg, "Boot Check could not store this start-up: %s.", why);
@@ -423,6 +439,7 @@ static void show_all(page *p)
             g_strlcpy(l, e->tail[i], sizeof l);
             red(l, sizeof l);
             g_string_append_printf(tl, "%s%s", n ? "\n" : "", l);
+            dumpf(p, "tail-line %s", l);
             n++;
         }
         gtk_label_set_text(GTK_LABEL(p->tail_lbl), tl->str);
@@ -660,7 +677,12 @@ GtkWidget *bootcheck_page_new(void)
     page *p = g_new0(page, 1);
     GtkWidget *sw, *v, *row;
     char err[300];
+    char gb[64];
     ex_builtin(err, sizeof err);   /* explain's list, loaded here on the main thread before the worker's journal reading */
+    /* the worker's desktop reading (bc_collect_user -> gtune_read) loads gpu_tune.c's card-name list once, unlocked, as the
+       GPU tabs do on the main thread: load it here first, on the main thread, so the two never load it at the same time.
+       This reads the cards' own files and LACT's file only: no GPU service, no card woken (the PCI address is none) */
+    gtune_badge_pci("0000:00:00.0", gb, sizeof gb);
     p->refs = 1;
     p->alive = 1;
     p->bootroot = -1;

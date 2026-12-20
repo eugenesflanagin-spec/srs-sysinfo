@@ -14,7 +14,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bootcheck.h"
-#include "bootcheck_gui.h"   /* the words shared with the command line and the page */
+#include "bootcheck_share.h"   /* the words shared with the command line and the page */
 #include "sec.h"
 #include "srs.h"
 

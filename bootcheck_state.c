@@ -10,7 +10,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bootcheck.h"
-#include "bootcheck_gui.h"   /* the helpers shared by the command line, the report item and the page (below) */
+#include "bootcheck_share.h"   /* the helpers shared by the command line, the report item and the page (below) */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -861,7 +861,7 @@ int bc_opts_save(const bc_opts *o)
 }
 
 /* ---- shared by cmd_bootcheck (cli.c), the [bootcheck] item (sec_os.c) and the Boot Check page (bootcheck_gui.c) ---------
-   One copy of the reading and of the sentences, so the three say the same thing. See bootcheck_gui.h. */
+   One copy of the reading and of the sentences, so the three say the same thing. See bootcheck_share.h. */
 void bc_root_cache(char *out, size_t n)
 {
     const char *h = getenv("HOME");
@@ -917,6 +917,34 @@ int bc_read_now(bc_snap *now, const char *id, const char *root_cache, int live_e
     free(st);
     pthread_mutex_unlock(&read_mx);
     return 0;
+}
+
+int bc_read_root(bc_snap *now, const char *root_cache)
+{
+    bc_snap *r, *m;
+    int added = 0;
+    if (!now) return -1;
+    if (now->parts & BC_PART_ROOT) return 0;
+    if (!(r = calloc(1, sizeof *r)) || !(m = calloc(1, sizeof *m))) { free(r); return -1; }
+    r->format = BC_FORMAT;
+    snprintf(r->boot_id, sizeof r->boot_id, "%s", now->boot_id);
+    pthread_mutex_lock(&read_mx);
+    bc_collect_root(root_cache ? root_cache : "", r);
+    pthread_mutex_unlock(&read_mx);
+    if (r->parts & BC_PART_ROOT) {   /* srs-root's items first (as bc_read_now reads them), then everything else of now */
+        *m = *now;
+        m->n = 0;
+        for (int i = 0; i < r->n; i++) bc_snap_set(m, r->it[i].key, r->it[i].part, r->it[i].ok, r->it[i].val);
+        for (int i = 0; i < now->n; i++)
+            if (now->it[i].part != BC_PART_ROOT) bc_snap_set(m, now->it[i].key, now->it[i].part, now->it[i].ok, now->it[i].val);
+        m->parts = now->parts | BC_PART_ROOT;
+        m->t_root = r->t_root;
+        *now = *m;
+        added = 1;
+    }
+    free(r);
+    free(m);
+    return added;
 }
 
 int bc_view(bc_snap *now)

@@ -7,7 +7,8 @@ Boot Check: srs-gui's page and its Overview row (4.3 part A, Task 9). Read only 
   since your good settings as a table (Setting, Good settings, This start-up, **Keep**), what changed since the previous
   start-up, and everything this start-up has. **These are my good settings** (**Mark as my good settings?** while there
   are none) and **Keep** store this start-up and mark it, with the same sentences as `sysreport-search boot-check
-  --accept` / `--keep`; marking is refused while only the ending is known. **Show older boots...** compares any stored
+  --accept` / `--keep`; marking is refused while only the ending is known. When srs-root's data arrives after the page
+  was read, the buttons read it as they store, so it is not left out. **Show older boots...** compares any stored
   start-up with the one before it. Two options: **Also tell me after a normal shutdown** and **Also tell me about kernel
   and boot-option changes**. When **Refresh root data at boot** is off, the page says what that leaves out.
 - Opening the page stores nothing, makes no folder and never counts as being told; its reading runs in the background

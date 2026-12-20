@@ -15,7 +15,7 @@
 #include "explain.h"
 #include "reset_hist.h"   /* 4.2.1: Reset history */
 #include "bootcheck.h"    /* 4.3: Boot Check */
-#include "bootcheck_gui.h"   /* 4.3: its reading shared with the command line and srs-gui's page */
+#include "bootcheck_share.h"   /* 4.3: its reading shared with the command line and srs-gui's page */
 
 #include <ctype.h>
 #include <gnu/libc-version.h>

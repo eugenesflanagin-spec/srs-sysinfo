@@ -2077,7 +2077,9 @@ terminal: `sysreport-search boot-check` ([CLI reference](CLI-REFERENCE.md#boot-c
   settings." when there is nothing to show.
 - **These are my good settings** marks everything this start-up has as good (with no good settings yet the button reads
   **Mark as my good settings?**). If nothing of this start-up has been read yet, it says so and marks nothing; try again
-  in a minute.
+  in a minute. If srs-root's data for this start-up arrived after the page was read, the button picks it up when you
+  press it, so the BIOS and memory settings are marked too. If it is still not there, the page says so: press the button
+  again once it is there.
 - **Show older boots...** lists the stored start-ups by number and date (up to 30); pick one to see what changed against
   the start-up before it, and how that one ended.
 - **Read again** reads this start-up again now. Opening the page or reading again stores nothing and never counts as

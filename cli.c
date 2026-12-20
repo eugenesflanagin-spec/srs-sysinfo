@@ -9022,7 +9022,7 @@ static int cmd_resets(int argc, char **argv)
 int bcl_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
 #define bc_dirs bcl_state_dirs
 #include "bootcheck.h"
-#include "bootcheck_gui.h"   /* the reading, the sentences and the words shared with the report item and srs-gui's page */
+#include "bootcheck_share.h"   /* the reading, the sentences and the words shared with the report item and srs-gui's page */
 #undef bc_dirs
 #include <sys/file.h>
 #include <sys/resource.h>
