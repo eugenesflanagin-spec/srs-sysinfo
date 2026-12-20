@@ -614,6 +614,58 @@ static void t_collect_user_live(void)
     env_amd("proc-amd");
 }
 
+/* 4.3 final review (X7): the cut of an over-long text falls on a space, so an identifier at the cut (a resume=UUID=...
+   value) is never stored as a fragment the redaction cannot know; the checksum of the whole still follows. A text with no
+   space before the cut keeps none of its start */
+static void t_collect_cmdline_cut(void)
+{
+    env_amd("proc-amd");
+    static const char *const uuid = "1a2b3c4d-5e6f-4a1b-8c9d-0123456789ab";   /* made up */
+    char dir[400], line[1200], want[BC_VAL];
+    size_t o;
+    snprintf(dir, sizeof dir, "%s/proc-cut", scratch());
+    putf(dir, "cpuinfo", "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: Made-Up CPU\n");
+    /* the UUID starts near byte 110: about half of its 36 characters lie before the cut at byte 128 */
+    o = (size_t)snprintf(line, sizeof line, "BOOT_IMAGE=/vmlinuz-linux root=/dev/mapper/root rw");
+    while (o + 1 + strlen("resume=UUID=") < 110 - 4) o += (size_t)snprintf(line + o, sizeof line - o, " o=1");
+    while (o + 1 + strlen("resume=UUID=") < 110) o += (size_t)snprintf(line + o, sizeof line - o, " q");
+    snprintf(want, sizeof want, "%s", line);
+    CHECK(o + 1 + strlen("resume=UUID=") < BC_VAL - 32 && o + 1 + strlen("resume=UUID=") + 36 > BC_VAL - 32, "fixture: the UUID lies across the cut (it starts at byte %zu)", o + 1 + strlen("resume=UUID="));
+    o += (size_t)snprintf(line + o, sizeof line - o, " resume=UUID=%s quiet splash loglevel=3 nowatchdog made_up_option=1\n", uuid);
+    CHECK(o > BC_VAL, "fixture: longer than an item holds");
+    putf(dir, "cmdline", line);
+    setenv("SRS_TEST_BOOTCHECK_PROC", dir, 1);
+    bc_snap *s = newsnap();
+    bc_collect_user(s);
+    const bc_item *c = bc_snap_get(s, "os.cmdline");
+    const char *cut = c ? strstr(c->val, "... (cut, check ") : NULL;
+    CHECK(c && c->ok && cut, "cut with its checksum (\"%s\")", c ? c->val : "");
+    CHECK(c && !strstr(c->val, "1a2b3c4d") && !strstr(c->val, "resume="), "no part of the UUID (or of its option) is kept (\"%s\")", c ? c->val : "");
+    CHECK(cut && (size_t)(cut - c->val) == strlen(want) && !strncmp(c->val, want, strlen(want)), "the start is kept up to the last whole option (\"%s\")", c ? c->val : "");
+    CHECK(cut && strlen(cut) == strlen("... (cut, check 00000000)") && strspn(cut + 16, "0123456789abcdef") == 8 && !strcmp(cut + 24, ")"),
+          "the checksum suffix is whole (\"%s\")", cut ? cut : "");
+    free(s);
+    /* one option of 200 characters: no space to cut at, so none of it is kept */
+    memset(line, 'a', 200); snprintf(line + 200, sizeof line - 200, "\n");
+    putf(dir, "cmdline", line);
+    s = newsnap();
+    bc_collect_user(s);
+    c = bc_snap_get(s, "os.cmdline");
+    CHECK(c && c->ok && !strncmp(c->val, "... (cut, check ", 16) && strlen(c->val) == 25, "no space before the cut: only the note and the checksum (\"%s\")", c ? c->val : "");
+    free(s);
+    /* a cut that falls exactly between two options keeps every whole option before it */
+    o = 0;
+    for (int i = 0; i < 40; i++) o += (size_t)snprintf(line + o, sizeof line - o, "%sabc=%03d", i ? " " : "", i);   /* 7 characters and a space: byte 127 is a space */
+    snprintf(line + o, sizeof line - o, "\n");
+    putf(dir, "cmdline", line);
+    s = newsnap();
+    bc_collect_user(s);
+    c = bc_snap_get(s, "os.cmdline");
+    CHECK(c && c->ok && strstr(c->val, " abc=015... (cut, check ") && !strstr(c->val, "abc=016"), "a cut between two options keeps the 16 whole ones (\"%s\")", c ? c->val : "");
+    free(s);
+    env_amd("proc-amd");
+}
+
 static void t_collect_user_no_service(void)
 {
     env_amd("proc-amd");
@@ -1544,6 +1596,58 @@ static void t_render(void)
     free(now); free(good); free(prev);
 }
 
+/* 4.3 final review (X3): the previous start-up's journal text (the sentence with its waiting unit, client and detail, the
+   why, the last warnings) is masked like the Problems page masks it - IP addresses and the user's name too - in the text,
+   the JSON and the notification; a changed item's value is not (a dotted version such as 1.3.0.1 is no address) */
+static void t_journal_text_masked(void)
+{
+    bc_snap *now = newsnap(), *good = newsnap();
+    bc_diffs *d = calloc(1, sizeof *d);
+    char title[256], body[2048];
+    int keep = srs_redact;
+    setenv("SRS_TEST_EXPLAIN_USER", "MYUSER", 1);
+    now->parts = good->parts = BC_PART_ROOT | BC_PART_USER;
+    now->parts |= BC_PART_END;
+    bc_snap_set(now, "bios.version", BC_PART_ROOT, 1, "1.3.0.1");
+    bc_snap_set(good, "bios.version", BC_PART_ROOT, 1, "1.2.0.3");
+    diff_add(d, "bios.version", BC_D_CHANGED, "1.2.0.3", "1.3.0.1");
+    now->end.cls = BE_UNFINISHED; now->end.from_root = 1; now->end.kind = RH_POWEROFF;
+    snprintf(now->end.waiting, sizeof now->end.waiting, "home-MYUSER.mount");
+    snprintf(now->end.client, sizeof now->end.client, "MYUSER");
+    snprintf(now->end.detail, sizeof now->end.detail, "nfs: server 192.0.2.7 not responding");
+    now->end.ntail = 2;
+    snprintf(now->end.tail[0], sizeof now->end.tail[0], "sshd: Failed password for MYUSER from 192.0.2.44 port 22 ssh2");
+    snprintf(now->end.tail[1], sizeof now->end.tail[1], "mount: /home/MYUSER/nas: connection to 2001:db8::17 timed out");
+    for (int pass = 0; pass < 2; pass++) {
+        srs_redact = pass == 0;
+        char *t = render_text(now, good, NULL), *j = json_text(now, good, NULL);
+        bc_notify_text(now, d, 1, title, sizeof title, body, sizeof body);
+        bc_redact(body, sizeof body);   /* as the login step does before it hands the text over */
+        if (pass == 0) {
+            CHECK(!strstr(t, "MYUSER") && !strstr(t, "192.0.2.") && !strstr(t, "2001:db8"), "text, identifiers hidden: no user name, no IP address:\n%s", t);
+            CHECK(strstr(t, "waiting for was home-XXXXXX.mount") && strstr(t, "Failed password for XXXXXX from XXX.X.X.XX port 22") && strstr(t, "/home/XXXXXX/nas"),
+                  "text: the lines are there, masked:\n%s", t);
+            CHECK(!strstr(j, "MYUSER") && !strstr(j, "192.0.2.") && !strstr(j, "2001:db8"), "json, identifiers hidden: no user name, no IP address: %s", j);
+            CHECK(strstr(j, "\"waiting\":\"home-XXXXXX.mount\"") && strstr(j, "\"client\":\"XXXXXX\"") && strstr(j, "\"detail\":\"nfs: server XXX.X.X.X not responding\"")
+                  && strstr(j, "Failed password for XXXXXX from XXX.X.X.XX port 22"), "json: the end object's strings, masked: %s", j);
+            CHECK(!strstr(body, "MYUSER") && strstr(body, "waiting for was home-XXXXXX.mount"), "notification body: the sentence, masked (\"%s\")", body);
+        } else {
+            CHECK(strstr(t, "waiting for was home-MYUSER.mount") && strstr(t, "Failed password for MYUSER from 192.0.2.44 port 22") && strstr(t, "2001:db8::17"),
+                  "text, identifiers shown: readable:\n%s", t);
+            CHECK(strstr(j, "\"waiting\":\"home-MYUSER.mount\"") && strstr(j, "\"detail\":\"nfs: server 192.0.2.7 not responding\"") && strstr(j, "from 192.0.2.44 port"),
+                  "json, identifiers shown: readable: %s", j);
+            CHECK(strstr(body, "waiting for was home-MYUSER.mount"), "notification body, identifiers shown (\"%s\")", body);
+        }
+        /* a changed item's value is a setting, not journal text: a dotted version stays in both */
+        CHECK(strstr(t, "1.3.0.1") && strstr(t, "1.2.0.3") && strstr(j, "\"was\":\"1.2.0.3\",\"now\":\"1.3.0.1\"") && strstr(body, "1.3.0.1 (was 1.2.0.3)"),
+              "pass %d: the changed BIOS version 1.3.0.1 (was 1.2.0.3) is readable in the text, the JSON and the notification (\"%s\")", pass, body);
+        free(t); free(j);
+    }
+    srs_redact = keep;
+    unsetenv("SRS_TEST_EXPLAIN_USER");
+    free(d); free(now); free(good);
+}
+
 /* the readers make no folder (the [bootcheck] item, a report run as root with the user's HOME): nothing stored, nothing made */
 static void t_readers_make_no_folders(void)
 {
@@ -1844,6 +1948,8 @@ int main(void)
     t_collect_root_sparse();
     t_collect_root_expo_unread();
     t_collect_user_live();
+    t_collect_cmdline_cut();
+    t_journal_text_masked();   /* (after SRS_TESTING=1: the user's name is the made-up one) */
     t_collect_user_no_service();
     t_collect_user_intel();
     t_settle_cap();

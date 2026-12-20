@@ -239,35 +239,79 @@ static int hx(char c) { return isxdigit((unsigned char)c) != 0; }
 static int an(char c) { return isalnum((unsigned char)c) != 0; }
 static void mask(char *p, size_t n) { size_t i; for (i = 0; i < n; i++) if (an(p[i])) p[i] = 'X'; }
 
-/* MAC: six hex pairs with the same ':' or '-' separator, not part of a longer run */
-static int is_mac(const char *c, size_t i, size_t l)
+/* 4.3 final review (X8): systemd writes a '-' inside a unit name as the four characters \x2d ("luks\x2d<UUID>", a MAC in a
+   device unit); the journal's JSON doubles that backslash and tj_text gives it back as one, so this is what the text holds.
+   esc_at: such an escape begins at c[k]. esc_before: one ends right in front of c[i] (a word starts after it) */
+static int esc_at(const char *c, size_t k, size_t l) { return k + 4 <= l && c[k] == '\\' && c[k + 1] == 'x' && c[k + 2] == '2' && (c[k + 3] == 'd' || c[k + 3] == 'D'); }
+static int esc_before(const char *c, size_t i) { return i >= 4 && esc_at(c, i - 4, i); }
+
+/* MAC: six hex pairs with the same ':' or '-' separator (the '-' also as \x2d, X8), not part of a longer run.
+   Returns its length (17, or 37 with escaped separators), 0 = no MAC here; *sl = the separator's length */
+static size_t is_mac(const char *c, size_t i, size_t l, size_t *sl)
 {
+    size_t n, k = i;
+    int g, esc;
     char sep;
-    int g;
     if (i + 17 > l || !hx(c[i]) || !hx(c[i + 1])) return 0;
+    esc = esc_at(c, i + 2, l);
     sep = c[i + 2];
-    if (sep != ':' && sep != '-') return 0;
+    if (!esc && sep != ':' && sep != '-') return 0;
+    n = esc ? 4 : 1;
+    if (i + 12 + 5 * n > l) return 0;
     for (g = 0; g < 6; g++) {
-        size_t k = i + (size_t)g * 3;
         if (!hx(c[k]) || !hx(c[k + 1])) return 0;
-        if (g < 5 && c[k + 2] != sep) return 0;
+        k += 2;
+        if (g < 5) { if (esc ? !esc_at(c, k, l) : c[k] != sep) return 0; k += n; }
     }
-    if (i && (hx(c[i - 1]) || c[i - 1] == sep)) return 0;
-    if (i + 17 < l && (hx(c[i + 17]) || c[i + 17] == sep)) return 0;
-    return 1;
+    /* in front: no hex digit and not the separator; an escaped '-' in front of a ':' or '-' MAC is a word start */
+    if (esc ? i && (hx(c[i - 1]) || esc_before(c, i)) : i && (hx(c[i - 1]) || c[i - 1] == sep) && !esc_before(c, i)) return 0;
+    if (k < l && (hx(c[k]) || (esc ? esc_at(c, k, l) : c[k] == sep))) return 0;
+    *sl = n;
+    return k - i;
 }
 
-static int is_uuid(const char *c, size_t i, size_t l)
+/* UUID: 8-4-4-4-12 hex digits, each '-' as it is or as \x2d (X8), a whole word. Returns its length (36 to 48), 0 = none
+   here; norm (37 bytes) gets the plain 8-4-4-4-12 form, for known_guid */
+static size_t is_uuid(const char *c, size_t i, size_t l, char *norm)
 {
     static const int grp[] = { 8, 4, 4, 4, 12 };
-    size_t k = i;
+    size_t k = i, o = 0;
     int g, j;
-    if (i + 36 > l || (i && an(c[i - 1]))) return 0;
+    if (i + 36 > l || (i && an(c[i - 1]) && !esc_before(c, i))) return 0;
     for (g = 0; g < 5; g++) {
-        for (j = 0; j < grp[g]; j++, k++) if (!hx(c[k])) return 0;
-        if (g < 4) { if (c[k] != '-') return 0; k++; }
+        for (j = 0; j < grp[g]; j++, k++) { if (k >= l || !hx(c[k])) return 0; norm[o++] = c[k]; }
+        if (g < 4) {
+            if (k < l && c[k] == '-') k++;
+            else if (esc_at(c, k, l)) k += 4;
+            else return 0;
+            norm[o++] = '-';
+        }
     }
-    return k >= l || !an(c[k]);
+    norm[o] = 0;
+    return k >= l || !an(c[k]) ? k - i : 0;
+}
+/* a UUID's hex digits become X; its separators (plain or escaped) stay as they are */
+static void mask_uuid(char *p, size_t n)
+{
+    size_t k;
+    for (k = 0; k < n; k++) {
+        if (esc_at(p, k, n)) k += 3;
+        else if (an(p[k])) p[k] = 'X';
+    }
+}
+
+/* 4.3 final review (X2): a network device named after its MAC address (systemd's enx<MAC>, wlx<MAC>, wwx<MAC>: 12 hex
+   digits right after, a whole word) - in a device column from /proc/interrupts, an interrupt note, a unit name. The MAC
+   rule wants separators between the pairs, so it passes "enx001122334455" as it is; here the maker's half stays and the
+   other six digits are masked, as a MAC is. One rule for every text that is redacted (irq_mask_mac_names, irq_map.c, is
+   the same rule for code that must not link this file) */
+static int is_macname(const char *c, size_t i, size_t l)
+{
+    size_t k;
+    if (i + 15 > l || (strncmp(c + i, "enx", 3) && strncmp(c + i, "wlx", 3) && strncmp(c + i, "wwx", 3))) return 0;
+    if (i && an(c[i - 1]) && !esc_before(c, i)) return 0;
+    for (k = 3; k < 15; k++) if (!hx(c[i + k])) return 0;
+    return i + 15 >= l || !an(c[i + 15]);
 }
 
 /* GUIDs that are published constants (GPT partition types, EFI variable vendors, firmware WMI
@@ -332,8 +376,15 @@ static char *redact_dup(const char *s)
     l = strlen(s);
     if (redact_oom_test() || !(c = strdup(s))) { errno = ENOMEM; return NULL; }
     for (i = 0; i < l; i++) {
-        if (is_mac(c, i, l)) { mask(c + i + 9, 8); i += 16; hit = 1; }
-        else if (is_uuid(c, i, l)) { if (!known_guid(c + i)) { mask(c + i, 36); hit = 1; } i += 35; }
+        char norm[37];
+        size_t n, sl;
+        if ((n = is_mac(c, i, l, &sl))) {   /* the last three pairs; the separators stay */
+            int g;
+            for (g = 3; g < 6; g++) mask(c + i + (size_t)g * (2 + sl), 2);
+            i += n - 1; hit = 1;
+        }
+        else if ((n = is_uuid(c, i, l, norm))) { if (!known_guid(norm)) { mask_uuid(c + i, n); hit = 1; } i += n - 1; }
+        else if (is_macname(c, i, l)) { mask(c + i + 9, 6); i += 14; hit = 1; }
     }
     for (k = 0; k < g_nrx; k++) {
         size_t vl = strlen(g_rx[k]);

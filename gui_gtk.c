@@ -8477,6 +8477,7 @@ static void cycler_changed(int running)
     load_ui_update();
 }
 static void cycler_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "core-cycler", NULL) : NULL); }
+static int cycler_redact(void) { return g_opt_redact; }   /* the Core Cycler's saved summary follows Options > Redact */
 /* 4.0 A: what the CO Search tab needs of this window (co_search_gui.h). Another process's bench.lock is NOT refused here: the tab's Start asks
    first (lg_ask), as the matrix says; the other loads of this window are */
 static int co_may_start(GtkWindow *parent, char *why, size_t n)
@@ -8569,7 +8570,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
         if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
         gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
     } else if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
-        static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide, clip_redacted, cycler_menu_copy };
+        static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide, clip_redacted, cycler_menu_copy, cycler_redact };
         GtkWidget *cy, *ctl;
         cycler_tab_hooks(&h);
         cy = cycler_tab_build();
@@ -10179,6 +10180,18 @@ static gboolean tab_dump(gpointer d)
         g_string_free(b, TRUE);
     }
     fclose(f);
+    {   /* 4.3 final review X2 (tests, SRS_TESTING=1): SRS_TEST_TAB_COPY=<file> - the tab's Copy, as its button does it
+           (copy_all: Options > Redact), then what is on the clipboard (this process owns it) into the file */
+        const char *ts = getenv("SRS_TESTING"), *cp = getenv("SRS_TEST_TAB_COPY");
+        if (ts && !strcmp(ts, "1") && cp && (f = fopen(cp, "w"))) {
+            char *c;
+            copy_all(t);
+            c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+            fprintf(f, "%s\n", c ? c : "(empty)");
+            g_free(c);
+            fclose(f);
+        }
+    }
     if (getenv("SRS_TEST_TAB_HOLD")) return G_SOURCE_REMOVE;   /* the test takes a screenshot, then ends SRS itself */
     exit(0);
     return G_SOURCE_REMOVE;

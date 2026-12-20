@@ -71,9 +71,10 @@ static const char *HELP =
     "       [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]\n"
     "        CPU burn-in with a temperature limit (default 10 s, limit 90 C); optional memory, sync and disk-write loads\n"
     "  cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle]\n"
-    "        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
+    "        [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]\n"
     "        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which\n"
-    "        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short\n"
+    "        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
+    "        identifiers are hidden in its report and saved summary unless --no-redact\n"
     "  co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]\n"
     "            [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status\n"
     "            |  co-search --check-write CORE\n"
@@ -805,7 +806,7 @@ static int cmd_cycle(int argc, char **argv)
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             puts("usage: sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]\n"
-                 "                             [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
+                 "                             [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]\n"
                  "  Core Cycler: tests one physical core at a time under checked single-thread loads (the rest of the CPU idles),\n"
                  "  and says which core is not stable at its Curve Optimizer / voltage setting. A wrong result, a load that\n"
                  "  stops responding, a machine-check error the kernel logs or a crash fails that core.\n"
@@ -816,6 +817,8 @@ static int cmd_cycle(int argc, char **argv)
                  "  --cores     only these cores, in this order (\"Core N\" as the report names them; default every core)\n"
                  "  --resume    continue a run that a crash or a closed SRS cut short\n"
                  "  --skip-late-wait  do not wait at the end for late errors\n"
+                 "  --no-redact keep identifiers in the report and in the summary it saves (hidden by default: a network device\n"
+                 "              named after its MAC address in a core's interrupt note keeps only the maker's half)\n"
                  "  Starts at once when no other SRS load runs (--yes starts anyway). Ctrl+C stops it and keeps the results so far.\n"
                  "  Exit codes: 0 no core failed, 1 a core failed, 130 stopped, 2 not started / usage error.");
             puts(g_risk);
@@ -848,7 +851,7 @@ static int cmd_cycle(int argc, char **argv)
         else if (!strcmp(a, "--loads") && v) { loadlist = v; i++; }
         else if (!strcmp(a, "--cores") && v) { cores = v; i++; }
         else return cycle_usage("[--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] "
-                                "[--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]");
+                                "[--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]");
     }
     if (minutes && preset_set) return cycle_usage("use either --preset or --minutes, not both");
     if (minutes) { c.preset = CC_CUSTOM; c.minutes = minutes; }
@@ -9797,7 +9800,7 @@ int srs_cli_main(int argc, char **argv)
         }
     }
     if (!strcmp(cmd, "burn")) return cmd_burn(argc, argv);
-    if (!strcmp(cmd, "cycle")) return cmd_cycle(argc, argv);
+    if (!strcmp(cmd, "cycle")) { srs_redact = redact_opt != 0; return cmd_cycle(argc, argv); }   /* 4.3: its report and saved summary hide identifiers unless --no-redact */
     if (!strcmp(cmd, "co-search")) return cmd_co_search(argc, argv);
     if (!strcmp(cmd, "memtest")) { srs_redact = redact_opt != 0; return cmd_memtest(argc, argv); }   /* the saved report is redacted unless --no-redact */
     if (!strcmp(cmd, "bench") || !strcmp(cmd, "ipi") || !strcmp(cmd, "latency")) return cmd_bench(argc, argv);

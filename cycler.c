@@ -1443,7 +1443,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         if (r->irq_note[0]) {   /* 4.3 Task 29: the row's interrupt note (this run or its record) */
             char note[sizeof r->irq_note];
             snprintf(note, sizeof note, "%s", r->irq_note);
-            if (srs_redact) irq_mask_mac_names(note);   /* a device named after its MAC (so_t's own rule wants ':' or '-') */
+            if (srs_redact) irq_mask_mac_names(note);   /* a device named after its MAC (4.3 final review: so_t's redaction has the same rule now; kept for a link whose so_* is a stand-in) */
             so_t(o, C_GRAY, "        Interrupts: ");
             so_t(o, C_GRAY, note);
             so_par(o);

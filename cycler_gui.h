@@ -31,6 +31,8 @@ typedef struct {
     void (*copy_text)(const char *text);
     /* tests only: Menu > Copy This Tab activated as its click does; 1 = the entry was there */
     int (*menu_copy)(void);
+    /* 1 = Options > Redact is on: the summary file a run saves hides identifiers, as Copy report does (NULL = off) */
+    int (*redact)(void);
 } cycler_hooks;
 
 void cycler_tab_hooks(const cycler_hooks *h);

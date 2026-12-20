@@ -255,5 +255,36 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     rm -rf "$SMU"
 else echo "  skip  the CO through the test service (no srs-burnerd test build / fake-sysfs.so next to SYSREPORT-SEARCH)"; fi
 
+echo "== 4.3 final review X2/C9: a network device named after its MAC in the interrupt note - hidden unless --no-redact"
+# a record cut short on the last core (another boot); core 0 passed with a note that names enx<MAC> (made up). --resume
+# marks core 1 failed and ends: the printed report, the summary it saves and the [core-cycler] item of a saved report
+x2rec() {
+cat >|"$XDG_STATE_HOME/srs/core-cycler-run.json" <<'J'
+{"srs_core_cycler":1,"state":"running","pid":999999,"boot_id":"00000000-0000-0000-0000-000000000000","btime":"1","end_why":"","preset":0,"minutes":10,"loads":1,"threads":0,"ncores":0,"cores":[],"round":1,"phase":0,"cur_core":1,"cur_load":0,"cur_thread_step":0,"shared_mce":0,"other_mce":0,"errors_checked":1,"late_skipped":0,"errors_why":"","rows":[
+{"core":0,"state":2,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":5000,"max_temp_c":60,"late":0,"aborts":0,"why":"","irq_note":"core 0 also handled most of the enx02005e123456 interrupts during this test (41,000) - results on this core can be a little lower"},
+{"core":1,"state":1,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":4900,"max_temp_c":61,"late":0,"aborts":0,"why":""}]}
+J
+}
+mkdir -p "$XDG_STATE_HOME/srs"
+x2rec; out=$(run --resume --skip-late-wait); rc=$?
+sum=$(sed -n 's/^Summary saved to //p' <<<"$out" | head -1)
+[ $rc = 1 ] && grep -qF "Interrupts: core 0 also handled most of the enx02005eXXXXXX interrupts" <<<"$out" && ! grep -qF 123456 <<<"$out" \
+    && ok "cycle (no switch): the printed note keeps only the maker's half (enx02005eXXXXXX)" || bad "cycle, default: rc=$rc: $(grep -F Interrupts <<<"$out")"
+[ -n "$sum" ] && grep -qF "most of the enx02005eXXXXXX interrupts" "$sum" && ! grep -qF 123456 "$sum" \
+    && ok "  ... and so does the summary it saved" || bad "cycle, default: the summary: $(grep -F Interrupts "$sum" 2>/dev/null)"
+out=$("$BIN" '-save=[core-cycler]=STDOUT' 2>&1 </dev/null)
+grep -qF "most of the enx02005eXXXXXX interrupts" <<<"$out" && ! grep -qF 123456 <<<"$out" && ok "the [core-cycler] item of a saved report: masked" || bad "[core-cycler] saved: $(grep -F Interrupts <<<"$out")"
+out=$("$BIN" '-save=[core-cycler]=STDOUT' --no-redact 2>&1 </dev/null)
+grep -qF "most of the enx02005e123456 interrupts" <<<"$out" && ok "  ... with --no-redact: the full name" || bad "[core-cycler] saved --no-redact: $(grep -F Interrupts <<<"$out")"
+x2rec; out=$(run --resume --skip-late-wait --no-redact); rc=$?
+sum=$(sed -n 's/^Summary saved to //p' <<<"$out" | head -1)
+[ $rc = 1 ] && grep -qF "Interrupts: core 0 also handled most of the enx02005e123456 interrupts" <<<"$out" \
+    && ok "cycle --no-redact: the device's full name (the user decides)" || bad "cycle --no-redact: rc=$rc: $(grep -F Interrupts <<<"$out")"
+[ -n "$sum" ] && grep -qF "most of the enx02005e123456 interrupts" "$sum" && ok "  ... and in the summary it saved" || bad "cycle --no-redact: the summary: $(grep -F Interrupts "$sum" 2>/dev/null)"
+out=$(run --help)
+grep -qF -- "[--skip-late-wait] [--no-redact] [--yes]" <<<"$out" && grep -qF -- "--no-redact" <<<"$(grep -v '^usage\|^   ' <<<"$out")" \
+    && ok "cycle --help lists --no-redact and says what it does" || bad "cycle --help: $(grep -F -- redact <<<"$out")"
+rm -f "$XDG_STATE_HOME/srs/core-cycler-run.json"
+
 [ $fail = 0 ] && echo "ALL OK" || echo "FAILED"
 exit $fail

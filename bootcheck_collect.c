@@ -183,14 +183,20 @@ static void putf(bc_snap *s, const char *key, int part, const char *fmt, ...)
     bc_snap_set(s, key, part, 1, v);
 }
 
-/* a text longer than an item holds: its start and a checksum of the whole, so a change past the cut is still seen */
+/* a text longer than an item holds: its start and a checksum of the whole, so a change past the cut is still seen.
+   4.3 final review (X7): the cut falls on a space - the start is kept up to its last whole word - so an identifier at the
+   cut (resume=UUID=..., a serial) is never stored as a fragment, which the redaction could not know; a text with no
+   space before the cut keeps none of its start */
 static void fit(const char *in, char *out, size_t n)
 {
-    size_t l = strlen(in);
+    size_t l = strlen(in), k = n > 32 ? n - 32 : 0;
     unsigned h = 2166136261u;
     if (l < n) { snprintf(out, n, "%s", in); return; }
     for (size_t i = 0; i < l; i++) h = (h ^ (unsigned char)in[i]) * 16777619u;
-    snprintf(out, n, "%.*s... (cut, check %08x)", (int)(n > 32 ? n - 32 : 0), in, h);
+    if (k > l) k = l;
+    if (k < l && in[k] != ' ') while (k && in[k - 1] != ' ') k--;   /* inside a word: back to its start */
+    while (k && in[k - 1] == ' ') k--;
+    snprintf(out, n, "%.*s... (cut, check %08x)", (int)k, in, h);
 }
 
 /* ---- /proc/cpuinfo ----------------------------------------------------------------------------------------------- */

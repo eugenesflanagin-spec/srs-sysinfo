@@ -355,7 +355,13 @@ static void finish_run(int gui)
     cc_tick(&G.st);   /* running is 0: the final record has been written */
     G.mine = 0;
     G.have = 1;
-    if (cc_save_summary(&G.st, &G.cfg, G.saved, sizeof G.saved)) G.saved[0] = 0;
+    {   /* the summary is a file the user may share: masked when Options > Redact is on, like Copy report (the flag is
+           set around the call and put back, as the window's Copy does; main thread only) */
+        int was = srs_redact;
+        srs_redact = H.redact ? H.redact() : 0;
+        if (cc_save_summary(&G.st, &G.cfg, G.saved, sizeof G.saved)) G.saved[0] = 0;
+        srs_redact = was;
+    }
     if (gui && H.changed) H.changed(0);
     if (gui) refresh();
 }
@@ -776,6 +782,10 @@ static void tdump(void)
     if (G.copied) {
         char *c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
         fprintf(g_tlog, "clipboard: %zu bytes%s\n", c ? strlen(c) : (size_t)0, c && strstr(c, "Core Cycler") && strstr(c, "Verdict") ? " (the Core Cycler report)" : "");
+        {   /* (4.3 final review X2) the clipboard's interrupt notes, as Options > Redact left them */
+            const char *q = c;
+            while (q && (q = strstr(q, "Interrupts: "))) { fprintf(g_tlog, "clipboard-note: %.*s\n", (int)strcspn(q, "\n"), q); q += 12; }
+        }
         g_free(c);
     }
     if (GTK_IS_WINDOW(top)) {

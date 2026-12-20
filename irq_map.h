@@ -31,7 +31,7 @@ int  irq_core_note(const irq_snap *a, const irq_snap *b, int cpu, char *out, siz
 /* the same note naming the caller's core: "core 4 (CPU 9) also handled ..." when core != cpu, else exactly irq_core_note's
    text ("core 9 ..."); core < 0 = the CPU's number alone */
 int  irq_core_note_at(const irq_snap *a, const irq_snap *b, int cpu, int core, char *out, size_t n);
-/* a network device named after its MAC (enx001122334455, wlx...): the last 6 hex digits become X (the maker's half is
+/* a network device named after its MAC (enx001122334455, wlx..., wwx...): the last 6 hex digits become X (the maker's half is
    kept), in place; the callers do it when srs_redact (sec_cpu.c's [irqmap] item, cycler.c's interrupt note) */
 void irq_mask_mac_names(char *s);
 #define IRQ_NOTE_RATE 1000.0             /* per second on that core, on average over the step */

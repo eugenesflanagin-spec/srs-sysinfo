@@ -524,6 +524,45 @@ static void t_be_tail_limit(void)
     fx_free(&x);
 }
 
+/* 4.3 final review (X7, X8): a tail line is cut at a space, so an identifier at the cut is never left as a fragment (the
+   redaction only knows whole ones); a long escaped unit name keeps its whole name, so the UUID in it can be masked */
+#define T_UUID "1a2b3c4d-5e6f-4a1b-8c9d-0123456789ab"   /* made up */
+#define T_LUKS "systemd-cryptsetup@luks\\x2d1a2b3c4d\\x2d5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab.service"   /* as tj_text gives it */
+static void t_be_tail_cut(void)
+{
+    fx x;
+    be_result r;
+    char line[1200], msg[400];
+    size_t o = 0, lim = sizeof r.tail[0] - 1;
+    fx_load(&x, "no_shutdown");
+    fx_set(&x.tail, "");
+    /* "made-up-daemon: " and words up to the byte where a UUID then straddles the limit (20 of its 36 characters fit) */
+    o = (size_t)snprintf(msg, sizeof msg, "resume device");
+    while (strlen("made-up-daemon: ") + o + 1 + strlen("UUID=") + 20 < lim) o += (size_t)snprintf(msg + o, sizeof msg - o, " w");
+    snprintf(msg + o, sizeof msg - o, " UUID=" T_UUID " did not show up in time");
+    snprintf(line, sizeof line, "{\"__REALTIME_TIMESTAMP\":\"%lld\",\"_BOOT_ID\":\"" PREVID "\",\"MESSAGE\":\"%s\",\"SYSLOG_IDENTIFIER\":\"made-up-daemon\",\"PRIORITY\":\"3\"}\n",
+             E_US - 30000000LL, msg);
+    fx_add(&x.tail, line);
+    /* a short line is not touched; a unit name longer than 63 characters stays whole (journal JSON doubles the backslash) */
+    snprintf(line, sizeof line, "{\"__REALTIME_TIMESTAMP\":\"%lld\",\"_BOOT_ID\":\"" PREVID "\",\"MESSAGE\":\"short warning, whole\",\"SYSLOG_IDENTIFIER\":\"made-up-daemon\",\"PRIORITY\":\"4\"}\n",
+             E_US - 20000000LL);
+    fx_add(&x.tail, line);
+    snprintf(line, sizeof line, "{\"__REALTIME_TIMESTAMP\":\"%lld\",\"_BOOT_ID\":\"" PREVID "\",\"MESSAGE\":\"Failed with result 'timeout'.\","
+             "\"_SYSTEMD_UNIT\":\"systemd-cryptsetup@luks\\\\x2d1a2b3c4d\\\\x2d5e6f\\\\x2d4a1b\\\\x2d8c9d\\\\x2d0123456789ab.service\",\"PRIORITY\":\"3\"}\n", E_US - 10000000LL);
+    fx_add(&x.tail, line);
+    fx_run(&x, &r);
+    CHECK(r.ntail == 3, "tail cut: three lines, got %d", r.ntail);
+    if (r.ntail == 3) {
+        size_t l = strlen(r.tail[0]);
+        CHECK(!strstr(r.tail[0], "1a2b3c4d") && !strstr(r.tail[0], "UUID="), "a line cut inside a UUID keeps no part of it (got ... \"%s\")", l > 40 ? r.tail[0] + l - 40 : r.tail[0]);
+        CHECK(l > 150 && l <= lim && !strcmp(r.tail[0] + l - 4, " w w") && !strncmp(r.tail[0], "made-up-daemon: resume device w w", 33),
+              "  ... it ends at the last whole word before the limit (%zu bytes, ends \"%s\")", l, l > 8 ? r.tail[0] + l - 8 : r.tail[0]);
+        CHECK(!strcmp(r.tail[1], "made-up-daemon: short warning, whole"), "a short line is kept as it is (got \"%s\")", r.tail[1]);
+        CHECK(!strcmp(r.tail[2], T_LUKS ": Failed with result 'timeout'."), "a long escaped unit name is whole (got \"%s\")", r.tail[2]);
+    }
+    fx_free(&x);
+}
+
 /* a file whose last line ends "\r" with no "\n" (each line's "\r" is cut; the reading ends) */
 static void t_be_crlf(void)
 {
@@ -1086,6 +1125,7 @@ int main(void)
     t_be_rasdaemon();
     t_be_client();
     t_be_tail_limit();
+    t_be_tail_cut();
     t_be_crlf();
     t_be_broken_json();
     t_be_short_crash();

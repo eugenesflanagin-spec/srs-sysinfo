@@ -465,6 +465,38 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     rm -rf "$R/proc/4242" "$SMU"
 else echo "  skip  the CO through the test service (no srs-burnerd test build / fake-sysfs.so next to SRS-GUI)"; fi
 
+echo "== 4.3 final review X2: a network device named after its MAC in a row's interrupt note; Copy report and the saved summary follow Options > Redact"
+# a record cut short on the last core, core 0 passed with a note that names enx<MAC> (made up); Resume ends the run, which
+# saves the summary. The tab itself shows the name (the panel is not a report); what leaves it is masked when Redact is on
+x2rec() {
+cat >|"$REC" <<'J'
+{"srs_core_cycler":1,"state":"running","pid":999999,"boot_id":"00000000-0000-0000-0000-000000000000","btime":"1","end_why":"","preset":0,"minutes":10,"loads":1,"threads":0,"ncores":0,"cores":[],"round":1,"phase":0,"cur_core":1,"cur_load":0,"cur_thread_step":0,"shared_mce":0,"other_mce":0,"errors_checked":1,"late_skipped":0,"errors_why":"","rows":[
+{"core":0,"state":2,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":5000,"max_temp_c":60,"late":0,"aborts":0,"why":"","irq_note":"core 0 also handled most of the enx02005e123456 interrupts during this test (41,000) - results on this core can be a little lower"},
+{"core":1,"state":1,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":4900,"max_temp_c":61,"late":0,"aborts":0,"why":""}]}
+J
+}
+x2run() {   # x2run TAG: the window on that record - Copy report, then Resume to the end (the summary is saved)
+    x2rec; rm -f "$HOME"/.cache/srs/core-cycler-*.txt
+    printf '%s\n' dump "press copy" dump "press resume" "wait-idle 30" "pause 1200" dump quit >|"$TMP/script-$1"
+    gui "$1" SRS_TEST_CONFIRM_ANSWER=yes
+    X2L=$TMP/gui-$1.log
+    X2S=$(ls "$HOME"/.cache/srs/core-cycler-*.txt 2>/dev/null | head -1)
+    grep -q "wait-idle 30: yes" "$X2L" && [ -n "$X2S" ] && grep -qF "Summary saved to $X2S" "$X2L" || bad "$1: the resumed run did not end with a saved summary: $(grep -E '^(status|wait-idle)' "$X2L" | tail -3)"
+}
+x2run x2on   # (the settings file of this test has no Redact line: on, the default)
+has "$X2L" "row 0 tip: Interrupts: core 0 also handled most of the enx02005e123456 interrupts" "Redact on: the tab's own tooltip shows the device's name (the panel is not masked)"
+grep -qF "clipboard-note: Interrupts: core 0 also handled most of the enx02005eXXXXXX interrupts" "$X2L" && ! grep -q '^clipboard-note:.*123456' "$X2L" \
+    && ok "Redact on: Copy report keeps only the maker's half (enx02005eXXXXXX)" || bad "Redact on: Copy report: $(grep '^clipboard-note' "$X2L" | head -2)"
+[ -n "$X2S" ] && grep -qF "most of the enx02005eXXXXXX interrupts" "$X2S" && ! grep -qF "123456" "$X2S" \
+    && ok "Redact on: the saved summary keeps only the maker's half" || bad "Redact on: the saved summary: $(grep -F Interrupts "$X2S" 2>/dev/null | head -2)"
+printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\nRedact Reports=0\nRedact Reports Default=3\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+x2run x2off
+grep -qF "clipboard-note: Interrupts: core 0 also handled most of the enx02005e123456 interrupts" "$X2L" \
+    && ok "Redact off: Copy report has the device's full name (the user decides)" || bad "Redact off: Copy report: $(grep '^clipboard-note' "$X2L" | head -2)"
+[ -n "$X2S" ] && grep -qF "most of the enx02005e123456 interrupts" "$X2S" \
+    && ok "Redact off: the saved summary has the full name" || bad "Redact off: the saved summary: $(grep -F Interrupts "$X2S" 2>/dev/null | head -2)"
+printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

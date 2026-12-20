@@ -67,5 +67,9 @@ const char *bc_end_source(const be_result *e);                     /* "(from srs
 void bc_not_compared_words(int n, char *out, size_t on);           /* "2 items were not compared: ..." ("" for 0) */
 /* identifiers hidden like the command's output (srs_redact on): fail closed, not checked = replaced */
 void bc_redact(char *s, size_t n);
+/* the same for text that comes from the previous start-up's journal (the ending's sentence with its waiting unit, client
+   and detail, the why, a line of the last warnings): bc_redact, then what the Problems page hides besides - IP addresses
+   and the user's name (ex_redact_more). Not for an item's value: a dotted version such as 1.3.0.1 is no address */
+void bc_redact_journal(char *s, size_t n);
 
 #endif

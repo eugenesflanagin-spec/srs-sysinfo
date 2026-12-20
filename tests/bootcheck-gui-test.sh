@@ -225,9 +225,12 @@ echo "== the last warnings: identifiers hidden in the text"
 fresh tail; stored "$END_LOST"; good
 { printf 'end.tail kernel: md/raid1: disk uuid 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d failed\n'
   printf 'end.tail kernel: r8169 eth0: link down on 0a:1b:2c:3d:4e:5f\n'
+  printf 'end.tail sshd: Failed password for MYUSER from 192.0.2.44 port 22 ssh2\n'   # (4.3 final review X3: an IP address and the user's name)
   [ ${#HOSTN} -ge 3 ] && printf 'end.tail %s systemd-journald: host %s lost its watchdog\n' "$HOSTN" "$HOSTN"; } >>"$C/boots/000002-$ID.snap"
-gui tail
-NT=3; [ ${#HOSTN} -ge 3 ] || NT=2
+gui tail SRS_TEST_EXPLAIN_USER=MYUSER
+NT=4; [ ${#HOSTN} -ge 3 ] || NT=3
+has 'tail-line sshd: Failed password for XXXXXX from XXX.X.X.XX port 22 ssh2' && ! grep -qE 'MYUSER|192\.0\.2\.' "$DUMP" \
+    && ok "X3: the IP address and the user's name are masked in the shown text, as on the Problems page" || bad "X3 tail line: $(grep '^tail-line sshd' "$DUMP")"
 has "tail $NT" && ok "tail: $NT lines" || bad "tail count: $(grep '^tail ' "$DUMP")"
 has 'tail-line kernel: md/raid1: disk uuid XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX failed' && ok "the made-up UUID is masked in the shown text" || bad "uuid line: $(grep '^tail-line' "$DUMP" | nohost)"
 grep -q '^tail-line kernel: r8169 eth0: link down on 0a:1b:2c:XX:XX:XX$' "$DUMP" && ok "the made-up MAC is masked" || bad "mac line: $(grep '^tail-line' "$DUMP" | nohost)"
@@ -235,6 +238,18 @@ if [ ${#HOSTN} -ge 3 ]; then
     grep -q '^tail-line .*systemd-journald: host .* lost its watchdog$' "$DUMP" && ! grep -qiF -- "$HOSTN" "$DUMP" \
         && ok "the host name is masked in the shown text (both places)" || bad "host line not masked (line kept in the scratch dump only)"
 fi
+
+fresh x3unit; stored 'end unfinished 1 2 1797590000000000 1797589990000000 -'; good
+printf 'end.waiting user@MYUSER.service\n' >>"$C/boots/000002-$ID.snap"
+gui x3unit SRS_TEST_EXPLAIN_USER=MYUSER
+grep -q '^ending .*did not finish: the last thing it was waiting for was user@XXXXXX\.service' "$DUMP" && ! grep -qF MYUSER "$DUMP" \
+    && ok "X3: the waiting unit in the ending's sentence has the user's name masked" || bad "X3 ending: $(grep '^ending' "$DUMP")"
+
+fresh x8unit; stored 'end unfinished 1 2 1797590000000000 1797589990000000 -'; good   # (X8: a UUID in an escaped unit name, through the stored file)
+printf 'end.waiting systemd-cryptsetup@luks\\x2d1a2b3c4d\\x2d5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab.service\n' >>"$C/boots/000002-$ID.snap"
+gui x8unit
+grep -qF 'waiting for was systemd-cryptsetup@luks\x2dXXXXXXXX\x2dXXXX\x2dXXXX\x2dXXXX\x2dXXXXXXXXXXXX.service' "$DUMP" && ! grep -qF 1a2b3c4d "$DUMP" \
+    && ok "X8: a UUID inside an escaped unit name (\\x2d for -) is masked in the ending's sentence" || bad "X8 ending: $(grep '^ending' "$DUMP")"
 
 echo "== the classic view, no --gui-new (what the notification's Open Boot Check starts)"
 fresh classic; stored; good
@@ -420,6 +435,30 @@ grep -q '^buttons=.*!irqall' "$DUMP" && ok "  ... with its Show all switch" || b
 grep -qF 'Showing the 10 busiest of 12 device interrupts.' "$DUMP" && ! grep -qF 't28madeup11' "$DUMP" && ok "  ... the 10 busiest at first" || bad "irq tab text: $(grep -E 't28|Showing' "$DUMP")"
 tabdump irqall irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $T28ENV SRS_TEST_IRQMAP_SHOW_ALL=1
 grep -qF 't28madeup11' "$DUMP" && ! grep -qF 'Showing the 10 busiest' "$DUMP" && ok "Show all switched on: every one of the 12" || bad "show all: $(grep -E 't28|Showing' "$DUMP")"
+
+echo "== 4.3 final review X2: a network device named after its MAC in Where Interrupts Land - the saved item and the tab's Copy follow Redact"
+IRQX=$TMP/proc-x2   # two made-up devices named after a MAC (enx with a queue name, wlx)
+mkdir -p "$IRQX/proc"
+{ printf '           CPU0       CPU1       CPU2       CPU3\n'
+  printf '  40:       9000          7          0          0  PCI-MSIX-0000:05:00.0 1-edge      enx02005e123456-TxRx-0\n'
+  printf '  41:       5000          7          0          0  PCI-MSI 524288-edge      wlx02005e654321\n'
+  printf 'LOC:          5          5          5          5   Local timer interrupts\n'; } >"$IRQX/proc/interrupts"
+X2ENV="SRS_TEST_PROC_ROOT=$IRQX SRS_TEST_SYSTEMCTL=$SRC/tests/irq_fixtures/fake-systemctl"
+if [ -n "$SRS" ] && [ -x "$SRS" ]; then
+    fresh save-x2
+    env $X2ENV timeout 60 "$SRS" '-save=[irqmap]=STDOUT' >"$TMP/x2-save" 2>"$TMP/x2-save.err" || bad "x2 save: exit $?"
+    grep -qF 'enx02005eXXXXXX' "$TMP/x2-save" && grep -qF 'wlx02005eXXXXXX' "$TMP/x2-save" && ! grep -qE '123456|654321' "$TMP/x2-save" \
+        && ok "-save=[irqmap] (no switch): the Device column keeps only the maker's half (enx02005eXXXXXX, wlx02005eXXXXXX)" || bad "x2 save: $(grep -E 'enx|wlx' "$TMP/x2-save")"
+    env $X2ENV timeout 60 "$SRS" '-save=[irqmap]=STDOUT' --no-redact >"$TMP/x2-save-raw" 2>"$TMP/x2-save.err" || bad "x2 save --no-redact: exit $?"
+    grep -qF 'enx02005e123456' "$TMP/x2-save-raw" && grep -qF 'wlx02005e654321' "$TMP/x2-save-raw" && ok "  ... with --no-redact: the full names" || bad "x2 save --no-redact: $(grep -E 'enx|wlx' "$TMP/x2-save-raw")"
+fi
+tabdump x2on irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $X2ENV SRS_TEST_TAB_COPY="$TMP/x2-copy-on"   # (no Redact line in the settings: on, the default)
+grep -qF 'enx02005e123456' "$DUMP" && ok "Redact on: the tab itself shows the device's name (the panel is not masked)" || bad "x2 tab: $(grep -E 'enx|wlx' "$DUMP")"
+grep -qF 'enx02005eXXXXXX' "$TMP/x2-copy-on" && grep -qF 'wlx02005eXXXXXX' "$TMP/x2-copy-on" && ! grep -qE '123456|654321' "$TMP/x2-copy-on" \
+    && ok "Redact on: the tab's Copy keeps only the maker's half, like the saved item" || bad "x2 Copy, Redact on: $(grep -E 'enx|wlx' "$TMP/x2-copy-on" 2>/dev/null)"
+TAB_INI=$'Redact Reports=0\nRedact Reports Default=3\n' tabdump x2off irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $X2ENV SRS_TEST_TAB_COPY="$TMP/x2-copy-off"
+grep -qF 'enx02005e123456' "$TMP/x2-copy-off" && grep -qF 'wlx02005e654321' "$TMP/x2-copy-off" \
+    && ok "Redact off: the tab's Copy has the full names (the user decides)" || bad "x2 Copy, Redact off: $(grep -E 'enx|wlx' "$TMP/x2-copy-off" 2>/dev/null)"
 
 echo "== Task 28: the CPU Tuning window's AOD line"
 # ctw TAG ROOT: srs-gui --gui-open=cputune with a made-up /sys; its test script dumps the window once the first reading is in

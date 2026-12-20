@@ -414,6 +414,48 @@ grep -q "^body .*did not finish: the last thing it was waiting for was bootvine-
     && ok "its body names the waited service" || bad "unfinished 85 s body: $(grep '^body' "$PF" 2>/dev/null)"
 wait_late "unfinished 85 s"
 
+echo "== 4.3 final review X3: the previous start-up's journal text hides IP addresses and the user's name too (as the Problems page does)"
+# the 85 s fixture, its waited unit renamed to one that holds the user's name (MYUSER, made up) and one more warning with
+# that name and a documentation-range IP address
+x3root() {
+    root $UNF; cp -r "$BEFIX/unfinished_85s/boot-check/." "$R/boot-check/"; cp "$BEFIX/unfinished_85s/dmesg.txt" "$R/"
+    sed -i 's/bootvine-kmscon\.service/user@MYUSER.service/g' "$R/boot-check/prev-markers.json"
+    printf '%s\n' '{"__REALTIME_TIMESTAMP":"1797669470000000","__MONOTONIC_TIMESTAMP":"62274000000","_BOOT_ID":"6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10","MESSAGE":"Failed password for MYUSER from 192.0.2.44 port 22 ssh2","SYSLOG_IDENTIFIER":"sshd","PRIORITY":"4"}' >>"$R/boot-check/prev-tail.json"
+}
+x3masked() {   # x3masked WHAT: $out names neither, and has the masked forms
+    ! has MYUSER && ! has 192.0.2. && has 'waiting for was user@XXXXXX.service' && has 'Failed password for XXXXXX from XXX.X.X.XX port 22' \
+        && ok "$1: no user name, no IP address; the lines are there, masked" || bad "$1: $(printf '%s\n' "$out" | grep -E 'waiting for|Failed password' | head -3)"
+}
+fresh x3; export SRS_TEST_BOOTCHECK_BOOT_ID=$UNF SRS_TEST_EXPLAIN_USER=MYUSER
+x3root
+run; clean_err "x3"
+[ $rc = 1 ] || bad "x3: exit $rc"
+x3masked "boot-check (no switch)"
+run --json; clean_err "x3 json"
+x3masked "boot-check --json"
+timeout 60 "$SRS" '-save=[bootcheck]=STDOUT' >"$TMP/out" 2>"$TMP/err"; rc=$?; out=$(cat "$TMP/out"); clean_err "x3 [bootcheck]"
+x3masked "the [bootcheck] item of a saved report"
+run --no-redact
+has 'waiting for was user@MYUSER.service' && has 'Failed password for MYUSER from 192.0.2.44 port 22' && ok "boot-check --no-redact: readable" || bad "x3 --no-redact: $(printf '%s\n' "$out" | grep -E 'waiting for|Failed password' | head -3)"
+run --json --no-redact
+has '"waiting":"user@MYUSER.service"' && has 'Failed password for MYUSER from 192.0.2.44 port 22' && ok "boot-check --json --no-redact: readable" || bad "x3 --json --no-redact: $(printf '%s\n' "$out" | head -c 600)"
+timeout 60 "$SRS" '-save=[bootcheck]=STDOUT' --no-redact >"$TMP/out" 2>"$TMP/err"; out=$(cat "$TMP/out")
+has 'waiting for was user@MYUSER.service' && has 'Failed password for MYUSER from 192.0.2.44 port 22' && ok "[bootcheck] --no-redact: readable" || bad "x3 [bootcheck] --no-redact: $(printf '%s\n' "$out" | grep -E 'waiting for|Failed password' | head -3)"
+G0=$(gui_calls)
+run --notify
+PF=$GUI_DIR/pending-$(gui_calls).txt
+[ $rc = 0 ] && [ "$(gui_calls)" = $((G0 + 1)) ] && grep -q "^body .*waiting for was user@XXXXXX\.service" "$PF" && ! grep -qF MYUSER "$PF" \
+    && ok "--notify: the notification's body has the user's name masked" || bad "x3 --notify: exit $rc: $(grep '^body' "$PF" 2>/dev/null)"
+wait_late "x3"
+fresh x3raw; x3root
+G0=$(gui_calls)
+run --notify --no-redact
+PF=$GUI_DIR/pending-$(gui_calls).txt
+[ $rc = 0 ] && [ "$(gui_calls)" = $((G0 + 1)) ] && grep -q "^body .*waiting for was user@MYUSER\.service" "$PF" \
+    && ok "--notify --no-redact: the body is readable" || bad "x3 --notify --no-redact: exit $rc: $(grep '^body' "$PF" 2>/dev/null)"
+wait_late "x3 raw"
+unset SRS_TEST_EXPLAIN_USER
+
 echo "== no service, Intel CPU: not readable here, never a change"
 fresh intel; export SRS_TEST_BOOTCHECK_BOOT_ID=$ID1 SRS_TEST_BOOTCHECK_PROC=$FIX/proc-intel; root $ID1
 run; clean_err "intel"

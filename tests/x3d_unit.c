@@ -27,6 +27,7 @@
 #include "aod.h"
 #include "pstate_extra.h"
 #include "pcie_pm.h"
+#include "tjson.h"
 
 static int npass, nfail;
 
@@ -1710,6 +1711,61 @@ static void t_irqmap_redacted(void)
     unsetenv("SRS_TEST_PROC_ROOT");
 }
 
+/* 4.3 final review (X2, X8): the redaction's own rules, on text that is masked after it was drawn (the window's Copy, a
+   sentence built from journal text). srs_redact_text gives NULL when nothing was masked.
+   X2: a network device named after its MAC (enx / wlx / wwx and 12 hex digits, a whole word) keeps the maker's half.
+   X8: a UUID or a MAC whose '-' systemd wrote as the four characters \x2d (an escaped unit name) is masked like the plain
+   form, the separators kept; a published GUID stays, escaped or not */
+#define MU "1a2b3c4d\\x2d5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab"   /* a made-up UUID, escaped */
+#define MX "XXXXXXXX\\x2dXXXX\\x2dXXXX\\x2dXXXX\\x2dXXXXXXXXXXXX"
+static void t_redact_rules(void)
+{
+    static const struct { const char *in, *out; } c[] = {
+        { "most of the enx02005e123456 interrupts", "most of the enx02005eXXXXXX interrupts" },
+        { "wlx02005e123456", "wlx02005eXXXXXX" },
+        { "wwx02005E12AB56-q0, enx02005e123456-TxRx-1", "wwx02005EXXXXXX-q0, enx02005eXXXXXX-TxRx-1" },
+        { "sys-subsystem-net-devices-enx02005e123456.device", "sys-subsystem-net-devices-enx02005eXXXXXX.device" },
+        { "net\\x2denx02005e123456", "net\\x2denx02005eXXXXXX" },      /* an escaped '-' in front is a word start */
+        { "enx02005e12345 is 11 digits", NULL },
+        { "enx02005e1234567 is 13 digits", NULL },
+        { "penx02005e123456 is not a word start", NULL },
+        { "enx02005e12345g and ethx02005e123456", NULL },
+        { "systemd-cryptsetup@luks\\x2d" MU ".service", "systemd-cryptsetup@luks\\x2d" MX ".service" },
+        { "dev-disk-by\\x2duuid-" MU ".swap", "dev-disk-by\\x2duuid-" MX ".swap" },
+        { "waiting for dev-disk-by\\x2duuid-" MU ".device (90 s)", "waiting for dev-disk-by\\x2duuid-" MX ".device (90 s)" },
+        { "resume=UUID=1a2b3c4d-5e6f-4a1b-8c9d-0123456789ab rw", "resume=UUID=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX rw" },
+        { "mixed 1a2b3c4d-5e6f\\x2d4a1b-8c9d\\x2d0123456789ab.", "mixed XXXXXXXX-XXXX\\x2dXXXX-XXXX\\x2dXXXXXXXXXXXX." },
+        { "luks\\x2d" MU "c is 13 digits at the end", NULL },
+        { "luks\\x2d1a2b3c4d\\x2e5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab has another escape", NULL },
+        { "the EFI system partition type C12A7328\\x2dF81F\\x2d11D2\\x2dBA4B\\x2d00A0C93EC93B", NULL },
+        { "the EFI system partition type C12A7328-F81F-11D2-BA4B-00A0C93EC93B", NULL },
+        { "wol@02\\x2d00\\x2d5e\\x2d12\\x2d34\\x2d56.service", "wol@02\\x2d00\\x2d5e\\x2dXX\\x2dXX\\x2dXX.service" },
+        { "ifup@eth\\x2d02:00:5e:12:34:56.service", "ifup@eth\\x2d02:00:5e:XX:XX:XX.service" },
+        { "link down on 02:00:5e:12:34:56 and 02-00-5e-12-34-56", "link down on 02:00:5e:XX:XX:XX and 02-00-5e-XX-XX-XX" },
+        { "02\\x2d00\\x2d5e\\x2d12\\x2d34\\x2d56\\x2d78 is seven pairs", NULL },
+        { "02\\x2d00:5e\\x2d12:34\\x2d56 mixes the separators", NULL },
+    };
+    int keep = srs_redact;
+    char one[64];
+    setenv("SRS_TESTING", "1", 1);
+    /* the journal's JSON carries the unit name's backslash doubled; tj_text gives the four characters \x2d */
+    CHECK(tj_text("\"luks\\\\x2d1a2b.service\"", one, sizeof one) && !strcmp(one, "luks\\x2d1a2b.service"));
+    srs_redact = 1;
+    for (size_t i = 0; i < sizeof c / sizeof *c; i++) {
+        char *r = srs_redact_text(c[i].in);
+        if (!c[i].out) {
+            if (!r) npass++; else { nfail++; printf("FAIL %s: \"%s\" should stay, got \"%s\"\n", __func__, c[i].in, r); }
+        } else if (r && !strcmp(r, c[i].out)) npass++;
+        else { nfail++; printf("FAIL %s: \"%s\" gave \"%s\", want \"%s\"\n", __func__, c[i].in, r ? r : "(not masked)", c[i].out); }
+        free(r);
+    }
+    srs_redact = 0;
+    CHECK(srs_redact_text("enx02005e123456 luks\\x2d" MU) == NULL);   /* redaction off: nothing is masked */
+    srs_redact = keep;
+}
+#undef MU
+#undef MX
+
 int main(void)
 {
     if (!realpath("tests/x3d_fixtures", fixdir)) { puts("x3d-unit: run from the source folder (tests/x3d_fixtures not found)"); return 1; }
@@ -1791,6 +1847,7 @@ int main(void)
     t_battery_charge_limits();
     t_battery_desktop();
     t_irqmap_redacted();
+    t_redact_rules();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);
     return nfail ? 1 : 0;
 }

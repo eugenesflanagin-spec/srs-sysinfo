@@ -773,7 +773,7 @@ void irq_mask_mac_names(char *s)
 {
     size_t i, k, l = strlen(s);
     for (i = 0; i + 15 <= l; i++) {
-        if (strncmp(s + i, "enx", 3) && strncmp(s + i, "wlx", 3)) continue;
+        if (strncmp(s + i, "enx", 3) && strncmp(s + i, "wlx", 3) && strncmp(s + i, "wwx", 3)) continue;
         if (i && isalnum((unsigned char)s[i - 1])) continue;
         for (k = 3; k < 15 && isxdigit((unsigned char)s[i + k]); k++) {}
         if (k < 15 || (i + 15 < l && isalnum((unsigned char)s[i + 15]))) continue;

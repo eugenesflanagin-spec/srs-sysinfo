@@ -15,6 +15,7 @@
 #define _GNU_SOURCE
 #include "bootcheck.h"
 #include "bootcheck_share.h"   /* the words shared with the command line and the page */
+#include "explain.h"           /* ex_redact_more: IP addresses and the user's name in journal text */
 #include "sec.h"
 #include "srs.h"
 
@@ -122,6 +123,7 @@ void bc_notify_text(const bc_snap *now, const bc_diffs *due, int end, char *titl
         if (now->end.cls == BE_CLEAN) snprintf(title, tn, "How the last start-up ended");
         else snprintf(title, tn, "The last start-up did not end normally");
         be_sentence(&now->end, body, bn);
+        bc_redact_journal(body, bn);   /* journal text (the waiting unit, the client, the detail): masked here, before the items join it */
     } else if (nd) snprintf(title, tn, "Settings changed since your good settings");
     for (int g = 0; g < 3; g++) {
         int first = 1;
@@ -286,6 +288,13 @@ void bc_redact(char *s, size_t n)
     else if (errno == ENOMEM) snprintf(s, n, "%s", "[hidden: out of memory while hiding identifiers]");
 }
 
+void bc_redact_journal(char *s, size_t n)
+{
+    if (!srs_redact || !s || !*s) return;
+    bc_redact(s, n);
+    ex_redact_more(s);
+}
+
 void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const bc_snap *prev, const bc_opts *op)
 {
     char b[1200];
@@ -310,6 +319,7 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
     so_b(o, C_DEF, "How the last start-up ended");
     so_par(o);
     be_sentence(&now->end, b, sizeof b);
+    bc_redact_journal(b, sizeof b);
     {
         int c = now->end.cls == BE_NOT_KNOWN ? C_GRAY : now->end.cls == BE_CLEAN ? C_GREEN : C_RED;
         so_t(o, c, b);
@@ -320,7 +330,13 @@ void bc_render(struct srs_out *o, const bc_snap *now, const bc_snap *good, const
         so_t(o, C_LABEL, "The last warnings it logged:");
         so_par(o);
         for (int i = 0; i < now->end.ntail && i < BE_TAIL; i++)
-            if (now->end.tail[i][0]) { so_m(o, C_GRAY, now->end.tail[i]); so_par(o); }
+            if (now->end.tail[i][0]) {
+                char l[sizeof now->end.tail[0] + 64];   /* (room for the out-of-memory notice) */
+                snprintf(l, sizeof l, "%s", now->end.tail[i]);
+                bc_redact_journal(l, sizeof l);
+                so_m(o, C_GRAY, l);
+                so_par(o);
+            }
     }
     so_par(o);
 
@@ -394,6 +410,15 @@ static void jstr(FILE *f, const char *s)
     free(r);
 }
 
+/* a string of the end object: journal text, so IP addresses and the user's name are hidden too (bc_redact_journal) */
+static void jstr_j(FILE *f, const char *s)
+{
+    char b[1200];
+    snprintf(b, sizeof b, "%s", s ? s : "");
+    bc_redact_journal(b, sizeof b);
+    srs_json_str(f, b);
+}
+
 static void jdiffs(FILE *f, const bc_diffs *d)
 {
     char lab[96];
@@ -429,15 +454,15 @@ void bc_json(FILE *f, const bc_snap *now, const bc_snap *good, const bc_snap *pr
     fputs("},\"end\":{\"class\":", f);
     srs_json_str(f, be_class_key(now->end.cls));
     be_sentence(&now->end, b, sizeof b);
-    fputs(",\"sentence\":", f); jstr(f, b);
-    fputs(",\"why\":", f); jstr(f, now->end.why);
+    fputs(",\"sentence\":", f); jstr_j(f, b);
+    fputs(",\"why\":", f); jstr_j(f, now->end.why);
     fprintf(f, ",\"from_root\":%s,\"certain\":%s,\"last_us\":%lld,\"event_us\":%lld,\"notifies\":%s,\"client\":", now->end.from_root ? "true" : "false",
             now->end.certain ? "true" : "false", now->end.last_us, now->end.event_us, be_notifies(&now->end, 0) ? "true" : "false");
-    jstr(f, now->end.client);
-    fputs(",\"waiting\":", f); jstr(f, now->end.waiting);
-    fputs(",\"detail\":", f); jstr(f, now->end.detail);
+    jstr_j(f, now->end.client);
+    fputs(",\"waiting\":", f); jstr_j(f, now->end.waiting);
+    fputs(",\"detail\":", f); jstr_j(f, now->end.detail);
     fputs(",\"tail\":[", f);
-    for (int i = 0; i < now->end.ntail && i < BE_TAIL; i++) { if (i) fputc(',', f); jstr(f, now->end.tail[i]); }
+    for (int i = 0; i < now->end.ntail && i < BE_TAIL; i++) { if (i) fputc(',', f); jstr_j(f, now->end.tail[i]); }
     fputs("]},\"good\":", f);
     if (good) {
         fprintf(f, "{\"t_root\":%lld,\"t_user\":%lld,\"parts\":", good->t_root, good->t_user);

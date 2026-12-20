@@ -100,6 +100,16 @@ static void red(char *s, size_t n)
     srs_redact = was;
 }
 
+/* the same for the previous start-up's journal text (the ending's sentence, a line of the last warnings): IP addresses
+   and the user's name are hidden too, as on the Problems page (bc_redact_journal) */
+static void red_journal(char *s, size_t n)
+{
+    int was = srs_redact;
+    srs_redact = 1;
+    bc_redact_journal(s, n);
+    srs_redact = was;
+}
+
 static void dumpf(page *p, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 static void dumpf(page *p, const char *fmt, ...)
 {
@@ -421,7 +431,7 @@ static void show_all(page *p)
     }
     /* how the last start-up ended */
     be_sentence(e, b, sizeof b);
-    red(b, sizeof b);
+    red_journal(b, sizeof b);
     gtk_label_set_text(GTK_LABEL(p->ending), b);
     set_label_class(p->ending, e->cls == BE_NOT_KNOWN ? "dim-label" : e->cls == BE_CLEAN ? "srs-ok" : "srs-bad");
     dumpf(p, "ending %s", b);
@@ -435,7 +445,7 @@ static void show_all(page *p)
             char l[300];
             if (!e->tail[i][0]) continue;
             g_strlcpy(l, e->tail[i], sizeof l);
-            red(l, sizeof l);
+            red_journal(l, sizeof l);
             g_string_append_printf(tl, "%s%s", n ? "\n" : "", l);
             dumpf(p, "tail-line %s", l);
             n++;
@@ -489,7 +499,7 @@ static void older_show(olderui *o, int i)
     if (!d) return;
     if (o->hist[i].parts & BC_PART_END) {
         be_sentence(&o->hist[i].end, b, sizeof b);
-        red(b, sizeof b);
+        red_journal(b, sizeof b);
         gtk_box_pack_start(GTK_BOX(o->rows), lbl(b, NULL), FALSE, FALSE, 0);
         dumpf(o->p, "older-ending %s", b);
     }

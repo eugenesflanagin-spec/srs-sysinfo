@@ -327,7 +327,8 @@ typedef struct { const ex_set *set; char **line; int n, cap; } tscan;
 static void tail_line(void *ctx, const char *json)
 {
     tscan *s = ctx;
-    char raw[EX_MAXLINE + 1], msg[EX_MAXLINE], unit[64], out[sizeof ((be_result *)0)->tail[0]];
+    /* (unit: room for a whole unit name, 255 characters at most - an escaped one that holds a UUID is longer than 63) */
+    char raw[EX_MAXLINE + 1], msg[EX_MAXLINE], unit[256], out[sizeof ((be_result *)0)->tail[0]], full[sizeof unit + 2 + sizeof msg];
     long long t;
     int prio, ent;
     if (!j_line(json, raw, sizeof raw, &t, &prio, unit, sizeof unit) || srs_own(unit)) return;
@@ -338,7 +339,20 @@ static void tail_line(void *ctx, const char *json)
         if (ent >= 0 && s->set->e[ent].level == EX_HARMLESS) return;
         if (prio > 4 && ent < 0) return;
     } else if (prio > 4) return;
-    snprintf(out, sizeof out, "%s: %s", unit[0] ? unit : "?", msg);
+    snprintf(full, sizeof full, "%s: %s", unit[0] ? unit : "?", msg);
+    {
+        /* 4.3 final review (X7): a line too long for the tail ends at its last whole word, so an identifier at the cut (a
+           UUID, a serial, a MAC) is never left as a fragment the redaction cannot know; no space before the cut: not kept */
+        size_t k = strlen(full);
+        if (k >= sizeof out) {
+            k = sizeof out - 1;
+            if (full[k] != ' ') while (k && full[k - 1] != ' ') k--;   /* inside a word: back to its start */
+            while (k && full[k - 1] == ' ') k--;
+            if (!k) return;
+        }
+        memcpy(out, full, k);
+        out[k] = 0;
+    }
     if (s->n == s->cap) {
         int nc = s->cap ? s->cap * 2 : 64;
         char **x = realloc(s->line, sizeof *x * (size_t)nc);

@@ -263,7 +263,8 @@ static void s_x3d(srs_out *o)
    text is redacted here, in a srs_out in front of o, as so_t sends it. Besides what the redaction hides, a network device
    named after its MAC (systemd's enx<MAC> / wlx<MAC>: 12 hex digits right after, a whole word; the Device column, from
    /proc/interrupts) keeps the maker's half and the rest becomes X, as a MAC is masked: the MAC rule wants ':' or '-'
-   between the pairs, so it would pass "enx001122334455" as it is (4.3 Task 23) */
+   between the pairs, so it would pass "enx001122334455" as it is (4.3 Task 23). 4.3 final review (X2): the redaction
+   itself has that rule now (sec_core.c, is_macname), so so_* below would do it alone; the call here is kept, harmless */
 typedef struct { srs_out out; srs_out *to; } irqmap_red;
 
 static void irqmap_text(srs_out *o, int c, int b, int m, const char *s)
