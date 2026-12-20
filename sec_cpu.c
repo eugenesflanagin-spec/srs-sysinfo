@@ -259,13 +259,59 @@ static void s_x3d(srs_out *o)
  * and the busiest core; whether irqbalance runs. The 10 busiest; "irqmap:all" (srs-gui's Show all) lists every one.
  * Read only (/proc, and systemctl is-active with a 2 s limit)
  * ====================================================================== */
+/* irq_render writes through the srs_out callbacks only (irq_map.c stays free of so_* for the $(T43LIB) test links), so its
+   text is redacted here, in a srs_out in front of o, as so_t sends it. Besides what the redaction hides, a network device
+   named after its MAC (systemd's enx<MAC> / wlx<MAC>: 12 hex digits right after, a whole word; the Device column, from
+   /proc/interrupts) keeps the maker's half and the rest becomes X, as a MAC is masked: the MAC rule wants ':' or '-'
+   between the pairs, so it would pass "enx001122334455" as it is (4.3 Task 23) */
+typedef struct { srs_out out; srs_out *to; } irqmap_red;
+
+static void irqmap_mask_mac_names(char *s)
+{
+    size_t i, k, l = strlen(s);
+    for (i = 0; i + 15 <= l; i++) {
+        if (strncmp(s + i, "enx", 3) && strncmp(s + i, "wlx", 3)) continue;
+        if (i && isalnum((unsigned char)s[i - 1])) continue;
+        for (k = 3; k < 15 && isxdigit((unsigned char)s[i + k]); k++) {}
+        if (k < 15 || (i + 15 < l && isalnum((unsigned char)s[i + 15]))) continue;
+        memset(s + i + 9, 'X', 6);
+        i += 14;
+    }
+}
+
+static void irqmap_text(srs_out *o, int c, int b, int m, const char *s)
+{
+    srs_out *to = ((irqmap_red *)o->ctx)->to;
+    char *own;
+    if (!srs_redact || !s || !*s) { to->text(to, c, b, m, s ? s : ""); return; }
+    if (!(own = strdup(s))) { to->text(to, c, b, m, "[hidden: out of memory while hiding identifiers]"); return; }
+    irqmap_mask_mac_names(own);
+    if (b) so_b(to, c, own);          /* so_*: the redaction, and never the unchecked text when it runs out of memory */
+    else if (m) so_m(to, c, own);
+    else so_t(to, c, own);
+    free(own);
+}
+static void irqmap_tab(srs_out *o) { srs_out *to = ((irqmap_red *)o->ctx)->to; to->tab(to); }
+static void irqmap_par(srs_out *o) { srs_out *to = ((irqmap_red *)o->ctx)->to; to->par(to); }
+static void irqmap_tabs(srs_out *o, const int *px, int n) { srs_out *to = ((irqmap_red *)o->ctx)->to; to->tabs(to, px, n); }
+
 static void s_irqmap(srs_out *o)
 {
     irq_map *m = calloc(1, sizeof *m);   /* about 256 KB: never on the stack */
+    irqmap_red w;
     if (!m) { so_err(o, "Out of memory."); return; }
+    memset(&w, 0, sizeof w);
+    w.to = o;
+    w.out.text = irqmap_text;
+    w.out.tab = irqmap_tab;
+    w.out.par = irqmap_par;
+    w.out.tabs = o->tabs ? irqmap_tabs : NULL;
+    w.out.ctx = &w;
+    w.out.arg = o->arg;
+    w.out.gui = o->gui;
     irq_read(m);
     irq_group(m);
-    irq_render(o, m, o->arg && !strcmp(o->arg, "all"));
+    irq_render(&w.out, m, o->arg && !strcmp(o->arg, "all"));
     free(m);
 }
 

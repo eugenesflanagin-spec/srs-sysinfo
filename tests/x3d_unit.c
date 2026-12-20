@@ -1621,6 +1621,66 @@ static void t_battery_desktop(void)   /* a mouse battery only: no charge-limit l
     free(t);
 }
 
+/* ---- 4.3 Task 23: the [irqmap] item is redacted like every report item ---- */
+
+/* the item rendered through the report engine on a made-up /proc whose interrupts carry network devices named after their
+   MAC (enx<MAC> with queue lines, wlx<MAC> shared with another device, and colon MAC text): with srs_redact the maker's half
+   stays and the rest is X; without it every name shows whole. A name that only looks alike (enxbad, 11 digits) is kept */
+static void t_irqmap_redacted(void)
+{
+    static const char *const text =
+        "           CPU0       CPU1\n"
+        "  40:        500        100  IR-PCI-MSIX-0000:05:00.0 1-edge      enx001122334455-TxRx-0\n"
+        "  41:        300        200  IR-PCI-MSIX-0000:05:00.0 2-edge      enx001122334455-TxRx-1\n"
+        "  42:         70         10  IR-PCI-MSI 524288-edge      wlx0a1b2c3d4e5f, snd_hda_intel:card1\n"
+        "  43:         20          0  IR-PCI-MSI 524289-edge      enx00112233445\n"
+        "  44:         10          0  IR-PCI-MSI 524290-edge      dev-00:11:22:33:44:55\n";
+    char tmpl[] = "/tmp/srs-x3d-irqmap-XXXXXX", d[PATH_MAX], f[PATH_MAX + 32];
+    const char *tmp = mkdtemp(tmpl);
+    const srs_item *it = srs_section_find("irqmap");
+    int keep = srs_redact, pass;
+    FILE *fp;
+    if (!tmp) { puts("x3d-unit: mkdtemp failed"); exit(1); }
+    snprintf(d, sizeof d, "%s/proc", tmp);
+    mkdir(d, 0700);
+    snprintf(f, sizeof f, "%s/interrupts", d);
+    if (!(fp = fopen(f, "w"))) { puts("x3d-unit: cannot write the made-up /proc/interrupts"); exit(1); }
+    fputs(text, fp);
+    fclose(fp);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_PROC_ROOT", tmp, 1);
+    unsetenv("SRS_TEST_SYSTEMCTL");
+    CHECK(it != NULL);
+    for (pass = 0; it && pass < 2; pass++) {
+        cap_buf b = { 0 };
+        srs_out o;
+        memset(&o, 0, sizeof o);
+        o.text = cap_text; o.tab = cap_tab; o.par = cap_par; o.tabs = cap_tabs; o.ctx = &b;
+        o.arg = "all";
+        cap_add(&o, "");
+        srs_redact = pass == 0;
+        srs_section_render(it, &o);
+        if (pass == 0) {
+            CHECK_LACKS(b.s, "enx001122334455");
+            CHECK_HAS(b.s, "\tenx001122XXXXXX\t");          /* the queues grouped under one name, masked */
+            CHECK_LACKS(b.s, "wlx0a1b2c3d4e5f");
+            CHECK_HAS(b.s, "wlx0a1b2cXXXXXX, snd_hda_intel");
+            CHECK_LACKS(b.s, "33:44:55");                       /* the colon form: the redaction's own MAC rule */
+            CHECK_HAS(b.s, "enx00112233445");                   /* 11 digits: not a MAC name, kept */
+        } else {
+            CHECK_HAS(b.s, "\tenx001122334455\t");
+            CHECK_HAS(b.s, "wlx0a1b2c3d4e5f, snd_hda_intel");
+            CHECK_HAS(b.s, "00:11:22:33:44:55");
+        }
+        free(b.s);
+    }
+    srs_redact = keep;
+    unlink(f);
+    rmdir(d);
+    rmdir(tmp);
+    unsetenv("SRS_TEST_PROC_ROOT");
+}
+
 int main(void)
 {
     if (!realpath("tests/x3d_fixtures", fixdir)) { puts("x3d-unit: run from the source folder (tests/x3d_fixtures not found)"); return 1; }
@@ -1700,6 +1760,7 @@ int main(void)
     srs_redact = 1;   /* the item's header names the host: masked */
     t_battery_charge_limits();
     t_battery_desktop();
+    t_irqmap_redacted();
     printf("x3d-unit: %d passed, %d failed\n", npass, nfail);
     return nfail ? 1 : 0;
 }
