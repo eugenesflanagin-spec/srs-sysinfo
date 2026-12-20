@@ -851,14 +851,33 @@ The filter blocks the mount calls (@mount, and @privileged's), open_tree (in sys
 allows; with CAP_SYS_ADMIN, open_tree could copy a part of the file tree without its read\-only parts) and open_tree_attr
 (not in @system\-service, so blocked without being named; naming it would make systemd warn where libseccomp is older than
 2.6), the key ring calls (@keyring: add_key, keyctl, request_key), loading modules, kexec, reboot, swap, BPF and the
-other privileged calls; tests/burnerd\-unit\-test.sh expands the whole filter with systemd's own lists and checks that
-none of these is allowed. New namespaces are blocked by RestrictNamespaces=yes.
+other privileged calls. Since 4.3 a fourth line also denies setns and unshare (joining or making namespaces), the
+io_uring calls (io_uring_setup, io_uring_enter, io_uring_register: io_uring can do many operations without a system call
+the filter would see), userfaultfd, process_vm_readv and process_vm_writev (reading or writing another program's
+memory) and name_to_handle_at; the service never makes any of these calls (checked in its source code, in the programs
+it is built into, and by tracing the test build). clone and clone3 stay allowed: they start the service's threads.
+listmount and statmount (read-only mount information) are not named, because older systemd and libseccomp versions
+(systemd 255, libseccomp 2.5) do not know them and systemd would log a warning about the unit. A denied call fails
+with EPERM (SystemCallErrorNumber=EPERM); it does not stop the service. tests/burnerd\-unit\-test.sh expands the whole
+filter with systemd's own lists and checks that none of these is allowed, and that every call the unit names is known
+to the systemd it runs with. New namespaces are blocked by RestrictNamespaces=yes too.
 .B TRIPWIRE:
 this holds with or without the NVIDIA drop-in (the @mount tripwire is unconditional since 4.2.2). Never add @mount (or any
-mount-related system call) to the unit's SystemCallFilter=, never remove its SystemCallFilter=~@privileged line or its
-SystemCallFilter=~@keyring open_tree line, and never remove RestrictNamespaces=yes. With CAP_SYS_ADMIN,
+mount-related system call) to the unit's SystemCallFilter=, never remove its SystemCallFilter=~@privileged line, its
+SystemCallFilter=~@keyring open_tree line or its 4.3 line (SystemCallFilter=~setns unshare io_uring_setup ...), and never
+remove RestrictNamespaces=yes. With CAP_SYS_ADMIN,
 these are what keep mount calls from undoing ProtectSystem=, ProtectHome=, PrivateTmp=, the read-only /sys and the
 read-only /dev.
+.PP
+.B Freezing a file system (FIFREEZE).
+CAP_SYS_ADMIN would also let a broken-into service freeze a file system: the FIFREEZE request stops every write to it
+until it is thawed, so programs that write to that disk wait. That is a denial of service only (it reads and changes
+no data), and it is possible only after someone has already taken over the service. It is accepted because the
+NVMe power-state read needs the capability (see Why the unit holds CAP_SYS_ADMIN). The sandbox limits what else such an
+attacker could do: no mount calls, no new namespaces, read-only system folders, only the device nodes the service reads,
+and the system calls listed above denied. The sandbox cannot block FIFREEZE itself: it is a request through ioctl, the
+same system call the NVMe read uses, and systemd's filter allows or denies a system call as a whole. The service's own
+code never sends it. A restart of the PC ends a freeze.
 .PP
 To take the NVIDIA drop-in away: run
 .BR "srs-burnerd \-\-remove" ;
@@ -1559,7 +1578,7 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 .TQ
 .I /usr/lib/systemd/system/srs-burnerd.service
 the systemd units (not enabled by the package). The service holds one capability, CAP_SYS_ADMIN (4.2.2, for the NVMe power state; see
-Why the unit holds CAP_SYS_ADMIN and What CAP_SYS_ADMIN costs under NVIDIA), a read-only /dev (ReadOnlyPaths=/dev, NoExecPaths=/dev), no network,
+Why the unit holds CAP_SYS_ADMIN, What CAP_SYS_ADMIN costs and Freezing a file system (FIFREEZE) under NVIDIA), a read-only /dev (ReadOnlyPaths=/dev, NoExecPaths=/dev), no network,
 a read-only file system except, for card0 .. card15, the card's
 .I pp_od_clk_voltage
 , its three OverDrive fan files

@@ -47,7 +47,8 @@ NoNewPrivileges=yes
 # blocks what the capability would otherwise open up for a broken-into service: every mount call (@mount: mount, umount,
 # pivot_root, move_mount, fsopen ...; and open_tree, which systemd lists in @file-system), the kernel keyrings (@keyring), no
 # @module (init_module, finit_module), no @privileged (chroot, bpf, capset ...), no @resources, no namespaces
-# (RestrictNamespaces=yes), no raw I/O ports, no reboot. NoNewPrivileges=yes stays.
+# (RestrictNamespaces=yes; since 4.3 also no setns or unshare), no io_uring, userfaultfd or cross-process memory calls
+# (process_vm_readv/writev) and no name_to_handle_at (4.3), no raw I/O ports, no reboot. NoNewPrivileges=yes stays.
 CapabilityBoundingSet=CAP_SYS_ADMIN
 AmbientCapabilities=
 ProtectSystem=strict
@@ -117,10 +118,11 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # the system call filter below: @system-service has no @mount, ~@privileged removes bpf and chroot, and the third line removes
 # open_tree (it is in @file-system: with the capability it could copy /proc without its read-only parts, such as /proc/sys) and
 # the kernel keyrings (@keyring) - plus RestrictNamespaces=yes. open_tree_attr (Linux 6.15) is blocked too, because
-# @system-service does not have it; it is not named, because libseccomp 2.5 does not know the name and systemd would warn. So NEVER add @mount (or any
+# @system-service does not have it; it is not named, because libseccomp 2.5 does not know the name and systemd would warn. The
+# fourth line (4.3) denies setns, unshare, io_uring, userfaultfd, process_vm_readv/writev and name_to_handle_at. So NEVER add @mount (or any
 # mount-related system call) to SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged or ~@keyring open_tree lines
-# and NEVER remove RestrictNamespaces=yes
-# (tests/burnerd-nvidia-test.sh checks these lines).
+# or the fourth line (~setns unshare io_uring_setup ...), and NEVER remove RestrictNamespaces=yes
+# (tests/burnerd-nvidia-test.sh checks these lines; tests/burnerd-unit-test.sh checks all four filter lines).
 # The CPU's Curve Optimizer (3.2 reads it for the Core Cycler's CO column; 4.0 adds the CO Search's one write): the ryzen_smu
 # driver's two command files, smu_args and rsmu_cmd (root, mode 0644, like the cards' files: no capability needed). Through
 # them A's CO path writes only RSMU 0xD5 (read one core's CO) and 0x06 (set one core's CO), one core's mask at a time, each
@@ -451,4 +453,12 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 # (4.2.2: see the TRIPWIRE above; tests/burnerd-unit-test.sh checks the expanded list of allowed calls)
 SystemCallFilter=~@keyring open_tree
+# 4.3: calls srs-burnerd never makes (checked with grep and nm on its sources and builds, and strace of its test build) that a
+# broken-into service with CAP_SYS_ADMIN could misuse: entering or making namespaces (setns, unshare - RestrictNamespaces=yes
+# limits them too), io_uring (its own path around the filter for many operations), userfaultfd, reading or writing another
+# process's memory (process_vm_readv/writev) and file handles (name_to_handle_at; open_by_handle_at is already out with
+# @privileged). clone and clone3 stay: they start the service's threads. listmount and statmount (unused too; read-only mount
+# information) are NOT named: libseccomp 2.5 and systemd 255 (Ubuntu 24.04) do not know them, and an unknown name makes
+# systemd log "Failed to parse system call, ignoring" (tests/burnerd-unit-test.sh fails on such a name).
+SystemCallFilter=~setns unshare io_uring_setup io_uring_enter io_uring_register userfaultfd process_vm_readv process_vm_writev name_to_handle_at
 SystemCallErrorNumber=EPERM
