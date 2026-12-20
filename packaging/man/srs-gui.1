@@ -524,7 +524,12 @@ the summary of each finished Stress & Burnin run.
 .I ~/.cache/srs/bench\-history.tsv
 one line per finished benchmark run: CPU Benchmark and CPU IPI Delay (4.2.2), Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work,
 Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto and Prime Sieve (time, test,
-settings, result, build).
+settings, result, build; 4.3 adds other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes and conditions, eleven
+columns; an older file is added to as it is).
+.TP
+.I ~/.cache/srs/bench\-rows.tsv
+4.3: one line per measured row of each benchmark run (time, test, options, flavour, boot_id, busy, row, value, dir,
+cond), which the "Compared with earlier runs" table (vs last, vs best) reads. Only ever added to.
 .TP
 .I ~/.local/share/srs/power.db
 Power & Cost history (SQLite, one row per minute, mode 0600), with power.db.lock beside it.
