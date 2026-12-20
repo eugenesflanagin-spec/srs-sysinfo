@@ -7,8 +7,8 @@
  * the array itself to the caller. The runner lets go of cpu-check.lock itself when the check ends; cpk_tick joins it.
  *
  * 4.3 Task 29: the interrupt note. A step that loads one core alone (every Clock stretch step, V/F's one-core steps) reads
- * /proc/interrupts for that core's loaded CPU once just before the step starts and once just after its load ends
- * (irq_snap_take; never during the step, never for Boost or Efficiency, whose steps load several cores); irq_core_note's
+ * /proc/interrupts for that core's loaded CPU once just before the step starts and once just after its load ends and
+ * "load = -1" is set (irq_snap_take; never during the step, never for Boost or Efficiency, whose steps load several cores); irq_core_note's
  * sentence is kept per core (cpk_irq_note) and printed under the core's line. Informational only: never in warn, the
  * status, cpk_result, a verdict or the record. Under SRS_TESTING=1 a snapshot needs irq_map.c's made-up root
  * (SRS_TEST_PROC_ROOT): without it none is taken, so a test never reads the real /proc/interrupts.
@@ -1743,17 +1743,9 @@ static void *runner(void *arg)
             rq.stop = &g.stop; rq.tick = step_tick;
             ctest_run(&rq, &out);
         }
-        if (irq) {   /* the load ran (a pass, a wrong result, a hang, Stop): read again, and the note if there is one */
-            if (out.verdict == CTEST_PASS || out.verdict == CTEST_STOP || out.verdict == CTEST_WRONG || out.verdict == CTEST_HANG) {
-                irq_take(g.sel_cpu[lo], &irq[1]);
-                irq_note(&irq[0], &irq[1], g.sel_cpu[lo], g.sel_core[lo], inote, sizeof inote);
-            }
-            free(irq);
-        }
         pthread_mutex_lock(&g.mcmu);   /* "load = -1" under mcmu: the sampler cannot be counting this step's log meanwhile */
         pthread_mutex_lock(&g.mu);
         g.load = -1;
-        if (inote[0]) irq_keep_locked(g.sel_core[lo], inote);
         if (stretch) snprintf(cw, sizeof cw, "Core %d", g.sel_core[k - 1]);   /* one core per step: never "one of Cores ..." */
         else cores_words(cw, sizeof cw, lo, hi);
         switch (out.verdict) {
@@ -1778,6 +1770,18 @@ static void *runner(void *arg)
         }
         pthread_mutex_unlock(&g.mu);
         pthread_mutex_unlock(&g.mcmu);
+        if (irq) {   /* the load ran (a pass, a wrong result, a hang, Stop): read again - after "load = -1", so the sampler never takes
+                        a "loaded" reading while the file is read - and keep the note if there is one */
+            if (out.verdict == CTEST_PASS || out.verdict == CTEST_STOP || out.verdict == CTEST_WRONG || out.verdict == CTEST_HANG) {
+                irq_take(g.sel_cpu[lo], &irq[1]);
+                if (irq_note(&irq[0], &irq[1], g.sel_cpu[lo], g.sel_core[lo], inote, sizeof inote)) {
+                    pthread_mutex_lock(&g.mu);
+                    irq_keep_locked(g.sel_core[lo], inote);
+                    pthread_mutex_unlock(&g.mu);
+                }
+            }
+            free(irq);
+        }
         end_marker(k, t0s, wrong, dnr, early, 0, spin);   /* every step closes its row with a forced recount */
         if (out.verdict != CTEST_PASS) break;
         if (k == 1 && g.kind == CPK_VF && g.nsteps > 1) {   /* no PM reading at all in the first step: the other steps would load the CPU for nothing */

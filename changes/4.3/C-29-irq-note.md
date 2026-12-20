@@ -39,20 +39,24 @@ score or the run record.
   most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower\". It is not an
   error and changes nothing: the core still passed or failed on its own. It means that core was interrupted often, so it
   spent a little less time under the load (and a disk or network job was running during the test). What to do: usually
-  nothing. For a strict test, run it again with the PC idle (no copying, downloads or games). If the same core is named
-  every time, the interrupts of that device are fixed to it: **irqbalance** (a small service many distributions run)
-  spreads them over the cores; or set the device's allowed cores yourself in `/proc/irq/N/smp_affinity_list` (as root;
-  see *Where interrupts land* for the device's IRQ numbers and its current cores). SRS only reads this: it never moves an
-  interrupt or changes irqbalance. The note is for the run in this window only; it is not kept in the run record."
+  nothing. For a strict test, run it again with the PC idle (no copying, downloads, updates or games). **NVMe drives**
+  have one interrupt queue per core, and the kernel itself fixes which core each queue uses (irqbalance leaves them
+  alone and they cannot be moved by hand): an NVMe note means disk work was going on during that core's turn, so the cure
+  is an idle PC. For **other devices** (network card, USB, graphics card, sound), if the same core is named every time,
+  that device's interrupts are fixed to it: **irqbalance** (a small service many distributions run) spreads them over
+  the cores; or set the device's allowed cores yourself in `/proc/irq/N/smp_affinity_list` (as root; see *Where
+  interrupts land* for the device's IRQ numbers and its current cores). SRS only reads this: it never moves an interrupt
+  or changes irqbalance. The note is for the run in this window only; it is not kept in the run record."
 - **docs/USER-GUIDE.md, "9.27.3 Checks"**, after the paragraph that ends "... **Copy result** copies the table (masked by
   Options > Redact).": add:
   "Clock stretch & frequency and the V/F picture's one-core steps also look at the core's interrupts (4.3): when the
   loaded core handled most of one device's interrupts during its step (at least 1,000 a second and at least half of
   them), the report shows \"Interrupts: core 3 also handled most of the NVMe interrupts during this test (41,000) -
   results on this core can be a little lower\" under that core, and the Checks tab adds it at the end of the core's
-  Details. Its clock and verdict may then read a little low: run the check again with the PC idle, or spread that
-  device's interrupts over the cores (irqbalance, or `/proc/irq/N/smp_affinity_list` as root - see the Core Cycler's
-  interrupt note in 9.24). It never changes the result, its colour or the exit status."
+  Details. Its clock and verdict may then read a little low: run the check again with the PC idle (for an NVMe drive that
+  is the only cure: the kernel fixes its queues to the cores), or, for other devices, spread their interrupts over the
+  cores (irqbalance, or `/proc/irq/N/smp_affinity_list` as root - see the Core Cycler's interrupt note in 9.24). It never
+  changes the result, its colour or the exit status."
 - **docs/CLI-REFERENCE.md, `cycle`** and **`cpu checks`**: the report can carry a line "Interrupts: core N also handled
   most of the <device> interrupts during this test (<count>) - results on this core can be a little lower" under a core
   (`cycle`: under the core's row; `cpu checks`: Clock stretch and V/F, under the core's lines). No change to options or
