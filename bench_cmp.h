@@ -1,7 +1,24 @@
 /* bench_cmp.h - "vs last" and "vs best" for every benchmark result (SRS 4.3): each run's rows are kept in
- * $XDG_CACHE_HOME/srs/bench-rows.tsv, and a new result is compared with the last and the best earlier run of the same test,
- * options and build flavour; inside the noise band it says so, and it notes the settings that changed since that run
- * (from Boot Check's snapshots). Reads and writes only that file; nothing on the hardware.
+ * $HOME/.cache/srs/bench-rows.tsv (the folder of bench-history.tsv; /tmp/.cache/srs when HOME is unset; not
+ * $XDG_CACHE_HOME), and a new result is compared with the last and the best earlier run of the same test, options and
+ * build flavour; inside the noise band it says so, it notes the settings that changed since that run (from Boot Check's
+ * snapshots) and the run conditions that differed (runcond.h). Writes only that file; reads it, bench-history.tsv and
+ * (for the run conditions) world-readable files under /sys and /etc; nothing on the hardware.
+ *
+ * bench-rows.tsv: one tab-separated line per row of a run, append-only, "-" for an empty field, 10 columns since Task 35:
+ *   time     "YYYY-MM-DD HH:MM:SS.mmm" (local time), the same on every line of one run
+ *   test     the bench_history_add name ("crypto", "benchmark-ac", ...)
+ *   options  bcmp_options_key of the run's params
+ *   flavour  bcmp_flavour() of the build that ran it
+ *   boot_id  this boot's ID (Boot Check), for the settings note
+ *   busy     1 = another program was busy during the run, else 0
+ *   row      the row name (table in changes/4.3/D-19-compare.md)
+ *   value    the number (C numeric locale, '.')
+ *   dir      1 higher is better, -1 lower is better, 0 neither
+ *   cond     the run conditions: rc_encode's token ("gov=...;epp=...;...;io=-"), "-" when not known
+ * The header line names the columns ("time\ttest\t...\tdir\tcond"). A file made before 4.3's Task 35 keeps its 9-column
+ * header and lines (the file is never rewritten); a 9-column line reads as cond "-". Any other number of columns is a
+ * malformed line and is skipped.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_BENCH_CMP_H
@@ -17,8 +34,11 @@ typedef struct {
     int have_last, have_best, last_busy, legacy, in_noise_last, in_noise_best;
     double vs_last_pct, vs_best_pct, noise_pct;
     char settings_note[120];          /* "settings changed since that run: FCLK, CO" or "" */
+    char cond_note[200];              /* "conditions differed: tuned profile powersave → throughput-performance" or "";
+                                         about the same run as settings_note (the last, else the best) */
 } bcmp_cmp;
-/* one run's rows into $XDG_CACHE_HOME/srs/bench-rows.tsv (after busy_end) */
+/* one run's rows into $HOME/.cache/srs/bench-rows.tsv (after busy_end; after rc_capture at the run's start, whose copy
+   rc_last gives the cond column; without one, rc_read now) */
 void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n);
 /* the comparison of one row of the run just measured (reads the file; excludes the run itself) */
 int  bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c);

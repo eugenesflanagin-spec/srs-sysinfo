@@ -22,17 +22,31 @@
  *  - Row names: one fixed name and unit per row of each test (the table in D-19-compare.md); legacy rows use the same names
  *    and units, so they only line up when the engines save rows exactly like that.
  *
- * Files: $HOME/.cache/srs/bench-rows.tsv (the folder of bench.c's cache_dir and bench-history.tsv; /tmp/.cache/srs when
- * HOME is unset). Header "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir"; one line per row of a run; "-"
- * for an empty field; append-only, never trimmed; "newest" = file order. Values are written with the shortest of %.15g /
- * %.17g that reads back to the same double, always with a '.' (C numeric locale, whatever the GUI's locale is).
+ * Contract for Task 36 (run conditions, Task 35; also in changes/4.3/D-35-conditions.md, "### Contract for Task 36"):
+ *  - bcmp_save writes the cond column from rc_last(), so the engine's rc_capture(blockdev) (in busy_begin, at the run's
+ *    start) must come BEFORE bcmp_save. Without a copy (none captured, or older than 6 h) it is rc_read(NULL) at the time
+ *    of the save (no I/O scheduler); "-" when nothing can be read.
+ *  - cond_note: "conditions differed: " + rc_diff(then = the compared run, now = this run), or "". The compared run is the
+ *    one settings_note is about (the last, else the best). This run's cond is the one saved with it (the newest group the
+ *    self-exclusion drops, even when that is "-"); only when the run is not in the file, rc_last(), else rc_read(NULL).
+ *    No note when either side is "-" or does not decode, nor for a legacy (bench-history.tsv) comparison. Show it like
+ *    settings_note: one line under the comparison, when not "". Conditions never change which runs match.
  *
- * Link rule (Makefile, above T43LIB): nothing here calls bench.c, so_* or plat_*; only busy_last() and, as hook defaults,
- * bc_boot_id / bc_snap_for_boot / bc_setting_changes.
+ * Files: $HOME/.cache/srs/bench-rows.tsv (the folder of bench.c's cache_dir and bench-history.tsv; /tmp/.cache/srs when
+ * HOME is unset). Header "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond" (the columns: bench_cmp.h);
+ * a file made before Task 35 keeps its 9-column header, and its 9-column lines read as cond "-"; one line per row of a
+ * run; "-" for an empty field; append-only, never trimmed or rewritten; "newest" = file order. Values are written with
+ * the shortest of %.15g / %.17g that reads back to the same double, always with a '.' (C numeric locale, whatever the
+ * GUI's locale is).
+ *
+ * Link rule (Makefile, above T43LIB): nothing here calls bench.c, so_* or plat_*; only busy_last(), runcond.c's rc_last /
+ * rc_read / rc_encode / rc_decode / rc_diff (in T43LIB) and, as hook defaults, bc_boot_id / bc_snap_for_boot /
+ * bc_setting_changes.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bench_cmp.h"
 #include "busy.h"
+#include "runcond.h"
 
 #include <ctype.h>
 #include <locale.h>
@@ -43,8 +57,10 @@
 #include <sys/stat.h>
 #include <time.h>
 
-#define ROWS_HEADER "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\n"
-#define ROWS_FIELDS 9
+#define ROWS_HEADER "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond\n"
+#define ROWS_FIELDS 10        /* a line has ROWS_FIELDS, or ROWS_FIELDS - 1 (before Task 35: no cond) */
+#define COND_MAX 320          /* rc_encode's buffer; a cond this long or longer is read as "-" (never cut) */
+#define COND_PRE "conditions differed: "
 #define SAME_VALUE_REL 1e-9
 #define NOISE_LAST_N 20
 #define MAD_TO_SIGMA 1.4826
@@ -203,10 +219,11 @@ static int has_ccd_token(const char *opts)
 /* ------------------------------------------------------------------ saving */
 void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n)
 {
-    char dir[1024], path[1100], stamp[40], key[512], ft[128], fo[512], fb[40], fr[64], val[40], id[33];
+    char dir[1024], path[1100], stamp[40], key[512], ft[128], fo[512], fb[40], fr[64], val[40], id[33], tok[COND_MAX], fc[COND_MAX];
     struct timespec ts;
     struct tm tm;
     busy_result br;
+    rc_info rc;
     numloc nl;
     FILE *f;
     int i, busy;
@@ -228,24 +245,28 @@ void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int 
     field(ft, sizeof ft, test);
     bcmp_options_key(test, options, key, sizeof key);
     field(fo, sizeof fo, key);
+    /* the run conditions: the copy taken at the run's start, else what is set now; "-" when nothing is known */
+    if (!rc_last(&rc)) rc_read(&rc, NULL);
+    rc_encode(&rc, tok, sizeof tok);
+    field(fc, sizeof fc, tok);
     num_c(&nl);
     for (i = 0; i < n; i++) {
         const bcmp_row *r = &rows[i];
         if (!isfinite(r->v) || r->v <= 0) continue;   /* not a result: never written */
         field(fr, sizeof fr, r->row);
         fmt_value(val, sizeof val, r->v);
-        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\n", stamp, ft, fo, bcmp_flavour(), fb, busy, fr, val,
-                r->dir > 0 ? 1 : r->dir < 0 ? -1 : 0);
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\n", stamp, ft, fo, bcmp_flavour(), fb, busy, fr, val,
+                r->dir > 0 ? 1 : r->dir < 0 ? -1 : 0, fc);
     }
     num_back(&nl);
     fclose(f);
 }
 
 /* ------------------------------------------------------------------ comparing */
-typedef struct { char time[24]; double v; int busy; char boot[33]; } cand;
+typedef struct { char time[24]; double v; int busy; char boot[33], cond[COND_MAX]; } cand;   /* cond "-" = not known */
 typedef struct { cand *c; int n, cap; } cands;
 
-static int cands_add(cands *a, const char *time, double v, int busy, const char *boot)
+static int cands_add(cands *a, const char *time, double v, int busy, const char *boot, const char *cond)
 {
     cand *x;
     if (a->n == a->cap) {
@@ -260,13 +281,17 @@ static int cands_add(cands *a, const char *time, double v, int busy, const char 
     x->v = v;
     x->busy = busy;
     snprintf(x->boot, sizeof x->boot, "%s", boot);
+    /* a token that does not fit whole is not known: a cut one could still decode, with wrong values */
+    snprintf(x->cond, sizeof x->cond, "%s", cond && cond[0] && strlen(cond) < sizeof x->cond ? cond : "-");
     return 0;
 }
 
 static int same_value(double a, double b) { return fabs(a - b) <= SAME_VALUE_REL * fabs(b); }
 
 /* reads bench-rows.tsv: the lines of this test / options key / flavour / row, in file order; *first = the time stamp of the
-   first data line ("" when there is none). Malformed lines are skipped. */
+   first data line ("" when there is none). A line has 10 fields, or 9 (before Task 35: cond "-"); any other line, and one
+   with a bad value, dir or busy field, is malformed and skipped. The cond is never checked here: one that does not decode
+   only means no conditions note. */
 static void read_rows(const char *path, const char *test, const char *opts, const char *row, cands *out, char *first, size_t fn)
 {
     FILE *f = fopen(path, "r");
@@ -281,12 +306,12 @@ static void read_rows(const char *path, const char *test, const char *opts, cons
         if (!strncmp(line, "time\t", 5)) continue;   /* the header */
         if (!first[0] && strlen(line) >= 19) snprintf(first, fn, "%.19s", line);
         nf = split_tabs(line, fl, ROWS_FIELDS);
-        if (nf != ROWS_FIELDS) continue;
+        if (nf != ROWS_FIELDS && nf != ROWS_FIELDS - 1) continue;
         if (!num_ok(fl[7], &v)) continue;
         if (strcmp(fl[8], "1") && strcmp(fl[8], "0") && strcmp(fl[8], "-1")) continue;
         if (strcmp(fl[5], "0") && strcmp(fl[5], "1")) continue;
         if (strcmp(fl[1], test) || strcmp(fl[2], opts) || strcmp(fl[3], flav) || strcmp(fl[6], row)) continue;
-        if (cands_add(out, fl[0], v, fl[5][0] == '1', fl[4])) break;
+        if (cands_add(out, fl[0], v, fl[5][0] == '1', fl[4], nf == ROWS_FIELDS ? fl[9] : "-")) break;
     }
     free(line);
     fclose(f);
@@ -330,7 +355,7 @@ static void read_legacy(const char *path, const char *test, const char *opts, co
         if (nf == 5 && build_flavour(fl[4], flav, sizeof flav) && strcmp(flav, bcmp_flavour())) continue;
         nr = bcmp_legacy_rows(test, fl[3], rows, (int)(sizeof rows / sizeof rows[0]));
         for (i = 0; i < nr; i++)
-            if (!strcmp(rows[i].row, row)) { cands_add(out, fl[0], rows[i].v, 0, "-"); break; }
+            if (!strcmp(rows[i].row, row)) { cands_add(out, fl[0], rows[i].v, 0, "-", "-"); break; }
     }
     free(line);
     fclose(f);
@@ -390,13 +415,48 @@ static void settings_note(const char *boot, bcmp_cmp *c)
     free(now);
 }
 
+/* "conditions differed: ..." when the compared run's cond and this run's both decode and differ. self: this run's cond from
+   the file (its saved line), NULL when the run is not in the file (then the process's copy, else what is set now). Only
+   asked when the compared run's cond decodes, so rows of old runs never read /sys. */
+static void cond_note(const char *then_tok, const char *self, bcmp_cmp *c)
+{
+    rc_info then, now;
+    char tok[COND_MAX];
+    size_t pre = sizeof COND_PRE - 1;
+    if (rc_decode(then_tok, &then) != 0) return;
+    if (!self) {
+        if (!rc_last(&now)) rc_read(&now, NULL);
+        rc_encode(&now, tok, sizeof tok);   /* the same token a save would write: both sides alike (MHz, cleaned values) */
+        self = tok;
+    }
+    if (rc_decode(self, &now) != 0) return;
+    /* rc_diff adds whole parts only (never cuts inside the arrow) and stops at the first that does not fit, but returns
+       the full count. Its parts are joined by "; " and no value holds a ';' (both sides came through rc_decode, which
+       splits on it), so counting "; " counts the parts written. When some were left out: whole parts into 5 bytes less,
+       then "; ..." (like settings_note's ", ..."); the note still fits cond_note */
+    {
+        size_t room = sizeof c->cond_note - pre;
+        char *body = c->cond_note + pre;
+        int k = rc_diff(&then, &now, body, room), parts = 1;
+        const char *q = body;
+        if (k <= 0 || !body[0]) { c->cond_note[0] = 0; return; }
+        while ((q = strstr(q, "; "))) { parts++; q += 2; }
+        if (parts < k) {
+            rc_diff(&then, &now, body, room - 5);
+            snprintf(body + strlen(body), room - strlen(body), "%s", body[0] ? "; ..." : "...");
+        }
+        memcpy(c->cond_note, COND_PRE, pre);
+    }
+}
+
 int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c)
 {
     char dir[1024], path[1100], key[512], ft[128], fo[512], fr[64], first[24];
     cands a = { NULL, 0, 0 };
     unsigned char *skip = NULL;
     numloc nl;
-    int i, il = -1, ib = -1;
+    int i, il = -1, ib = -1, self = 0;
+    char self_cond[COND_MAX];
     if (c) {
         memset(c, 0, sizeof *c);
         c->noise_pct = BCMP_NOISE_DEFAULT_PCT;
@@ -414,10 +474,13 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
     if (a.n) {
         /* the run itself: the newest group, when it holds this row with this value */
         const char *newest = a.c[a.n - 1].time;
-        int self = 0;
         skip = calloc((size_t)a.n, 1);
         if (!skip) goto out;
-        for (i = 0; i < a.n; i++) if (!strcmp(a.c[i].time, newest) && same_value(a.c[i].v, row->v)) self = 1;
+        for (i = 0; i < a.n; i++)
+            if (!strcmp(a.c[i].time, newest) && same_value(a.c[i].v, row->v)) {
+                if (!self) snprintf(self_cond, sizeof self_cond, "%s", a.c[i].cond);   /* this run's own conditions */
+                self = 1;
+            }
         if (self) for (i = 0; i < a.n; i++) if (!strcmp(a.c[i].time, newest)) skip[i] = 1;
         for (i = 0; i < a.n; i++) if (!skip[i]) break;
         if (i == a.n) { a.n = 0; free(skip); skip = NULL; }   /* only the run itself: as if there were none */
@@ -453,7 +516,11 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
         c->vs_best_pct = (row->v - a.c[ib].v) / a.c[ib].v * 100;
         c->in_noise_best = fabs(c->vs_best_pct) <= c->noise_pct;
     }
-    if (il >= 0 || ib >= 0) settings_note(a.c[il >= 0 ? il : ib].boot, c);
+    if (il >= 0 || ib >= 0) {
+        const cand *that = &a.c[il >= 0 ? il : ib];
+        settings_note(that->boot, c);
+        if (!c->legacy) cond_note(that->cond, self ? self_cond : NULL, c);   /* old lines have no conditions */
+    }
 out:
     num_back(&nl);
     free(skip);

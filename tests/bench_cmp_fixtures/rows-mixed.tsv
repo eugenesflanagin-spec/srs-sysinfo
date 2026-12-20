@@ -1,0 +1,5 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+time	test	options	flavour	boot_id	busy	row	value	dir
+2026-12-14 10:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	100	1
+2026-12-14 10:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-c all threads	3000	1
+2026-12-15 11:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	110	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-
