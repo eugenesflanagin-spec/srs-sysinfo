@@ -1,0 +1,422 @@
+/* tests/runcond_unit.c - SRS 4.3 stream G (Task 34): unit tests of the run conditions reader (runcond.h) on the made-up
+ * /sys and /etc trees under tests/runcond_fixtures/ (made by its make-fixtures.sh, committed): the line, the warning, the
+ * history token (encode / decode), the then / now difference and the process-wide copy.
+ * Nothing of this PC is read: every reader gets a made-up root, and THP comes from the tree through SRS_TEST_THP_DIR.
+ * Build and run: make test-x3d
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "runcond.h"
+
+static int npass, nfail;
+
+#define CHECK(cond) do { if (cond) npass++; else { nfail++; printf("FAIL %s:%d: %s\n", __func__, __LINE__, #cond); } } while (0)
+#define CHECK_INT(got, want) do { long long g_ = (got), w_ = (want); if (g_ == w_) npass++; else { nfail++; \
+    printf("FAIL %s:%d: %s = %lld, want %lld\n", __func__, __LINE__, #got, g_, w_); } } while (0)
+#define CHECK_STR(got, want) do { const char *g_ = (got), *w_ = (want); if (!strcmp(g_, w_)) npass++; else { nfail++; \
+    printf("FAIL %s:%d: %s = \"%s\", want \"%s\"\n", __func__, __LINE__, #got, g_, w_); } } while (0)
+#define CHECK_LACKS(text, want) do { const char *t_ = (text), *w_ = (want); if (!strstr(t_, w_)) npass++; else { nfail++; \
+    printf("FAIL %s:%d: text has \"%s\"; text was: %s\n", __func__, __LINE__, w_, t_); } } while (0)
+
+static char g_cwd[PATH_MAX];
+
+/* point every reader at one fixture tree (an absolute root, as the test-root rule wants) */
+static void use_fixture(const char *name)
+{
+    char root[PATH_MAX + 64], thp[PATH_MAX + 128];
+    snprintf(root, sizeof root, "%s/tests/runcond_fixtures/%s", g_cwd, name);
+    snprintf(thp, sizeof thp, "%s/sys/kernel/mm/transparent_hugepage", root);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    setenv("SRS_TEST_THP_DIR", thp, 1);
+}
+
+static void read_fixture(const char *name, rc_info *c, const char *blockdev)
+{
+    use_fixture(name);
+    memset(c, 0x5a, sizeof *c);   /* rc_read must set every field */
+    CHECK_INT(rc_read(c, blockdev), 0);
+    CHECK_INT(c->ok, 1);
+}
+
+#define NORMAL_LINE "Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range 426-5053 MHz, " \
+                    "tuned cachyos-gaming, scheduler scx_lavd, THP always"
+#define NORMAL_TOKEN "gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-"
+
+/* runs first: nothing captured yet in this process */
+static void t_rc_last_none(void)
+{
+    rc_info c;
+    CHECK_INT(rc_last(&c), 0);
+}
+
+static void t_rc_normal(void)
+{
+    rc_info c;
+    char line[400];
+    read_fixture("normal", &c, NULL);
+    CHECK_STR(c.driver, "amd-pstate active");
+    CHECK_STR(c.governor, "performance");
+    CHECK_STR(c.epp, "performance");
+    CHECK_INT(c.epp_cpus, 16);
+    CHECK_INT(c.ncpu, 16);
+    CHECK_INT(c.boost, 1);
+    CHECK_INT(c.min_khz, 426189);
+    CHECK_INT(c.max_khz, 5053000);
+    CHECK_INT(c.hw_min_khz, 426189);
+    CHECK_INT(c.hw_max_khz, 5053377);
+    CHECK_STR(c.tuned, "cachyos-gaming");
+    CHECK_STR(c.sched, "scx_lavd");
+    CHECK_STR(c.thp, "always");
+    CHECK_STR(c.iosched, "");
+    CHECK(c.t_ms > 0);
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, NORMAL_LINE);
+}
+
+static void t_rc_none_normal(void)
+{
+    rc_info c;
+    char w[300] = "x";
+    read_fixture("normal", &c, NULL);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+    CHECK_STR(w, "");
+}
+
+static void t_rc_warning_boost_off(void)
+{
+    rc_info c;
+    char w[300], line[400];
+    read_fixture("boost-off", &c, NULL);
+    CHECK_INT(c.boost, 0);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "Boost was off during this run - results are lower than this CPU can do.");
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost off, CPU clock range 426-4200 MHz, "
+                    "tuned cachyos-gaming, scheduler scx_lavd, THP always");
+    /* boost off comes first when the highest clock is capped as well */
+    c.max_khz = 3000000;
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "Boost was off during this run - results are lower than this CPU can do.");
+}
+
+static void t_rc_warning_min_locked(void)
+{
+    rc_info c;
+    char w[300];
+    read_fixture("min-locked", &c, NULL);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "The lowest CPU clock was locked to the highest during this run - results can differ from this CPU's usual setting.");
+    /* a CPU whose own range is one clock (some virtual machines) is not "locked" */
+    c.hw_min_khz = c.hw_max_khz = c.min_khz = c.max_khz = 3000000;
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+}
+
+static void t_rc_warning_max_capped(void)
+{
+    rc_info c;
+    char w[300], line[400];
+    read_fixture("max-capped", &c, NULL);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "The highest CPU clock was capped at 3000 of 5053 MHz during this run - results are lower than this CPU can do.");
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range 426-3000 MHz, "
+                    "tuned cachyos-gaming, scheduler scx_lavd, THP always");
+    /* a driver's rounding is never "capped": within 1 % of the CPU's top */
+    c.max_khz = 5003000;   /* 0.99 % below 5053377 */
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+    c.max_khz = 5002000;   /* 1.02 % below */
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    /* the top not known (an old row): no capped warning */
+    c.hw_max_khz = 0;
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+}
+
+static void t_rc_warning_powersave(void)
+{
+    rc_info c;
+    char w[300], line[400];
+    read_fixture("powersave", &c, NULL);
+    CHECK_STR(c.driver, "amd-pstate passive");
+    CHECK_STR(c.epp, "");
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "The CPU governor was powersave during this run - results are lower than this CPU can do.");
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "Run conditions: amd-pstate passive, governor powersave, boost on, CPU clock range 426-5053 MHz, "
+                    "tuned cachyos-gaming, scheduler scx_lavd, THP always");
+    /* powersave with an EPP in use (amd-pstate active, intel_pstate) is the stock setting: the EPP decides, no warning */
+    snprintf(c.epp, sizeof c.epp, "balance_performance");
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+}
+
+static void t_rc_no_tuned_no_scx(void)
+{
+    rc_info c;
+    char line[400], w[300];
+    read_fixture("no-tuned", &c, NULL);
+    CHECK_STR(c.tuned, "");
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range 426-5053 MHz, "
+                    "scheduler scx_lavd, THP always");
+    CHECK_LACKS(line, "tuned");
+
+    /* tuned stopped: active_profile keeps the last profile, but /run/tuned/tuned.pid is gone - tuned is left out */
+    read_fixture("tuned-stopped", &c, NULL);
+    CHECK_STR(c.tuned, "");
+    rc_line(&c, line, sizeof line);
+    CHECK_LACKS(line, "tuned");
+    {
+        char tok[400];
+        rc_encode(&c, tok, sizeof tok);
+        CHECK(strstr(tok, ";tuned=-;") != NULL);
+    }
+
+    /* an Intel PC: intel_pstate as the kernel names it, boost from intel_pstate/no_turbo, EPP on 6 of 8, no sched_ext, no tuned */
+    read_fixture("no-scx", &c, NULL);
+    CHECK_STR(c.driver, "intel_pstate");
+    CHECK_STR(c.sched, "");
+    CHECK_STR(c.tuned, "");
+    CHECK_INT(c.boost, 1);
+    CHECK_INT(c.epp_cpus, 6);
+    CHECK_INT(c.ncpu, 8);
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "Run conditions: intel_pstate, governor powersave, EPP balance_performance on 6 of 8 CPUs, boost on, "
+                    "CPU clock range 800-5400 MHz, THP madvise");
+    CHECK_LACKS(line, "scheduler");
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+
+    /* nothing known at all: no line */
+    memset(&c, 0, sizeof c);
+    c.boost = -1;
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "");
+}
+
+static void t_rc_iosched(void)
+{
+    rc_info c;
+    char line[400];
+    read_fixture("storage", &c, "nvme0n1");
+    CHECK_STR(c.iosched, "adios");
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, NORMAL_LINE ", I/O scheduler adios");
+    /* names that are not one /sys/block entry are not read */
+    static const char *const bad[] = { "", ".", "..", "../storage", "nvme0n1/..", "a/b", "nvme0n1\n",
+                                       "a-very-long-block-device-name-that-is-far-too-long-to-be-real" };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        read_fixture("storage", &c, bad[i]);
+        CHECK_STR(c.iosched, "");
+    }
+    read_fixture("storage", &c, "sda");   /* no such drive */
+    CHECK_STR(c.iosched, "");
+}
+
+static void t_rc_encode_roundtrip(void)
+{
+    rc_info c, d;
+    char tok[400], tok2[400];
+    read_fixture("normal", &c, NULL);
+    rc_encode(&c, tok, sizeof tok);
+    CHECK_STR(tok, NORMAL_TOKEN);
+    CHECK_INT(rc_decode(tok, &d), 0);
+    CHECK_INT(d.ok, 1);
+    CHECK_STR(d.governor, "performance");
+    CHECK_STR(d.epp, "performance");
+    CHECK_INT(d.boost, 1);
+    CHECK_INT(d.min_khz, 426000);
+    CHECK_INT(d.max_khz, 5053000);
+    CHECK_INT(d.hw_max_khz, 5053000);
+    CHECK_STR(d.tuned, "cachyos-gaming");
+    CHECK_STR(d.sched, "scx_lavd");
+    CHECK_STR(d.thp, "always");
+    CHECK_STR(d.iosched, "");
+    rc_encode(&d, tok2, sizeof tok2);
+    CHECK_STR(tok2, tok);
+    CHECK_INT(rc_diff(&c, &d, tok2, sizeof tok2), 0);   /* a row read back matches the live read */
+
+    /* unknowns, and values that would break the token: whitespace -> '+', ';' '=' and others -> '_', a value "-" -> "_" */
+    memset(&c, 0, sizeof c);
+    c.ok = 1; c.boost = -1;
+    snprintf(c.tuned, sizeof c.tuned, "a b;c=d\x01\te");
+    snprintf(c.governor, sizeof c.governor, "-");
+    rc_encode(&c, tok, sizeof tok);
+    CHECK_STR(tok, "gov=_;epp=-;boost=-;min=-;max=-;hwmax=-;tuned=a+b_c_d_+e;sched=-;thp=-;io=-");
+    CHECK(!strchr(tok, ' ') && !strchr(tok, '\t'));
+    CHECK_INT(rc_decode(tok, &d), 0);
+    CHECK_STR(d.tuned, "a b_c_d_ e");
+    CHECK_INT(d.boost, -1);
+    CHECK_INT(d.min_khz, 0);
+    rc_encode(&d, tok2, sizeof tok2);
+    CHECK_STR(tok2, tok);
+
+    /* nothing known (no capture, a failed read): "-", and "-" decodes as none */
+    memset(&c, 0, sizeof c);
+    c.boost = -1;
+    rc_encode(&c, tok, sizeof tok);
+    CHECK_STR(tok, "-");
+    CHECK_INT(rc_decode(tok, &d), -1);
+    rc_encode(NULL, tok, sizeof tok);
+    CHECK_STR(tok, "-");
+
+    /* a buffer too small for the whole token: "-" (never a cut token that still decodes with a wrong value) */
+    read_fixture("normal", &c, NULL);
+    rc_encode(&c, tok, 20);
+    CHECK_STR(tok, "-");
+    rc_encode(&c, tok, 54);   /* would have cut inside max: "...;max=5" */
+    CHECK_STR(tok, "-");
+    CHECK_INT(rc_decode(tok, &d), -1);
+    rc_encode(&c, tok, sizeof NORMAL_TOKEN - 1);   /* one byte short */
+    CHECK_STR(tok, "-");
+    rc_encode(&c, tok, sizeof NORMAL_TOKEN);       /* exactly fits */
+    CHECK_STR(tok, NORMAL_TOKEN);
+    rc_encode(&c, tok, 1);                         /* no room even for "-" */
+    CHECK_STR(tok, "");
+}
+
+static void t_rc_decode_garbage(void)
+{
+    rc_info d;
+    static const char *const bad[] = { "-", "", "hello", "gov", "gov=", "=performance", "gov=performance;;boost=1",
+                                       "gov=performance;boost=2;min=426;max=5053", "gov=performance;boost=1;min=abc;max=5053",
+                                       "gov=performance;boost=1;min=426;max=99999999999999999999",
+                                       "gov=performance;boost=1;min=-5;max=5053", "boost=1;min=426;max=5053",
+                                       "gov=perf ormance;boost=1;min=426;max=5053", "Gov=x;boost=1;min=1;max=2" };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        int r = rc_decode(bad[i], &d);
+        if (r != -1) printf("  (decoded \"%s\")\n", bad[i]);
+        CHECK_INT(r, -1);
+    }
+    CHECK_INT(rc_decode(NULL, &d), -1);
+    /* a later SRS may add keys: unknown keys are skipped */
+    CHECK_INT(rc_decode(NORMAL_TOKEN ";gpu=high", &d), 0);
+    CHECK_STR(d.tuned, "cachyos-gaming");
+    /* an over-long value is cut to the field */
+    CHECK_INT(rc_decode("gov=performance;boost=1;min=1;max=2;tuned=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &d), 0);
+    CHECK_INT((long long)strlen(d.tuned), (long long)sizeof d.tuned - 1);
+}
+
+static void t_rc_diff(void)
+{
+    rc_info a, b;
+    char out[400];
+    read_fixture("normal", &a, NULL);
+    b = a;
+    snprintf(a.tuned, sizeof a.tuned, "powersave");
+    a.boost = 0;
+    snprintf(b.tuned, sizeof b.tuned, "throughput-performance");
+    b.boost = 1;
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 2);
+    CHECK_STR(out, "tuned profile powersave → throughput-performance; boost off → on");
+
+    /* nothing differs */
+    CHECK_INT(rc_diff(&b, &b, out, sizeof out), 0);
+    CHECK_STR(out, "");
+
+    /* rounding is not a difference; a real clock change is */
+    a = b;
+    a.min_khz = 426000; a.max_khz = 5053377;
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 0);
+    a.min_khz = 5053000;
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 1);
+    CHECK_STR(out, "lowest CPU clock 5053 → 426 MHz");
+
+    /* boost off lowers the CPU's top and the highest clock with it: only "boost" is named */
+    a = b;
+    a.boost = 0; a.max_khz = a.hw_max_khz = 4200000;
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 1);
+    CHECK_STR(out, "boost off → on");
+    /* a cap below the top is named */
+    a = b;
+    a.max_khz = 3000000;
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 1);
+    CHECK_STR(out, "highest CPU clock 3000 → 5053 MHz");
+
+    /* not known on one side (an older row, a run without a drive): not a difference; tuned / sched_ext "none" is */
+    a = b;
+    a.governor[0] = 0; a.epp[0] = 0; a.boost = -1; a.min_khz = 0; a.thp[0] = 0;
+    snprintf(b.iosched, sizeof b.iosched, "adios");
+    a.tuned[0] = 0; a.sched[0] = 0;
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 2);
+    CHECK_STR(out, "tuned profile none → throughput-performance; scheduler none → scx_lavd");
+
+    /* every kind, in the fixed order */
+    a = b;
+    snprintf(a.tuned, sizeof a.tuned, "balanced");
+    snprintf(a.governor, sizeof a.governor, "powersave");
+    snprintf(a.epp, sizeof a.epp, "balance_performance");
+    a.boost = 0;
+    a.min_khz = 5053000; a.max_khz = 3000000;
+    snprintf(a.sched, sizeof a.sched, "scx_rusty");
+    snprintf(a.thp, sizeof a.thp, "madvise");
+    snprintf(a.iosched, sizeof a.iosched, "none");
+    CHECK_INT(rc_diff(&a, &b, out, sizeof out), 9);
+    CHECK_STR(out, "tuned profile balanced → throughput-performance; governor powersave → performance; EPP balance_performance → performance; "
+                   "boost off → on; lowest CPU clock 5053 → 426 MHz; highest CPU clock 3000 → 5053 MHz; scheduler scx_rusty → scx_lavd; "
+                   "THP madvise → always; I/O scheduler none → adios");
+    /* a small buffer: the count stays, the text is cut and terminated */
+    CHECK_INT(rc_diff(&a, &b, out, 16), 9);
+    CHECK((long long)strlen(out) < 16);
+}
+
+static void t_rc_capture_last(void)
+{
+    rc_info c, l;
+    char a[400], b[400];
+    read_fixture("normal", &c, NULL);
+    rc_capture(NULL);
+    CHECK_INT(rc_last(&l), 1);
+    rc_line(&c, a, sizeof a);
+    rc_line(&l, b, sizeof b);
+    CHECK_STR(b, a);
+    /* a later read does not change the kept copy */
+    use_fixture("boost-off");
+    CHECK_INT(rc_last(&l), 1);
+    CHECK_INT(l.boost, 1);
+    rc_capture("nvme0n1");   /* a new capture replaces it (boost-off has no drive: no I/O scheduler) */
+    CHECK_INT(rc_last(&l), 1);
+    CHECK_INT(l.boost, 0);
+    CHECK_STR(l.iosched, "");
+}
+
+static void t_rc_no_root(void)
+{
+    char root[PATH_MAX + 64];
+    rc_info c;
+    char line[400];
+    snprintf(root, sizeof root, "%s/tests/runcond_fixtures/no-such-root", g_cwd);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    unsetenv("SRS_TEST_THP_DIR");   /* a test root without the THP hook: THP is not read (never this PC's) */
+    CHECK_INT(rc_read(&c, "nvme0n1"), -1);
+    CHECK_INT(c.ok, 0);
+    CHECK_STR(c.thp, "");
+    CHECK_INT(c.boost, -1);
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "");
+}
+
+int main(void)
+{
+    if (!getcwd(g_cwd, sizeof g_cwd)) { puts("runcond-unit: no working folder"); return 1; }
+    t_rc_last_none();
+    t_rc_normal();
+    t_rc_none_normal();
+    t_rc_warning_boost_off();
+    t_rc_warning_min_locked();
+    t_rc_warning_max_capped();
+    t_rc_warning_powersave();
+    t_rc_no_tuned_no_scx();
+    t_rc_iosched();
+    t_rc_encode_roundtrip();
+    t_rc_decode_garbage();
+    t_rc_diff();
+    t_rc_capture_last();
+    t_rc_no_root();
+    printf("runcond-unit: %d passed, %d failed\n", npass, nfail);
+    return nfail ? 1 : 0;
+}
