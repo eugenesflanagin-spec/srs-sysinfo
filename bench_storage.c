@@ -147,6 +147,10 @@ static void probe_members(storage_where *w)
     if (!w->nmembers) add_member(w, w->disk);
 }
 
+/* 4.3 Task 36: the tested drive's /sys/block name for the run conditions (its I/O scheduler): only when the file system is on
+   one known drive. Several drives (a btrfs, md or dm set: disk_of follows only the first member) or none: NULL, never a guess */
+static const char *cond_drive(const storage_where *w) { return w->disk[0] && w->nmembers <= 1 ? w->disk : NULL; }
+
 int storage_probe(const char *dir, storage_where *w)
 {
     char real[PATH_MAX], l[4096], best[PATH_MAX] = "";
@@ -504,6 +508,7 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     g_st_stage = "Creating the test file";
     if (posix_memalign((void **)&buf, 4096, 1u << 20)) { close(fd); free(x); return -1; }
     busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
+    busy_cond_begin(o, cond_drive(&x->w));   /* 4.3 Task 36: the run conditions with the tested drive (its I/O scheduler); stderr warning (CLI) */
     {
         uint64_t s = 0x243F6A8885A308D3ull, off;
         size_t i;
@@ -1087,6 +1092,7 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     if (!slc_resolve(c, &x->r, why, wn)) { free(x->k); free(x); return -1; }
     x->t_before = x->t_max = storage_temp_c(&x->r.w);
     busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
+    busy_cond_begin(o, cond_drive(&x->r.w));   /* 4.3 Task 36: the run conditions with the tested drive (its I/O scheduler); stderr warning (CLI) */
     if (x->r.trace) slc_trace_loop(x, cancel);
     else if (slc_real_run(x, cancel, why, wn) < 0) { busy_end(NULL); g_st_stage = ""; free(x->k); free(x); return -1; }
     g_st_stage = "";

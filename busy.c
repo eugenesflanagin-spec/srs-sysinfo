@@ -50,15 +50,26 @@
  * the clock busy_last compares with, busy_test_family / busy_test_root expose the family's ticks and the chosen root
  * (tests/busy_unit.c only; not in busy.h).
  *
- * Link-clean: calls no bench.c, so_* or plat_* function (it is linked into tests through T43LIB).
+ * 4.3 Task 36: the run conditions (runcond.h). busy_begin also keeps a copy of them (rc_capture(NULL)), at the run's start and
+ * before bench_cmp_run's bcmp_save, which writes that copy into the rows file; busy_cond_begin (declared in bench.h, called by
+ * every engine right after busy_begin) captures them again with the tested drive for a storage run, and prints the
+ * "results are lower" warning on stderr for a command-line run (srs_out with gui 0; the window passes NULL). busy_cond_now
+ * reads them once more at the end (bench_save_render: "changed during the run"). Under SRS_TESTING=1 they are read only
+ * from a made-up tree (SRS_TEST_SYSFS_ROOT, runcond.c's own rule): without one nothing is captured or read, so a test
+ * never sees this PC's settings (the conditions are then "not known": no line, "-" in the history).
+ *
+ * Link-clean: calls no bench.c, so_* or plat_* function (it is linked into tests through T43LIB); runcond.c is in T43LIB.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "busy.h"
+#include "bench.h"        /* 4.3 Task 36: declares busy_cond_begin / busy_cond_now (headers only: nothing of bench.c is called) */
+#include "runcond.h"
 #include "cpu_checks.h"   /* declares busy_win_begin / busy_win_end (the CPU checks' window; not busy.h), so the compiler checks
                             them against this file. Headers only: busy.c still calls nothing of cpu_checks.c (link-clean) */
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -106,6 +117,7 @@ static struct {
     unsigned long long busy0, tot0, fam0; int have0;    /* the last reading: /proc/stat, the family's ticks */
     double last5[5], peak; int nread, nsamp;             /* the readings: the last 5, their running peak median; reads */
     busy_result last;
+    char cond_dev[32];         /* 4.3 Task 36: the drive busy_cond_begin captured the run conditions with ("" = none) */
 } g = { .api = PTHREAD_MUTEX_INITIALIZER, .mu = PTHREAD_MUTEX_INITIALIZER };
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
@@ -536,14 +548,29 @@ static void end_locked(void)
     g.active = 0;
 }
 
+/* 4.3 Task 36: may the run conditions be read? Always outside tests; under SRS_TESTING=1 only from a made-up tree - runcond.c's
+   own rule for SRS_TEST_SYSFS_ROOT (absolute, under 200 characters, not "/" itself), since without one rc_read reads this PC */
+static int cond_ok(void)
+{
+    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
+    char rp[PATH_MAX];
+    if (!t || strcmp(t, "1")) return 1;
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200) return 0;
+    return !(realpath(r, rp) && !strcmp(rp, "/"));
+}
+
 void busy_begin(int kind)
 {
     ent *e;
     sigset_t all, old;
     int ne, i, pid;
     pthread_once(&g_once, init_cv);
+    /* 4.3 Task 36: the run conditions at the start (bcmp_save writes this copy; busy_cond_begin adds the drive) - before the
+       lock and the start scan, so their reading is not part of the run's window */
+    if (cond_ok()) rc_capture(NULL);
     pthread_mutex_lock(&g.api);
     end_locked();   /* a run that was never ended (an engine returned early) ends here */
+    g.cond_dev[0] = 0;
     roots();
     g.kind = kind == BUSY_IO_RUN ? BUSY_IO_RUN : BUSY_CPU_RUN;
     g.hz = sysconf(_SC_CLK_TCK);
@@ -645,6 +672,37 @@ int busy_win_end(busy_win *w, busy_result *r)
     free(w->a);
     free(w);
     return r->valid;
+}
+
+/* 4.3 Task 36 (declared in bench.h): right after busy_begin. blockdev = the tested drive's /sys/block name for a storage run
+   (its I/O scheduler is then part of the conditions), NULL otherwise. o = the run's output: a command-line one (gui 0) gets
+   the "results are lower" warning on stderr now, as the run starts; the window (NULL, or gui 1) shows it in the result */
+void busy_cond_begin(srs_out *o, const char *blockdev)
+{
+    rc_info c;
+    char w[300];
+    if (blockdev && *blockdev && cond_ok()) {
+        rc_capture(blockdev);
+        pthread_mutex_lock(&g.api);
+        snprintf(g.cond_dev, sizeof g.cond_dev, "%s", blockdev);
+        pthread_mutex_unlock(&g.api);
+    }
+    if (o && !o->gui && rc_last(&c) && rc_warning(&c, w, sizeof w)) {
+        fprintf(stderr, "Warning: %s\n", w);
+        fflush(stderr);
+    }
+}
+
+/* 4.3 Task 36 (declared in bench.h): the run conditions now, with the drive busy_cond_begin was given; 0 = not read (under
+   SRS_TESTING=1 without a made-up tree, or nothing known) */
+int busy_cond_now(rc_info *now)
+{
+    char dev[sizeof g.cond_dev];
+    if (!now || !cond_ok()) return 0;
+    pthread_mutex_lock(&g.api);
+    snprintf(dev, sizeof dev, "%s", g.cond_dev);
+    pthread_mutex_unlock(&g.api);
+    return rc_read(now, dev[0] ? dev : NULL) == 0;
 }
 
 int busy_test_root(char *out, size_t n)   /* test-only: the root busy_begin would read first; 0 /proc, 1 the hook, 2 nothing

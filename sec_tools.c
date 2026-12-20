@@ -198,8 +198,8 @@ static void s_prime(srs_out *o)
    cannot include bench_cmp.h (its bootcheck.h clashes with burner_card.h through gpu_tune.h): bench.c's bench_cmp_row_now
    does the comparing. ---- */
 #define NR_ROWS BENCH_CMP_MAX   /* a whole newest Memory Latency run (80 rows) */
-typedef struct { bench_cmp_row r; char note[120]; } nr_row;
-typedef struct { char test[48], options[512], time[24]; int busy, n; nr_row r[NR_ROWS]; } nr_run;
+typedef struct { bench_cmp_row r; char note[120], cnote[200]; } nr_row;   /* the settings note; (Task 36) the conditions note */
+typedef struct { char test[48], options[512], time[24], cond[320]; int busy, n; nr_row r[NR_ROWS]; } nr_run;   /* cond: "" = not known */
 
 /* the newest group (one time stamp) of each test; malloc'd array, *nrun runs; NULL = no file or no row */
 static nr_run *newest_runs(int *nrun)
@@ -225,7 +225,9 @@ static nr_run *newest_runs(int *nrun)
         double v;
         char *end;
         while (k < 10 && (t = strsep(&p, "\t"))) f[k++] = t;
-        if (k != 9 || strcmp(f[3], flav) || strlen(f[0]) >= sizeof runs->time) continue;
+        if (p) continue;   /* more than 10 columns: not a line of this version */
+        /* 9 columns, or (4.3 Task 35) 10 with the run conditions (cond) last: bench_cmp.c reads both */
+        if ((k != 9 && k != 10) || strcmp(f[3], flav) || strlen(f[0]) >= sizeof runs->time) continue;
         v = strtod(f[7], &end);
         if (end == f[7] || *end || !isfinite(v) || v <= 0) continue;
         for (j = 0; j < nr; j++) if (!strcmp(runs[j].test, f[1])) { x = &runs[j]; break; }
@@ -240,6 +242,7 @@ static nr_run *newest_runs(int *nrun)
             snprintf(x->options, sizeof x->options, "%s", strcmp(f[2], "-") ? f[2] : "");
             snprintf(x->time, sizeof x->time, "%s", f[0]);
             x->busy = !strcmp(f[5], "1");
+            if (k == 10 && strcmp(f[9], "-") && strlen(f[9]) < sizeof x->cond) snprintf(x->cond, sizeof x->cond, "%s", f[9]);
         }
         if (x->n < NR_ROWS) {   /* going back: put the row first, so the rows keep the run's own order */
             memmove(&x->r[1], &x->r[0], (size_t)x->n * sizeof x->r[0]);
@@ -259,7 +262,7 @@ out0:
             nr_row *r = &runs[i].r[j];
             char name[48];
             snprintf(name, sizeof name, "%s", r->r.name);
-            bench_cmp_row_now(runs[i].test, runs[i].options, name, r->r.v, r->r.dir, &r->r, r->note, sizeof r->note);
+            bench_cmp_row_now(runs[i].test, runs[i].options, name, r->r.v, r->r.dir, &r->r, r->note, sizeof r->note, r->cnote, sizeof r->cnote);
         }
     *nrun = nr;
     return runs;
@@ -272,8 +275,10 @@ static void json_pct(FILE *f, const char *key, int have, double v)
 }
 
 /* [bench-history:json]: one JSON object, {"newest_runs": [{"test", "options" (the options key the comparison uses), "time",
-   "busy", "rows": [{"row", "value", "dir", "vs_last_pct", "vs_best_pct" (null = nothing to compare with), "noise_pct",
-   "in_noise_last", "in_noise_best", "last_busy", "older_run", "settings_note"}]}]} - numbers always with a '.' */
+   "busy", "conditions" (4.3 Task 36: the run conditions' token, rc_encode's "gov=...;...;io=-"; null = not known), "rows":
+   [{"row", "value", "dir", "vs_last_pct", "vs_best_pct" (null = nothing to compare with), "noise_pct", "in_noise_last",
+   "in_noise_best", "last_busy", "older_run", "settings_note", "cond_note" (Task 36: "conditions differed: ..." or "")}]}]}
+   - numbers always with a '.' */
 static void bench_history_json(srs_out *o)
 {
     char *buf = NULL;
@@ -291,7 +296,10 @@ static void bench_history_json(srs_out *o)
             srs_json_str(f, runs[i].options);
             fputs(",\"time\":", f);
             srs_json_str(f, runs[i].time);
-            fprintf(f, ",\"busy\":%s,\"rows\":[", runs[i].busy ? "true" : "false");
+            fprintf(f, ",\"busy\":%s,\"conditions\":", runs[i].busy ? "true" : "false");
+            if (runs[i].cond[0]) srs_json_str(f, runs[i].cond);
+            else fputs("null", f);
+            fputs(",\"rows\":[", f);
             for (j = 0; j < runs[i].n; j++) {
                 const bench_cmp_row *r = &runs[i].r[j].r;
                 fputs(j ? ",{\"row\":" : "{\"row\":", f);
@@ -303,6 +311,8 @@ static void bench_history_json(srs_out *o)
                         r->noise_pct, r->in_noise_last ? "true" : "false", r->in_noise_best ? "true" : "false",
                         r->last_busy ? "true" : "false", r->legacy ? "true" : "false");
                 srs_json_str(f, runs[i].r[j].note);
+                fputs(",\"cond_note\":", f);   /* Task 36: next to the settings note */
+                srs_json_str(f, runs[i].r[j].cnote);
                 fputc('}', f);
             }
             fputs("]}", f);
@@ -346,6 +356,17 @@ static void bench_history_newest(srs_out *o)
     if (busy) { so_t(o, C_ORANGE, "(busy) vs last: that run was marked busy (other programs were using the CPU), so its result was likely lower than this PC can do."); so_par(o); }
     if (legacy) so_note(o, "older run: compared with the Benchmark History from before SRS 4.3 (no newer run with the same options and build yet).");
     if (setnote) { snprintf(b, sizeof b, "%.150s - see Boot Check", setnote); so_t(o, C_ORANGE, b); so_par(o); }
+    /* 4.3 Task 36: the conditions note like the settings note - a plain line, never a cell's colour; one per test that has one
+       (each test's newest run is compared with its own earlier run), named */
+    for (i = 0; i < n; i++)
+        for (j = 0; j < runs[i].n; j++)
+            if (runs[i].r[j].cnote[0]) {
+                char cb[280];
+                snprintf(cb, sizeof cb, "%.47s: %s", runs[i].test, runs[i].r[j].cnote);
+                so_t(o, C_ORANGE, cb);
+                so_par(o);
+                break;
+            }
     so_note(o, "Options: the run's settings as the comparison matches them (without full= and max=, which change from run to run on "
                "their own). Every result shows the same two columns under \"Compared with earlier runs\"; ~/.cache/srs/bench-rows.tsv "
                "keeps the rows. In JSON: sysreport-search '-save=[bench-history:json]'.");
@@ -379,11 +400,12 @@ static void s_bench_history(srs_out *o)
     so_row(o, 6, (const char *const[]){ "When", "Test", "Settings", "Result", "Build", "Other programs" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = n - 1; i >= 0; i--) {
-        /* 4.3: time, test, settings, result, build, other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes; a line
-           written before 4.3 has only the first five: the rest are "-" */
-        char *c[10] = { "", "", "", "", "", "-", "-", "-", "-", "-" }, *save = NULL, *f, other[128];
+        /* 4.3: time, test, settings, result, build, other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes and (Task 36)
+           conditions; a line written before 4.3 has only the first five, one before Task 36 the first ten: the rest are "-" */
+        char *c[11] = { "", "", "", "", "", "-", "-", "-", "-", "-", "-" }, *save = NULL, *f, other[128];
         int k = 0, busy = 0;
-        for (f = strtok_r(lines[i], "\t", &save); f && k < 10; f = strtok_r(NULL, "\t", &save)) c[k++] = f;
+        rc_info rc;
+        for (f = strtok_r(lines[i], "\t", &save); f && k < 11; f = strtok_r(NULL, "\t", &save)) c[k++] = f;
         if (strcmp(c[5], "-")) {   /* measured: the other programs' share of the whole CPU, and the busiest one */
             double tot = atof(c[5]), core = strcmp(c[7], "-") ? atof(c[7]) : 0;
             busy = tot >= BUSY_TOTAL_WARN_PCT || core >= BUSY_CORE_WARN_PCT;   /* the result line's own rule (busy.h) */
@@ -393,6 +415,19 @@ static void s_bench_history(srs_out *o)
         c[5] = other;
         so_row(o, 6, (const char *const *)c,
                (const int[]){ C_GRAY, C_PURPLE, C_VALUE, strstr(c[3], "WRONG") ? C_RED : C_BLACK, C_GRAY, busy ? C_ORANGE : C_GRAY });
+        /* 4.3 Task 36: the run conditions on a line of their own under the run (a column would make the table too wide), and
+           the warning under them when one lowers results; nothing when not known ("-": runs before Task 36) */
+        if (strcmp(c[10], "-") && rc_decode(c[10], &rc) == 0) {
+            char cl[640], w[300];
+            rc_line(&rc, cl, sizeof cl);
+            if (cl[0]) {
+                char ln[660];
+                snprintf(ln, sizeof ln, "    %s", cl);
+                so_t(o, C_GRAY, ln);
+                so_par(o);
+                if (rc_warning(&rc, w, sizeof w)) { snprintf(ln, sizeof ln, "    Warning: %s", w); so_t(o, C_ORANGE, ln); so_par(o); }
+            }
+        }
     }
     so_par(o);
     so_note(o, "Compare results only between runs with the same settings and the same Build: a package built for any x86-64 CPU "
@@ -401,6 +436,10 @@ static void s_bench_history(srs_out *o)
                "of one core); \"-\" = not measured (runs before SRS 4.3). BUSY: another program used 10 % or more of the whole "
                "CPU, or one program 50 % or more of one core - that run's result is likely lower than this PC can do; run it "
                "again with the other program closed before you compare it.");
+    so_note(o, "Run conditions (the line under a run): the software settings it ran under - the CPU driver and governor, EPP, "
+               "boost, the CPU clock range, the tuned profile, the sched_ext scheduler, THP and, for a storage run, the drive's "
+               "I/O scheduler; none for runs before SRS 4.3. A warning under them: a setting that lowers results (boost off, "
+               "the powersave governor without EPP, the highest CPU clock capped).");
     free(txt);
     bench_history_newest(o);   /* 4.3 Task 20 */
 }

@@ -10,6 +10,7 @@
 #define BENCH_H
 
 #include "busy.h"   /* 4.3: busy_begin / busy_end for every engine */
+#include "runcond.h" /* 4.3 Task 36: the run conditions (busy_cond_now's rc_info) */
 #include "sec.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -105,15 +106,29 @@ int bench_ask_text(const bench_ask *a, char *title, size_t tn, char *body, size_
 /* 4.3 (spec 8): every engine calls busy_begin(BUSY_CPU_RUN or BUSY_IO_RUN) (busy.h) once, at the start of its measured part
    and before every path that reaches bench_save_render; an engine that returns early after it, with nothing rendered,
    calls busy_end(NULL). bench_save_render and bench_history_add end the run themselves (busy_end is idempotent). */
+/* 4.3 Task 36: the run conditions (runcond.h). busy_begin keeps a copy of them at the run's start (rc_capture(NULL)); every
+   engine calls busy_cond_begin(o, drive) right after its busy_begin: drive = the tested drive's /sys/block name for a
+   storage run when it is known (its I/O scheduler is then part of them), else NULL; o = the run's output - a command-line
+   run (gui 0) prints the "results are lower" warning (boost off, governor powersave, the highest clock capped) on stderr
+   as it starts. busy_cond_now: the conditions now, with that drive (bench_save_render's "changed during the run"); 0 = not
+   read. Both are in busy.c (link-clean, T43LIB). Under SRS_TESTING=1 the conditions are read only from a made-up tree
+   (SRS_TEST_SYSFS_ROOT); without one nothing is captured or read. */
+void busy_cond_begin(srs_out *o, const char *blockdev);
+int  busy_cond_now(rc_info *now);
 /* render through fn into ~/.cache/srs/bench-<name>.txt, and into o when o is not NULL */
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o);
 /* 4.3: every render function calls this right after its title: when another program was busy during the run, a
-   "Warning: another program ..." line in orange and an empty line (only while bench_save_render renders; else nothing) */
+   "Warning: another program ..." line in orange and an empty line; (Task 36) then the run's conditions - "Run conditions:
+   ..." (rc_line of the copy taken at the start), the rc_warning line in orange when one applies, "Run conditions changed
+   during the run: ..." in orange when a fresh reading at the end differs - and an empty line (only while bench_save_render
+   renders; else nothing; nothing for conditions that are not known) */
 void bench_busy_note(srs_out *o);
 /* one line per run in ~/.cache/srs/bench-history.tsv: time, test, settings, result, build, and (4.3) other_cpu_pct
    (the other programs' share of the whole CPU, %.0f; "-" = not measured), busiest (that program's name, "-" = none),
-   busiest_core_pct (its % of one core, "-" = none), mem_mts and mb_bytes ("-" unless bench_history_mem set them). No
-   field is ever empty. A file written before 4.3 (5 columns) is appended to as it is: readers take a missing field as "-". */
+   busiest_core_pct (its % of one core, "-" = none), mem_mts and mb_bytes ("-" unless bench_history_mem set them) and
+   (Task 36) conditions: rc_encode of the run conditions taken at the run's start (rc_last), "-" when not known. No field
+   is ever empty. A file written before 4.3 (5 columns) or before Task 36 (10) is appended to as it is: readers take a
+   missing field as "-". */
 void bench_history_add(const char *test, const char *params, const char *result);
 /* 4.3: the next bench_history_add's mem_mts and mb_bytes (set by Cache & Memory just before its line); used once, then
    "-" again. NULL or "" = "-"; at most 31 bytes each. */
@@ -170,6 +185,8 @@ typedef struct {
 typedef struct {
     int n, dropped;             /* dropped: measured rows past BENCH_CMP_MAX (not compared, not saved; said under the table) */
     char note[160];             /* "settings changed since that run: FCLK, CO - see Boot Check" (the first row's that has one), "" */
+    char cond_note[200];        /* 4.3 Task 36: "conditions differed: tuned profile ... → ..." (bcmp_cmp's, the first row's that
+                                   has one), "" - a plain line under the table, never a cell's colour */
     bench_cmp_row r[BENCH_CMP_MAX];
 } bench_cmp;
 /* row = the saved name, label = the table's words (NULL = the saved name). Returns the row, or NULL when it was not added
@@ -182,9 +199,11 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
    Check). Nothing when no row was added. */
 void bench_cmp_show(srs_out *o, const bench_cmp *c);
 /* the Benchmark History item (sec_tools.c, which cannot include bench_cmp.h: see above): one saved row compared from the file
-   alone, as the result did (bcmp_compare), into r (name, v, dir and the cells; value left ""); note = the settings note
-   ("" = none). 1 = compared with something. bench_cmp_flavour = bcmp_flavour(). */
-int  bench_cmp_row_now(const char *test, const char *options, const char *row, double v, int dir, bench_cmp_row *r, char *note, size_t nn);
+   alone, as the result did (bcmp_compare), into r (name, v, dir and the cells; value left ""); note = the settings note,
+   cnote = the conditions note (Task 36; "" = none, NULL = not wanted). 1 = compared with something. bench_cmp_flavour =
+   bcmp_flavour(). */
+int  bench_cmp_row_now(const char *test, const char *options, const char *row, double v, int dir, bench_cmp_row *r, char *note, size_t nn,
+                       char *cnote, size_t cn);
 const char *bench_cmp_flavour(void);
 
 /* ---- SRS Pi (bench_pi.c): pi to N decimal places, every digit checked ---- */

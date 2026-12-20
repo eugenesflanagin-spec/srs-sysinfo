@@ -667,6 +667,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     if (build_columns(x, why ? why : x->fail, why ? wn : sizeof x->fail)) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return -1; }
     if ((rc = rocm_gate(x, why ? why : x->fail, why ? wn : sizeof x->fail))) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return rc; }
     busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     /* 4.1: the large-matrix rows (off by default, so a result stays comparable with every earlier one) */
     x->large = x->c.large_n == GPUCMP_LARGE_AUTO ? large_auto(x) : x->c.large_n == 4096 || x->c.large_n == 8192 ? x->c.large_n : 0;
     if (x->large && x->c.tiny) x->large = x->large == 8192 ? 256 : 128;   /* (tests: tiny sizes; 8192 = two doublings from 64, so the climb's in-between step runs) */

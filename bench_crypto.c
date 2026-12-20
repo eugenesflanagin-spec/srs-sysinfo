@@ -468,6 +468,7 @@ int bench_crypto(int threads, double secs, int all_only, srs_out *o)
     c.hw_sha = crypto_have_shani();
     pthread_once(&aes_once, aes_tables);
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (before the self-test: a failed one renders too) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     c.ok = crypto_selftest(c.self, sizeof c.self);
     strftime(c.when, sizeof c.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     if (c.ok)

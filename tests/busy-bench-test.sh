@@ -14,6 +14,13 @@
 # build is made up in the rows file ($HOME/.cache/srs/bench-rows.tsv, the throw-away folder), so the second result
 # compares with the first (busy: marked) and with that made-up best; the Benchmark History item's JSON
 # ('-save=[bench-history:json]') has vs_last_pct and vs_best_pct for the newest run; Efficiency's old line is gone.
+# 4.3 Task 36: the run conditions (runcond.h) on a MADE-UP /sys and /etc (SRS_TEST_SYSFS_ROOT, tests/runcond_fixtures/):
+# the busy run is on "boost-off" (the result says "Run conditions: ...", boost off, and warns; stderr warns as the run
+# starts; the history's 11th column, conditions, has boost=0), the quiet one on "normal" (no warning); two more prime runs
+# on "normal" then "no-tuned" (the second result says "conditions differed: tuned profile cachyos-gaming → none"); one SLC
+# cache run on a made-up speed trace (SRS_TEST_SLC_TRACE: nothing is written to any drive) with the made-up drive nvme0n1
+# (SRS_TEST_SLC_DISK) on "storage" records its I/O scheduler (io=adios). Every engine calls busy_cond_begin right after
+# busy_begin, the storage runs with the tested drive.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -33,6 +40,8 @@ fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 last() { tail -1 "$H" | cut -f"$1"; }
+RC=$SRC/tests/runcond_fixtures
+BOOSTW='Warning: Boost was off during this run - results are lower than this CPU can do.'
 WARN='Warning: another program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower'
 
 echo "== source: every engine that writes a result starts the busy sampler (one busy_begin per bench_save_render call)"
@@ -44,6 +53,11 @@ for f in bench.c bench_*.c; do
     nb=$(grep -cE 'busy_begin\(BUSY_(CPU|IO)_RUN\)' "$f")
     case $f in bench_storage.c|bench_net.c|bench_gpu.c|bench_gpuburn.c|bench_gpucompare.c) want=IO no=CPU;; *) want=CPU no=IO;; esac
     nw=$(grep -c "busy_begin(BUSY_${want}_RUN)" "$f")
+    # 4.3 Task 36: the run conditions - every busy_begin is followed at once by busy_cond_begin(o, <the tested drive or NULL>)
+    nrc=$(grep -A1 -E 'busy_begin\(BUSY_(CPU|IO)_RUN\)' "$f" | grep -cE '^ *busy_cond_begin\(o, ')
+    case $f in bench_storage.c) nrd=$(grep -cE '^ *busy_cond_begin\(o, cond_drive\(' "$f");; *) nrd=$(grep -cE '^ *busy_cond_begin\(o, NULL\);' "$f");; esac
+    [ "$nrc" = "$nb" ] && [ "$nrd" = "$nb" ] && ok "$f: each of $nb busy_begin is followed by busy_cond_begin(o, $([ "$f" = bench_storage.c ] && echo 'cond_drive(...)' || echo NULL))" \
+        || bad "$f: $nb busy_begin, $nrc followed by busy_cond_begin, $nrd with the expected drive argument"
     if [ "$nb" -ge "$nr" ] && [ "$nw" = "$nb" ]; then ok "$f: $nr result(s), $nb busy_begin(BUSY_${want}_RUN)"
     else bad "$f: $nr bench_save_render call(s), $nb busy_begin call(s), $nw of them BUSY_${want}_RUN (none may be BUSY_${no}_RUN)"; fi
     # the warning goes under each result's title: every title (so_siv_header; the Network benchmark prints its own) is
@@ -70,8 +84,8 @@ n=$(grep -c "Compared with the run before" cpu_checks.c)
 grep -q 'bcmp_save("efficiency"' cpu_checks.c && ok "cpu_checks.c: Efficiency saves its work-per-joule row" || bad "cpu_checks.c: no bcmp_save of Efficiency's row"
 cd - >/dev/null || exit 2
 
-echo "== prime under a made-up /proc where amiberry used 58 % of one core"
-SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/run "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out1" 2>&1
+echo "== prime under a made-up /proc where amiberry used 58 % of one core (run conditions: the made-up boost-off tree)"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/run SRS_TEST_SYSFS_ROOT=$RC/boost-off "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out1" 2>|"$TMP/err1"
 grep -qF "$WARN" "$TMP/out1" && ok "the result says so: $WARN" || { bad "no busy line in the output:"; sed 's/^/        /' "$TMP/out1"; }
 [ -f "$P" ] && grep -qF "$WARN" "$P" && ok "... and so does the saved result (bench-prime.txt)" || bad "no busy line in $P"
 # under the title: line 1 the title, line 2 empty, line 3 the warning, line 4 empty; exactly once
@@ -81,11 +95,24 @@ for w in "$TMP/out1" "$P"; do
         && ok "$(basename "$w"): the line is right under the title" || bad "$(basename "$w"): lines 1-4: $(sed -n 1,4p "$w" | tr '\n' '|')"
     [ "$(grep -c 'another program' "$w")" = 1 ] && ok "$(basename "$w"): exactly once" || bad "$(basename "$w"): $(grep -c 'another program' "$w") busy lines"
 done
+# 4.3 Task 36: the run conditions under the busy line: "Run conditions: ...", then the boost warning (orange), then an empty line
+RCL='Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost off, CPU clock range 426-4200 MHz, tuned cachyos-gaming, scheduler scx_lavd'
+for w in "$TMP/out1" "$P"; do
+    [ -f "$w" ] || continue
+    [[ "$(sed -n 5p "$w")" == "$RCL"* ]] && [ "$(sed -n 6p "$w")" = "$BOOSTW" ] && [ -z "$(sed -n 7p "$w")" ] \
+        && ok "$(basename "$w"): under the busy line: $(sed -n 5p "$w") / $BOOSTW" || bad "$(basename "$w"): lines 5-7: $(sed -n 5,7p "$w" | tr '\n' '|')"
+    [ "$(grep -c '^Run conditions: ' "$w")" = 1 ] && [ "$(grep -cF "$BOOSTW" "$w")" = 1 ] && ok "$(basename "$w"): each exactly once" \
+        || bad "$(basename "$w"): $(grep -c '^Run conditions: ' "$w") conditions lines, $(grep -cF "$BOOSTW" "$w") boost warnings"
+    grep -q 'changed during the run' "$w" && bad "$(basename "$w"): 'changed during the run' on an unchanged tree" || ok "$(basename "$w"): nothing changed during the run"
+done
+grep -qxF "$BOOSTW" "$TMP/err1" && ok "stderr warns as the run starts: $BOOSTW" || { bad "no boost warning on stderr:"; sed 's/^/        /' "$TMP/err1"; }
 hdr=$(head -1 "$H" 2>/dev/null)
-[ "$hdr" = "$(printf 'time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes')" ] \
-    && ok "history header: 10 names" || bad "history header: '$hdr'"
+[ "$hdr" = "$(printf 'time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\tconditions')" ] \
+    && ok "history header: 11 names (conditions last)" || bad "history header: '$hdr'"
 nf=$(tail -1 "$H" | awk -F'\t' '{print NF}')
-[ "$nf" = 10 ] && ok "history row: 10 columns" || bad "history row: $nf columns: $(tail -1 "$H")"
+[ "$nf" = 11 ] && ok "history row: 11 columns" || bad "history row: $nf columns: $(tail -1 "$H")"
+[[ ";$(last 11);" == *";gov=performance;"* && ";$(last 11);" == *";boost=0;"* && ";$(last 11);" == *";tuned=cachyos-gaming;"* && ";$(last 11);" == *";io=-;"* ]] \
+    && ok "conditions: $(last 11)" || bad "conditions '$(last 11)'"
 tail -1 "$H" | grep -qP '\t\t|^\t|\t$' && bad "history row has an empty field" || ok "no empty field"
 [ "$(last 2)" = prime ] && ok "test prime" || bad "test '$(last 2)'"
 [ "$(last 6)" = 6 ] && ok "other_cpu_pct 6 (6.125 % from the made-up /proc/stat)" || bad "other_cpu_pct '$(last 6)'"
@@ -95,12 +122,14 @@ tail -1 "$H" | grep -qP '\t\t|^\t|\t$' && bad "history row has an empty field" |
 
 R=$HOME/.cache/srs/bench-rows.tsv
 echo "== the rows file after the first run (4.3 Task 20)"
-[ "$(head -1 "$R" 2>/dev/null)" = "$(printf 'time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir')" ] && ok "rows header" || bad "rows header: '$(head -1 "$R" 2>/dev/null)'"
+[ "$(head -1 "$R" 2>/dev/null)" = "$(printf 'time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond')" ] && ok "rows header (10 names, cond last: Task 35)" || bad "rows header: '$(head -1 "$R" 2>/dev/null)'"
 r1=$(grep -P '^[^\t]*\tprime\t' "$R" 2>/dev/null)
 [ "$(printf '%s\n' "$r1" | grep -c .)" = 1 ] && ok "one prime row: $(printf '%s' "$r1" | tr '\t' '|')" || bad "prime rows: '$r1'"
 [ "$(printf '%s' "$r1" | cut -f3)" = "limit=100000000 threads=2" ] && ok "options = the history's settings" || bad "options '$(printf '%s' "$r1" | cut -f3)'"
 [ "$(printf '%s' "$r1" | cut -f6)" = 1 ] && [ "$(printf '%s' "$r1" | cut -f7)" = time ] && [ "$(printf '%s' "$r1" | cut -f9)" = -1 ] \
     && ok "busy 1 (the made-up busy /proc), row time, dir -1 (lower is better)" || bad "busy/row/dir: $(printf '%s' "$r1" | cut -f6-9)"
+[ "$(printf '%s' "$r1" | cut -f10)" = "$(last 11)" ] && ok "the rows file's cond = the history's conditions (one capture at the run's start)" \
+    || bad "rows cond '$(printf '%s' "$r1" | cut -f10)' vs history '$(last 11)'"
 grep -q 'vs last' "$TMP/out1" && grep -qE '^Time +[0-9.]+ s +- +-$' "$TMP/out1" && ok "first run: the table is there, nothing to compare with yet (-)" \
     || { bad "first run's comparison table:"; grep -A3 'Compared with' "$TMP/out1" | sed 's/^/        /'; }
 # a made-up earlier quiet run of the same options and build: 4 x as slow as run 1 (a sub-second run's own spread stays well
@@ -109,14 +138,22 @@ v1=$(printf '%s' "$r1" | cut -f8)
 seed=$(printf '%s' "$r1" | awk -F'\t' -v OFS='\t' '{ $1 = "2026-01-01 00:00:00.000"; $6 = 0; $8 = $8 * 4; print }')
 { head -1 "$R"; printf '%s\n' "$seed"; tail -n +2 "$R"; } >|"$TMP/rows" && cp "$TMP/rows" "$R"
 
-echo "== prime under a quiet made-up /proc"
-SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out2" 2>&1
+echo "== prime under a quiet made-up /proc (run conditions: the made-up normal tree)"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/normal "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out2" 2>|"$TMP/err2"
 grep -q 'Primes found' "$TMP/out2" && ok "the run gave a result" || bad "no result: $(head -5 "$TMP/out2")"
 grep -q 'another program' "$TMP/out2" && bad "a busy line on a quiet PC: $(grep 'another program' "$TMP/out2")" || ok "no busy line"
 grep -q 'another program' "$P" && bad "a busy line in the saved result of a quiet run" || ok "... and none in the saved result"
 nf=$(tail -1 "$H" | awk -F'\t' '{print NF}')
-[ "$nf" = 10 ] && ok "history row: 10 columns" || bad "history row: $nf columns: $(tail -1 "$H")"
+[ "$nf" = 11 ] && ok "history row: 11 columns" || bad "history row: $nf columns: $(tail -1 "$H")"
 [ "$(last 6)" = 0 ] && ok "other_cpu_pct 0 (measured, nothing else ran)" || bad "other_cpu_pct '$(last 6)'"
+# 4.3 Task 36: normal conditions - the line, no warning anywhere
+for w in "$TMP/out2" "$P"; do
+    grep -q '^Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range 426-5053 MHz, tuned cachyos-gaming, scheduler scx_lavd' "$w" \
+        && ok "$(basename "$w"): $(grep '^Run conditions: ' "$w")" || bad "$(basename "$w"): no normal conditions line: $(grep 'Run conditions' "$w")"
+    grep -q 'results are lower than this CPU can do' "$w" && bad "$(basename "$w"): a conditions warning on the normal tree" || ok "$(basename "$w"): no conditions warning"
+done
+grep -q 'results are lower than this CPU can do' "$TMP/err2" && bad "stderr warns on the normal tree: $(cat "$TMP/err2")" || ok "stderr: no conditions warning"
+[[ ";$(last 11);" == *";boost=1;"* ]] && ok "conditions: boost=1" || bad "conditions '$(last 11)'"
 [ "$(last 7)" = - ] && [ "$(last 8)" = - ] && ok "busiest and busiest_core_pct '-'" || bad "busiest '$(last 7)' busiest_core_pct '$(last 8)'"
 [ "$(grep -vc '^time' "$H")" = 2 ] && [ "$(grep -c '^time' "$H")" = 1 ] && ok "two runs, one header" || bad "lines: $(wc -l <"$H")"
 
@@ -158,6 +195,48 @@ grep 'prime' "$TMP/view" | grep -q 'BUSY: 6 % of the CPU, amiberry 58 % of one c
     || bad "busy run not marked: $(grep prime "$TMP/view")"
 [ "$(grep 'prime' "$TMP/view" | grep -c 'BUSY')" = 1 ] && ok "the quiet run is not marked" || bad "BUSY rows: $(grep -c BUSY "$TMP/view")"
 grep 'prime' "$TMP/view" | grep -v BUSY | grep -q '0 % of the CPU' && ok "quiet run: 0 % of the CPU" || bad "quiet row: $(grep prime "$TMP/view" | grep -v BUSY)"
+
+# 4.3 Task 36: the history view shows each run's conditions on a line under it (the boost-off run warns there too)
+grep -qE '^    Run conditions: EPP performance, boost off, CPU clock range 426-4200 MHz, tuned cachyos-gaming' "$TMP/view" && grep -qxF "    $BOOSTW" "$TMP/view" \
+    && ok "the view: the boost-off run's conditions and its warning under it" || { bad "the view: no conditions lines"; grep -A2 prime "$TMP/view" | sed 's/^/        /'; }
+[ "$(grep -c '^    Run conditions: ' "$TMP/view")" = 2 ] && ok "the view: one conditions line per run (2)" || bad "the view: $(grep -c '^    Run conditions: ' "$TMP/view") conditions lines"
+
+echo "== two prime runs: the made-up normal tree, then no-tuned (tuned off): the second result says what differed (Task 36)"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/normal "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out3" 2>|"$TMP/err3"
+grep -q 'conditions differed' "$TMP/out3" && bad "normal after normal: $(grep 'conditions differed' "$TMP/out3")" || ok "normal after normal: no conditions note"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/no-tuned "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out4" 2>|"$TMP/err4"
+CN='conditions differed: tuned profile cachyos-gaming → none'
+for w in "$TMP/out4" "$P"; do
+    grep -qxF "$CN" "$w" && ok "$(basename "$w"): $CN" || { bad "$(basename "$w"): no conditions note:"; grep -A12 'Compared with' "$w" | sed 's/^/        /'; }
+    grep -qE "^Time +[0-9.]+ s +$PCT( ~)? +$PCT( ~)?$" "$w" && ok "$(basename "$w"): still compared with the run before (conditions never change which runs match)" \
+        || bad "$(basename "$w"): time row '$(grep -E '^Time .* %' "$w")'"
+done
+[[ ";$(last 11);" == *";tuned=-;"* ]] && ok "conditions: tuned=- (tuned off)" || bad "conditions '$(last 11)'"
+"$BIN" '-save=[bench-history:json]' >|"$TMP/json" 2>&1
+grep -E '^\{' "$TMP/json" >|"$TMP/json1"
+python3 -I - "$TMP/json1" "$CN" <<'PY' && ok "JSON: prime's newest run has its conditions token and the row's cond_note next to settings_note" || { bad "JSON:"; sed 's/^/        /' "$TMP/json"; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read())
+t = [x for x in d["newest_runs"] if x["test"] == "prime"][0]
+assert ";tuned=-;" in ";" + t["conditions"] + ";" and ";boost=1;" in ";" + t["conditions"] + ";", t
+r = t["rows"][0]
+k = list(r.keys())
+assert r["cond_note"] == sys.argv[2], r
+assert k.index("cond_note") == k.index("settings_note") + 1, k
+PY
+"$BIN" '-save=[bench-history]' >|"$TMP/view" 2>&1
+grep -qxF "prime: $CN" "$TMP/view" && ok "text view: prime: $CN" || { bad "text view: no conditions note"; grep -A8 'Newest run' "$TMP/view" | sed 's/^/        /'; }
+
+echo "== SLC cache on a made-up trace and the made-up drive nvme0n1: the history records its I/O scheduler (Task 36)"
+SD=$TMP/slcdir; mkdir -p "$SD"
+KNEE=$TMP/knee.trace; printf '6000\n%.0s' $(seq 20) >"$KNEE"; printf '1500\n%.0s' $(seq 40) >>"$KNEE"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/storage SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000 \
+    SRS_TEST_SLC_TRACE=$KNEE SRS_TEST_SLC_DISK=nvme0n1 "$BIN" storage --dir "$SD" --slc --yes >|"$TMP/slc" 2>&1
+rc=$?
+[ $rc = 0 ] && [ "$(last 2)" = storage-slc ] && ok "the SLC run gave a result and a history line (exit 0)" || { bad "SLC run: exit $rc, last test '$(last 2)'"; sed 's/^/        /' "$TMP/slc"; }
+[[ ";$(last 11);" == *";io=adios;"* ]] && ok "conditions with the drive's I/O scheduler: io=adios" || bad "conditions '$(last 11)'"
+grep -q '^Run conditions: .*, I/O scheduler adios$' "$TMP/slc" && ok "the result: ... I/O scheduler adios" || bad "the result's conditions: $(grep 'Run conditions' "$TMP/slc")"
+[ -z "$(find "$SD" -mindepth 1)" ] && ok "nothing was written to the test folder (a trace run)" || bad "files in the test folder: $(ls -A "$SD")"
 
 # 4.3 Task 31 (spec F4): "Run on" one CCD. The CLI's choice is the test hook SRS_TEST_BENCH_CCD until Task 33's --run-on;
 # the made-up two-CCD 9950X3D tree (tests/x3d_fixtures/2ccd-9950x3d: CCD 1 = CPUs 8-15,24-30) via SRS_TEST_SYSFS_ROOT.

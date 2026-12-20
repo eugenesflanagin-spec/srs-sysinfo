@@ -1043,6 +1043,7 @@ int bench_net(const net_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
     memset(r, 0, sizeof *r);
     x->r = r;
     busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     rtt = x->c.secs < 1 ? x->c.secs : 1;
     if (cfg->local) {
         x->ran_local = 1;

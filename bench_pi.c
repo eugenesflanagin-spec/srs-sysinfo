@@ -741,6 +741,7 @@ int bench_pi(size_t digits, int threads, int algo, srs_out *o, volatile int *can
     g_cancel = cancel;
     g_oom = 0;
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     t0 = now_s();
     ok = algo == PI_AGM ? pi_agm(digits, d) : pi_chudnovsky(digits, threads, d);
     memset(&c, 0, sizeof c);

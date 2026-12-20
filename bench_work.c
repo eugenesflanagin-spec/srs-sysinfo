@@ -1539,6 +1539,7 @@ int bench_work(const wk_cfg *cfg, srs_out *o, volatile int *cancel)
     r->codec_mask = x->c.codec_mask;
     strftime(r->when, sizeof r->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (before the self-test: a failed one renders too) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     g_stage = "Starting: self-test";
     r->self_ok = wk_selftest(r->self, sizeof r->self);
     for (i = 0; i < WK_NLIB; i++) {

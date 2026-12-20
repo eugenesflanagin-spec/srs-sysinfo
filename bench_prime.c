@@ -117,6 +117,7 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     if (threads < 1 || threads > burn_ncpu()) threads = burn_ncpu();
     memset(&c, 0, sizeof c);
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     t0 = now_s();
     /* base primes up to sqrt(n): plain sieve */
     small = calloc((size_t)r + 1, 1);

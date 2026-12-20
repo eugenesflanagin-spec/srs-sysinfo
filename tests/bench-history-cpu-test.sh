@@ -2,7 +2,12 @@
 # tests/bench-history-cpu-test.sh - 4.2.2: CPU Benchmark and CPU IPI Delay write one Benchmark History line per run.
 # Real runs through the CLI (1 s, 2 CPUs), then a small test program that includes bench.c to check the line text
 # for a Stopped run, a CPU without SMT, one-kind-only runs and a run that measured nothing. 4.3: a history file written
-# before 4.3 (5 columns) is appended to as it is, and the Benchmark History view still reads it.
+# before 4.3 (5 columns) is appended to as it is, and the Benchmark History view still reads it. 4.3 Task 36: the 11th
+# column (conditions, "-" when not known), and the run conditions in the test program on the made-up trees of
+# tests/runcond_fixtures (SRS_TEST_SYSFS_ROOT): nothing is captured under SRS_TESTING=1 without one; the stderr warning of a
+# command-line run (gui 0) for boost-off / max-capped / pinned-low, none for normal / min-locked, none for the window (gui 1)
+# or no output; a storage capture with the made-up drive nvme0n1 records io=adios; "changed during the run" when the tree
+# changes between the start and the render.
 # Short runs only (a few seconds in all). Results go to a throw-away HOME, so the real run history is not touched.
 #
 #   tests/bench-history-cpu-test.sh [BINARY]     default: dist/native/sysreport-search (make native)
@@ -55,6 +60,7 @@ cat >"$TMP/harness.c" <<'C'
 static volatile int cancel;
 static int none(int c) { (void)c; return -1; }
 static int pairs(int c) { return c ^ 1; }   /* 0-1, 2-3 are siblings */
+static void cond_fn(srs_out *o, void *c) { (void)c; so_t(o, C_BLACK, "TITLE"); so_par(o); bench_busy_note(o); so_t(o, C_BLACK, "BODY"); so_par(o); }
 int main(void)
 {
     char b[400];
@@ -88,6 +94,66 @@ int main(void)
     cancel = 1;
     unsetenv("SRS_TEST_BENCH_STOP_ROWS");
     printf("RC0|%d\n", bench_run(BM_PP, 0.1, NULL));
+    /* 4.3 Task 36: the run conditions. First: under SRS_TESTING=1 without a made-up tree nothing is captured or read */
+    {
+        rc_info c;
+        srs_out cli, win;
+        char home[1024], *buf = NULL;
+        size_t len = 0;
+        FILE *mf;
+        static const char *const fx[] = { "boost-off", "max-capped", "pinned-low", "normal", "min-locked" };
+        const char *rcd = getenv("RC_FIXTURES"), *ch = getenv("COND_HOME");
+        unsigned i;
+        unsetenv("SRS_TEST_SYSFS_ROOT");
+        busy_begin(BUSY_CPU_RUN);
+        busy_end(NULL);
+        printf("G|%d %d\n", rc_last(&c), busy_cond_now(&c));
+        memset(&cli, 0, sizeof cli);
+        memset(&win, 0, sizeof win);
+        win.gui = 1;
+        /* the stderr warning as a run starts: a command-line output (gui 0) only */
+        for (i = 0; i < sizeof fx / sizeof fx[0]; i++) {
+            char root[1200];
+            snprintf(root, sizeof root, "%s/%s", rcd, fx[i]);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            fprintf(stderr, "FX|%s|cli\n", fx[i]); fflush(stderr);
+            busy_begin(BUSY_CPU_RUN); busy_cond_begin(&cli, NULL); busy_end(NULL);
+            fprintf(stderr, "FX|%s|gui\n", fx[i]); fflush(stderr);
+            busy_begin(BUSY_CPU_RUN); busy_cond_begin(&win, NULL); busy_cond_begin(NULL, NULL); busy_end(NULL);
+        }
+        fprintf(stderr, "FX|end\n"); fflush(stderr);
+        /* a storage run's capture with the tested drive: its I/O scheduler in the history's conditions */
+        snprintf(home, sizeof home, "%s", getenv("HOME"));
+        {
+            char root[1200];
+            snprintf(root, sizeof root, "%s/storage", rcd);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+        }
+        setenv("HOME", ch, 1);
+        busy_begin(BUSY_IO_RUN);
+        busy_cond_begin(NULL, "nvme0n1");
+        bench_history_add("storage", "made-up", "1 MB/s");
+        /* "changed during the run": normal at the start, no-tuned (tuned off) when the result renders */
+        {
+            char root[1200];
+            snprintf(root, sizeof root, "%s/normal", rcd);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            busy_begin(BUSY_CPU_RUN);
+            busy_cond_begin(NULL, NULL);
+            snprintf(root, sizeof root, "%s/no-tuned", rcd);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            if ((mf = open_memstream(&buf, &len))) {
+                srs_out t;
+                so_text_init(&t, mf);
+                bench_save_render("cond-test", cond_fn, NULL, &t);
+                fclose(mf);
+                printf("CH|%s", buf ? buf : "");
+                printf("CHEND|\n");
+                free(buf);
+            }
+        }
+        setenv("HOME", home, 1);
+    }
     return 0;
 }
 C
@@ -101,7 +167,9 @@ printf 'time\ttest\tsettings\tresult\tbuild\n2026-01-02 03:04:05\tcrypto\tthread
 cp "$OH/.cache/srs/bench-history.tsv" "$TMP/old.tsv"
 EH=$TMP/empty-home
 mkdir -p "$EH"
-out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH EMPTY_HOME=$EH "$TMP/harness")
+CH=$TMP/cond-home
+mkdir -p "$CH"
+out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH EMPTY_HOME=$EH COND_HOME=$CH RC_FIXTURES=$SRC/tests/runcond_fixtures "$TMP/harness" 2>"$TMP/harness.err")
 g() { grep "^$1|" <<<"$out" | cut -d'|' -f2-; }
 [ "$(g T1)" = "600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "full run" || bad "T1: $(g T1)"
 [ "$(g T2)" = "(partial) 600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "Stopped run is prefixed (partial)" || bad "T2: $(g T2)"
@@ -120,18 +188,43 @@ grep -qE '^mode=benchmark-as seconds=0.1 cpus=2	\(partial\) [0-9]+ DMIPS, [0-9]+
 echo "== 4.3: an old 5-column history file stays readable"
 OT=$OH/.cache/srs/bench-history.tsv
 [ "$(head -2 "$OT")" = "$(cat "$TMP/old.tsv")" ] && ok "header and old row kept as they were (the file is not rewritten)" || bad "old file changed: $(head -2 "$OT")"
-[ "$(wc -l <"$OT")" = 3 ] && [ "$(tail -1 "$OT" | awk -F'\t' '{print NF}')" = 10 ] && [ "$(tail -1 "$OT" | cut -f2)" = prime ] \
-    && ok "one new row, 10 columns" || bad "new rows: $(tail -n +3 "$OT")"
-[ "$(tail -1 "$OT" | cut -f6-10)" = "$(printf -- '-\t-\t-\t-\t-')" ] && ok "no busy run known: the five new columns are '-'" || bad "new columns: $(tail -1 "$OT" | cut -f6-10)"
+[ "$(wc -l <"$OT")" = 3 ] && [ "$(tail -1 "$OT" | awk -F'\t' '{print NF}')" = 11 ] && [ "$(tail -1 "$OT" | cut -f2)" = prime ] \
+    && ok "one new row, 11 columns" || bad "new rows: $(tail -n +3 "$OT")"
+[ "$(tail -1 "$OT" | cut -f6-11)" = "$(printf -- '-\t-\t-\t-\t-\t-')" ] && ok "no busy run and no conditions known: the six new columns are '-'" || bad "new columns: $(tail -1 "$OT" | cut -f6-11)"
 view=$(HOME=$OH "$BIN" '-save=[bench-history]' 2>&1)
 grep -q 'Other programs' <<<"$view" && ok "the view has an Other programs column" || bad "no Other programs column"
 grep 'crypto' <<<"$view" | grep -q 'aes-hw 1/2' && grep 'crypto' <<<"$view" | grep -qE ' -$' && ok "the old row is shown, Other programs '-'" \
     || bad "old row: $(grep crypto <<<"$view")"
 grep 'limit=100' <<<"$view" | grep -qE ' -$' && ok "the new row without busy figures: '-'" || bad "new row: $(grep limit=100 <<<"$view")"
 EL=$(tail -1 "$EH/.cache/srs/bench-history.tsv" 2>/dev/null)
-[ "$(awk -F'\t' '{print NF}' <<<"$EL")" = 10 ] && [ "$(cut -f3,4 <<<"$EL")" = "$(printf 'a?b\t-')" ] \
-    && ok "an empty result is written '-' and a tab inside a field '?': still 10 columns" || bad "empty-result line: $EL"
+[ "$(awk -F'\t' '{print NF}' <<<"$EL")" = 11 ] && [ "$(cut -f3,4 <<<"$EL")" = "$(printf 'a?b\t-')" ] \
+    && ok "an empty result is written '-' and a tab inside a field '?': still 11 columns" || bad "empty-result line: $EL"
 [ "$(g W)" = "9 10 9 58 49 0 6" ] && ok "history whole numbers rounded down, never up to the warning rule: $(g W)" || bad "rounding: $(g W)"
+echo "== 4.3 Task 36: the run conditions"
+[ "$(g G)" = "0 0" ] && ok "SRS_TESTING=1 without SRS_TEST_SYSFS_ROOT: nothing captured or read (rc_last 0, busy_cond_now 0)" || bad "G: $(g G)"
+for t in benchmark-as ipi-delay benchmark-ac; do
+    l=$(grep -a "	$t	" "$H" | tail -1)
+    [ -z "$l" ] || { [ "$(cut -f11 <<<"$l")" = - ] && ok "$t (no made-up tree): conditions '-'" || bad "$t: conditions '$(cut -f11 <<<"$l")'"; }
+done
+fxw() { awk -v f="FX|$1|$2" '$0 == f { on = 1; next } /^FX\|/ { on = 0 } on' "$TMP/harness.err"; }
+for f in boost-off max-capped pinned-low normal min-locked; do
+    w=$(fxw "$f" cli)
+    case $f in
+        boost-off) want='Warning: Boost was off during this run - results are lower than this CPU can do.';;
+        max-capped|pinned-low) want='Warning: The highest CPU clock was capped at 3000 of 5053 MHz during this run - results are lower than this CPU can do.';;
+        *) want='';;
+    esac
+    [ "$w" = "$want" ] && ok "$f, command line: ${want:-no warning}" || bad "$f, command line: '$w' (want '$want')"
+    [ -z "$(fxw "$f" gui)" ] && ok "$f, window or no output: nothing on stderr" || bad "$f, window: '$(fxw "$f" gui)'"
+done
+CL=$(tail -1 "$CH/.cache/srs/bench-history.tsv" 2>/dev/null)
+[ "$(awk -F'\t' '{print NF}' <<<"$CL")" = 11 ] && [[ ";$(cut -f11 <<<"$CL");" == *";io=adios;"* && ";$(cut -f11 <<<"$CL");" == *";boost=1;"* ]] \
+    && ok "a storage capture with the drive nvme0n1: $(cut -f11 <<<"$CL")" || bad "storage conditions line: $CL"
+chg=$(sed -n '/^CH|/,/^CHEND|/p' <<<"$out")
+cw='Run conditions changed during the run: tuned profile cachyos-gaming → none'
+grep -q '^Run conditions: amd-pstate active, .*tuned cachyos-gaming' <<<"$chg" && grep -qxF "$cw" <<<"$chg" \
+    && ok "the tree changed before the render: the start's line, then: $cw" || { bad "changed during the run:"; sed 's/^/        /' <<<"$chg"; }
+[ "$(grep -c 'results are lower' <<<"$chg")" = 0 ] && ok "... and no warning (normal)" || bad "a warning on normal: $chg"
 echo "== 4.3: the real runs above sampled the made-up quiet /proc, not the real one"
 for t in benchmark-ac ipi-delay; do
     l=$(grep -a "	$t	" "$H" | tail -1)

@@ -1018,6 +1018,7 @@ int bench_cachemem(const cm_cfg *cfg, srs_out *o, volatile int *cancel)
     }
     x->mib = c->mb > 1e6;
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     rc = cm_run(c, &x->r, cm_cb_stage, NULL, cancel);
     g_cm_stage = "";
     if (rc < 0) { busy_end(NULL); free(x); return -1; }
