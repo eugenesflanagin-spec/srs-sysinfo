@@ -187,6 +187,58 @@ static void t_rc_warning_powersave(void)
     CHECK_INT(rc_warning(&c, w, sizeof w), 0);
 }
 
+/* Intel: boost is the opposite of intel_pstate/no_turbo, and the kernel shows no_turbo 1 both when turbo is switched off
+   and on a CPU that has none (v7.4-rc7 drivers/cpufreq/intel_pstate.c: no_turbo starts as turbo_disabled, "Turbo disabled
+   by BIOS or unavailable on processor"). So the warning there is a fact, never "lower than this CPU can do": on a CPU
+   without turbo nothing can be turned on. AMD / acpi-cpufreq (cpufreq/boost) keeps its sentence */
+#define TURBO_OFF "Turbo was off during this run (switched off, or this CPU has none) - results may be lower than with turbo."
+static void t_rc_warning_intel_no_turbo(void)
+{
+    static const char *const tree[2] = { "intel-no-turbo", "intel-passive-no-turbo" };
+    rc_info c, d;
+    char w[300], line[400], tok[400];
+    int i;
+    for (i = 0; i < 2; i++) {
+        read_fixture(tree[i], &c, NULL);
+        CHECK_STR(c.driver, i ? "intel_cpufreq" : "intel_pstate");   /* passive mode: the kernel's other name for it */
+        CHECK_INT(c.boost, 0);
+        CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+        CHECK_STR(w, TURBO_OFF);
+        CHECK_LACKS(w, "lower than this CPU can do");
+        rc_line(&c, line, sizeof line);
+        CHECK(strstr(line, ", boost off, CPU clock range 800-2000 MHz") != NULL);
+        /* the saved token keeps where the value came from, so the Benchmark History view (which has only the token)
+           words its warning the same way */
+        rc_encode(&c, tok, sizeof tok);
+        CHECK(strstr(tok, ";boost=0;") != NULL);
+        CHECK_INT(rc_decode(tok, &d), 0);
+        CHECK_INT(d.boost, 0);
+        CHECK_INT(rc_warning(&d, w, sizeof w), 1);
+        CHECK_STR(w, TURBO_OFF);
+        CHECK_INT(rc_diff(&c, &d, line, sizeof line), 0);   /* and nothing "differed" between the two */
+    }
+    /* turbo on (the no-scx tree: no_turbo 0): no warning, and a token of an AMD run with boost off keeps AMD's sentence */
+    read_fixture("no-scx", &c, NULL);
+    CHECK_INT(c.boost, 1);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+    read_fixture("boost-off", &c, NULL);
+    rc_encode(&c, tok, sizeof tok);
+    CHECK_LACKS(tok, "intel");
+    CHECK_INT(rc_decode(tok, &d), 0);
+    CHECK_INT(rc_warning(&d, w, sizeof w), 1);
+    CHECK_STR(w, "Boost was off during this run - results are lower than this CPU can do.");
+    /* a line saved before the token had "intel=1" (an earlier 4.3 build on the same Intel PC) decodes without it: where the
+       value came from is never a "difference" between two runs */
+    read_fixture("intel-no-turbo", &c, NULL);
+    rc_encode(&c, tok, sizeof tok);
+    CHECK(strlen(tok) > 8 && !strcmp(tok + strlen(tok) - 8, ";intel=1"));
+    tok[strlen(tok) - 8] = 0;
+    CHECK_INT(rc_decode(tok, &d), 0);
+    CHECK_INT(d.intel_turbo, 0);
+    CHECK_INT(rc_diff(&d, &c, line, sizeof line), 0);
+    CHECK_INT(rc_diff(&c, &d, line, sizeof line), 0);
+}
+
 static void t_rc_no_tuned_no_scx(void)
 {
     rc_info c;
@@ -479,6 +531,7 @@ int main(void)
     t_rc_warning_pinned();
     t_rc_warning_max_capped();
     t_rc_warning_powersave();
+    t_rc_warning_intel_no_turbo();
     t_rc_no_tuned_no_scx();
     t_rc_iosched();
     t_rc_encode_roundtrip();

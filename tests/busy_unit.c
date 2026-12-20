@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -83,6 +85,87 @@ static void t_scan_excludes_kthreads_self_srs_children(void)
     CHECK(busy_scan(root, 500, p, 0) == 0, "max 0");
     CHECK(busy_scan("/nonexistent-busy-root", 500, p, 64) == 0, "a missing root reads as none");
     CHECK(busy_scan(NULL, 500, p, 64) == 0, "NULL root");
+}
+
+/* this test's own strict UTF-8 check (not busy.c's): shortest forms only, no surrogates, nothing above U+10FFFF */
+static int valid_utf8(const char *t)
+{
+    const unsigned char *s = (const unsigned char *)t;
+    while (*s) {
+        unsigned long cp;
+        int need, i;
+        if (*s < 0x80) { s++; continue; }
+        if ((*s & 0xe0) == 0xc0) { need = 1; cp = *s & 0x1f; }
+        else if ((*s & 0xf0) == 0xe0) { need = 2; cp = *s & 0x0f; }
+        else if ((*s & 0xf8) == 0xf0) { need = 3; cp = *s & 0x07; }
+        else return 0;
+        for (i = 1; i <= need; i++) {
+            if ((s[i] & 0xc0) != 0x80) return 0;   /* (the string's 0 ends here too) */
+            cp = cp << 6 | (s[i] & 0x3f);
+        }
+        if (cp < (need == 1 ? 0x80ul : need == 2 ? 0x800ul : 0x10000ul) || cp > 0x10fffful || (cp >= 0xd800 && cp <= 0xdfff)) return 0;
+        s += need + 1;
+    }
+    return 1;
+}
+
+/* a program's name is any bytes it chose, and the kernel keeps 15 of them: a name in Cyrillic, Greek or Japanese is often
+   cut in the middle of a character. Such a name went into the "Warning: another program ..." line, the CPU checks' result
+   text and the history as it was, and GTK shows no text that is not valid UTF-8 (the warning vanished from the window).
+   Every name that comes out of a scan is valid UTF-8: a byte that is not part of a complete, well-formed sequence is '?' */
+static void t_names_valid_utf8(void)
+{
+    static const struct { int pid; const char *raw, *want, *what; } c[] = {
+        /* seven two-byte Cyrillic letters and the first byte of the eighth: 15 bytes, as the kernel cuts it */
+        { 801, "\xd0\x98\xd0\xb3\xd1\x80\xd0\xb0\xd0\xbb\xd0\xb0\xd1\x83\xd0", "\xd0\x98\xd0\xb3\xd1\x80\xd0\xb0\xd0\xbb\xd0\xb0\xd1\x83?",
+          "a 15-byte name cut inside a two-byte character" },
+        { 802, "a\x80" "b", "a?b", "a lone continuation byte" },
+        { 803, "\xc0\xaf" "x", "??x", "an over-long form (two bytes for '/')" },
+        { 804, "\xe0\x80\xaf", "???", "an over-long form (three bytes)" },
+        { 805, "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80", "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80", "valid 2-, 3- and 4-byte characters (15 bytes) stay as they are" },
+        { 806, "thirteen-char\xe2\x82", "thirteen-char??", "a three-byte character cut after two bytes" },
+        { 807, "\xed\xa0\x80", "???", "a surrogate" },
+        { 808, "\xf4\x90\x80\x80", "????", "above U+10FFFF" },
+        { 809, "\xff\xfe" "ok\xf8", "??ok?", "bytes that never start a character" },
+        { 810, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e-wine\xe3", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e-wine?", "Japanese + ASCII, cut after the first byte of a character" },
+    };
+    char root[PATH_MAX] = "", path[PATH_MAX + 64];
+    const char *tmp = getenv("TMPDIR");
+    busy_proc p[32];
+    int n, i, k;
+    snprintf(root, sizeof root, "%s/busy-utf8-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    if (!mkdtemp(root)) { CHECK(0, "mkdtemp %s", root); return; }
+    for (i = 0; i < (int)(sizeof c / sizeof *c); i++) {
+        FILE *f;
+        snprintf(path, sizeof path, "%s/%d", root, c[i].pid);
+        mkdir(path, 0700);
+        snprintf(path, sizeof path, "%s/%d/stat", root, c[i].pid);
+        if (!(f = fopen(path, "w"))) { CHECK(0, "cannot write %s", path); continue; }
+        fprintf(f, "%d (%s) S 1 %d %d 0 -1 4194560 120 0 0 0 800 200 0 0 20 0 1 0 60000 10485760 250 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n",
+                c[i].pid, c[i].raw, c[i].pid, c[i].pid);
+        fclose(f);
+    }
+    n = busy_scan(root, 999999, p, 32);
+    CHECK(n == (int)(sizeof c / sizeof *c), "made-up names: %d programs, want %d", n, (int)(sizeof c / sizeof *c));
+    for (i = 0; i < (int)(sizeof c / sizeof *c); i++) {
+        if (!(k = has_pid(p, n, c[i].pid))) { CHECK(0, "pid %d missing", c[i].pid); continue; }
+        CHECK(valid_utf8(p[k - 1].comm), "%s: the name that comes out is not valid UTF-8", c[i].what);
+        CHECK(!strcmp(p[k - 1].comm, c[i].want), "%s: \"%s\", want \"%s\"", c[i].what, p[k - 1].comm, c[i].want);
+    }
+    /* and so is the sentence a benchmark prints with it */
+    {
+        busy_result r;
+        char w[300];
+        memset(&r, 0, sizeof r);
+        r.valid = 1; r.warn = 2; r.prog_core_pct = 58; r.prog_total_pct = 4;
+        if ((k = has_pid(p, n, 801))) snprintf(r.prog, sizeof r.prog, "%s", p[k - 1].comm);
+        CHECK(busy_warning(&r, w, sizeof w) == 1 && valid_utf8(w) && strstr(w, "\xd1\x83? used 58 %"), "the warning line with the cut name: \"%s\"", w);
+    }
+    for (i = 0; i < (int)(sizeof c / sizeof *c); i++) {
+        snprintf(path, sizeof path, "%s/%d/stat", root, c[i].pid); unlink(path);
+        snprintf(path, sizeof path, "%s/%d", root, c[i].pid); rmdir(path);
+    }
+    rmdir(root);
 }
 
 static void t_top_one_core(void)
@@ -627,11 +710,65 @@ static void t_cmp_rows(void)
     free(old);
 }
 
+/* two SRS processes that end a run at the same moment (two windows, or the window and a terminal: bench.lock only asks)
+   both add a line to bench-history.tsv. A line can be longer than stdio's buffer (GPU Compute's settings name every model),
+   and a line written in pieces let the other process's line land inside it. Each line is one write on an O_APPEND file:
+   every line of the file is whole, with all 11 fields (review C3) */
+static void t_history_two_writers(void)
+{
+    enum { RUNS = 120, LEN = 9000 };
+    char home[] = "/tmp/busy-unit-hist-XXXXXX", path[PATH_MAX], *old = getenv("HOME") ? strdup(getenv("HOME")) : NULL, *l = NULL;
+    size_t cap = 0;
+    ssize_t got;
+    pid_t kid[2];
+    FILE *f;
+    int k, st, good[2] = { 0, 0 }, bad = 0, heads = 0;
+    if (!mkdtemp(home)) { CHECK(0, "mkdtemp"); free(old); return; }
+    setenv("HOME", home, 1);
+    hook(NULL);
+    fflush(stdout);
+    for (k = 0; k < 2; k++) {
+        if ((kid[k] = fork()) == 0) {
+            char *set = malloc(LEN + 1);
+            int i;
+            if (!set) _exit(2);
+            memset(set, 'a' + k, LEN); set[LEN] = 0;
+            for (i = 0; i < RUNS; i++) bench_history_add("gpucompare", set, k ? "gemm32 110 gflops" : "gemm32 220 gflops");
+            _exit(0);
+        }
+    }
+    for (k = 0; k < 2; k++) CHECK(kid[k] > 0 && waitpid(kid[k], &st, 0) == kid[k] && WIFEXITED(st) && WEXITSTATUS(st) == 0, "history writer %d ended badly", k);
+    snprintf(path, sizeof path, "%s/.cache/srs/bench-history.tsv", home);
+    f = fopen(path, "r");
+    CHECK(f != NULL, "no history file");
+    while (f && (got = getline(&l, &cap, f)) >= 0) {
+        char *fld[12], *t = l;
+        int n = 0, who;
+        if (got && l[got - 1] == '\n') l[--got] = 0; else { bad++; continue; }   /* a last line without its end */
+        if (!strncmp(l, "time\ttest\t", 10)) { heads++; continue; }
+        for (fld[n++] = t; n < 12 && (t = strchr(t, '\t')); ) { *t++ = 0; fld[n++] = t; }
+        who = n == 11 && strlen(fld[2]) == LEN ? fld[2][0] - 'a' : -1;
+        if (who < 0 || who > 1 || strspn(fld[2], who ? "b" : "a") != LEN || strcmp(fld[1], "gpucompare") || strlen(fld[0]) != 19
+            || strcmp(fld[3], who ? "gemm32 110 gflops" : "gemm32 220 gflops")) { bad++; continue; }
+        good[who]++;
+    }
+    if (f) fclose(f);
+    free(l);
+    CHECK(bad == 0 && good[0] == RUNS && good[1] == RUNS && heads >= 1,
+          "two writers of the history: %d bad lines, %d + %d of %d + %d whole lines, %d header lines", bad, good[0], good[1], RUNS, RUNS, heads);
+    unlink(path);
+    { char d[PATH_MAX]; snprintf(d, sizeof d, "%s/.cache/srs", home); rmdir(d); snprintf(d, sizeof d, "%s/.cache", home); rmdir(d); }
+    rmdir(home);
+    if (old) setenv("HOME", old, 1); else unsetenv("HOME");
+    free(old);
+}
+
 int main(void)
 {
     if (!realpath("tests/busy_fixtures", g_fix)) { printf("busy-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
     setenv("SRS_TESTING", "1", 1);
     t_scan_excludes_kthreads_self_srs_children();
+    t_names_valid_utf8();
     t_top_one_core();
     t_top_started_midrun();
     t_family_ticks();
@@ -661,6 +798,7 @@ int main(void)
     t_bench_ccd_cpus();
     t_bench_test_ccd();
     t_cmp_rows();
+    t_history_two_writers();
     hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;

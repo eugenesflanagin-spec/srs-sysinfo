@@ -16,16 +16,21 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "bench_cmp.h"
+#include "busy.h"
 #include "runcond.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+extern long long busy_test_age_ms;   /* busy.c: added to the clock busy_last compares with (tests only) */
 
 #define FIX "tests/bench_cmp_fixtures/"
 #define B1 "11111111111111111111111111111111"
@@ -369,11 +374,50 @@ static void t_noise_from_spread(void)
     fresh("noise_from_spread");
     put_fixture("rows-noise5.tsv", "bench-rows.tsv");   /* 100 102 98 101 99 + a busy 150: median 100, MAD 1 */
     CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
-    CHECK(NEAR(c.noise_pct, 1.4826, 1e-9));
+    CHECK(NEAR(c.noise_pct, 3 * 1.4826, 1e-9));         /* the band is 3 sigma (sigma = MAD x 1.4826 / median): 4.4478 % */
     CHECK(c.in_noise_last);                             /* vs 99: +1.01 % */
-    CHECK(!c.in_noise_best);                            /* vs 102: -1.96 % */
+    /* a run at the median of its own history is inside the band against the best too (vs 102: -1.96 %): with a band of
+       one sigma it was shown as a real change */
+    CHECK(c.in_noise_best);
     CHECK(bcmp_compare("crypto", OPT, &r2, &c) == 1);
-    CHECK(!c.in_noise_last && c.in_noise_best);         /* vs 99: +2.5 % out; vs 102: -0.49 % in */
+    CHECK(c.in_noise_last && c.in_noise_best);          /* vs 99: +2.5 % in; vs 102: -0.49 % in */
+    r2.v = 105;
+    CHECK(bcmp_compare("crypto", OPT, &r2, &c) == 1);
+    CHECK(!c.in_noise_last && c.in_noise_best);         /* vs 99: +6.06 % out; vs 102: +2.94 % in */
+    r2.v = 107;
+    CHECK(bcmp_compare("crypto", OPT, &r2, &c) == 1);
+    CHECK(!c.in_noise_last && !c.in_noise_best);        /* vs 99: +8.08 % out; vs 102: +4.90 % out */
+}
+
+/* a row whose earlier values are all the same (whole-number rows): the spread is 0, the band is its 1 % floor, never 0 */
+static void t_noise_floor(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 100.5, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    char line[300];
+    int i;
+    fresh("noise_floor");
+    for (i = 0; i < 5; i++) {
+        snprintf(line, sizeof line, "2026-12-15 1%d:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t100\t1\t-\n", i, OPT, bcmp_flavour());
+        append_file("bench-rows.tsv", line);
+    }
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.noise_pct == 1.0);                          /* exactly the floor */
+    CHECK(c.in_noise_last && c.in_noise_best);          /* +0.5 % */
+    r.v = 102;
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.noise_pct == 1.0 && !c.in_noise_last && !c.in_noise_best);   /* +2 % */
+    /* a small spread under the floor: 1000 1001 999 1000 1000 gives 3 sigma = 0 too (MAD 0); 1000 1002 998 1001 999 gives
+       3 x 1.4826 x 1 / 1000 = 0.44 %: still the 1 % floor */
+    fresh("noise_floor2");
+    for (i = 0; i < 5; i++) {
+        static const double v[5] = { 1000, 1002, 998, 1001, 999 };
+        snprintf(line, sizeof line, "2026-12-15 1%d:00:00.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t%g\t1\t-\n", i, OPT, bcmp_flavour(), v[i]);
+        append_file("bench-rows.tsv", line);
+    }
+    r.v = 1000;
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.noise_pct == 1.0);
 }
 
 static void t_options_key_drops_full(void)
@@ -597,17 +641,17 @@ static void t_legacy_formats(void)
 
     n = bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns | L1 2000000 1000000 900000 0.8ns | L2 900000 500000 0 3.1ns"
                                      " | L3 400000 200000 250000 12.0ns", rows, 64);
-    CHECK(n == 15);   /* L2 copy 0 = not run */
-    if (n == 15) {
-        CHECK(STREQ(rows[0].row, "mem read") && rows[0].v == 60000 && rows[0].dir == 1);
-        CHECK(STREQ(rows[1].row, "mem write") && rows[1].v == 30000);
-        CHECK(STREQ(rows[2].row, "mem copy") && rows[2].v == 35000);
-        CHECK(STREQ(rows[3].row, "mem latency") && rows[3].v == 80.5 && rows[3].dir == -1);
-        CHECK(STREQ(rows[4].row, "L1 read") && rows[4].v == 2000000);
-        CHECK(STREQ(rows[7].row, "L1 latency") && rows[7].v == 0.8 && rows[7].dir == -1);
-        CHECK(STREQ(rows[10].row, "L2 latency") && rows[10].v == 3.1);
-        CHECK(STREQ(rows[14].row, "L3 latency") && rows[14].v == 12.0);
+    /* the four latency rows only: an old line's read / write / copy numbers are MB/s or (--mib) MiB/s and nothing in
+       the line says which, so they are never compared (they were: 15 rows, "mem read" 60000 first) */
+    CHECK(n == 4);
+    if (n == 4) {
+        CHECK(STREQ(rows[0].row, "mem latency") && rows[0].v == 80.5 && rows[0].dir == -1);
+        CHECK(STREQ(rows[1].row, "L1 latency") && rows[1].v == 0.8 && rows[1].dir == -1);
+        CHECK(STREQ(rows[2].row, "L2 latency") && rows[2].v == 3.1);
+        CHECK(STREQ(rows[3].row, "L3 latency") && rows[3].v == 12.0);
     }
+    n = bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 0.0ns | L1 2000000 1000000 900000 0.8ns", rows, 64);
+    CHECK(n == 1 && STREQ(rows[0].row, "L1 latency"));   /* a latency that was not run (0) is no row */
     CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns STOPPED", rows, 64) == 0);
 
     n = bcmp_legacy_rows("benchmark-ac", "123456 DMIPS, 23456 MWIPS; lowest CPU-3 3000 DMIPS / 700 MWIPS, highest CPU-7 4000 DMIPS"
@@ -865,6 +909,178 @@ static void t_fresh_state_newest_is_run(void)
     /* a row whose only line is the run itself: nothing left */
     CHECK(bcmp_compare("crypto", OPT, &r3, &c) == 0);
     CHECK(!c.have_last && !c.have_best);
+    /* another SRS process saved the same test and options (103) after this run's save and before its compare: the run's
+       own lines are known by their time stamp, so they are dropped although they are no longer the newest group. Without
+       the stamp the run (105) stayed a candidate and was its own best: "vs best 0.0 %" */
+    {
+        char line[300];
+        snprintf(line, sizeof line, "2026-12-10 12:00:01.000\tcrypto\t%s\t%s\t-\t0\taes-hw all threads\t103\t1\t-\n", OPT, bcmp_flavour());
+        append_file("bench-rows.tsv", line);
+        CHECK(bcmp_compare_at("crypto", OPT, &r, "2026-12-10 12:00:00.000", &c) == 1);
+        CHECK(c.have_last && NEAR(c.vs_last_pct, (105.0 - 103) / 103 * 100, 1e-9));   /* the other process's run */
+        CHECK(c.have_best && NEAR(c.vs_best_pct, (105.0 - 104) / 104 * 100, 1e-9));   /* 104, not itself */
+        CHECK(NEAR(c.noise_pct, BCMP_NOISE_DEFAULT_PCT, 1e-12));
+        /* its other row has only its own line: still nothing left */
+        CHECK(bcmp_compare_at("crypto", OPT, &r3, "2026-12-10 12:00:00.000", &c) == 0);
+        /* no stamp = the run is not in the file: nothing dropped (105 is then its own last but one) */
+        CHECK(bcmp_compare_at("crypto", OPT, &r, NULL, &c) == 1);
+        CHECK(c.have_best && NEAR(c.vs_best_pct, 0, 1e-12));
+        CHECK(bcmp_compare_at("crypto", OPT, &r, "", &c) == 1);
+        CHECK(c.have_best && NEAR(c.vs_best_pct, 0, 1e-12));
+    }
+}
+
+/* bcmp_save_at gives back the stamp on the run's lines; a save right after it, then the compare by that stamp */
+static void t_save_at_stamp(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 100, BCMP_HIGHER_BETTER), o = mkrow("aes-hw all threads", 90, BCMP_HIGHER_BETTER);
+    bcmp_row bad = mkrow("bad", 0, 1);
+    bcmp_cmp c;
+    char at[24] = "x", at2[24] = "x", buf[2048], *l2;
+    fresh("save_at_stamp");
+    bcmp_save_at("crypto", OPT, &bad, 1, -1, at);
+    CHECK(at[0] == 0);                                     /* no row was a result: nothing written, no stamp */
+    bcmp_save_at("crypto", OPT, &o, 1, -1, at2);          /* an earlier run: 90 */
+    nap_ms(5);
+    bcmp_save_at("crypto", OPT, &r, 1, -1, at);           /* this run: 100 */
+    CHECK(strlen(at) == 23 && at[19] == '.' && strcmp(at, at2));
+    CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0 && count_lines(buf) == 3);
+    l2 = strrchr(buf, '\n');
+    if (l2) { *l2 = 0; l2 = strrchr(buf, '\n'); }
+    CHECK(l2 && !strncmp(l2 + 1, at, 23) && l2[24] == '\t');   /* the stamp is the one on this run's line */
+    nap_ms(5);
+    bcmp_save("crypto", OPT, &o, 1);                       /* "another process": 90 again, newer */
+    CHECK(bcmp_compare_at("crypto", OPT, &r, at, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (100.0 - 90) / 90 * 100, 1e-9));
+    CHECK(c.have_best && NEAR(c.vs_best_pct, (100.0 - 90) / 90 * 100, 1e-9));   /* never 0.0 % against itself */
+    CHECK(bcmp_compare_at("crypto", OPT, &r, NULL, &c) == 1);
+    {   /* a caller's own buffer may be NULL */
+        bcmp_save_at("crypto", OPT, &r, 1, 0, NULL);
+        CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0 && count_lines(buf) == 5);
+    }
+}
+
+/* two SRS processes (the window and a terminal) end a run at the same moment: each run's lines are appended in one piece,
+   so no line is torn and none is lost. Each run here is about 40 KB (40 rows, a 900-byte options key): written line by
+   line through a 4 KB buffer it was flushed in ten or so pieces, and the other process's pieces landed between them */
+#define TW_RUNS 60
+#define TW_ROWS 40
+static void t_two_writers(void)
+{
+    static char opt[2][900];
+    static const char *const name[2] = { "writer-a", "writer-b" };
+    char path[900], *line = NULL;
+    size_t cap = 0;
+    pid_t pid[2] = { -1, -1 };
+    int w, i, run, st, go[2], bad = 0, headers = 0, cnt[2] = { 0, 0 }, next[2] = { 0, 0 }, prev_w = -1;
+    FILE *f;
+    fresh("two_writers");
+    for (w = 0; w < 2; w++) {
+        memset(opt[w], 'a' + w, sizeof opt[w] - 1);
+        for (i = 63; i + 1 < (int)sizeof opt[w]; i += 64) opt[w][i] = ' ';
+    }
+    if (pipe(go)) { perror("pipe"); g_fail++; return; }
+    fflush(stdout);
+    fflush(stderr);
+    for (w = 0; w < 2; w++) {
+        if ((pid[w] = fork()) < 0) { perror("fork"); g_fail++; break; }
+        if (!pid[w]) {
+            char ch;
+            close(go[1]);
+            if (read(go[0], &ch, 1) < 0) _exit(3);   /* both start together: the parent closes its end */
+            for (run = 0; run < TW_RUNS; run++) {
+                bcmp_row rows[TW_ROWS];
+                for (i = 0; i < TW_ROWS; i++) {
+                    char nm[24];
+                    snprintf(nm, sizeof nm, "row %02d", i);
+                    rows[i] = mkrow(nm, w * 1000000.0 + run * 1000.0 + i + 1, BCMP_HIGHER_BETTER);
+                }
+                bcmp_save(name[w], opt[w], rows, TW_ROWS);
+            }
+            _exit(0);
+        }
+    }
+    close(go[0]);
+    close(go[1]);
+    for (w = 0; w < 2; w++)
+        if (pid[w] > 0) CHECK(waitpid(pid[w], &st, 0) == pid[w] && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    snprintf(path, sizeof path, "%s/bench-rows.tsv", g_srs);
+    if (!(f = fopen(path, "r"))) { perror(path); g_fail++; return; }
+    while (getline(&line, &cap, f) >= 0) {
+        char *fl[12], *p = line, *t;
+        int nf = 0, k;
+        long v;
+        if (!strcmp(line, "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond\n")) { headers++; prev_w = -1; continue; }
+        if (!strchr(line, '\n')) { bad++; continue; }                        /* the file ends inside a line */
+        line[strcspn(line, "\n")] = 0;
+        while (nf < 12 && (t = strsep(&p, "\t"))) fl[nf++] = t;
+        if (nf != 10) { bad++; prev_w = -1; continue; }                      /* a torn line */
+        w = STREQ(fl[1], name[0]) ? 0 : STREQ(fl[1], name[1]) ? 1 : -1;
+        if (w < 0 || strlen(fl[0]) != 23 || strcmp(fl[2], opt[w]) || strcmp(fl[3], bcmp_flavour()) || strcmp(fl[8], "1")) { bad++; prev_w = -1; continue; }
+        v = atol(fl[7]);
+        k = (int)(v % 1000) - 1;
+        run = (int)(v / 1000 % 1000);
+        if (v / 1000000 != w || k < 0 || k >= TW_ROWS || run >= TW_RUNS || strncmp(fl[6], "row ", 4) || atoi(fl[6] + 4) != k) { bad++; prev_w = -1; continue; }
+        /* in one piece: a writer's lines come in its own order, and a run's 40 lines have nothing between them */
+        if (run * TW_ROWS + k != next[w] || (k > 0 && prev_w != w)) bad++;
+        next[w] = run * TW_ROWS + k + 1;
+        prev_w = w;
+        cnt[w]++;
+    }
+    free(line);
+    fclose(f);
+    CHECK(bad == 0);
+    CHECK(cnt[0] == TW_RUNS * TW_ROWS && cnt[1] == TW_RUNS * TW_ROWS);
+    CHECK(headers == 1 || headers == 2);   /* both may find the file empty: a second header line is skipped by every reader */
+    if (bad || cnt[0] != TW_RUNS * TW_ROWS || cnt[1] != TW_RUNS * TW_ROWS)
+        fprintf(stderr, "  two writers: %d bad lines, %d + %d of %d + %d good lines, %d headers\n", bad, cnt[0], cnt[1], TW_RUNS * TW_ROWS,
+                TW_RUNS * TW_ROWS, headers);
+}
+
+/* the busy mark: bcmp_save takes busy_last's (the benchmarks' run), bcmp_save_busy the caller's own. The Efficiency check
+   has its own busy window, so a benchmark that ended busy in the last minute must not mark its row. LAST case of main():
+   it leaves a busy result behind */
+static void t_save_busy(void)
+{
+    bcmp_row r = mkrow("work per joule", 12.5, BCMP_HIGHER_BETTER);
+    busy_result br;
+    char hook[PATH_MAX], buf[4096], expect[200];
+    fresh("save_busy");
+    if (!realpath("tests/busy_fixtures/run", hook)) { perror("tests/busy_fixtures/run"); g_fail++; return; }
+    setenv("SRS_TEST_BUSY_PROC", hook, 1);
+    busy_begin(BUSY_IO_RUN);                                /* a benchmark during which amiberry kept 58 % of a core */
+    memset(&br, 0, sizeof br);
+    busy_end(&br);
+    unsetenv("SRS_TEST_BUSY_PROC");
+    CHECK(br.valid && br.warn == 2);
+    CHECK(busy_last(&br) && br.warn == 2);
+    bcmp_save("crypto", OPT, &r, 1);                        /* the benchmark's own row: busy */
+    nap_ms(5);
+    bcmp_save_busy("efficiency", "seconds=5 threads=8", &r, 1, 0);   /* a quiet Efficiency check right after it */
+    nap_ms(5);
+    r.v = 13;
+    bcmp_save_busy("efficiency", "seconds=5 threads=8", &r, 1, 1);   /* and the caller's own 1 is written as 1 */
+    CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0 && count_lines(buf) == 4);
+    snprintf(expect, sizeof expect, "\tcrypto\t%s\t%s\t%s\t1\twork per joule\t12.5\t1\t", OPT, bcmp_flavour(), BNOW);
+    CHECK(strstr(buf, expect) != NULL);
+    snprintf(expect, sizeof expect, "\tefficiency\tseconds=5 threads=8\t%s\t%s\t0\twork per joule\t12.5\t1\t", bcmp_flavour(), BNOW);
+    CHECK(strstr(buf, expect) != NULL);                     /* not the benchmark's mark */
+    snprintf(expect, sizeof expect, "\tefficiency\tseconds=5 threads=8\t%s\t%s\t1\twork per joule\t13\t1\t", bcmp_flavour(), BNOW);
+    CHECK(strstr(buf, expect) != NULL);
+    {   /* so the quiet check can be a best: the next run is compared with it */
+        bcmp_cmp c;
+        r.v = 12;
+        CHECK(bcmp_compare_at("efficiency", "seconds=5 threads=8", &r, NULL, &c) == 1);
+        CHECK(c.have_best && NEAR(c.vs_best_pct, (12 - 12.5) / 12.5 * 100, 1e-9));
+        CHECK(c.have_last && c.last_busy);
+    }
+    busy_test_age_ms = 61000;                               /* the benchmark's result is older than a minute: no mark */
+    r.v = 14;
+    bcmp_save("crypto", "threads=1", &r, 1);
+    busy_test_age_ms = 0;
+    read_file("bench-rows.tsv", buf, sizeof buf);
+    snprintf(expect, sizeof expect, "\tcrypto\tthreads=1\t%s\t%s\t0\twork per joule\t14\t1\t", bcmp_flavour(), BNOW);
+    CHECK(strstr(buf, expect) != NULL);
 }
 
 static void t_two_saves_in_a_row(void)
@@ -1116,7 +1332,7 @@ static void t_cond_does_not_split_matches(void)
     }
     r.v = 100;
     CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
-    CHECK(NEAR(c.noise_pct, 1.0 * 1.4826 / 100 * 100, 1e-9));   /* median 100, MAD 1 */
+    CHECK(NEAR(c.noise_pct, 3 * 1.0 * 1.4826 / 100 * 100, 1e-9));   /* median 100, MAD 1: 3 sigma */
     CHECK(c.have_last && NEAR(c.vs_last_pct, (100.0 - 99) / 99 * 100, 1e-9));
     CHECK(c.have_best && NEAR(c.vs_best_pct, (100.0 - 102) / 102 * 100, 1e-9));
     CHECK(c.cond_note[0] == 0);   /* the last run's cond is "-" */
@@ -1268,21 +1484,41 @@ static void t_settings_note_real_hooks(void)
    legacy rows, so an old line like that is never a last or a best */
 static void t_legacy_not_valid(void)
 {
-    bcmp_row rows[64], r = mkrow("mem write", 30000, BCMP_HIGHER_BETTER);
+    bcmp_row rows[64], r = mkrow("mem latency", 76, BCMP_LOWER_BETTER), rw = mkrow("mem write", 30000, BCMP_HIGHER_BETTER);
     bcmp_cmp c;
     char line[400];
     fresh("legacy_not_valid");
     CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns | L1 2000000 1000000 900000 0.8ns RAM-NOT-VALID", rows, 64) == 0);
     CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns RAM-NOT-VALID STOPPED", rows, 64) == 0);
-    CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns", rows, 64) == 4);   /* the control */
-    /* two old lines of the same settings: 29000 (whole) and 90000 (not valid, newer): only 29000 counts */
+    CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns", rows, 64) == 1);   /* the control: its latency row */
+    /* two old lines of the same settings: 80.0 ns (whole) and 70.0 ns (not valid, newer): only 80.0 counts */
     snprintf(line, sizeof line, "2020-01-01 10:00:00\tcachemem\tthreads=1\tmem 50000 29000 31000 80.0ns\t-\n"
                                 "2020-01-02 10:00:00\tcachemem\tthreads=1\tmem 99000 90000 95000 70.0ns RAM-NOT-VALID\t-\n");
     append_file("bench-history.tsv", line);
     CHECK(bcmp_compare("cachemem", "threads=1", &r, &c) == 1);
     CHECK(c.legacy && c.have_last && c.have_best);
-    CHECK(NEAR(c.vs_last_pct, (30000.0 - 29000) / 29000 * 100, 1e-9));
-    CHECK(NEAR(c.vs_best_pct, (30000.0 - 29000) / 29000 * 100, 1e-9));
+    CHECK(NEAR(c.vs_last_pct, (76.0 - 80) / 80 * 100, 1e-9));
+    CHECK(NEAR(c.vs_best_pct, (76.0 - 80) / 80 * 100, 1e-9));
+    /* the old line's write figure (29000, unit not known) is not compared with any more */
+    CHECK(bcmp_compare("cachemem", "threads=1", &rw, &c) == 0);
+    CHECK(!c.have_last && !c.have_best && !c.legacy);
+}
+
+/* a Cache & Memory line as 4.2.2 wrote it for a --mib run (MiB/s, no unit in the line): 4.3's rows are always MB/s, so its
+   read / write / copy numbers are not compared (they read 4.86 % too low and showed "+4.9 %" in green); its latency is */
+static void t_legacy_cachemem_mib(void)
+{
+    static const char opt[] = "threads=16 seconds=1.0 code=avx2";
+    bcmp_row copy = mkrow("mem copy", 67442, BCMP_HIGHER_BETTER), l3r = mkrow("L3 read", 398459, BCMP_HIGHER_BETTER);
+    bcmp_row lat = mkrow("mem latency", 72.5, BCMP_LOWER_BETTER);
+    bcmp_cmp c;
+    fresh("legacy_cachemem_mib");
+    put_fixture("history-cachemem-422-mib.tsv", "bench-history.tsv");
+    CHECK(bcmp_compare("cachemem", opt, &copy, &c) == 0);   /* 67442 MB/s is the old run's 64318 MiB/s: no "+4.9 %" */
+    CHECK(!c.have_last && !c.have_best);
+    CHECK(bcmp_compare("cachemem", opt, &l3r, &c) == 0);
+    CHECK(bcmp_compare("cachemem", opt, &lat, &c) == 1);    /* ns: the same in both */
+    CHECK(c.legacy && c.have_last && NEAR(c.vs_last_pct, 0, 1e-12));
 }
 
 /* options longer than the old 512-byte key (gpucompare's params run up to 4 KB): a difference after byte 511 is another
@@ -1364,6 +1600,7 @@ int main(void)
     t_cmp_last_busy_marked();
     t_noise_default_until_5();
     t_noise_from_spread();
+    t_noise_floor();
     t_options_key_drops_full();
     t_options_differ_no_match();
     t_options_ccd_differs();
@@ -1379,6 +1616,8 @@ int main(void)
     t_cells_text();
     t_save_then_compare();
     t_fresh_state_newest_is_run();
+    t_save_at_stamp();
+    t_two_writers();
     t_two_saves_in_a_row();
     t_home_follows_env();
     t_cond_note();
@@ -1390,8 +1629,10 @@ int main(void)
     t_cond_mixed_file();
     t_settings_note_real_hooks();
     t_legacy_not_valid();
+    t_legacy_cachemem_mib();
     t_long_options_key();
     t_unsaved_equal_to_last();
+    t_save_busy();   /* last: leaves a busy result behind */
 
     bcmp_set_hooks(NULL);
     printf("bench-cmp-unit: %d checks, %d failed\n", g_checks, g_fail);

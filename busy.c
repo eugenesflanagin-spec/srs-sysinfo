@@ -161,6 +161,23 @@ static int read_line(const char *path, char *buf, size_t n)   /* the first line;
     return 0;
 }
 
+/* the length (1 to 4) of the complete, well-formed UTF-8 sequence at s, n bytes left; 0 = none there: a continuation byte
+   on its own, a sequence the name ends inside, a form that is not the shortest (C0, C1, E0 80-9F, F0 80-8F), a surrogate
+   (ED A0-BF) or a value above U+10FFFF (F4 90 and up, F5 and up) */
+static size_t utf8_seq(const unsigned char *s, size_t n)
+{
+    size_t need, i;
+    if (s[0] < 0x80) return 1;
+    if (s[0] >= 0xc2 && s[0] <= 0xdf) need = 2;
+    else if (s[0] >= 0xe0 && s[0] <= 0xef) need = 3;
+    else if (s[0] >= 0xf0 && s[0] <= 0xf4) need = 4;
+    else return 0;
+    if (n < need) return 0;
+    for (i = 1; i < need; i++) if ((s[i] & 0xc0) != 0x80) return 0;
+    if ((s[0] == 0xe0 && s[1] < 0xa0) || (s[0] == 0xed && s[1] > 0x9f) || (s[0] == 0xf0 && s[1] < 0x90) || (s[0] == 0xf4 && s[1] > 0x8f)) return 0;
+    return need;
+}
+
 /* one <root>/<name>/stat ("1234" or "self"): pid, name (comm, up to the LAST ")": a name may hold spaces and ")"), ppid,
  * flags (field 9), utime + stime (14, 15: every thread of the process) and the start time (22, ticks since boot); 0 = read */
 static int read_pid_stat(const char *root, const char *name, ent *e)
@@ -182,6 +199,14 @@ static int read_pid_stat(const char *root, const char *name, ent *e)
     memcpy(e->p.comm, a + 1, n);
     for (i = 0; i < n; i++)   /* a name is any bytes a program chose: no control characters in SRS's lines */
         if ((unsigned char)e->p.comm[i] < 0x20 || e->p.comm[i] == 0x7f) e->p.comm[i] = '?';
+    /* ... and valid UTF-8 always: the kernel keeps 15 bytes of a name, so one in Cyrillic, Greek or Japanese is often cut
+       inside a character, and GTK shows no text that is not valid UTF-8 (the warning line and the CPU checks' result text
+       would vanish from the window). Every byte that is not part of a complete, well-formed sequence becomes '?' */
+    for (i = 0; i < n; ) {
+        size_t l = utf8_seq((const unsigned char *)e->p.comm + i, n - i);
+        if (l) i += l;
+        else e->p.comm[i++] = '?';
+    }
     e->p.pid = pid; e->p.start = sv; e->p.ticks = ut + st; e->ppid = ppid; e->flags = flags;
     e->cticks = (unsigned long long)(cut > 0 ? cut : 0) + (unsigned long long)(cst > 0 ? cst : 0);
     return 0;

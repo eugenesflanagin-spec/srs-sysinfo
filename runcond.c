@@ -153,8 +153,14 @@ static void read_cpu(const char *root, rc_info *c)
     else cpy(c->driver, sizeof c->driver, s->driver);
     cpy(c->governor, sizeof c->governor, s->governor);
     c->boost = s->boost;
-    if (c->boost < 0 && rd_line(root, b, sizeof b, "/sys/devices/system/cpu/intel_pstate/no_turbo") == 0 && (!strcmp(b, "0") || !strcmp(b, "1")))
-        c->boost = b[0] == '0';
+    /* Intel (intel_pstate, active or passive - the kernel then names the driver intel_cpufreq): boost is the opposite of
+       no_turbo where there is no cpufreq/boost file. The kernel shows no_turbo 1 when turbo is switched off AND on a CPU
+       that has no turbo at all (no_turbo starts as turbo_disabled: "Turbo disabled by BIOS or unavailable on processor"),
+       so the file's presence is remembered: rc_warning words "boost off" as a fact there */
+    if (rd_line(root, b, sizeof b, "/sys/devices/system/cpu/intel_pstate/no_turbo") == 0 && (!strcmp(b, "0") || !strcmp(b, "1"))) {
+        c->intel_turbo = 1;
+        if (c->boost < 0) c->boost = b[0] == '0';
+    }
     for (i = 0; i < s->n; i++) {
         if (s->smin_khz[i] > 0 && (!c->min_khz || s->smin_khz[i] < c->min_khz)) c->min_khz = s->smin_khz[i];
         if (s->max_khz[i] > c->max_khz) c->max_khz = s->max_khz[i];
@@ -302,7 +308,7 @@ void rc_line(const rc_info *c, char *out, size_t n)
 }
 
 /* One line, or none: only a condition that can LOWER a result (spec §14 G1; top ruling). When several apply, the first of:
- * boost off, governor powersave (only where no EPP is in use: with an EPP, powersave is the stock governor and the EPP
+ * boost off (Intel: "Turbo was off ... or this CPU has none"), governor powersave (only where no EPP is in use: with an EPP, powersave is the stock governor and the EPP
  * decides), the highest clock capped below the CPU's top (scaling_max more than 1 % below cpuinfo_max, so a driver's
  * rounding - 5053000 against 5053377 kHz - is never "capped"). The lowest clock raised to the highest is never a warning:
  * pinned at full speed it does not lower a result, and pinned low the cap sentence covers it. It stays in the line, the
@@ -311,6 +317,10 @@ int rc_warning(const rc_info *c, char *out, size_t n)
 {
     if (n) out[0] = 0;
     if (!c) return 0;
+    if (c->boost == 0 && c->intel_turbo) {   /* off, or a CPU without turbo: a fact, not "lower than this CPU can do" */
+        snprintf(out, n, "Turbo was off during this run (switched off, or this CPU has none) - results may be lower than with turbo.");
+        return 1;
+    }
     if (c->boost == 0) { snprintf(out, n, "Boost was off during this run - results are lower than this CPU can do."); return 1; }
     if (!strcmp(c->governor, "powersave") && !c->epp[0]) {
         snprintf(out, n, "The CPU governor was powersave during this run - results are lower than this CPU can do.");
@@ -367,6 +377,7 @@ void rc_encode(const rc_info *c, char *out, size_t n)
     enc_val(&b, "sched", c->sched);
     enc_val(&b, "thp", c->thp);
     enc_val(&b, "io", c->iosched);
+    if (c->intel_turbo) add_part(&b, ";", "intel=1");   /* only there: every other PC's token stays as it was */
     /* the whole token or "-": a cut token could still decode, with a wrong value ("...;max=5" = 5 MHz) */
     snprintf(out, n, "%s", (!b.full && b.len + 1 <= n) ? t : n >= 2 ? "-" : "");
 }
@@ -432,6 +443,7 @@ int rc_decode(const char *s, rc_info *c)
         else if (!strcmp(key, "sched")) dec_str(v, vl, t.sched, sizeof t.sched);
         else if (!strcmp(key, "thp")) dec_str(v, vl, t.thp, sizeof t.thp);
         else if (!strcmp(key, "io")) dec_str(v, vl, t.iosched, sizeof t.iosched);
+        else if (!strcmp(key, "intel")) t.intel_turbo = vl == 1 && v[0] == '1';
         if (!e) break;
         p = e + 1;
     }

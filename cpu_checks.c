@@ -603,7 +603,7 @@ static struct {
     /* the steps: busy cores = sel_*[st_lo .. st_hi) running st_load (a CL_* id, or CPK_LOAD_SPIN) */
     int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
     double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
-    char eff_cmp[900];          /* 4.3 Task 20: see cpk_status */
+    char eff_cmp[CPK_EFF_CMP_LEN];   /* 4.3 Task 20: see cpk_status */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
     cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
     int nirq; cpk_irq irq[CPK_IRQ_NOTES];   /* 4.3 Task 29: the cores' interrupt notes (under mu) */
@@ -1436,11 +1436,26 @@ static char *vf_report_text(const cpk_status *st)
    cpk_eff_save; never in eff_report_text, which runs again for every view: a second save would make the run its own "last").
    Test "efficiency", options "seconds=S threads=N" (the run's length and its threads, one per core), row "work per joule"
    (passes per joule, higher is better). A check during which another program was busy (its own window: other programs'
-   total or one program on a core) saves no row: it is never a last or a best; it is still compared. bcmp_save takes its
-   busy mark from busy_last(), which a CPU check does not set (it has its own window): see the report of Task 20. */
+   total or one program on a core) saves no row: it is never a last or a best; it is still compared. A row that is saved
+   carries this check's own busy mark, 0 (bcmp_save_at), never busy_last()'s: that is the benchmarks' result, kept for a
+   minute, and a benchmark that ended busy just before a short Efficiency check would mark its clean row busy. */
 static void eff_compare(void)
 {
-    char opts[64], last[40], best[40], *b, note[600] = "";
+    /* note holds its five parts whole, each at its longest (the explanation, the normal-variation line, the busy line, the
+       settings note and the conditions note with their endings): the conditions note comes last and holds " → " (three
+       bytes), so a short buffer cut it, possibly inside the arrow - half a character at the end of the report */
+#define EFF_N_EXPL "vs last = the newest earlier Efficiency run of the same length with the same number of threads, vs best = the best " \
+                   "one while no other program was busy; + = more work per joule (better).\n"
+#define EFF_N_BUSY "(busy) vs last: that run was marked busy, so its result was likely lower.\n"
+#define EFF_N_SEE  " - see Boot Check.\n"
+#define EFF_N_KEPT "This run is not kept for later comparisons: another program was busy during it.\n"
+    char opts[64], last[40], best[40], at[24] = "", *b, note[720] = "";
+    _Static_assert(sizeof note >= (sizeof EFF_N_EXPL - 1) + 48 /* "~ = within normal variation (+/- N %).\n" */ + (sizeof EFF_N_BUSY - 1) +
+                   (sizeof ((bcmp_cmp *)0)->settings_note - 1) + (sizeof EFF_N_SEE - 1) + (sizeof ((bcmp_cmp *)0)->cond_note - 1) + 1 + 1,
+                   "note holds every part of Efficiency's comparison note whole");
+    /* ... and eff_cmp the table's two lines (73 and at most 16 + 3 x 40 + 1 bytes), the note and the not-kept line */
+    _Static_assert(sizeof g.eff_cmp >= 73 + 137 + (sizeof note - 1) + (sizeof EFF_N_KEPT - 1) + 1, "eff_cmp holds the table and its notes whole");
+    _Static_assert(sizeof g.eff_cmp == sizeof ((cpk_status *)0)->eff_cmp, "cpk_status carries eff_cmp whole");
     size_t n, l = 0;
     bcmp_row row;
     bcmp_cmp k;
@@ -1453,8 +1468,8 @@ static void eff_compare(void)
     row.dir = BCMP_HIGHER_BETTER;
     busy = g.other_max >= CPK_OTHER_WARN_PCT || g.busy_warn[0];
     pthread_mutex_unlock(&g.mu);
-    if (!busy) bcmp_save("efficiency", opts, &row, 1);
-    have = bcmp_compare_run("efficiency", opts, &row, !busy, &k) == 1;   /* a busy check was not saved: nothing to drop */
+    if (!busy) bcmp_save_at("efficiency", opts, &row, 1, 0, at);
+    have = bcmp_compare_at("efficiency", opts, &row, at, &k) == 1;   /* a busy check was not saved (at ""): nothing to drop */
     if (have) {
         bcmp_cells(&k, last, sizeof last, best, sizeof best);
         if (k.have_last && k.in_noise_last) strncat(last, " ~", sizeof last - strlen(last) - 1);
@@ -1473,20 +1488,23 @@ static void eff_compare(void)
     if (!have) snprintf(note, sizeof note, "Nothing to compare with yet: vs last and vs best start with the next Efficiency run of the same length with the same number of threads.\n");
     else {
         size_t m = 0;
-        m += (size_t)snprintf(note + m, sizeof note - m, "vs last = the newest earlier Efficiency run of the same length with the same number of threads, vs best = the best "
-                              "one while no other program was busy; + = more work per joule (better).\n");
+        m += (size_t)snprintf(note + m, sizeof note - m, EFF_N_EXPL);
         if (m < sizeof note && ((k.have_last && k.in_noise_last) || (k.have_best && k.in_noise_best)))
             m += (size_t)snprintf(note + m, sizeof note - m, "~ = within normal variation (+/- %.1f %%).\n", k.noise_pct);
         if (m < sizeof note && k.have_last && k.last_busy)
-            m += (size_t)snprintf(note + m, sizeof note - m, "(busy) vs last: that run was marked busy, so its result was likely lower.\n");
-        if (m < sizeof note && k.settings_note[0]) m += (size_t)snprintf(note + m, sizeof note - m, "%s - see Boot Check.\n", k.settings_note);
+            m += (size_t)snprintf(note + m, sizeof note - m, EFF_N_BUSY);
+        if (m < sizeof note && k.settings_note[0]) m += (size_t)snprintf(note + m, sizeof note - m, "%s" EFF_N_SEE, k.settings_note);
         if (m < sizeof note && k.cond_note[0]) snprintf(note + m, sizeof note - m, "%s\n", k.cond_note);   /* 4.3 Task 36: like the settings note */
     }
     if (l < n) snprintf(b + l, n - l, "%s", note);
     if (busy && l < n) {
         l = strlen(b);
-        snprintf(b + l, n - l, "This run is not kept for later comparisons: another program was busy during it.\n");
+        snprintf(b + l, n - l, EFF_N_KEPT);
     }
+#undef EFF_N_EXPL
+#undef EFF_N_BUSY
+#undef EFF_N_SEE
+#undef EFF_N_KEPT
     pthread_mutex_unlock(&g.mu);
 }
 

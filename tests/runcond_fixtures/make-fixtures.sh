@@ -22,6 +22,11 @@
 #   no-scx      an Intel PC: 8 CPUs, intel_pstate (no amd_pstate folder, no cpufreq/boost; intel_pstate/no_turbo 0),
 #               governor powersave, EPP balance_performance on CPUs 0-5 and performance on 6-7, range 800000-5400000,
 #               sched_ext state "disabled", no tuned folder, THP madvise
+#   intel-no-turbo  an Intel PC whose turbo is off: 4 CPUs, intel_pstate active, intel_pstate/no_turbo 1 (what the kernel
+#               shows when turbo is switched off in the firmware or by hand, and on a CPU that has no turbo at all),
+#               governor powersave, EPP balance_performance, range 800000-2000000, no sched_ext, no tuned, THP madvise
+#   intel-passive-no-turbo  the same PC with intel_pstate in passive mode: the kernel then names the driver
+#               intel_cpufreq; governor schedutil, no EPP file, no_turbo 1
 #   storage     normal plus /sys/block/nvme0n1/queue/scheduler "none mq-deadline kyber [adios] bfq"
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -56,7 +61,7 @@ tuned() { w "$1/etc/tuned/active_profile" "$2"; w "$1/run/tuned/tuned.pid" 4242;
 scx() { w "$1/sys/kernel/sched_ext/state" "$2"; [ -z "${3:-}" ] || w "$1/sys/kernel/sched_ext/root/ops" "$3"; }
 thp() { w "$1/sys/kernel/mm/transparent_hugepage/enabled" "$2"; }
 
-for f in normal boost-off min-locked pinned-low max-capped powersave no-tuned tuned-stopped no-scx storage; do rm -rf "./$f"; done
+for f in normal boost-off min-locked pinned-low max-capped powersave no-tuned tuned-stopped no-scx intel-no-turbo intel-passive-no-turbo storage; do rm -rf "./$f"; done
 
 # normal <root> [boost] [smin] [smax] [cinfo_max]
 normal() {
@@ -90,3 +95,15 @@ w no-scx/sys/devices/system/cpu/intel_pstate/status active
 w no-scx/sys/devices/system/cpu/intel_pstate/no_turbo 0
 scx no-scx disabled
 thp no-scx "always [madvise] never"
+
+pc intel-no-turbo 4 intel_pstate powersave balance_performance 800000 2000000 800000 2000000
+w intel-no-turbo/sys/devices/system/cpu/intel_pstate/status active
+w intel-no-turbo/sys/devices/system/cpu/intel_pstate/no_turbo 1
+scx intel-no-turbo disabled
+thp intel-no-turbo "always [madvise] never"
+
+pc intel-passive-no-turbo 4 intel_cpufreq schedutil - 800000 2000000 800000 2000000
+w intel-passive-no-turbo/sys/devices/system/cpu/intel_pstate/status passive
+w intel-passive-no-turbo/sys/devices/system/cpu/intel_pstate/no_turbo 1
+scx intel-passive-no-turbo disabled
+thp intel-passive-no-turbo "always [madvise] never"

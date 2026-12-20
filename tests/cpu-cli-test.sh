@@ -346,6 +346,19 @@ out=$(SRS_TEST_CYCLER_FAULT=int cli cpu checks boost --yes </dev/null 2>&1); rc=
 out=$(SRS_TEST_CPUSEE_KMSG_EPERM=1 cli cpu checks boost --yes </dev/null 2>&1); rc=$?
 [ $rc = 3 ] && has "$out" "not watched" "machine checks not watched (restricted log): exit 3, never clean" || { bad "unwatched machine checks: exit $rc"; echo "$out" | tail -8; }
 has "$out" "Machine checks: not watched for all of the run, so SRS cannot say there were none." "  ... (4.0.1, n5) the run's line says not watched"
+# (4.3 review M5) a joined warning longer than 200 characters is printed ONCE while the check runs: the command keeps the
+# last warning it printed in a buffer as long as the warning itself. Kept in 200 bytes it never compared equal again, and
+# the same line came out ten times a second for the whole check. Made up here from two parts: machine checks not watched (a
+# restricted log) and another program's use, with a made-up figure 61 digits long (1e60 %) to make the line long enough.
+# The line comes out twice in all: once as it happens and once more with the result at the end
+out=$(timeout 120 nice -n 19 env SRS_TEST_CPUSEE_KMSG_EPERM=1 SRS_TEST_CPUSEE_OTHER_PCT=1e60 \
+          LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" cpu checks boost --yes </dev/null 2>&1); rc=$?
+longw=$(grep '^Warning: ' <<<"$out" | awk '{ if (length($0) > length(l)) l = $0 } END { print l }')
+[ "${#longw}" -gt 209 ] && grep -q 'machine checks are not watched' <<<"$longw" && grep -q 'another program is using [0-9]\{55,\} % CPU' <<<"$longw" \
+    && ok "a joined warning of $((${#longw} - 9)) characters (not watched; another program's use) is made" || bad "the joined warning is not longer than 200 characters: '$longw'"
+nlive=$(sed '/^$/,$d' <<<"$out" | grep -cxF -- "$longw")   # (the steps and warnings as they happen end at the first empty line)
+[ "$nlive" = 1 ] && ok "  ... and it is printed once while the check runs" || bad "the joined warning was printed $nlive times while the check ran, want 1"
+[ "$(grep -cxF -- "$longw" <<<"$out")" = 2 ] && ok "  ... and once more with the result (2 in all)" || bad "the joined warning is in the output $(grep -cxF -- "$longw" <<<"$out") times, want 2 (once live, once with the result)"
 hasnt "$out" "none during the run" "  ... and never \"none\""
 out=$(cli cpu checks stretch --yes </dev/null 2>&1); rc=$?
 [ $rc != 2 ] && hasx "$out" "Clock stretch & frequency" "stretch: the table is printed (clk_req = 317+i is mapped at C-1, so the request is read)" && hasnt "$out" "not available in 4.0" "  ... and it no longer says \"not available in 4.0\"" \

@@ -604,6 +604,28 @@ static void t_ref_bw(void)
         wr("xdg/.cache/srs/bench-history.tsv", big);
         CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);                     /* not 99000 / 98000, not the long line's tail */
     }
+    /* 4.3 lines carry the unit (mb_bytes, column 10), the CCD a run was pinned to (" ccd=N" in the settings) and the busy
+       figures (columns 6 and 8): a --mib line's copy figure is MiB/s (read as MB/s the reference came out 4.6 % low), and
+       a run on one CCD or on a busy PC is slower than this PC's memory - neither is the reference */
+#define H11 "time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\tconditions\n"
+#define CM(day, set, copy, pct, core, unit) "2026-12-" day " 10:00:00\tcachemem\t" set "\tmem 71000 94000 " copy " 70.0ns | L1 1 2 3 4.0ns\tgcc\t" pct "\t" \
+                                            "amiberry\t" core "\t6000\t" unit "\t-\n"
+    wr("xdg/.cache/srs/bench-history.tsv", H11 CM("02", "threads=16", "68000", "0", "0", "1000000") CM("03", "threads=16", "64850", "0", "0", "1048576"));
+    CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 64850.0 * 1048576);               /* a --mib line: MiB/s (old: 64850e6) */
+    wr("xdg/.cache/srs/bench-history.tsv", H11 CM("02", "threads=16", "68000", "0", "0", "1000000") CM("03", "threads=8 seconds=1.0 code=avx2 ccd=1", "41000", "0", "0", "1000000"));
+    CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);                         /* not the run on CCD 1 (old: 41000e6) */
+    wr("xdg/.cache/srs/bench-history.tsv", H11 CM("02", "ccd=0", "41000", "0", "0", "1000000"));
+    CHECK_EQ(mtest_ref_bw(&bw), -1);                                              /* ... nor one whose settings start with it */
+    wr("xdg/.cache/srs/bench-history.tsv", H11 CM("02", "threads=16", "68000", "9", "49", "1000000") CM("03", "threads=16", "50000", "10", "0", "1000000")
+       CM("04", "threads=16", "51000", "0", "50", "1000000"));
+    CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);                         /* 9 % / 49 % is not busy; 10 % of the CPU and 50 % of a core are (old: 51000e6) */
+    wr("xdg/.cache/srs/bench-history.tsv", H11 CM("02", "threads=16", "68000", "-", "-", "1000000") CM("03", "threads=16", "69000", "-", "-", "-"));
+    CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 69000e6);                         /* busy not measured ("-") = not busy; unit "-" = MB/s */
+    /* a line from before 4.3 (5 columns) has no unit: MB/s, as always */
+    wr("xdg/.cache/srs/bench-history.tsv", "time\ttest\tsettings\tresult\tbuild\n2026-12-02 10:00:00\tcachemem\tx\tmem 71000 94000 68000 70.0ns\tgcc\n");
+    CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);
+#undef CM
+#undef H11
     wr("xdg/.cache/srs/bench-history.tsv", "time\ttest\tsettings\tresult\tbuild\n2026-12-01 10:00:00\tsrspi\tx\t3.2 s\tgcc\n");
     CHECK_EQ(mtest_ref_bw(&bw), -1);                                              /* no cachemem row */
     unsetenv("XDG_CACHE_HOME");

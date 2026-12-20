@@ -161,8 +161,8 @@ const char *bench_build_tag(void);
    changes/4.3/D-19-compare.md and D-20-columns.md, the words the result's own table uses for it, its value, its direction
    and the value as the result shows it), then calls bench_cmp_run ONCE, after the measuring and before bench_save_render
    and bench_history_add, with the SAME params string it gives bench_history_add: it ends the busy sampler (busy_end),
-   saves the rows (bcmp_save; save 0 = a run whose rows must never count: Stopped, an error, a failed self-test) and
-   compares each row (bcmp_compare / bcmp_cells). Both renders of bench_save_render then print the same table with
+   saves the rows (bcmp_save_at; save 0 = a run whose rows must never count: Stopped, an error, a failed self-test) and
+   compares each row (bcmp_compare_at with the saved lines' time stamp / bcmp_cells). Both renders of bench_save_render then print the same table with
    bench_cmp_show. A run of several tests (Everyday Work: one per group) calls bench_cmp_run once per test: each call takes
    the rows added since the last one. A row that was not measured (0, below 0 - such as a -1 "not run" - or not finite) is
    never added: it is not in the table, never saved, never compared. */
@@ -201,11 +201,12 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
    Check). Nothing when no row was added. */
 void bench_cmp_show(srs_out *o, const bench_cmp *c);
 /* the Benchmark History item (sec_tools.c, which cannot include bench_cmp.h: see above): one saved row compared from the file
-   alone, as the result did (bcmp_compare), into r (name, v, dir and the cells; value left ""); note = the settings note,
-   cnote = the conditions note (Task 36; "" = none, NULL = not wanted). 1 = compared with something. bench_cmp_flavour =
-   bcmp_flavour(). */
-int  bench_cmp_row_now(const char *test, const char *options, const char *row, double v, int dir, bench_cmp_row *r, char *note, size_t nn,
-                       char *cnote, size_t cn);
+   alone, as the result did, into r (name, v, dir and the cells; value left ""); time = the time stamp of the run's own lines
+   in the file (bcmp_compare_at: those lines are the run itself; NULL or "" = bcmp_compare's newest-group rule); note = the
+   settings note, cnote = the conditions note (Task 36; "" = none, NULL = not wanted). 1 = compared with something.
+   bench_cmp_flavour = bcmp_flavour(). */
+int  bench_cmp_row_now(const char *test, const char *options, const char *time, const char *row, double v, int dir, bench_cmp_row *r,
+                       char *note, size_t nn, char *cnote, size_t cn);
 const char *bench_cmp_flavour(void);
 
 /* ---- SRS Pi (bench_pi.c): pi to N decimal places, every digit checked ---- */

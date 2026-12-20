@@ -151,6 +151,18 @@ static void probe_members(storage_where *w)
    one known drive. Several drives (a btrfs, md or dm set: disk_of follows only the first member) or none: NULL, never a guess */
 static const char *cond_drive(const storage_where *w) { return w->disk[0] && w->nmembers <= 1 ? w->disk : NULL; }
 
+/* 4.3: " dev=nvme1n1" for a run's settings when they name the drive by its model. Two drives of one model (a pair of the
+   same NVMe is common) on the same file system type would otherwise share one settings text, and a run on the second
+   would be compared with the first ("vs best" = the better drive, for ever). The kernel's name of the one tested drive
+   (cond_drive's rule; nothing for a file system on several drives): not private, no serial. If the kernel gives the drive
+   another name after a restart, its comparison starts afresh. "" when the settings already name the drive that way */
+static void dev_word(const storage_where *w, char *out, size_t n)
+{
+    const char *d = cond_drive(w);
+    if (n) out[0] = 0;
+    if (w->model[0] && d) snprintf(out, n, " dev=%s", d);
+}
+
 int storage_probe(const char *dir, storage_where *w)
 {
     char real[PATH_MAX], l[4096], best[PATH_MAX] = "";
@@ -469,7 +481,7 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     uint64_t bytes;
     unsigned char *buf;
     time_t now = time(NULL);
-    char params[160], res[256];
+    char params[300], res[256], dev[72];   /* (params: a 127-character model, the drive's name and the rest, whole) */
     if (why && wn) why[0] = 0;
     if (!(x = calloc(1, sizeof *x))) return -1;
     if (!storage_probe(cfg->dir, &x->w)) { if (why) snprintf(why, wn, "%s", x->w.problem); free(x); return -1; }
@@ -535,7 +547,8 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     close(fd);   /* the unlinked file's space is freed here */
     g_st_stage = "";
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    snprintf(params, sizeof params, "drive=%s fs=%s size=%.0fMB seconds=%.1f profile=%s%s", x->w.model[0] ? x->w.model : x->w.disk,
+    dev_word(&x->w, dev, sizeof dev);
+    snprintf(params, sizeof params, "drive=%s%s fs=%s size=%.0fMB seconds=%.1f profile=%s%s", x->w.model[0] ? x->w.model : x->w.disk, dev,
              x->w.fstype, x->size_mb, x->secs, x->profile ? "light" : "standard", x->direct ? "" : " buffered");
     {   /* 4.3: the average MB/s of each test (D-20's rows: "seq read", "seq write", "4K queued read" (Q32T16, Light Q8T4: the
            profile is in the options), "4K queued write", "4K Q1T1 read", "4K Q1T1 write"); a test a Stop cut short is 0
@@ -584,6 +597,7 @@ typedef struct {
     char trace_path[PATH_MAX];
     long max_mb;                   /* SRS_TEST_SLC_MAX_MB: a real write of at most this many MiB (0 = not set) */
     char disk_hook[64];            /* SRS_TEST_SLC_DISK */
+    char model_hook[64];           /* SRS_TEST_SLC_MODEL: with the disk hook, the made-up drive's model (two drives of one model) */
 } slc_run;
 
 static int slc_testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
@@ -640,6 +654,9 @@ static int slc_resolve(const slc_cfg *c, slc_run *r, char *why, size_t wn)
             const char *dk = getenv("SRS_TEST_SLC_DISK");
             if (dk && *dk && strlen(dk) < sizeof r->disk_hook && strspn(dk, "abcdefghijklmnopqrstuvwxyz0123456789_-") == strlen(dk))
                 snprintf(r->disk_hook, sizeof r->disk_hook, "%s", dk);
+            dk = getenv("SRS_TEST_SLC_MODEL");
+            if (dk && *dk && strlen(dk) < sizeof r->model_hook && strspn(dk, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-") == strlen(dk))
+                snprintf(r->model_hook, sizeof r->model_hook, "%s", dk);
         }
     } else if (mx) {
         char *e;
@@ -655,7 +672,7 @@ static int slc_resolve(const slc_cfg *c, slc_run *r, char *why, size_t wn)
         if (!r->w.folder[0]) SLC_REFUSE("%s", r->w.problem[0] ? r->w.problem : "the folder does not exist");
         if (r->disk_hook[0]) {
             snprintf(r->w.disk, sizeof r->w.disk, "%s", r->disk_hook);
-            r->w.model[0] = 0;
+            snprintf(r->w.model, sizeof r->w.model, "%s", r->model_hook);   /* "" without the model hook */
             r->w.nmembers = 1;
             snprintf(r->w.member[0], sizeof r->w.member[0], "%s", r->disk_hook);
         }
@@ -1080,7 +1097,7 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
 {
     slcctx *x;
     time_t now = time(NULL);
-    char params[300], res[400], gbw[32], dram[300];
+    char params[300], res[400], gbw[32], dram[300], dev[72];
     int rc;
     if (why && wn) why[0] = 0;
     if (!(x = calloc(1, sizeof *x)) || !(x->k = malloc(sizeof *x->k))) {
@@ -1102,8 +1119,9 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     if (x->reason != SR_DROP && x->reason != SR_ERR && !x->err) slc_knee_finish(x->k);
     slc_knee_result(x->k, &x->cache_gb, &x->cache_mbs, &x->after_mbs);
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    snprintf(params, sizeof params, "drive=%s fs=%s full=%.0f%% max=%.0fGB", x->r.w.model[0] ? x->r.w.model : x->r.w.disk[0] ? x->r.w.disk : "unknown", x->r.w.fstype[0] ? x->r.w.fstype : "unknown",
-             x->r.plan.used_pct, x->r.plan.write_b / 1e9);
+    dev_word(&x->r.w, dev, sizeof dev);
+    snprintf(params, sizeof params, "drive=%s%s fs=%s full=%.0f%% max=%.0fGB", x->r.w.model[0] ? x->r.w.model : x->r.w.disk[0] ? x->r.w.disk : "unknown", dev,
+             x->r.w.fstype[0] ? x->r.w.fstype : "unknown", x->r.plan.used_pct, x->r.plan.write_b / 1e9);
     if (x->r.w.nmembers > 1) snprintf(params + strlen(params), sizeof params - strlen(params), " devices=%d", x->r.w.nmembers);
     if (x->r.trace) snprintf(params + strlen(params), sizeof params - strlen(params), " test-trace");
     /* 4.3: D-20's rows, only when the drop was found (no drop = the cache size is not known): "cache size" (GB), "cache

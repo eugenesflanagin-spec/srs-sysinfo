@@ -199,7 +199,16 @@ static void s_prime(srs_out *o)
    does the comparing. ---- */
 #define NR_ROWS BENCH_CMP_MAX   /* a whole newest Memory Latency run (80 rows) */
 typedef struct { bench_cmp_row r; char note[120], cnote[200]; } nr_row;   /* the settings note; (Task 36) the conditions note */
-typedef struct { char test[48], options[512], time[24], cond[320]; int busy, n; nr_row r[NR_ROWS]; } nr_run;   /* cond: "" = not known */
+/* options: the run's options key whole, a malloc'd copy ("" for "-"; free with nr_free) - GPU Compute's key passes 511
+   bytes with three or four back ends, and a cut key matches no saved line (the comparison is on the whole key) */
+typedef struct { char test[48], *options, time[24], cond[320]; int busy, n; nr_row r[NR_ROWS]; } nr_run;   /* cond: "" = not known */
+
+static void nr_free(nr_run *runs, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) free(runs[i].options);
+    free(runs);
+}
 
 /* the newest group (one time stamp) of each test; malloc'd array, *nrun runs; NULL = no file or no row */
 static nr_run *newest_runs(int *nrun)
@@ -233,13 +242,14 @@ static nr_run *newest_runs(int *nrun)
         for (j = 0; j < nr; j++) if (!strcmp(runs[j].test, f[1])) { x = &runs[j]; break; }
         if (x && strcmp(x->time, f[0])) continue;   /* an older run of a test already seen */
         if (!x) {
-            nr_run *q = realloc(runs, (size_t)(nr + 1) * sizeof *q);
-            if (!q) break;
+            char *opt = strdup(strcmp(f[2], "-") ? f[2] : "");
+            nr_run *q = opt ? realloc(runs, (size_t)(nr + 1) * sizeof *q) : NULL;
+            if (!q) { free(opt); break; }
             runs = q;
             x = &runs[nr++];
             memset(x, 0, sizeof *x);
             snprintf(x->test, sizeof x->test, "%s", f[1]);
-            snprintf(x->options, sizeof x->options, "%s", strcmp(f[2], "-") ? f[2] : "");
+            x->options = opt;
             snprintf(x->time, sizeof x->time, "%s", f[0]);
             x->busy = !strcmp(f[5], "1");
             if (k == 10 && strcmp(f[9], "-") && strlen(f[9]) < sizeof x->cond) snprintf(x->cond, sizeof x->cond, "%s", f[9]);
@@ -262,7 +272,7 @@ out0:
             nr_row *r = &runs[i].r[j];
             char name[48];
             snprintf(name, sizeof name, "%s", r->r.name);
-            bench_cmp_row_now(runs[i].test, runs[i].options, name, r->r.v, r->r.dir, &r->r, r->note, sizeof r->note, r->cnote, sizeof r->cnote);
+            bench_cmp_row_now(runs[i].test, runs[i].options, runs[i].time, name, r->r.v, r->r.dir, &r->r, r->note, sizeof r->note, r->cnote, sizeof r->cnote);
         }
     *nrun = nr;
     return runs;
@@ -323,7 +333,7 @@ static void bench_history_json(srs_out *o)
     if (c) { uselocale(old); freelocale(c); }
     if (buf) { so_m(o, C_VALUE, buf); so_par(o); }
     free(buf);
-    free(runs);
+    nr_free(runs, n);
 }
 
 /* the text view's part: the newest run of each test with its options key and the two cells of every row */
@@ -335,7 +345,7 @@ static void bench_history_newest(srs_out *o)
     char b[200];
     int legacy = 0, busy = 0;
     const char *setnote = NULL;
-    if (!n) { free(runs); return; }
+    if (!n) { nr_free(runs, n); return; }
     so_par(o);
     so_b(o, C_TEAL, "Newest run of each test, compared with earlier runs (vs last / vs best)");
     so_par(o);
@@ -370,7 +380,7 @@ static void bench_history_newest(srs_out *o)
     so_note(o, "Options: the run's settings as the comparison matches them (without full= and max=, which change from run to run on "
                "their own). Every result shows the same two columns under \"Compared with earlier runs\"; ~/.cache/srs/bench-rows.tsv "
                "keeps the rows. In JSON: sysreport-search '-save=[bench-history:json]'.");
-    free(runs);
+    nr_free(runs, n);
 }
 
 /* 4.3 Task 36: a history line's 11th field, conditions (not split yet: the line keeps its tabs); "-" when the line has none */

@@ -857,6 +857,27 @@ sect "$TMP/gui-ckmulti.log" 1 >"$TMP/s5"
 grep -qF "amiberry kept 1.8 cores busy during this check, so these numbers are lower than they should be. Run it again when the PC is idle." "$TMP/s5" \
     && ok "(4.3) a program with several busy threads reads in cores: amiberry kept 1.8 cores busy (181 % of one core)" || bad "the several-cores sentence: $(grep '^checks \(result\|warn\)' "$TMP/s5")"
 grep -q "kept one core" "$TMP/s5" && bad "  ... 'one core 181 %' is shown too" || ok "  ... and never 'kept one core 181 % busy'"
+# the edge between the two sentences (review M9): a single-threaded program can read a little over 100 % of one core (the
+# two reads are not at the same instant). Up to 105 % it is "one core", and never more than "100 % busy"; from 106 % on it
+# is "1.1 cores" or more. core103 = 580 ticks in 5.63 s (103.02 %), core107 = 580 ticks in 5.42 s (107.01 %)
+for edge in "core103|amiberry kept one core 100 % busy during this check|kept 1\.[0-9] cores\|kept one core 10[1-9] %" \
+            "core107|amiberry kept 1.1 cores busy during this check|kept one core"; do
+    fx=${edge%%|*}; rest=${edge#*|}; want=${rest%%|*}; never=${rest#*|}
+    rm -f "$REC"
+    gui "ck$fx" "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_OTHER_PCT=3 SRS_TEST_BUSY_PROC="$HERE/busy_fixtures/$fx"
+    sect "$TMP/gui-ck$fx.log" 1 >"$TMP/s5e"
+    grep -qF "$want, so these numbers are lower than they should be. Run it again when the PC is idle." "$TMP/s5e" \
+        && ok "(review M9) $fx: '$want'" || bad "$fx, want '$want': $(grep '^checks \(result\|warn\)' "$TMP/s5e")"
+    grep -q "$never" "$TMP/s5e" && bad "  ... $fx: the other sentence (or more than 100 % of one core) is shown too" || ok "  ... and not the other sentence, never more than 100 % of one core"
+done
 
 echo "== (release, owner 2026-12-10) Checks on a made-up 8-core CPU: all 8 result rows show; a taller window gives a taller table"
 R8=$TMP/sysfs8

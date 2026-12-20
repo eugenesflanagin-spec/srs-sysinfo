@@ -81,11 +81,11 @@ for f in bench.c bench_*.c; do
 done
 n=$(grep -c "Compared with the run before" cpu_checks.c)
 [ "$n" = 0 ] && ok "cpu_checks.c: Efficiency's \"Compared with the run before\" line is gone (vs last / vs best instead)" || bad "cpu_checks.c: $n \"Compared with the run before\""
-grep -q 'bcmp_save("efficiency"' cpu_checks.c && ok "cpu_checks.c: Efficiency saves its work-per-joule row" || bad "cpu_checks.c: no bcmp_save of Efficiency's row"
+grep -q 'bcmp_save_at("efficiency", opts, &row, 1, 0, at)' cpu_checks.c && ok "cpu_checks.c: Efficiency saves its work-per-joule row, with its own busy mark (0)" || bad "cpu_checks.c: no bcmp_save_at of Efficiency's row with busy 0"
 cd - >/dev/null || exit 2
 
 echo "== prime under a made-up /proc where amiberry used 58 % of one core (run conditions: the made-up boost-off tree)"
-SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/run SRS_TEST_SYSFS_ROOT=$RC/boost-off "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out1" 2>|"$TMP/err1"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/run SRS_TEST_SYSFS_ROOT=$RC/boost-off nice -n 19 "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out1" 2>|"$TMP/err1"
 grep -qF "$WARN" "$TMP/out1" && ok "the result says so: $WARN" || { bad "no busy line in the output:"; sed 's/^/        /' "$TMP/out1"; }
 [ -f "$P" ] && grep -qF "$WARN" "$P" && ok "... and so does the saved result (bench-prime.txt)" || bad "no busy line in $P"
 # under the title: line 1 the title, line 2 empty, line 3 the warning, line 4 empty; exactly once
@@ -149,12 +149,41 @@ assert len(t) == 1 and t[0]["conditions"] is None, t
 r = t[0]["rows"][0]
 assert r["value"] == 1.0 and abs(r["vs_last_pct"] + 50) < 0.01 and r["cond_note"] == "", r
 PY
+# a GPU Compute options key longer than 511 bytes (three or four back ends): the item's text view and its JSON compare the
+# newest run with the whole key, as the result did (the engine's side: tests/bench_cmp_unit.c t_long_options_key, +10 %);
+# cut at 511 bytes the key matched no saved line and both showed "-" / null
+HL=$TMP/hlong; mkdir -p "$HL/.cache/srs"
+LK="tests=all seconds=1.0"
+for be in "Vulkan (RADV)" "OpenCL (Mesa rusticl)" "OpenCL (ROCm)" "HIP (ROCm)" "SYCL (AdaptiveCpp)"; do
+    LK="$LK | $be: Made-up Radeon RX 0000 XT (made-up family, 16 GB), driver made-up 26.1.0 on a made-up runtime 1.2.345, library libmadeup.so.1"
+done
+[ ${#LK} -gt 600 ] || bad "the made-up options key is only ${#LK} characters"
+{ printf 'time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond\n'
+  printf '2026-11-01 00:00:00.000\tgpucompare\t%s\t%s\t-\t0\tgemm32 GFLOPS\t100\t1\t-\n' "$LK" "$fl"
+  printf '2026-11-01 00:00:00.000\tgpucompare\t%s\t%s\t-\t0\tlatency ms\t2.0\t-1\t-\n' "$LK" "$fl"
+  printf '2026-11-02 00:00:00.000\tgpucompare\t%s\t%s\t-\t0\tgemm32 GFLOPS\t110\t1\t-\n' "$LK" "$fl"
+  printf '2026-11-02 00:00:00.000\tgpucompare\t%s\t%s\t-\t0\tlatency ms\t1.5\t-1\t-\n' "$LK" "$fl"; } >"$HL/.cache/srs/bench-rows.tsv"
+HOME=$HL "$BIN" '-save=[bench-history:json]' 2>&1 | grep -E '^\{' >|"$TMP/jsonl"
+python3 -I - "$TMP/jsonl" "$LK" <<'PY' && ok "a ${#LK}-character GPU Compute options key: the JSON has the whole key and compares the newest run (+10 %, -25 %)" || { bad "long options key, JSON:"; cut -c1-400 "$TMP/jsonl" | sed 's/^/        /'; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read())
+t = [x for x in d["newest_runs"] if x["test"] == "gpucompare"]
+assert len(t) == 1 and t[0]["options"] == sys.argv[2] and len(t[0]["options"]) > 600, t
+r = {x["row"]: x for x in t[0]["rows"]}
+assert abs(r["gemm32 GFLOPS"]["vs_last_pct"] - 10) < 1e-6 and abs(r["gemm32 GFLOPS"]["vs_best_pct"] - 10) < 1e-6, r
+assert abs(r["latency ms"]["vs_last_pct"] + 25) < 1e-6 and abs(r["latency ms"]["vs_best_pct"] + 25) < 1e-6, r
+PY
+# (the text view starts from bench-history.tsv: one made-up line of that run)
+printf 'time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\tconditions\n2026-11-02 00:00:00\tgpucompare\t%s\tgemm32 110 gflops\tmade-up build\t0\t-\t-\t-\t-\t-\n' "$LK" >"$HL/.cache/srs/bench-history.tsv"
+HOME=$HL "$BIN" '-save=[bench-history]' >|"$TMP/viewl" 2>&1
+grep -E 'gemm32 GFLOPS +110 ' "$TMP/viewl" | grep -qE '[+]10[.,]0 % +[+]10[.,]0 %' && grep -E 'latency ms +1[.,]5 ' "$TMP/viewl" | grep -qE -- '-25[.,]0 % +-25[.,]0 %' \
+    && ok "... and the text view shows the same two cells for both rows" || { bad "long options key, text view:"; grep -E 'GFLOPS|latency ms' "$TMP/viewl" | cut -c1-300 | sed 's/^/        /'; }
 v1=$(printf '%s' "$r1" | cut -f8)
 seed=$(printf '%s' "$r1" | awk -F'\t' -v OFS='\t' '{ $1 = "2026-01-01 00:00:00.000"; $6 = 0; $8 = $8 * 4; print }')
 { head -1 "$R"; printf '%s\n' "$seed"; tail -n +2 "$R"; } >|"$TMP/rows" && cp "$TMP/rows" "$R"
 
 echo "== prime under a quiet made-up /proc (run conditions: the made-up normal tree)"
-SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/normal "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out2" 2>|"$TMP/err2"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/normal nice -n 19 "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out2" 2>|"$TMP/err2"
 grep -q 'Primes found' "$TMP/out2" && ok "the run gave a result" || bad "no result: $(head -5 "$TMP/out2")"
 grep -q 'another program' "$TMP/out2" && bad "a busy line on a quiet PC: $(grep 'another program' "$TMP/out2")" || ok "no busy line"
 grep -q 'another program' "$P" && bad "a busy line in the saved result of a quiet run" || ok "... and none in the saved result"
@@ -217,9 +246,9 @@ grep -qE '^    Run conditions: EPP performance, boost off, CPU clock range 426-4
 [ "$(grep -c '^    Run conditions: ' "$TMP/view")" = 2 ] && ok "the view: one conditions line per run (2)" || bad "the view: $(grep -c '^    Run conditions: ' "$TMP/view") conditions lines"
 
 echo "== two prime runs: the made-up normal tree, then no-tuned (tuned off): the second result says what differed (Task 36)"
-SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/normal "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out3" 2>|"$TMP/err3"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/normal nice -n 19 "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out3" 2>|"$TMP/err3"
 grep -q 'conditions differed' "$TMP/out3" && bad "normal after normal: $(grep 'conditions differed' "$TMP/out3")" || ok "normal after normal: no conditions note"
-SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/no-tuned "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out4" 2>|"$TMP/err4"
+SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/no-tuned nice -n 19 "$BIN" prime --limit 1e8 --threads 2 --yes >|"$TMP/out4" 2>|"$TMP/err4"
 CN='conditions differed: tuned profile cachyos-gaming → none'
 for w in "$TMP/out4" "$P"; do
     grep -qxF "$CN" "$w" && ok "$(basename "$w"): $CN" || { bad "$(basename "$w"): no conditions note:"; grep -A12 'Compared with' "$w" | sed 's/^/        /'; }
@@ -250,12 +279,30 @@ echo "== SLC cache on a made-up trace and the made-up drive nvme0n1: the history
 SD=$TMP/slcdir; mkdir -p "$SD"
 KNEE=$TMP/knee.trace; printf '6000\n%.0s' $(seq 20) >"$KNEE"; printf '1500\n%.0s' $(seq 40) >>"$KNEE"
 SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/storage SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000 \
-    SRS_TEST_SLC_TRACE=$KNEE SRS_TEST_SLC_DISK=nvme0n1 "$BIN" storage --dir "$SD" --slc --yes >|"$TMP/slc" 2>&1
+    SRS_TEST_SLC_TRACE=$KNEE SRS_TEST_SLC_DISK=nvme0n1 nice -n 19 "$BIN" storage --dir "$SD" --slc --yes >|"$TMP/slc" 2>&1
 rc=$?
 [ $rc = 0 ] && [ "$(last 2)" = storage-slc ] && ok "the SLC run gave a result and a history line (exit 0)" || { bad "SLC run: exit $rc, last test '$(last 2)'"; sed 's/^/        /' "$TMP/slc"; }
 [[ ";$(last 11);" == *";io=adios;"* ]] && ok "conditions with the drive's I/O scheduler: io=adios" || bad "conditions '$(last 11)'"
 grep -q '^Run conditions: .*, I/O scheduler adios$' "$TMP/slc" && ok "the result: ... I/O scheduler adios" || bad "the result's conditions: $(grep 'Run conditions' "$TMP/slc")"
 [ -z "$(find "$SD" -mindepth 1)" ] && ok "nothing was written to the test folder (a trace run)" || bad "files in the test folder: $(ls -A "$SD")"
+[[ "$(last 3)" == "drive=nvme0n1 fs="* && "$(last 3)" != *" dev="* ]] && ok "settings name the drive by its kernel name (no model): no dev= word: $(last 3)" || bad "settings '$(last 3)'"
+
+echo "== two drives of the same model (made-up: nvme0n1 and nvme1n1) are never compared with each other: dev= in the settings"
+slc() {   # DISK OUT: one more trace run on the made-up drive DISK, model "Made-up SSD 2TB"
+    SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$RC/storage SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000 \
+        SRS_TEST_SLC_TRACE=$KNEE SRS_TEST_SLC_DISK=$1 SRS_TEST_SLC_MODEL='Made-up SSD 2TB' nice -n 19 "$BIN" storage --dir "$SD" --slc --yes >|"$2" 2>&1
+}
+slc nvme0n1 "$TMP/slc-a"; sa=$(last 3)
+slc nvme1n1 "$TMP/slc-b"; sb=$(last 3)
+[[ "$sa" == "drive=Made-up SSD 2TB dev=nvme0n1 fs="* ]] && [[ "$sb" == "drive=Made-up SSD 2TB dev=nvme1n1 fs="* ]] && ok "settings: '${sa%% fs=*}' and '${sb%% fs=*}'" \
+    || bad "settings '$sa' / '$sb'"
+ra=$(grep -P '^[^\t]*\tstorage-slc\t' "$R" | cut -f3 | sort -u | tr '\n' '|')
+[[ "$ra" == *"dev=nvme0n1 "* && "$ra" == *"dev=nvme1n1 "* ]] && ok "the rows file keeps them apart: $ra" || bad "rows options: $ra"
+grep -qE "^Speed in the cache +[0-9]+ MB/s +- +-$" "$TMP/slc-b" && ok "the first run on the second drive has nothing to compare with (-), though the first drive of the same model has a run" \
+    || { bad "second drive's first run:"; grep -A6 'Compared with' "$TMP/slc-b" | sed 's/^/        /'; }
+slc nvme1n1 "$TMP/slc-c"
+grep -qE "^Speed in the cache +[0-9]+ MB/s +0[.,]0 %( ~)? +0[.,]0 %( ~)?$" "$TMP/slc-c" && ok "its second run is compared with its own first (0.0 %: the same made-up trace)" \
+    || { bad "second drive's second run:"; grep -A6 'Compared with' "$TMP/slc-c" | sed 's/^/        /'; }
 
 # 4.3 Task 31 (spec F4): "Run on" one CCD. The CLI's choice is the test hook SRS_TEST_BENCH_CCD until Task 33's --run-on;
 # the made-up two-CCD 9950X3D tree (tests/x3d_fixtures/2ccd-9950x3d: CCD 1 = CPUs 8-15,24-30) via SRS_TEST_SYSFS_ROOT.
@@ -275,7 +322,7 @@ else
   else
     nh=$(grep -vc '^time' "$H")
     SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/2ccd-9950x3d SRS_TEST_BENCH_CCD=1 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
-        "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ccd1" 2>&1
+        nice -n 19 "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ccd1" 2>&1
     rc=$?
     C=$HOME/.cache/srs/bench-cachemem.txt
     [ $rc = 0 ] && grep -q '^L1 cache' "$TMP/ccd1" && ok "the CCD 1 run gave a result (exit 0)" || { bad "CCD 1 run: exit $rc"; sed 's/^/        /' "$TMP/ccd1"; }
@@ -302,7 +349,7 @@ else
     for k in 1 0; do
         nh=$(grep -vc '^time' "$H"); rm -f "$DUMP"; nr=$(grep -c . "$R")
         SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/1ccd-7800x3d SRS_TEST_BENCH_CCD=$k SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
-            "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ref" 2>&1
+            nice -n 19 "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ref" 2>&1
         rc=$?
         [ $rc != 0 ] && grep -q "CCD $k is not on this CPU" "$TMP/ref" && ok "cachemem on CCD $k: exit $rc, '$(grep -o "CCD $k is not on this CPU[^.]*" "$TMP/ref" | head -1)'" \
             || { bad "cachemem on CCD $k: exit $rc"; sed 's/^/        /' "$TMP/ref"; }
@@ -312,7 +359,7 @@ else
     done
     nh=$(grep -vc '^time' "$H")
     SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/1ccd-7800x3d SRS_TEST_BENCH_CCD=1 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
-        SRS_TEST_BENCH_STOP_ROWS=1 "$BIN" bench as --seconds 0.1 --yes >|"$TMP/refb" 2>&1   # (STOP_ROWS: a safety net only)
+        SRS_TEST_BENCH_STOP_ROWS=1 nice -n 19 "$BIN" bench as --seconds 0.1 --yes >|"$TMP/refb" 2>&1   # (STOP_ROWS: a safety net only)
     rc=$?
     [ $rc != 0 ] && grep -q 'CCD 1 is not on this CPU' "$TMP/refb" && ! grep -q 'DMIPS' "$TMP/refb" && [ ! -e "$DUMP" ] && [ "$(grep -vc '^time' "$H")" = "$nh" ] \
         && ok "CPU Benchmark on CCD 1: exit $rc, refused, nothing ran, no history line" || { bad "CPU Benchmark on CCD 1: exit $rc"; sed 's/^/        /' "$TMP/refb"; }

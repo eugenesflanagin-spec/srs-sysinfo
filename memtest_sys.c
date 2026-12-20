@@ -16,6 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "busy.h"          /* BUSY_TOTAL_WARN_PCT / BUSY_CORE_WARN_PCT only (the history's busy columns): no call into busy.c */
 #include "cpu_topo.h"
 #include "mem_timings.h"
 #include "sec.h"
@@ -639,16 +640,27 @@ int mtest_ref_bw(double *bytes_s)
     snprintf(p, sizeof p, "%s/.cache/srs/bench-history.tsv", h ? h : "/tmp");
     if (!(f = fopen(p, "r"))) return -1;
     while (getline(&l, &cap, f) >= 0) {   /* a whole line however long (4.3 lines carry up to 11 columns) */
-        char *col[5] = { l, NULL, NULL, NULL, NULL }, *t = l;
-        double r, w, c;
+        /* time test settings result build other_cpu_pct busiest busiest_core_pct mem_mts mb_bytes (conditions): a line from
+           before 4.3 has the first 5 */
+        char *col[10] = { l, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL }, *t = l;
+        double r, w, c, unit = 1e6;
         int k = 0;
-        while (k < 4 && (t = strchr(t, '\t'))) { *t++ = 0; col[++k] = t; }
+        l[strcspn(l, "\r\n")] = 0;
+        while (k < 9 && (t = strchr(t, '\t'))) { *t++ = 0; col[++k] = t; }
         if (k < 3 || strcmp(col[1], "cachemem")) continue;
+        if (k == 9) col[9][strcspn(col[9], "\t")] = 0;   /* the conditions column after it */
         t = col[3];
-        t[strcspn(t, "\t\r\n")] = 0;
         /* a Stopped run, and one whose RAM figures are not valid (4.3's " RAM-NOT-VALID"), is no reference */
         if (strncmp(t, "mem ", 4) || strstr(t, "STOPPED") || strstr(t, "NOT-VALID")) continue;
-        if (sscanf(t + 4, "%lf %lf %lf", &r, &w, &c) == 3 && c > 0) best = c * 1e6;   /* later rows win: the file is appended to */
+        /* a run pinned to one CCD (4.3's Run on: " ccd=N" in the settings) used fewer threads: not this PC's memory speed */
+        if (!strncmp(col[2], "ccd=", 4) || strstr(col[2], " ccd=")) continue;
+        /* a run on a busy PC (bench.c's bench_mem_usual has the same rule: the result line's own; "-" = not measured) */
+        if (k >= 5 && strcmp(col[5], "-") && atof(col[5]) >= BUSY_TOTAL_WARN_PCT) continue;
+        if (k >= 7 && strcmp(col[7], "-") && atof(col[7]) >= BUSY_CORE_WARN_PCT) continue;
+        /* the figures are in MB/s of mb_bytes (column 10): 1048576 for a run with --mib. A line from before 4.3 has no
+           unit column and is read as MB/s, as it always was (its unit cannot be known) */
+        if (k == 9 && !strcmp(col[9], "1048576")) unit = 1048576;
+        if (sscanf(t + 4, "%lf %lf %lf", &r, &w, &c) == 3 && c > 0) best = c * unit;   /* later rows win: the file is appended to */
     }
     free(l);
     fclose(f);

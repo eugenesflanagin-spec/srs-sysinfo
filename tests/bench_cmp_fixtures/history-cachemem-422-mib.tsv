@@ -1,0 +1,5 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+# A Cache & Memory line as SRS 4.2.2 wrote it for a run with --mib: five columns, the read / write / copy numbers in MiB/s
+# and nothing in the line that says so (the same line without --mib would hold 70069 93395 67442).
+time	test	settings	result	build
+2026-12-10 09:00:00	cachemem	threads=16 seconds=1.0 code=avx2	mem 66823 89068 64318 72.5ns | L1 1900000 950000 860000 0.8ns | L2 860000 480000 430000 3.1ns | L3 380000 190000 240000 12.0ns	@BUILD@

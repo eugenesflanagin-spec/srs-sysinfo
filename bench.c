@@ -10,6 +10,7 @@
 #include "runcond.h"    /* 4.3 Task 36: the run conditions (rc_last, rc_line, rc_warning, rc_diff, rc_encode) */
 
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
@@ -484,6 +485,7 @@ static void cmp_fill(bench_cmp_row *r, const bcmp_cmp *k)
 void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
 {
     bcmp_row rows[BENCH_CMP_MAX];
+    char at[24] = "";   /* the time stamp on this run's saved lines: they are "the run itself", whatever another process appends */
     int i, n = 0, first = -1;
     if (!c || !test) return;
     busy_end(NULL);   /* the busy figures bcmp_save reads (busy_last) are this run's */
@@ -497,13 +499,13 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
         n++;
     }
     if (!n) return;
-    if (save) bcmp_save(test, params ? params : "", rows, n);   /* a row that was not measured (0, not finite) is never written */
+    if (save) bcmp_save_at(test, params ? params : "", rows, n, -1, at);   /* a row that was not measured (0, not finite) is never written */
     for (i = first, n = 0; i < c->n; i++) {
         bench_cmp_row *r = &c->r[i];
         bcmp_cmp k;
         if (r->done) continue;   /* (keep_out rows were marked done above) */
         r->done = 1;
-        r->have = bcmp_compare_run(test, params ? params : "", &rows[n++], save, &k) == 1;   /* not saved: nothing to drop */
+        r->have = bcmp_compare_at(test, params ? params : "", &rows[n++], at, &k) == 1;   /* not saved ("" too when the file could not be written): nothing to drop */
         if (!r->have) continue;
         cmp_fill(r, &k);
         if (!c->note[0] && k.settings_note[0]) snprintf(c->note, sizeof c->note, "%s - see Boot Check", k.settings_note);
@@ -511,8 +513,8 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
     }
 }
 
-int bench_cmp_row_now(const char *test, const char *options, const char *row, double v, int dir, bench_cmp_row *r, char *note, size_t nn,
-                      char *cnote, size_t cn)
+int bench_cmp_row_now(const char *test, const char *options, const char *time, const char *row, double v, int dir, bench_cmp_row *r,
+                      char *note, size_t nn, char *cnote, size_t cn)
 {
     bcmp_row b;
     bcmp_cmp k;
@@ -531,7 +533,7 @@ int bench_cmp_row_now(const char *test, const char *options, const char *row, do
     snprintf(b.row, sizeof b.row, "%s", r->name);
     b.v = v;
     b.dir = r->dir;
-    r->have = bcmp_compare(test, options ? options : "", &b, &k) == 1;
+    r->have = (time && time[0] ? bcmp_compare_at(test, options ? options : "", &b, time, &k) : bcmp_compare(test, options ? options : "", &b, &k)) == 1;
     r->noise_pct = k.noise_pct;
     if (!r->have) return 0;
     cmp_fill(r, &k);
@@ -1696,11 +1698,14 @@ static void put_field(FILE *f, const char *s, int last)
 
 void bench_history_add(const char *test, const char *params, const char *result)
 {
-    char path[1100], t[32], pct[16] = "-", core[16] = "-", cond[320] = "-";
+    char path[1100], t[32], pct[16] = "-", core[16] = "-", cond[320] = "-", *buf = NULL;
     const char *busiest = "-";
     busy_result br;
     rc_info rc;
     FILE *f;
+    size_t len = 0, off = 0;
+    struct stat sb;
+    int fd;
     time_t now = time(NULL);
     /* 4.3: the busy figures (an engine that writes its line before it renders still gets them: this ends the run) */
     if (bench_busy(&br)) {
@@ -1714,10 +1719,14 @@ void bench_history_add(const char *test, const char *params, const char *result)
        token that does not fit whole, never a cut one; it has no tab or space) */
     if (rc_last(&rc)) rc_encode(&rc, cond, sizeof cond);
     bench_history_path(path, sizeof path);
-    if ((f = fopen(path, "a"))) {
+    /* the line (and a new file's header) built whole in memory and appended with ONE write on an O_APPEND descriptor: two SRS
+       processes may end a run at the same moment (bench.lock only asks), and GPU Compute's line can be longer than stdio's
+       buffer - written in pieces, the other process's line could land inside it (bench_cmp.c's save_rows: the same rule) */
+    if ((fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666)) < 0) { g_hist_mts[0] = g_hist_mb[0] = 0; return; }
+    if ((f = open_memstream(&buf, &len))) {
         /* a new file gets the 11-name header; a file written before 4.3 (5 names) or before Task 36 (10) keeps its own (it
            is never rewritten) */
-        if (ftell(f) == 0)
+        if (fstat(fd, &sb) == 0 && sb.st_size == 0)
             fputs("time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\tconditions\n", f);
         strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
         put_field(f, t, 0);
@@ -1731,8 +1740,16 @@ void bench_history_add(const char *test, const char *params, const char *result)
         put_field(f, g_hist_mts, 0);
         put_field(f, g_hist_mb, 0);
         put_field(f, cond, 1);
-        fclose(f);
+        if (fclose(f) == 0 && buf)
+            while (off < len) {
+                ssize_t w = write(fd, buf + off, len - off);
+                if (w < 0 && errno == EINTR) continue;
+                if (w <= 0) break;
+                off += (size_t)w;
+            }
+        free(buf);
     }
+    close(fd);
     g_hist_mts[0] = g_hist_mb[0] = 0;   /* used once: a later run never inherits them */
 }
 

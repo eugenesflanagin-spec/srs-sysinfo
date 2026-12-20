@@ -25,6 +25,10 @@ short   the same trees as run, but wall_s = 0.5: a CPU check's busy window (busy
         is no result, so no warning, although amiberry's 580 ticks would read as 1160 % of one core.
 multi   the same trees as run, but wall_s = 3.2: amiberry's 580 ticks read as 181 % of one core, a program with several
         busy threads; the Checks tab then says "amiberry kept 1.8 cores busy" (tests/cpu-tuning-gui-test.sh).
+core103 the same trees as run, but wall_s = 5.63: 580 ticks read as 103 % of one core (one busy thread, read a moment
+        apart); the Checks tab says "amiberry kept one core 100 % busy" - never more than 100 % of one core.
+core107 the same trees as run, but wall_s = 5.42: 580 ticks read as 107 % of one core; from 106 % on the Checks tab counts
+        cores: "amiberry kept 1.1 cores busy" (tests/cpu-tuning-gui-test.sh, both).
 quiet   a run on a quiet PC, in the same begin/ + end/ + wall_s (10 s) layout (tests/busy-bench-test.sh): 4 CPUs; only
         this process (pid 500, 500 ticks) and systemd (pid 1, no ticks) run, and stat's busy time grows by exactly this
         process's 500 ticks of 4000. Any run under it: valid, warn 0, total 0 %, no busiest other program ("").

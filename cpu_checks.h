@@ -117,6 +117,7 @@ typedef struct { double secs, passes, joules, per_joule, avg_w, avg_mhz; long lo
 /* warn joins the check's own note (200), the machine-check words (240), one busy program's words (200) and another program's
    total use (300: with "the result could not be saved (...)" twice) with "; " between them: never cut (4.3 Task 17) */
 #define CPK_WARN_LEN (200 + 240 + 200 + 300 + 8)
+#define CPK_EFF_CMP_LEN 1024   /* eff_cmp: Efficiency's two table lines and every note line whole (cpu_checks.c's eff_compare checks the sum) */
 #define CPK_IRQ_NOTES 32            /* 4.3 Task 29: cores with an interrupt note kept per check */
 #define CPK_IRQ_NOTE_LEN 240        /* one note: irq_core_note's sentence (about 150 characters) and "(CPU N)" */
 typedef struct { int core; char text[CPK_IRQ_NOTE_LEN]; } cpk_irq;   /* 4.3 Task 29: one core's interrupt note */
@@ -135,7 +136,7 @@ typedef struct {
     char busy_prog[16]; double busy_core_pct;
     /* 4.3 Task 20: Efficiency's "work per joule" row with its vs last / vs best (bench_cmp.h), worked out once when the check
        ends: a small text table and its note lines, as the report shows them ("" = no score, or not an Efficiency check) */
-    char eff_cmp[900];
+    char eff_cmp[CPK_EFF_CMP_LEN];
     /* 4.3 Task 29: the interrupt note of a core (irq_map.h's irq_core_note over the step that loaded that core alone: Clock
        stretch, V/F's one-core steps), at most CPK_IRQ_NOTES cores; the first note a core gets is kept. Informational only:
        never in warn, status, cpk_result, a verdict or the record. Read it with cpk_irq_note */

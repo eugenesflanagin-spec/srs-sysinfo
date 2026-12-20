@@ -40,11 +40,23 @@ typedef struct {
 /* one run's rows into $HOME/.cache/srs/bench-rows.tsv (after busy_end; after rc_capture at the run's start, whose copy
    rc_last gives the cond column; without one, rc_read now) */
 void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n);
+/* the same with the caller's own busy mark instead of busy_last's (1 = another program was busy during the run, 0 = not):
+   for a run that has a busy window of its own and never goes through busy_begin / busy_end (the Efficiency check), so a
+   benchmark that ended in the last minute never lends it its mark. bcmp_save = this with busy_last's mark */
+void bcmp_save_busy(const char *test, const char *options, const bcmp_row *rows, int n, int busy);
+/* the same once more, giving back the time stamp written on the run's lines ("" = nothing was written: no row was a
+   result, or the file could not be written); busy < 0 = busy_last's mark. Hand the stamp to bcmp_compare_at */
+void bcmp_save_at(const char *test, const char *options, const bcmp_row *rows, int n, int busy, char time[24]);
 /* the comparison of one row of the run just measured (reads the file; excludes the run itself) */
 int  bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c);
 /* the same for a run that bcmp_save did or did not write: saved 0 (a Stopped run, a busy Efficiency check) drops nothing
    as "the run itself", so a last run of exactly the same value stays its last. bcmp_compare = saved 1 */
 int  bcmp_compare_run(const char *test, const char *options, const bcmp_row *row, int saved, bcmp_cmp *c);
+/* the same for a run whose own lines are known by their time stamp (bcmp_save_at's; the History item has it from the
+   file): exactly the lines with that stamp are the run itself, whatever was appended after them (another SRS process
+   may save the same test between this run's save and its compare). time NULL or "" = the run is not in the file
+   (bcmp_compare_run's saved 0). The engines use this one; bcmp_compare is for a caller that has no stamp */
+int  bcmp_compare_at(const char *test, const char *options, const bcmp_row *row, const char *time, bcmp_cmp *c);
 void bcmp_cells(const bcmp_cmp *c, char *last, size_t ln, char *best, size_t bn);   /* "+4.7 %", "-2.1 %", "-" */
 const char *bcmp_flavour(void);       /* "x86-64-v4" ... from bench_build_tag() */
 void bcmp_options_key(const char *test, const char *params, char *out, size_t n);   /* params minus run-to-run noise (full=, max=) */

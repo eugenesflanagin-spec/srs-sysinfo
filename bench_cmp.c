@@ -2,17 +2,21 @@
  *
  * Contract for Task 20 (the engines and the Benchmark History report item call this; full table in
  * changes/4.3/D-19-compare.md, "### Contract for Task 20 (row names, call order)"):
- *  - Call order per run: busy_end() -> bcmp_save(test, raw params, rows, n) -> render each row with bcmp_compare() +
- *    bcmp_cells() -> bench_history_add(). bcmp_save must come BEFORE bench_history_add: the legacy fallback only reads
- *    bench-history.tsv lines dated strictly before the first line of bench-rows.tsv, so a run's own history line never
- *    counts. Pass the same raw params string to bcmp_save and bcmp_compare (both apply bcmp_options_key).
- *  - The run itself is excluded by bcmp_compare from the file alone (no state in the process): among the matching lines
- *    of that row, the newest group (lines sharing the newest one's time stamp) is dropped when it holds this row with this
- *    value (relative 1e-9). So a fresh process (JSON) computes the same thing as the engine that just saved.
+ *  - Call order per run: busy_end() -> bcmp_save_at(test, raw params, rows, n, -1, stamp) -> render each row with
+ *    bcmp_compare_at(..., stamp) + bcmp_cells() -> bench_history_add(). The save must come BEFORE bench_history_add: the
+ *    legacy fallback only reads bench-history.tsv lines dated strictly before the first line of bench-rows.tsv, so a run's
+ *    own history line never counts. Pass the same raw params string to the save and the compare (both apply
+ *    bcmp_options_key).
+ *  - The run itself is excluded from the file alone (no state in the process): the lines that carry the run's own time
+ *    stamp (bcmp_save_at gives it back; the Benchmark History item reads it from the file), wherever they are in the
+ *    file - another SRS process may have appended the same test after them. A caller without a stamp (bcmp_compare) gets
+ *    the older rule: the newest group (lines sharing the newest one's time stamp) is dropped when it holds this row with
+ *    this value (relative 1e-9). So a fresh process (JSON) computes the same thing as the engine that just saved.
  *  - "worse" is not a field: a comparison is worse when pct * row.dir < 0 (dir 0: never worse, cells not coloured; no
  *    best either). Percent = (this - that) / that * 100. A row whose value is 0 / not finite (not measured) is never
  *    saved, and bcmp_compare returns 0 for it (no comparison, cells "-").
- *  - Busy: a run is busy when busy_last() (called in bcmp_save, so after busy_end) returns a result with warn != 0. A busy
+ *  - Busy: a run is busy when busy_last() (called in bcmp_save, so after busy_end) returns a result with warn != 0; a run
+ *    with a busy window of its own (the Efficiency check) gives its own mark (bcmp_save_busy / bcmp_save_at). A busy
  *    run is never "best"; when it is the "last" run, last_busy is set (mark it).
  *  - legacy = 1: the comparison is with old bench-history.tsv lines (from before 4.3). They match on the test, the row,
  *    the options key of their settings column and the flavour of their build column (each when the line has it), so the
@@ -35,7 +39,7 @@
  * Files: $HOME/.cache/srs/bench-rows.tsv (the folder of bench.c's cache_dir and bench-history.tsv; /tmp/.cache/srs when
  * HOME is unset). Header "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond" (the columns: bench_cmp.h);
  * a file made before Task 35 keeps its 9-column header, and its 9-column lines read as cond "-"; one line per row of a
- * run; "-" for an empty field; append-only, never trimmed or rewritten; "newest" = file order. Values are written with
+ * run; "-" for an empty field; append-only (a run's lines in one write), never trimmed or rewritten; "newest" = file order. Values are written with
  * the shortest of %.15g / %.17g that reads back to the same double, always with a '.' (C numeric locale, whatever the
  * GUI's locale is).
  *
@@ -49,6 +53,8 @@
 #include "runcond.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <math.h>
 #include <stdio.h>
@@ -56,6 +62,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define ROWS_HEADER "time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\tcond\n"
 #define ROWS_FIELDS 10        /* a line has ROWS_FIELDS, or ROWS_FIELDS - 1 (before Task 35: no cond) */
@@ -64,6 +71,8 @@
 #define SAME_VALUE_REL 1e-9
 #define NOISE_LAST_N 20
 #define MAD_TO_SIGMA 1.4826
+#define NOISE_SIGMAS 3.0      /* the band is this many sigma of the row's own history ... */
+#define NOISE_FLOOR_PCT 1.0   /* ... and never narrower than this */
 
 /* ------------------------------------------------------------------ hooks */
 static bcmp_hooks g_hooks;   /* a NULL member = the Boot Check default */
@@ -217,17 +226,26 @@ static int has_ccd_token(const char *opts)
 }
 
 /* ------------------------------------------------------------------ saving */
-void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n)
+/* one run's lines, built whole in memory and appended with ONE write(2) on an O_APPEND descriptor: two SRS processes (the
+   window and a terminal: bench.lock only asks) may end a run at the same moment, and an append of one write is not mixed
+   with another's on a local file system, so no line is torn and none is lost. (Line by line through stdio, a run over
+   the 4 KB buffer went out in pieces.) The header goes into the same write when the file is empty; two processes that
+   both find it empty write two headers, and every reader skips header lines. busy_in < 0 = busy_last's mark.
+   at (24 bytes, may be NULL): the lines' time stamp, "" when nothing was written */
+static void save_rows(const char *test, const char *options, const bcmp_row *rows, int n, int busy_in, char *at)
 {
     char dir[1024], path[1100], stamp[40], *key, ft[128], *fo, fb[40], fr[64], val[40], id[33], tok[COND_MAX], fc[COND_MAX];
-    size_t ol;
+    char *buf = NULL;
+    size_t ol, len = 0, off = 0;
     struct timespec ts;
     struct tm tm;
+    struct stat sb;
     busy_result br;
     rc_info rc;
     numloc nl;
-    FILE *f;
-    int i, busy;
+    FILE *m;
+    int i, busy, fd, wrote = 0;
+    if (at) at[0] = 0;
     if (!test || !rows || n <= 0) return;
     /* the options key whole, however long (gpucompare's params run up to 4 KB): never cut, so two keys that differ late
        never become one; the key and its field are never longer than the options (or "-") */
@@ -237,15 +255,17 @@ void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int 
     if (!key || !fo) { free(key); free(fo); return; }
     srs_dir(dir, sizeof dir, 1);
     snprintf(path, sizeof path, "%s/bench-rows.tsv", dir);
-    if (!(f = fopen(path, "a"))) { free(key); free(fo); return; }
-    fseek(f, 0, SEEK_END);
-    if (ftell(f) == 0) fputs(ROWS_HEADER, f);
+    if ((fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666)) < 0) { free(key); free(fo); return; }
+    if (!(m = open_memstream(&buf, &len))) { close(fd); free(key); free(fo); return; }
+    if (fstat(fd, &sb) == 0 && sb.st_size == 0) fputs(ROWS_HEADER, m);
     clock_gettime(CLOCK_REALTIME, &ts);
     localtime_r(&ts.tv_sec, &tm);
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
     snprintf(stamp + strlen(stamp), sizeof stamp - strlen(stamp), ".%03d", (int)(ts.tv_nsec / 1000000));
-    memset(&br, 0, sizeof br);
-    busy = busy_last(&br) && br.warn != 0;
+    if (busy_in < 0) {
+        memset(&br, 0, sizeof br);
+        busy = busy_last(&br) && br.warn != 0;
+    } else busy = busy_in != 0;
     if (hk_boot_id(id) != 0) id[0] = 0;
     id[32] = 0;
     field(fb, sizeof fb, id);
@@ -262,14 +282,29 @@ void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int 
         if (!isfinite(r->v) || r->v <= 0) continue;   /* not a result: never written */
         field(fr, sizeof fr, r->row);
         fmt_value(val, sizeof val, r->v);
-        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\n", stamp, ft, fo, bcmp_flavour(), fb, busy, fr, val,
+        fprintf(m, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\n", stamp, ft, fo, bcmp_flavour(), fb, busy, fr, val,
                 r->dir > 0 ? 1 : r->dir < 0 ? -1 : 0, fc);
+        wrote++;
     }
     num_back(&nl);
-    fclose(f);
+    if (fclose(m) != 0 || !buf) wrote = 0;   /* out of memory: nothing is written rather than a part */
+    /* (a header alone is not written: a run with no result row leaves no file behind) */
+    while (wrote && off < len) {
+        ssize_t w = write(fd, buf + off, len - off);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { wrote = 0; break; }   /* a full disk: what is there stays (a cut last line is skipped by the readers) */
+        off += (size_t)w;
+    }
+    close(fd);
+    if (at && wrote) snprintf(at, 24, "%s", stamp);
+    free(buf);
     free(key);
     free(fo);
 }
+
+void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n) { save_rows(test, options, rows, n, -1, NULL); }
+void bcmp_save_busy(const char *test, const char *options, const bcmp_row *rows, int n, int busy) { save_rows(test, options, rows, n, busy, NULL); }
+void bcmp_save_at(const char *test, const char *options, const bcmp_row *rows, int n, int busy, char time[24]) { save_rows(test, options, rows, n, busy, time); }
 
 /* ------------------------------------------------------------------ comparing */
 typedef struct { char time[24]; double v; int busy; char boot[33], cond[COND_MAX]; } cand;   /* cond "-" = not known */
@@ -394,7 +429,11 @@ static double median(double *v, int n)
     return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
 }
 
-/* the row's own spread: MAD of the last <= 20 non-busy values x 1.4826 / median x 100; the default below 5 values */
+/* the "normal variation" band, in %: 3 sigma of the row's own history, at least 1 %; the default (3 %) below 5 values.
+   sigma = MAD of the last <= 20 non-busy values x 1.4826 / median. Three, not one: the cells compare two runs, and the
+   difference of two ordinary runs spreads about 1.41 sigma, the distance to the best of many about 1.5 to 2 sigma - with a
+   band of one sigma about half of all unchanged runs were shown as a real change. The floor: when half or more of the
+   values are the same (whole-number rows) the MAD is 0, and a band of 0 % would colour any change at all */
 static double noise_of(const cands *a, const unsigned char *skip)
 {
     double v[NOISE_LAST_N], d[NOISE_LAST_N], med, mad;
@@ -405,7 +444,9 @@ static double noise_of(const cands *a, const unsigned char *skip)
     med = median(v, n);
     for (i = 0; i < n; i++) d[i] = fabs(v[i] - med);
     mad = median(d, n);
-    return med > 0 ? mad * MAD_TO_SIGMA / med * 100 : BCMP_NOISE_DEFAULT_PCT;
+    if (!(med > 0)) return BCMP_NOISE_DEFAULT_PCT;
+    mad = NOISE_SIGMAS * mad * MAD_TO_SIGMA / med * 100;
+    return mad > NOISE_FLOOR_PCT ? mad : NOISE_FLOOR_PCT;
 }
 
 static void settings_note(const char *boot, bcmp_cmp *c)
@@ -475,7 +516,21 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
     return bcmp_compare_run(test, options, row, 1, c);
 }
 
+/* which lines are the run itself: at = the time stamp of its own lines (bcmp_save_at's): exactly those; else saved 1 = the
+   newest group when it holds this row with this value (a caller without a stamp), saved 0 = none (not in the file) */
+static int compare_core(const char *test, const char *options, const bcmp_row *row, int saved, const char *at, bcmp_cmp *c);
+
 int bcmp_compare_run(const char *test, const char *options, const bcmp_row *row, int saved, bcmp_cmp *c)
+{
+    return compare_core(test, options, row, saved, NULL, c);
+}
+
+int bcmp_compare_at(const char *test, const char *options, const bcmp_row *row, const char *time, bcmp_cmp *c)
+{
+    return compare_core(test, options, row, 0, time && time[0] ? time : NULL, c);
+}
+
+static int compare_core(const char *test, const char *options, const bcmp_row *row, int saved, const char *at, bcmp_cmp *c)
 {
     char dir[1024], path[1100], *key = NULL, ft[128], *fo = NULL, fr[64], first[24];
     size_t ol;
@@ -502,14 +557,15 @@ int bcmp_compare_run(const char *test, const char *options, const bcmp_row *row,
     snprintf(path, sizeof path, "%s/bench-rows.tsv", dir);
     num_c(&nl);
     read_rows(path, ft, fo, fr, &a, first, sizeof first);
-    if (a.n && saved) {
-        /* the run itself: the newest group, when it holds this row with this value (a run that was not saved is not in
-           the file: nothing is dropped, so a last run of exactly the same value stays its last) */
-        const char *newest = a.c[a.n - 1].time;
+    if (a.n && (saved || at)) {
+        /* the run itself: the lines with its own time stamp, wherever they are (another process may have appended the
+           same test after them); without a stamp the newest group, when it holds this row with this value (a run that
+           was not saved is not in the file: nothing is dropped, so a last run of exactly the same value stays its last) */
+        const char *newest = at ? at : a.c[a.n - 1].time;
         skip = calloc((size_t)a.n, 1);
         if (!skip) goto out;
         for (i = 0; i < a.n; i++)
-            if (!strcmp(a.c[i].time, newest) && same_value(a.c[i].v, row->v)) {
+            if (!strcmp(a.c[i].time, newest) && (at || same_value(a.c[i].v, row->v))) {
                 if (!self) snprintf(self_cond, sizeof self_cond, "%s", a.c[i].cond);   /* this run's own conditions */
                 self = 1;
             }
@@ -616,10 +672,13 @@ static int legacy_pairs(const char *res, const char *const *names, int nn, bcmp_
     return n;
 }
 
-/* "mem R W C 12.3ns | L1 R W C 1.2ns | L2 ... | L3 ...": MB/s, ns latency; 0 = not run */
+/* "mem R W C 12.3ns | L1 R W C 1.2ns | L2 ... | L3 ...": the four latency rows (ns; 0 = not run) and nothing else. The
+   read / write / copy numbers of a line from before 4.3 are in the run's own unit - MB/s, or MiB/s for a run with --mib -
+   and the line has no unit column, while 4.3 saves its rows in MB/s always: read as MB/s, a --mib line came out 4.86 % too
+   low and the first 4.3 run showed "+4.9 %" on every such row. The unit cannot be known, so those rows are not used */
 static int legacy_cachemem(const char *res, bcmp_row *rows, int max)
 {
-    static const char *const lv[] = { "mem", "L1", "L2", "L3" }, *const te[] = { " read", " write", " copy", " latency" };
+    static const char *const lv[] = { "mem", "L1", "L2", "L3" }, *const te[] = { " read", " write", " copy", " latency" };   /* the line's order */
     char b[1024], *save = NULL, *seg;
     int n = 0;
     snprintf(b, sizeof b, "%s", res);
@@ -632,8 +691,9 @@ static int legacy_cachemem(const char *res, bcmp_row *rows, int max)
         for (k = 0; k < 4 && (t = strtok_r(NULL, " ", &s2)); k++) {
             size_t len = strlen(t);
             double v;
-            if (k == 3) { if (len < 3 || strcmp(t + len - 2, "ns")) continue; len -= 2; }
-            if (legacy_num(t, len, &v)) n = add_row(rows, n, max, lv[l], te[k], v, k == 3 ? BCMP_LOWER_BETTER : BCMP_HIGHER_BETTER);
+            if (k != 3) continue;   /* read, write, copy: unit not known */
+            if (len < 3 || strcmp(t + len - 2, "ns")) continue;
+            if (legacy_num(t, len - 2, &v)) n = add_row(rows, n, max, lv[l], te[k], v, BCMP_LOWER_BETTER);
         }
     }
     return n;

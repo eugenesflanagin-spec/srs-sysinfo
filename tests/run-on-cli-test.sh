@@ -19,12 +19,12 @@
 #     smallest RAM block) and ONE short CPU Benchmark (mode as, 0.1 s, stopped after one CPU by SRS_TEST_BENCH_STOP_ROWS)
 #     say "Ran on: CCD 1", the history settings end in " ccd=1", and every pinned thread (SRS_TEST_BENCH_AFFINITY_DUMP)
 #     is on CPU 8 or 9 - skipped with a message when this runner may not use CPUs 8 and 9;
-#   - cmd_cpu_checks keeps its last warning in a buffer as long as the warning itself (Task 17's request): a source check.
+#   (cmd_cpu_checks' last-warning buffer, Task 17's request, is tested by behaviour in tests/cpu-cli-test.sh.)
 #
 # SAFETY: a scratch HOME and all four XDG folders (results and the history go to $HOME/.cache/srs there); a private runtime
 # folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); SRS_TESTING=1 with a quiet made-up
 # /proc for the busy figures (SRS_TEST_BUSY_PROC) and the made-up /sys; SRS's GPU service socket points at nothing. The
-# only loads are the two runs above (well under a second each) and the --run-on all run.
+# only loads are the two runs above (well under a second each) and the --run-on all run, all at nice 19.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -73,7 +73,7 @@ for tree in 1ccd-7800x3d 2ccd-9950x3d; do
         for cmd in "bench as" "${CM[*]}"; do
             n0=$(nhist)
             # shellcheck disable=SC2086
-            SRS_TEST_SYSFS_ROOT=$X3D/$tree SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP "$BIN" $cmd --run-on "$v" --yes >|"$TMP/o" 2>&1; rc=$?
+            SRS_TEST_SYSFS_ROOT=$X3D/$tree SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP nice -n 19 "$BIN" $cmd --run-on "$v" --yes >|"$TMP/o" 2>&1; rc=$?
             [ $rc = 2 ] && grep -qF "unknown --run-on value '$v' (valid: all, ccd0, ccd1)" "$TMP/o" && [ ! -e "$DUMP" ] && [ "$(nhist)" = "$n0" ] \
                 && ok "$tree: ${cmd%% *} --run-on '$v': exit 2, refused, nothing ran" || { bad "$tree: ${cmd%% *} --run-on '$v': exit $rc"; sed 's/^/        /' "$TMP/o"; }
         done
@@ -89,7 +89,7 @@ refuse() {   # TREE-ROOT WANT-SENTENCE LABEL
         for cmd in "bench as" "${CM[*]}"; do
             n0=$(nhist); rm -f "$DUMP" "$C"
             # shellcheck disable=SC2086
-            SRS_TEST_SYSFS_ROOT=$root SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 "$BIN" $cmd --run-on $v --yes >|"$TMP/o" 2>&1; rc=$?
+            SRS_TEST_SYSFS_ROOT=$root SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 nice -n 19 "$BIN" $cmd --run-on $v --yes >|"$TMP/o" 2>&1; rc=$?
             [ $rc = 2 ] && grep -qxF "${cmd%% *}: $want" "$TMP/o" && [ ! -e "$DUMP" ] && [ ! -e "$C" ] && [ "$(nhist)" = "$n0" ] && ! grep -q 'Ran on' "$TMP/o" \
                 && ok "$lab: ${cmd%% *} --run-on $v: exit 2, '$want'" || { bad "$lab: ${cmd%% *} --run-on $v: exit $rc"; sed 's/^/        /' "$TMP/o"; }
         done
@@ -102,7 +102,7 @@ refuse "$TMP/empty-sys" "$NOL3" "no L3 cache in /sys"
 
 echo "== --run-on all: accepted on a one-CCD CPU (pin nothing)"
 rm -f "$DUMP" "$C"
-SRS_TEST_SYSFS_ROOT=$X3D/1ccd-7800x3d "$BIN" "${CM[@]}" --run-on all --yes >|"$TMP/all" 2>&1; rc=$?
+SRS_TEST_SYSFS_ROOT=$X3D/1ccd-7800x3d nice -n 19 "$BIN" "${CM[@]}" --run-on all --yes >|"$TMP/all" 2>&1; rc=$?
 s=$(tail -1 "$H" 2>/dev/null | cut -f3)
 [ $rc = 0 ] && grep -q '^L1 cache' "$TMP/all" && ! grep -q 'Ran on' "$TMP/all" && [[ "$s" == threads=2* && "$s" != *ccd=* ]] \
     && ok "cachemem --run-on all: exit 0, a result, no 'Ran on' line, settings '$s'" || { bad "cachemem --run-on all: exit $rc, settings '$s'"; sed 's/^/        /' "$TMP/all"; }
@@ -127,7 +127,7 @@ if ! python3 -I -c 'import os, sys; sys.exit(not {8, 9} <= os.sched_getaffinity(
     echo "  skip  CCD 1 of the made-up 2ccd-9950x3d is CPUs 8-15: this runner may not use CPUs 8 and 9 ($(nproc) CPUs allowed)"
 else
     rm -f "$DUMP"
-    SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP "$BIN" "${CM[@]}" --run-on ccd1 --yes >|"$TMP/cm1" 2>&1; rc=$?
+    SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP nice -n 19 "$BIN" "${CM[@]}" --run-on ccd1 --yes >|"$TMP/cm1" 2>&1; rc=$?
     s=$(tail -1 "$H" | cut -f3)
     [ $rc = 0 ] && grep -qx 'Ran on: CCD 1' "$TMP/cm1" && grep -qx 'Ran on: CCD 1' "$C" && [[ "$s" == *" ccd=1" ]] \
         && ok "cachemem --run-on ccd1: exit 0, 'Ran on: CCD 1' (output and saved result), settings '$s'" || { bad "cachemem --run-on ccd1: exit $rc, settings '$s'"; sed 's/^/        /' "$TMP/cm1"; }
@@ -135,7 +135,7 @@ else
     [ -n "$cpus" ] && [ -z "$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$DUMP" | grep -vxE '8|9')" ] \
         && ok "every pinned Cache & Memory thread is on CPU 8 or 9: $cpus" || { bad "pinned threads: '$cpus'"; cat "$DUMP" 2>/dev/null | sed 's/^/        /'; }
     rm -f "$DUMP"
-    SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 "$BIN" bench as --seconds 0.1 --run-on ccd1 --yes >|"$TMP/b1" 2>&1; rc=$?
+    SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 nice -n 19 "$BIN" bench as --seconds 0.1 --run-on ccd1 --yes >|"$TMP/b1" 2>&1; rc=$?
     s=$(tail -1 "$H" | cut -f3)
     # (exit 1: SRS_TEST_BENCH_STOP_ROWS stops the run after one CPU, which the CPU Benchmark reports as Stopped)
     [ $rc = 1 ] && grep -qx 'Ran on: CCD 1' "$TMP/b1" && [[ "$s" == "mode=benchmark-as seconds=0.1 cpus=1 ccd=1" ]] \
@@ -153,7 +153,7 @@ else
         n0=$(nhist); rm -f "$DUMP" "$C" "$HOME/.cache/srs/bench-benchmark-as.txt"
         before=$(ls -l --time-style=+%s.%N "$HOME/.cache/srs" 2>/dev/null | md5sum)
         # shellcheck disable=SC2086
-        SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 taskset -c 0-7 "$BIN" $cmd --run-on ccd1 --yes >|"$TMP/ts" 2>&1; rc=$?
+        SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 nice -n 19 taskset -c 0-7 "$BIN" $cmd --run-on ccd1 --yes >|"$TMP/ts" 2>&1; rc=$?
         [ $rc = 1 ] && grep -qF 'SRS may not use the CPUs of CCD 1 (taskset or a cgroup keeps it off them). Run it on the whole CPU.' "$TMP/ts" \
             && ! grep -q 'could not allocate' "$TMP/ts" && ! grep -q 'Ran on' "$TMP/ts" && [ ! -e "$DUMP" ] && [ ! -e "$C" ] && [ ! -e "$HOME/.cache/srs/bench-benchmark-as.txt" ] && [ "$(nhist)" = "$n0" ] \
             && [ "$(ls -l --time-style=+%s.%N "$HOME/.cache/srs" 2>/dev/null | md5sum)" = "$before" ] \
@@ -190,9 +190,8 @@ else
     echo "  skip  this runner may not use any CPU of CCD 1 (8-15,24-30)"
 fi
 
-echo "== cpu checks: the last warning is kept whole (Task 17: a joined warning may be longer than 200 characters)"
-grep -qF 'lastw[sizeof st.warn]' "$SRC/cli.c" && ! grep -qE 'lastw\[[0-9]+\]' "$SRC/cli.c" \
-    && ok "cli.c cmd_cpu_checks: lastw[sizeof st.warn]" || bad "cli.c: $(grep -oE 'lastw\[[^]]*\]' "$SRC/cli.c" | head -1)"
+# (cmd_cpu_checks keeps its last warning in a buffer as long as the warning itself: this was a source check here; since the
+# 4.3 review (M5) it is a behaviour test on the made-up CPU - tests/cpu-cli-test.sh, "a joined warning ... is printed once")
 
 srs_rt_check && nok=$((nok + 1)) || bad "the real runtime folder changed"
 echo "run-on-cli: $nok ok, $nbad bad"
