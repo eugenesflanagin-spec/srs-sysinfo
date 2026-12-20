@@ -159,6 +159,72 @@ grep 'prime' "$TMP/view" | grep -q 'BUSY: 6 % of the CPU, amiberry 58 % of one c
 [ "$(grep 'prime' "$TMP/view" | grep -c 'BUSY')" = 1 ] && ok "the quiet run is not marked" || bad "BUSY rows: $(grep -c BUSY "$TMP/view")"
 grep 'prime' "$TMP/view" | grep -v BUSY | grep -q '0 % of the CPU' && ok "quiet run: 0 % of the CPU" || bad "quiet row: $(grep prime "$TMP/view" | grep -v BUSY)"
 
+# 4.3 Task 31 (spec F4): "Run on" one CCD. The CLI's choice is the test hook SRS_TEST_BENCH_CCD until Task 33's --run-on;
+# the made-up two-CCD 9950X3D tree (tests/x3d_fixtures/2ccd-9950x3d: CCD 1 = CPUs 8-15,24-30) via SRS_TEST_SYSFS_ROOT.
+# ONE short Cache & Memory run (L1 only, 0.1 s a test, 2 threads, the smallest RAM block) on CCD 1: Ran on: CCD 1, ccd=1 in
+# the history and the rows file, and every pinned thread's Cpus_allowed_list (SRS_TEST_BENCH_AFFINITY_DUMP: the workers, and
+# the calling thread while it measures the clock and runs Latency) on CCD 1's CPUs only.
+# Then the one-CCD 7800X3D tree with CCD 1 / CCD 0 chosen (settings from another PC): refused before anything starts.
+echo "== Run on one CCD (Task 31)"
+X3D=$SRC/tests/x3d_fixtures
+DUMP=$TMP/affinity
+if ! grep -q SRS_TEST_BENCH_CCD "$BIN"; then
+    bad "the binary has no Run on test hook (SRS_TEST_BENCH_CCD) - nothing run"   # never a real whole-CPU run in its place
+elif [ ! -d /sys/devices/system/cpu/cpu8 ] || [ ! -d /sys/devices/system/cpu/cpu9 ]; then
+    echo "  skip  CCD 1 of the made-up 2ccd-9950x3d is CPUs 8-15: this runner has $(nproc) CPUs"
+else
+    nh=$(grep -vc '^time' "$H")
+    SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/2ccd-9950x3d SRS_TEST_BENCH_CCD=1 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
+        "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ccd1" 2>&1
+    rc=$?
+    C=$HOME/.cache/srs/bench-cachemem.txt
+    [ $rc = 0 ] && grep -q '^L1 cache' "$TMP/ccd1" && ok "the CCD 1 run gave a result (exit 0)" || { bad "CCD 1 run: exit $rc"; sed 's/^/        /' "$TMP/ccd1"; }
+    grep -qx 'Ran on: CCD 1' "$TMP/ccd1" && ok "the result says: Ran on: CCD 1" || bad "no 'Ran on: CCD 1' line in the output"
+    [ -f "$C" ] && grep -qx 'Ran on: CCD 1' "$C" && ok "... and so does the saved result (bench-cachemem.txt)" || bad "no 'Ran on: CCD 1' in $C"
+    [ "$(grep -vc '^time' "$H")" = $((nh + 1)) ] && [ "$(last 2)" = cachemem ] && ok "one more history line, test cachemem" || bad "history: $(tail -1 "$H")"
+    s=$(last 3)
+    [[ "$s" == "threads=2 seconds=0.1 code="*" mem=1MiB partial ccd=1" ]] && ok "history settings end with ccd=1: $s" || bad "history settings '$s'"
+    ro=$(grep -P '^[^\t]*\tcachemem\t' "$R" | tail -1 | cut -f3)
+    [ "$ro" = "$s" ] && ok "the rows file's options = the history's settings (ccd=1: compared only with CCD 1 runs)" || bad "rows options '$ro' vs '$s'"
+    if [ -s "$DUMP" ]; then
+        nw=$(grep -c '^Cpus_allowed_list:' "$DUMP")
+        cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$DUMP" | sort -u | tr '\n' ' ')
+        outside=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$DUMP" | grep -vxE '(8|9|1[0-5]|2[4-9]|30)')
+        [ "$nw" -ge 2 ] && [ -z "$outside" ] && ok "$nw pinned-thread affinities (the 2 workers, the clock and the Latency thread), each one CPU of CCD 1 (8-15,24-30): $cpus" \
+            || { bad "pinned-thread affinities outside CCD 1 ($nw lines):"; sed 's/^/        /' "$DUMP"; }
+        grep -q '^Cpus_allowed_list:[[:space:]]*8$' "$DUMP" && grep -q '^Cpus_allowed_list:[[:space:]]*9$' "$DUMP" \
+            && ok "2 threads (--threads 2) on CCD 1's first two CPUs, 8 and 9" || bad "not on CPUs 8 and 9: $cpus"
+    else bad "no pinned thread wrote its affinity to $DUMP"; fi
+
+    echo "== Run on a CCD the CPU does not have (one-CCD 7800X3D tree): refused before it starts"
+    for k in 1 0; do
+        nh=$(grep -vc '^time' "$H"); rm -f "$DUMP"; nr=$(grep -c . "$R")
+        SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/1ccd-7800x3d SRS_TEST_BENCH_CCD=$k SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
+            "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ref" 2>&1
+        rc=$?
+        [ $rc != 0 ] && grep -q "CCD $k is not on this CPU" "$TMP/ref" && ok "cachemem on CCD $k: exit $rc, '$(grep -o "CCD $k is not on this CPU[^.]*" "$TMP/ref" | head -1)'" \
+            || { bad "cachemem on CCD $k: exit $rc"; sed 's/^/        /' "$TMP/ref"; }
+        grep -q 'could not allocate' "$TMP/ref" && bad "cachemem on CCD $k: the CLI blames memory" || ok "... no 'could not allocate' message"
+        ! grep -q '^L1 cache' "$TMP/ref" && [ ! -e "$DUMP" ] && [ "$(grep -vc '^time' "$H")" = "$nh" ] && [ "$(grep -c . "$R")" = "$nr" ] \
+            && ok "... nothing ran: no result, no worker, no history line, no rows" || bad "cachemem on CCD $k ran or wrote something"
+    done
+    nh=$(grep -vc '^time' "$H")
+    SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/1ccd-7800x3d SRS_TEST_BENCH_CCD=1 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
+        SRS_TEST_BENCH_STOP_ROWS=1 "$BIN" bench as --seconds 0.1 --yes >|"$TMP/refb" 2>&1   # (STOP_ROWS: a safety net only)
+    rc=$?
+    [ $rc != 0 ] && grep -q 'CCD 1 is not on this CPU' "$TMP/refb" && ! grep -q 'DMIPS' "$TMP/refb" && [ ! -e "$DUMP" ] && [ "$(grep -vc '^time' "$H")" = "$nh" ] \
+        && ok "CPU Benchmark on CCD 1: exit $rc, refused, nothing ran, no history line" || { bad "CPU Benchmark on CCD 1: exit $rc"; sed 's/^/        /' "$TMP/refb"; }
+fi
+# structural: both engines refuse before the busy sampler starts (the refusal is the first thing after the hook)
+for f in bench.c:bench_run_cfg bench_cachemem.c:bench_cachemem; do
+    fn=${f#*:}; f=${f%%:*}
+    body=$(awk -v fn="$fn" '$0 ~ "^int "fn"\\(" { on = 1 } on { print } on && /^}/ { exit }' "$SRC/$f")
+    lc=$(printf '%s\n' "$body" | grep -n 'bench_ccd_cpus(' | head -1 | cut -d: -f1)
+    lb=$(printf '%s\n' "$body" | grep -n 'busy_begin(' | head -1 | cut -d: -f1)
+    [ -n "$lc" ] && [ -n "$lb" ] && [ "$lc" -lt "$lb" ] && ok "$f $fn: the CCD check (line $lc) comes before busy_begin (line $lb)" \
+        || bad "$f $fn: CCD check line '$lc', busy_begin line '$lb'"
+done
+
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "busy-bench-test: all passed" || echo "busy-bench-test: SOME FAILED"
 exit $fail

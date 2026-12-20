@@ -6,6 +6,7 @@
 #include "../cpu_checks.h"   /* busy_win_begin / busy_win_end (Task 17) */
 #include "../bench.h"        /* bench_mem_usual / bench_mem_low (Task 18); bench_cmp_* (Task 20) */
 #include "../sec.h"          /* so_text_init (Task 20: the comparison table as text) */
+#include "../x3d_cache.h"    /* X3D_RUN_ALL (Task 31: Run on) */
 
 #include <limits.h>
 #include <math.h>
@@ -427,6 +428,120 @@ static void t_mem_usual_same_settings(void)
     CHECK(usual("settings.tsv", 6000, 1000000, &w, &c) == 1 && isfinite(w) && isfinite(c), "a damaged row made the usual inf / nan");
 }
 
+/* ---- Task 31 (spec F4): "Run on" one CCD ---- */
+
+/* SRS_TEST_SYSFS_ROOT = tests/x3d_fixtures/<sub> (absolute), or off */
+static void x3d_root(const char *sub)
+{
+    char p[PATH_MAX];
+    if (!sub) { unsetenv("SRS_TEST_SYSFS_ROOT"); return; }
+    if (!realpath("tests/x3d_fixtures", p)) { unsetenv("SRS_TEST_SYSFS_ROOT"); return; }
+    strncat(p, "/", sizeof p - strlen(p) - 1);
+    strncat(p, sub, sizeof p - strlen(p) - 1);
+    setenv("SRS_TEST_SYSFS_ROOT", p, 1);
+}
+
+/* the settings word " ccd=N" goes last, only for a run on one CCD: a whole-CPU run's settings stay byte for byte what they
+   were before 4.3 (so it keeps matching older rows), and a CCD run never matches them */
+static void t_bench_ccd_params(void)
+{
+    char p[96], cm[128], small[16];
+    snprintf(p, sizeof p, "mode=benchmark-ac seconds=1 cpus=8");
+    bench_params_ccd(p, sizeof p, 1);
+    CHECK(!strcmp(p, "mode=benchmark-ac seconds=1 cpus=8 ccd=1"), "ccd 1: '%s'", p);
+    snprintf(p, sizeof p, "mode=benchmark-ac seconds=1 cpus=8");
+    bench_params_ccd(p, sizeof p, 0);
+    CHECK(!strcmp(p, "mode=benchmark-ac seconds=1 cpus=8 ccd=0"), "ccd 0: '%s'", p);
+    snprintf(p, sizeof p, "mode=benchmark-ac seconds=1 cpus=8");
+    bench_params_ccd(p, sizeof p, X3D_RUN_ALL);
+    CHECK(!strcmp(p, "mode=benchmark-ac seconds=1 cpus=8"), "whole CPU: unchanged, '%s'", p);
+    snprintf(cm, sizeof cm, "threads=2 seconds=0.1 code=AVX2 mw=stream mem=1MiB partial");
+    CHECK(bench_params_ccd(cm, sizeof cm, 1) == 1 && !strcmp(cm, "threads=2 seconds=0.1 code=AVX2 mw=stream mem=1MiB partial ccd=1"),
+          "Cache & Memory: ccd= is the last word, after mw= / mem= / partial: '%s'", cm);
+    snprintf(small, sizeof small, "threads=16 xx");   /* 13 bytes + " ccd=1" does not fit 16: never a cut token */
+    CHECK(bench_params_ccd(small, sizeof small, 1) == 0 && !strcmp(small, "threads=16 xx"), "no room: 0 and unchanged, '%s'", small);
+}
+
+/* the check before the run (on the made-up trees of tests/x3d_fixtures): whole CPU = 0 (pin nothing); a CCD of a two-CCD AMD
+   chip = its CPUs that this process may use, with the label; a CCD that is not there, or any CCD on a one-CCD / Intel CPU
+   (settings copied from another PC) = -1 and the plain sentence */
+static void t_bench_ccd_cpus(void)
+{
+    int cpus[64], n, i, in;
+    char lab[48], why[200];
+    x3d_root("2ccd-9950x3d");
+    n = bench_ccd_cpus(X3D_RUN_ALL, cpus, 64, lab, sizeof lab, why, sizeof why);
+    CHECK(n == 0 && !lab[0] && !why[0], "whole CPU: 0 (pin nothing), no label, no why: %d '%s' '%s'", n, lab, why);
+    n = bench_ccd_cpus(0, cpus, 64, lab, sizeof lab, why, sizeof why);
+    for (i = 0, in = 1; i < n; i++) if (!(cpus[i] <= 7 || (cpus[i] >= 16 && cpus[i] <= 23))) in = 0;
+    CHECK(n > 0 && in && !strcmp(lab, "CCD 0 (V-Cache)"), "2ccd-9950x3d CCD 0: %d CPUs, all of 0-7,16-23 %d, '%s' (%s)", n, in, lab, why);
+    if (sysconf(_SC_NPROCESSORS_ONLN) < 16) printf("skip: CCD 1 of 2ccd-9950x3d (CPUs 8-15) - this runner has %ld CPUs\n", sysconf(_SC_NPROCESSORS_ONLN));
+    else {
+        n = bench_ccd_cpus(1, cpus, 64, lab, sizeof lab, why, sizeof why);
+        for (i = 0, in = 1; i < n; i++) if (!((cpus[i] >= 8 && cpus[i] <= 15) || (cpus[i] >= 24 && cpus[i] <= 30))) in = 0;
+        CHECK(n > 0 && in && cpus[0] == 8 && !strcmp(lab, "CCD 1"), "2ccd-9950x3d CCD 1: %d CPUs from %d, all of 8-15,24-30 %d, '%s'",
+              n, n ? cpus[0] : -1, in, lab);
+        n = bench_ccd_cpus(1, cpus, 2, lab, sizeof lab, why, sizeof why);
+        CHECK(n == 2 && cpus[0] == 8 && cpus[1] == 9, "max 2: %d CPUs", n);
+    }
+    n = bench_ccd_cpus(2, cpus, 64, lab, sizeof lab, why, sizeof why);
+    CHECK(n == -1 && strstr(why, "CCD 2 is not on this CPU") && !lab[0], "2ccd CCD 2: %d '%s'", n, why);
+    n = bench_ccd_cpus(-7, cpus, 64, lab, sizeof lab, why, sizeof why);
+    CHECK(n == -1 && why[0], "ccd -7: refused, %d '%s'", n, why);
+    x3d_root("1ccd-7800x3d");   /* "ccd1" saved on another PC, read on the author's one-CCD 7800X3D */
+    n = bench_ccd_cpus(1, cpus, 64, lab, sizeof lab, why, sizeof why);
+    CHECK(n == -1 && strstr(why, "CCD 1 is not on this CPU"), "1ccd CCD 1: %d '%s'", n, why);
+    n = bench_ccd_cpus(0, cpus, 64, lab, sizeof lab, why, sizeof why);
+    CHECK(n == -1 && strstr(why, "CCD 0 is not on this CPU"), "1ccd CCD 0 (Run on is not offered): %d '%s'", n, why);
+    CHECK(bench_ccd_cpus(X3D_RUN_ALL, cpus, 64, lab, sizeof lab, why, sizeof why) == 0 && !why[0], "1ccd whole CPU: runs, nothing pinned");
+    x3d_root("intel");
+    CHECK(bench_ccd_cpus(0, cpus, 64, lab, sizeof lab, why, sizeof why) == -1, "Intel CCD 0: refused");
+    x3d_root(NULL);
+}
+
+/* SRS_TEST_BENCH_CCD (the CLI's Run on until Task 33's --run-on): only with SRS_TESTING=1, only when no CCD was chosen */
+static void t_bench_test_ccd(void)
+{
+    unsetenv("SRS_TEST_BENCH_CCD");
+    CHECK(bench_test_ccd(X3D_RUN_ALL) == X3D_RUN_ALL, "no hook: whole CPU");
+    setenv("SRS_TEST_BENCH_CCD", "1", 1);
+    CHECK(bench_test_ccd(X3D_RUN_ALL) == 1, "hook 1: CCD 1");
+    CHECK(bench_test_ccd(0) == 0, "a chosen CCD is kept");
+    setenv("SRS_TESTING", "0", 1);
+    CHECK(bench_test_ccd(X3D_RUN_ALL) == X3D_RUN_ALL, "SRS_TESTING=0: the hook is off");
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_BENCH_CCD", "1x", 1);
+    CHECK(bench_test_ccd(X3D_RUN_ALL) == X3D_RUN_ALL, "hook '1x': off");
+    unsetenv("SRS_TEST_BENCH_CCD");
+}
+
+/* "your usual" RAM speed never mixes a CCD run with whole-CPU runs (or with the other CCD): settings.tsv has whole-CPU rows
+   only; a made-up file adds three CCD 1 rows */
+static void t_mem_usual_ccd(void)
+{
+    char dir[] = "/tmp/busy-unit-ccd-XXXXXX", p[PATH_MAX];
+    double w, c;
+    FILE *f;
+    int i;
+    CHECK(usual_set("settings.tsv", DEF_SET " ccd=1", 6000, 1000000, &w, &c) == 0, "a CCD 1 run: whole-CPU rows give no usual");
+    if (!mkdtemp(dir)) { CHECK(0, "mkdtemp"); return; }
+    snprintf(p, sizeof p, "%s/h.tsv", dir);
+    if (!(f = fopen(p, "w"))) { CHECK(0, "fopen %s", p); rmdir(dir); return; }
+    for (i = 0; i < 3; i++) {
+        fprintf(f, "2026-12-0%d 10:00:00\tcachemem\t" DEF_SET "\tmem 90000 %d 80000 70.0ns | L1 1 1 1 1.0ns\tb\t0\t-\t-\t6000\t1000000\n", i + 1, 60000 + i * 1000);
+        fprintf(f, "2026-12-0%d 11:00:00\tcachemem\t" DEF_SET " ccd=1\tmem 50000 %d 40000 80.0ns | L1 1 1 1 1.0ns\tb\t0\t-\t-\t6000\t1000000\n", i + 1, 30000 + i * 1000);
+    }
+    fprintf(f, "2026-12-09 11:00:00\tcachemem\t" DEF_SET " ccd=0\tmem 1 1 1 80.0ns | L1 1 1 1 1.0ns\tb\t0\t-\t-\t6000\t1000000\n");
+    fclose(f);
+    CHECK(bench_mem_usual(p, DEF_SET " ccd=1", 6000, 1000000, &w, &c) == 1 && NEAR(w, 31.0) && NEAR(c, 40.0),
+          "CCD 1: its own three rows only: %.3f / %.3f GB/s, want 31 / 40", w, c);
+    CHECK(bench_mem_usual(p, DEF_SET, 6000, 1000000, &w, &c) == 1 && NEAR(w, 61.0) && NEAR(c, 80.0),
+          "whole CPU: the CCD rows never count: %.3f / %.3f GB/s, want 61 / 80", w, c);
+    CHECK(bench_mem_usual(p, DEF_SET " ccd=0", 6000, 1000000, &w, &c) == 0, "CCD 0 (one row): no usual, never CCD 1's");
+    unlink(p);
+    rmdir(dir);
+}
+
 static void t_mem_usual_then_line(void)   /* the two together, as Cache & Memory uses them */
 {
     char out[2][BENCH_MEM_LOW_LEN];
@@ -529,6 +644,10 @@ int main(void)
     t_mem_usual_lines();
     t_mem_usual_then_line();
     t_mem_usual_same_settings();
+    t_mem_usual_ccd();
+    t_bench_ccd_params();
+    t_bench_ccd_cpus();
+    t_bench_test_ccd();
     t_cmp_rows();
     hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);

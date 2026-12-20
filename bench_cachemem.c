@@ -13,6 +13,7 @@
 #include "bench_cachemem.h"
 #include "bench.h"
 #include "cpu_pm.h"   /* 4.0: the PM table reader (SRS_RSMU_DIR, never the real driver in a test) */
+#include "x3d_cache.h"   /* 4.3 Task 31: X3D_RUN_ALL (Run on one CCD; the CPUs come from bench.c's bench_ccd_cpus) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@
 #include <sched.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -45,21 +47,23 @@ typedef cpu_set_t aff_t;
 static aff_t aff_save(void) { cpu_set_t s; sched_getaffinity(0, sizeof s, &s); return s; }
 static void aff_restore(aff_t a) { sched_setaffinity(0, sizeof a, &a); }
 
-static long cache_kib(int level)
+/* the sizes of the caches of logical CPU `cpu` (cpu0 for a whole-CPU run; 4.3 Run on: the chosen CCD's first CPU, whose
+   L3 may differ from cpu0's - 96 MB on the V-Cache CCD, 32 MB on the other) */
+static long cache_kib(int cpu, int level)
 {
     char p[128], buf[64];
     int idx;
     for (idx = 0; idx < 8; idx++) {
         FILE *f;
         int lv = 0;
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/level", idx);
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cache/index%d/level", cpu, idx);
         if (!(f = fopen(p, "r"))) break;
         if (fscanf(f, "%d", &lv) != 1) lv = 0;
         fclose(f);
         if (lv != level) continue;
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/type", idx);
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cache/index%d/type", cpu, idx);
         if ((f = fopen(p, "r"))) { if (!fgets(buf, sizeof buf, f)) buf[0] = 0; fclose(f); if (!strncmp(buf, "Instruction", 11)) continue; }
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/size", idx);
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cache/index%d/size", cpu, idx);
         if ((f = fopen(p, "r"))) {
             long v = 0;
             char u = 'K';
@@ -71,20 +75,20 @@ static long cache_kib(int level)
     return level == 1 ? 32 : level == 2 ? 1024 : 8192;
 }
 
-/* logical CPUs sharing one instance of this cache level (cpu0's) */
-static int cache_sharers(int level)
+/* logical CPUs sharing one instance of this cache level (cpu's: cpu0, or the chosen CCD's first CPU) */
+static int cache_sharers(int cpu, int level)
 {
     char p[128], buf[256];
     int idx, n = 1;
     for (idx = 0; idx < 8; idx++) {
         FILE *f;
         int lv = 0;
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/level", idx);
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cache/index%d/level", cpu, idx);
         if (!(f = fopen(p, "r"))) break;
         if (fscanf(f, "%d", &lv) != 1) lv = 0;
         fclose(f);
         if (lv != level) continue;
-        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu0/cache/index%d/shared_cpu_list", idx);
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cache/index%d/shared_cpu_list", cpu, idx);
         if ((f = fopen(p, "r"))) {
             if (fgets(buf, sizeof buf, f)) {   /* "0,8" / "0-15" / "0-3,16-19" */
                 char *t = buf, *e;
@@ -120,6 +124,26 @@ static void pin(int cpu)
     CPU_ZERO(&s);
     CPU_SET(cpu, &s);
     sched_setaffinity(0, sizeof s, &s);
+}
+
+/* 4.3 Task 31, test hook (SRS_TESTING=1 only; libc only - the memtest tests link this file without bench.c):
+   SRS_TEST_BENCH_AFFINITY_DUMP=<file> - each pinned thread appends its own Cpus_allowed_list line, in one write */
+static void affinity_note(void)
+{
+    const char *t = getenv("SRS_TESTING"), *f = getenv("SRS_TEST_BENCH_AFFINITY_DUMP");
+    char l[512];
+    FILE *s;
+    int fd;
+    if (!t || strcmp(t, "1") || !f || f[0] != '/' || !(s = fopen("/proc/thread-self/status", "r"))) return;
+    while (fgets(l, sizeof l, s))
+        if (!strncmp(l, "Cpus_allowed_list:", 18)) {
+            if ((fd = open(f, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644)) >= 0) {
+                if (write(fd, l, strlen(l)) < 0) { }
+                close(fd);
+            }
+            break;
+        }
+    fclose(s);
 }
 
 static void *alloc_pages(size_t bytes, int huge)
@@ -389,6 +413,7 @@ static void *worker_main(void *arg)
     worker *w = arg;
     pool *p = (pool *)((char *)(w - w->idx) - offsetof(pool, w));
     pin(w->cpu);
+    affinity_note();
     for (;;) {
         pthread_barrier_wait(&p->start);
         if (p->quit) break;
@@ -468,6 +493,7 @@ static void *clz_main(void *arg)
 {
     czw *w = arg;
     pin(w->cpu);
+    affinity_note();
     for (;;) {
         long r;
         pthread_barrier_wait(w->start);
@@ -606,13 +632,14 @@ void cm_cfg_default(cm_cfg *c)
     c->seconds = 1.0;
     c->isa = CM_ISA_AUTO;
     c->mb = 1e6;
+    c->ccd = X3D_RUN_ALL;   /* whole CPU (0 would be CCD 0) */
 }
 
 int cm_run(const cm_cfg *cfg, cm_result *r, cm_cb cb, void *ud, volatile int *cancel)
 {
     static int cpus[MAXT];
     pool *p;
-    int ncpu = cpu_list(cpus, MAXT), n, i, lv, te, rc = 0, isa = cfg->isa ? cfg->isa : cm_isa_best();
+    int ncpu, n, i, lv, te, rc = 0, isa = cfg->isa ? cfg->isa : cm_isa_best(), c0 = 0;
     long mem_mib = cfg->mem_mib;
     double mb = cfg->mb > 0 ? cfg->mb : 1e6;
     size_t per[CM_NLEVEL];
@@ -620,13 +647,18 @@ int cm_run(const cm_cfg *cfg, cm_result *r, cm_cb cb, void *ud, volatile int *ca
     pthread_t tid[MAXT];
     bench_no_page_merge();
     memset(r, 0, sizeof *r);
+    /* 4.3 Run on one CCD: only that CCD's CPUs (that this process may use), so at most that many threads, and the cache
+       sizes of its first CPU; whole CPU: every CPU this process may use and cpu0's caches, as before */
+    if (cfg->ccd == X3D_RUN_ALL) ncpu = cpu_list(cpus, MAXT);
+    else if ((ncpu = bench_ccd_cpus(cfg->ccd, cpus, MAXT, NULL, 0, NULL, 0)) <= 0) return -1;   /* (bench_cachemem refused it) */
+    else c0 = cpus[0];
     n = cfg->threads > 0 && cfg->threads < ncpu ? cfg->threads : ncpu;
     if (n < 1) return -1;
     if (isa == CM_ISA_AVX512 && cm_isa_best() != CM_ISA_AVX512) isa = cm_isa_best();
     if (isa == CM_ISA_AVX2 && cm_isa_best() == CM_ISA_SSE2) isa = CM_ISA_SSE2;
     r->threads = n;
     r->isa = isa;
-    for (i = 1; i <= 3; i++) r->cache_kib[i] = cache_kib(i);
+    for (i = 1; i <= 3; i++) r->cache_kib[i] = cache_kib(c0, i);
     if (mem_mib <= 0) {
         long av = mem_available_mib() / 4;
         mem_mib = 1024;
@@ -640,10 +672,10 @@ int cm_run(const cm_cfg *cfg, cm_result *r, cm_cb cb, void *ud, volatile int *ca
     }
     /* per-thread block for each level: half of this thread's share of the cache, so it stays resident */
     per[CM_MEM] = (size_t)mem_mib * 1048576 / (size_t)n;
-    per[CM_L1] = (size_t)r->cache_kib[1] * 1024 / (size_t)cache_sharers(1) / 2;
-    per[CM_L2] = (size_t)r->cache_kib[2] * 1024 / (size_t)cache_sharers(2) / 2;
+    per[CM_L1] = (size_t)r->cache_kib[1] * 1024 / (size_t)cache_sharers(c0, 1) / 2;
+    per[CM_L2] = (size_t)r->cache_kib[2] * 1024 / (size_t)cache_sharers(c0, 2) / 2;
     {
-        int sh3 = cache_sharers(3), per_inst = n < sh3 ? n : sh3;
+        int sh3 = cache_sharers(c0, 3), per_inst = n < sh3 ? n : sh3;
         per[CM_L3] = (size_t)r->cache_kib[3] * 1024 / (size_t)(per_inst > 0 ? per_inst : 1) / 2;
         if (per[CM_L3] < per[CM_L2] * 4) per[CM_L3] = per[CM_L2] * 4;   /* must spill out of L2 */
     }
@@ -668,7 +700,14 @@ int cm_run(const cm_cfg *cfg, cm_result *r, cm_cb cb, void *ud, volatile int *ca
             fill_unique(bufs[i], per[CM_MEM] > per[CM_L3] ? per[CM_MEM] : per[CM_L3]);
             pthread_create(&tid[i], NULL, worker_main, &p->w[i]);
         }
-        r->clock_mhz = cm_measure_mhz();
+        if (cfg->ccd == X3D_RUN_ALL) r->clock_mhz = cm_measure_mhz();
+        else {   /* Run on one CCD: this thread measures the clock on that CCD's first CPU, then goes back */
+            aff_t old = aff_save();
+            pin(cpus[0]);
+            affinity_note();
+            r->clock_mhz = cm_measure_mhz();
+            aff_restore(old);
+        }
         for (lv = 0; lv < CM_NLEVEL && rc == 0; lv++)
             for (te = 0; te < CM_NTEST && rc == 0; te++) {
                 unsigned bit = 1u << (lv * CM_NTEST + te);
@@ -703,6 +742,7 @@ int cm_run(const cm_cfg *cfg, cm_result *r, cm_cb cb, void *ud, volatile int *ca
                     else if (bytes > (per[CM_MEM] > per[CM_L3] ? per[CM_MEM] : per[CM_L3])) bytes = per[CM_MEM] > per[CM_L3] ? per[CM_MEM] : per[CM_L3];
                     old = aff_save();
                     pin(cpus[0]);
+                    affinity_note();
                     r->v[lv][te] = latency(lb, bytes, cfg->seconds, cancel);
                     aff_restore(old);
                     page_free(own);
@@ -858,6 +898,7 @@ typedef struct {
     double base, peak;
     int mib, cancelled, nlow, mts, nstick, nch, nbad, bad[CM_NTEST];
     char when[32], fclk[96], type[32], low[2][BENCH_MEM_LOW_LEN];
+    char ran_on[48];   /* 4.3 Run on: "CCD 0 (V-Cache)"; "" = whole CPU (no line) */
     bench_cmp cmp;   /* 4.3 Task 20: vs last / vs best */
 } cmctx;
 
@@ -917,6 +958,7 @@ static void cm_render(srs_out *o, void *c)
     if (x->cancelled) so_kv(o, "Status", C_ORANGE, "Stopped before the end - the empty cells were not measured");
     for (lv = 0; lv < x->nlow; lv++) so_kv(o, "Check", C_ORANGE, x->low[lv]);
     so_kvf(o, "Threads / code", C_VALUE, "%d threads, %s vector code", x->r.threads, cm_isa_name(x->r.isa));
+    if (x->ran_on[0]) { so_f(o, C_TEAL, "Ran on: %s", x->ran_on); so_par(o); }   /* 4.3 Run on one CCD */
     if (x->r.mem_write) so_kv(o, "RAM write method", C_VALUE, x->r.mem_write == CM_MW_CLZERO ?
                               "CLZERO (whole zeroed cache lines), one thread per core" : "streaming stores");
     so_kv(o, "Processor", C_VALUE, sys_cpu_name());
@@ -955,14 +997,24 @@ static void cm_cb_stage(int level, int test, int done, const cm_result *r, void 
     g_cm_stage = st;
 }
 
-int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
+int bench_cachemem(const cm_cfg *cfg, srs_out *o, volatile int *cancel)
 {
     cmctx *x = calloc(1, sizeof *x);
     time_t now = time(NULL);
-    char params[128], res[256], ms[16] = "";
-    int rc, lv, te;
+    char params[160], res[256], ms[16] = "", why[256];
+    int rc, lv, te, ccpu[MAXT];
     busy_result br;
+    cm_cfg cc = *cfg;
+    const cm_cfg *c = &cc;
     if (!x) return -1;
+    /* 4.3 Run on one CCD (the test hook SRS_TEST_BENCH_CCD until Task 33's --run-on): a CCD this CPU does not have is
+       refused here, before anything starts - nothing measured, nothing saved */
+    cc.ccd = bench_test_ccd(cfg->ccd);
+    if (bench_ccd_cpus(cc.ccd, ccpu, MAXT, x->ran_on, sizeof x->ran_on, why, sizeof why) < 0) {
+        if (o) so_err(o, why);
+        free(x);
+        return 2;
+    }
     x->mib = c->mb > 1e6;
     busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
     rc = cm_run(c, &x->r, cm_cb_stage, NULL, cancel);
@@ -981,6 +1033,8 @@ int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
         if (c->mem_mib > 0 && c->mem_mib != 1024) snprintf(blk, sizeof blk, " mem=%ldMiB", c->mem_mib);   /* 1024 = the default */
         snprintf(params, sizeof params, "threads=%d seconds=%.1f code=%s%s%s%s", x->r.threads, c->seconds,
                  cm_isa_name(x->r.isa), mw, blk, c->run_mask ? " partial" : "");
+        bench_params_ccd(params, sizeof params, c->ccd);   /* 4.3 Run on: " ccd=1" always the LAST word, only on one CCD
+                                                              (160 bytes: always room after the longest settings, ~75) */
     }
     /* 4.3 (spec 5.3): RAM write / copy much lower than the user's usual at this memory speed and these settings (memory
        interleaving or a channel off in the BIOS), from the history BEFORE this run's line is added. A busy run, or one
@@ -1039,7 +1093,7 @@ const char *const cm_level_name[CM_NLEVEL] = { "Memory", "L1 Cache", "L2 Cache",
 const char *const cm_test_name[CM_NTEST] = { "Read", "Write", "Copy", "Latency" };
 int cm_available(void) { return 0; }
 const char *cm_stage(void) { return ""; }
-void cm_cfg_default(cm_cfg *c) { memset(c, 0, sizeof *c); c->seconds = 1.0; c->mb = 1e6; }
+void cm_cfg_default(cm_cfg *c) { memset(c, 0, sizeof *c); c->seconds = 1.0; c->mb = 1e6; c->ccd = X3D_RUN_ALL; }
 const char *cm_isa_name(int isa) { (void)isa; return "-"; }
 int bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel)
 {

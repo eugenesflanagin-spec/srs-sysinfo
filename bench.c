@@ -6,7 +6,10 @@
 #include "live_note.h"   /* 4.0 chain D: srs_live_note() */
 #include "thp_info.h"    /* 4.2: the huge-page reader (Memory Latency's 2 MiB pass) */
 #include "bench_cmp.h"   /* 4.3 Task 20: vs last / vs best (bench_cmp_run) */
+#include "x3d_cache.h"   /* 4.3 Task 31: Run on one CCD (x3d_read, x3d_run_cpus, x3d_run_label) */
 
+#include <ctype.h>
+#include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -236,10 +239,31 @@ static void calibrate(double secs)
     if (calib_w < 10) calib_w = 10;
 }
 
+/* 4.3 Task 31, test hook (SRS_TESTING=1 only): SRS_TEST_BENCH_AFFINITY_DUMP=<file> - each worker thread, once pinned,
+   appends its own Cpus_allowed_list line (/proc/thread-self/status) to the file, in one write */
+static void affinity_note(void)
+{
+    const char *t = getenv("SRS_TESTING"), *f = getenv("SRS_TEST_BENCH_AFFINITY_DUMP");
+    char l[512];
+    FILE *s;
+    int fd;
+    if (!t || strcmp(t, "1") || !f || f[0] != '/' || !(s = fopen("/proc/thread-self/status", "r"))) return;
+    while (fgets(l, sizeof l, s))
+        if (!strncmp(l, "Cpus_allowed_list:", 18)) {
+            if ((fd = open(f, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644)) >= 0) {
+                if (write(fd, l, strlen(l)) < 0) { }
+                close(fd);
+            }
+            break;
+        }
+    fclose(s);
+}
+
 static void *job_main(void *arg)
 {
     job *j = arg;
     pin_self(j->cpu);
+    affinity_note();
     if (j->kind == 'D' || j->kind == 'B') j->dmips = dhrystone_dmips(calib_d, NULL);
     if (j->kind == 'W' || j->kind == 'B') j->mwips = whetstone_mwips(calib_w, NULL);
     return NULL;
@@ -291,7 +315,7 @@ int bench_ecores(unsigned char *is_e, int ncpu)
 
 typedef struct { int cpu; double d, w; } brow;
 
-static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double secs, const char *note, const bench_cmp *cmp)
+static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double secs, const char *note, const bench_cmp *cmp, const char *ran_on)
 {
     static const int tabs[] = { 80, 200, 320 };
     double td = 0, tw = 0;
@@ -305,6 +329,7 @@ static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double 
     so_kv(o, "Mode", C_TEAL, mode_desc[m]);
     strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
     so_kvf(o, "Run", C_GRAY, "%s, %.1f s per measurement", t, secs);
+    if (ran_on && *ran_on) { so_f(o, C_TEAL, "Ran on: %s", ran_on); so_par(o); }   /* 4.3 Run on one CCD (whole CPU: no line) */
     if (note) so_kv(o, "Note", C_ORANGE, note);
     so_par(o);
     so_row(o, 3, (const char *const[]){ "CPU", "Dhrystone", "Whetstone" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
@@ -641,8 +666,70 @@ void bench_set_cancel(volatile int *cancel) { g_bench_cancel = cancel; }
 static int g_test_stop;   /* test hook (SRS_TESTING=1, SRS_TEST_BENCH_STOP_ROWS=N): the one-CPU-at-a-time modes act as Stopped after N CPUs */
 int bench_cancelled(void) { return g_test_stop || (g_bench_cancel && *g_bench_cancel); }
 
-typedef struct { bench_mode m; brow *r; int n; double secs; const char *note; bench_cmp cmp; } bctx;
-static void bench_fn(srs_out *o, void *c) { bctx *b = c; render_bench(o, b->m, b->r, b->n, b->secs, b->note, &b->cmp); }
+typedef struct { bench_mode m; brow *r; int n; double secs; const char *note; bench_cmp cmp; char ran_on[48]; } bctx;
+static void bench_fn(srs_out *o, void *c) { bctx *b = c; render_bench(o, b->m, b->r, b->n, b->secs, b->note, &b->cmp, b->ran_on); }
+
+/* ---- 4.3 Task 31 (spec F4): Run on one CCD (bench.h) ---- */
+_Static_assert(X3D_RUN_ALL == -1, "bench.h and bench_cachemem.h document whole CPU as -1");
+#define X3D_RUN_CPUS_MAX 8192   /* x3d_cache.c's CPU limit */
+void bench_cpu_cfg_default(bench_cpu_cfg *c) { memset(c, 0, sizeof *c); c->ccd = X3D_RUN_ALL; }
+
+int bench_params_ccd(char *params, size_t n, int ccd)
+{
+    char w[24];
+    size_t l;
+    if (ccd < 0 || !params) return 1;   /* whole CPU: the settings stay exactly as before 4.3 */
+    snprintf(w, sizeof w, " ccd=%d", ccd);
+    l = strlen(params);
+    if (l + strlen(w) + 1 > n) return 0;
+    memcpy(params + l, w, strlen(w) + 1);
+    return 1;
+}
+
+int bench_test_ccd(int ccd)
+{
+    const char *t = getenv("SRS_TESTING"), *v = getenv("SRS_TEST_BENCH_CCD"), *d;
+    if (ccd != X3D_RUN_ALL || !t || strcmp(t, "1") || !v || !*v || strlen(v) > 2) return ccd;
+    for (d = v; *d; d++) if (!isdigit((unsigned char)*d)) return ccd;
+    return atoi(v);
+}
+
+int bench_ccd_cpus(int ccd, int *cpus, int max, char *label, size_t ln, char *why, size_t wn)
+{
+    x3d_info *x;
+    char arg[24];
+    int got = X3D_RUN_ALL, n, i, k = 0, *all;
+    cpu_set_t mine;
+    if (label && ln) label[0] = 0;
+    if (why && wn) why[0] = 0;
+    if (ccd == X3D_RUN_ALL) return 0;
+    if (!cpus || max <= 0) return -1;
+    x = calloc(1, sizeof *x);
+    all = calloc(X3D_RUN_CPUS_MAX, sizeof *all);
+    if (!x || !all) { free(x); free(all); if (why && wn) snprintf(why, wn, "out of memory"); return -1; }
+    x3d_read(x);
+    snprintf(arg, sizeof arg, "ccd%d", ccd);
+    /* offered only on a two-CCD AMD chip (x3d_run_parse); then that CCD's online CPUs */
+    n = ccd >= 0 && !x3d_run_parse(arg, x, &got) && got == ccd ? x3d_run_cpus(x, ccd, all, X3D_RUN_CPUS_MAX) : 0;
+    if (n <= 0) {
+        if (why && wn) snprintf(why, wn, "CCD %d is not on this CPU - running on one CCD is only for AMD CPUs with two CCDs "
+                                "(the setting may come from another PC). Run it on the whole CPU.", ccd);
+        free(x); free(all);
+        return -1;
+    }
+    /* only the CPUs this process may use (taskset, a cgroup): a worker never asks for a CPU it cannot have */
+    if (sched_getaffinity(0, sizeof mine, &mine)) CPU_ZERO(&mine);
+    for (i = 0; i < n && k < max; i++) if (all[i] < CPU_SETSIZE && CPU_ISSET(all[i], &mine)) cpus[k++] = all[i];
+    if (!k) {
+        if (why && wn) snprintf(why, wn, "SRS may not use the CPUs of CCD %d (taskset or a cgroup keeps it off them). "
+                                "Run it on the whole CPU.", ccd);
+        free(x); free(all);
+        return -1;
+    }
+    if (label && ln) x3d_run_label(x, ccd, label, ln);
+    free(x); free(all);
+    return k;
+}
 
 /* 4.2.2: the Benchmark History result of a CPU Benchmark run: totals, then the slowest and the fastest CPU.
    CPUs are ranked by Dhrystone (by Whetstone when no Dhrystone was measured); a kind that was not measured is left
@@ -677,14 +764,22 @@ static void cpu_hist_text(char *b, size_t bn, const brow *r, int n, int partial)
     }
 }
 
-int bench_run(bench_mode m, double secs, srs_out *o)
+int bench_run(bench_mode m, double secs, srs_out *o) { return bench_run_cfg(m, secs, NULL, o); }
+
+int bench_run_cfg(bench_mode m, double secs, const bench_cpu_cfg *cfg, srs_out *o)
 {
     int ncpu = burn_ncpu(), i, n = 0;
     brow r[BURN_MAXCPU];
     job js[BURN_MAXCPU];
     bctx c;
-    unsigned char is_e[BURN_MAXCPU];
-    int ne, stop_rows;
+    unsigned char is_e[BURN_MAXCPU], on[BURN_MAXCPU];   /* on: a CPU of the chosen CCD (Run on) */
+    int ne, stop_rows, ccd = bench_test_ccd(cfg ? cfg->ccd : X3D_RUN_ALL), ccpu[BURN_MAXCPU], nc;
+    char ran_on[48], why[256];
+    /* 4.3 Run on one CCD: a CCD this CPU does not have is refused before anything starts; else only its CPUs run */
+    nc = bench_ccd_cpus(ccd, ccpu, BURN_MAXCPU, ran_on, sizeof ran_on, why, sizeof why);
+    if (nc < 0) { if (o) so_err(o, why); return -1; }
+    memset(on, nc == 0, sizeof on);   /* whole CPU: every CPU, as before */
+    for (i = 0; i < nc; i++) if (ccpu[i] < BURN_MAXCPU) on[ccpu[i]] = 1;
     bench_no_page_merge();
     if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
     ne = bench_ecores(is_e, ncpu);
@@ -705,6 +800,7 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     case BM_AC: case BM_PC: case BM_LC: case BM_EC:
         for (i = 0; i < ncpu; i++) {
             int sib = sibling_of(i), primary = sib < 0 || i < sib;
+            if (!on[i]) continue;   /* Run on: not a CPU of the chosen CCD */
             if ((m == BM_PC && (!primary || is_e[i])) || (m == BM_LC && primary)) continue;
             if (m == BM_EC && !is_e[i]) continue;
             js[n].cpu = i; js[n].kind = 'D'; n++;
@@ -719,6 +815,7 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     case BM_AS: case BM_PP: case BM_LP: case BM_EP:
         for (i = 0; i < ncpu; i++) {
             int sib = sibling_of(i), primary = sib < 0 || i < sib;
+            if (!on[i]) continue;
             if ((m == BM_PP && (!primary || is_e[i])) || (m == BM_LP && primary)) continue;
             if (m == BM_EP && !is_e[i]) continue;
             if (bench_cancelled()) break;
@@ -732,6 +829,8 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     case BM_DD: case BM_DW:
         for (i = 0; i < ncpu; i++) {
             int sib = sibling_of(i);
+            if (!on[i]) continue;
+            if (nc > 0 && sib >= 0 && (sib >= BURN_MAXCPU || !on[sib])) sib = -1;   /* (a sibling is always on the same CCD) */
             if (sib >= 0 && sib < i) continue;
             if (bench_cancelled()) break;
             js[0].cpu = i; js[1].cpu = sib < 0 ? i : sib;
@@ -753,11 +852,13 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     }
     memset(&c, 0, sizeof c);
     c.m = m; c.r = r; c.n = n; c.secs = secs;
+    snprintf(c.ran_on, sizeof c.ran_on, "%s", ran_on);   /* "" = whole CPU (no line) */
     c.note = bench_cancelled() ? "Stopped before the end - the CPUs not listed (and empty cells) were not measured" : NULL;
     {   /* 4.2.2: one Benchmark History line per run, like the other benchmarks; a run Stopped before any CPU was measured is no result (as for IPI Delay) */
         char params[96], res[400];
         double td = 0, tw = 0;
         snprintf(params, sizeof params, "mode=%s seconds=%g cpus=%d", mode_ids[m], secs, n);
+        bench_params_ccd(params, sizeof params, ccd);   /* " ccd=1" last, only on one CCD (96 bytes: always room) */
         cpu_hist_text(res, sizeof res, r, n, bench_cancelled());
         /* 4.3: the totals (D-19's rows "total DMIPS" / "total MWIPS"). A Stopped run's totals are partial sums: no rows at
            all (never saved - they would be a "last" far below the PC - and no comparison that reads like a slow PC) */
@@ -1407,10 +1508,11 @@ static void set_word(const char *s, const char *key, char *out, size_t n)
 }
 
 /* two Cache & Memory settings fields measured alike: the same threads, vector code, RAM write method and RAM block
-   size (mw= / mem= only appear when not the default); the run length (seconds=) does not change the bandwidth */
+   size (mw= / mem= only appear when not the default) and (4.3 Run on) the same CCD (ccd= only on one CCD: a CCD run never
+   counts for a whole-CPU run's usual, nor the other way round); the run length (seconds=) does not change the bandwidth */
 static int same_bw_settings(const char *a, const char *b)
 {
-    static const char *const keys[] = { "threads=", "code=", "mw=", "mem=" };
+    static const char *const keys[] = { "threads=", "code=", "mw=", "mem=", "ccd=" };
     char va[64], vb[64];
     size_t i;
     for (i = 0; i < sizeof keys / sizeof *keys; i++) {

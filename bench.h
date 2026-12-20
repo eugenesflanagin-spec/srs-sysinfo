@@ -25,6 +25,31 @@ double dhrystone_dmips(long runs, double *secs);
 /* run a benchmark mode for ~secs_per_cpu seconds per measurement; writes the result file and
    renders it into o (o may be NULL). Returns 0 ok, -1 nothing to run (e.g. no E-cores). */
 int bench_run(bench_mode m, double secs_per_cpu, srs_out *o);
+/* 4.3 (Task 31, spec F4): "Run on" one CCD of a two-CCD AMD chip, for the CPU Benchmark (here) and Cache & Memory
+   (cm_cfg.ccd, bench_cachemem.h). ccd: X3D_RUN_ALL (-1, x3d_cache.h) = the whole CPU, the default - exactly as before 4.3
+   (no pinning beyond each benchmark's own, the same settings string, no "Ran on" line); 0 / 1 = that CCD: only its CPUs are
+   used (one worker per CPU, so the thread count is at most that CCD's), each worker thread pins ITSELF to one of them
+   (sched_setaffinity of the calling thread: never another process, nothing system-wide, nothing to undo), the result says
+   "Ran on: CCD 0 (V-Cache)" (x3d_run_label) and the settings field of the history and the rows file ends in " ccd=0", so
+   a CCD run is only ever compared with runs on the same CCD (bench_cmp.c: never with whole-CPU or pre-4.3 lines; "your
+   usual" RAM speed: bench_mem_usual). A CCD this CPU does not have (settings copied from another PC), or any CCD on a CPU
+   without two CCDs, is refused before the run starts (nothing measured, nothing saved): "CCD 1 is not on this CPU ...". */
+typedef struct { int ccd; } bench_cpu_cfg;          /* the CPU Benchmark's options besides mode and seconds */
+void bench_cpu_cfg_default(bench_cpu_cfg *c);       /* ccd = X3D_RUN_ALL */
+/* bench_run with options (c NULL = the defaults; bench_run = this with the defaults). Also -1 = refused (Run on: the
+   sentence is in o) */
+int  bench_run_cfg(bench_mode m, double secs_per_cpu, const bench_cpu_cfg *c, srs_out *o);
+/* the check before a run (reads the CPU's L3 groups, x3d_read; honours SRS_TEST_SYSFS_ROOT with SRS_TESTING=1):
+   0 = whole CPU (ccd X3D_RUN_ALL: pin nothing, label ""); N > 0 = that CCD's online CPUs that this process may use,
+   ascending, at most max, in cpus, and label = "CCD 0 (V-Cache)"; -1 = refused, why = the sentence to show (plain words,
+   "CCD 1 is not on this CPU - ..."). label / why may be NULL. Changes nothing. */
+int  bench_ccd_cpus(int ccd, int *cpus, int max, char *label, size_t ln, char *why, size_t wn);
+/* append " ccd=N" (the last word of the settings) when one CCD was chosen (ccd >= 0); whole CPU leaves params as they are.
+   1 = done or nothing to do, 0 = no room (params unchanged: never a cut token) */
+int  bench_params_ccd(char *params, size_t n, int ccd);
+/* test hook (SRS_TESTING=1 only): SRS_TEST_BENCH_CCD=<n> stands for the CLI's choice until Task 33's --run-on: returns n
+   when ccd is X3D_RUN_ALL (nothing chosen), else ccd */
+int  bench_test_ccd(int ccd);
 int bench_ipi(int max_cpus, int rounds, srs_out *o);          /* core-to-core latency matrix */
 int bench_latency(long max_bytes, srs_out *o);                 /* memory latency by block size, on 4 KiB then on 2 MiB pages */
 /* Stop for the engines above and Crypto, which take no cancel argument: while *cancel is set they stop at the next
@@ -98,8 +123,8 @@ void bench_history_path(char *out, size_t n);
 /* 4.3 (spec 5.3, pure: reads only hist_path): "your usual" RAM write and copy bandwidth, in GB/s (1,000,000,000 bytes a
    second, whatever MB the runs used): the medians (3 or 5 rows: the middle one; 4: the mean of the middle two) over the
    last 5 Cache & Memory ("cachemem") lines of the file with mem_mts == mts, mb_bytes == mb_unit (1000000 or 1048576) and
-   the same bandwidth settings as `settings` (this run's settings field: threads=, code=, mw= and mem= must agree, a
-   missing mw= / mem= being the default; seconds= and the rest do not matter) that were not busy (other_cpu_pct >=
+   the same bandwidth settings as `settings` (this run's settings field: threads=, code=, mw=, mem= and (Run on) ccd= must
+   agree, a missing mw= / mem= being the default and a missing ccd= the whole CPU; seconds= and the rest do not matter) that were not busy (other_cpu_pct >=
    BUSY_TOTAL_WARN_PCT or busiest_core_pct >= BUSY_CORE_WARN_PCT; "-" = not busy), not STOPPED, not partial, not
    RAM-NOT-VALID, and measured both RAM write and copy (finite, under 10,000,000 GB/s). A line before 4.3 (5 columns) or
    a broken one is skipped. 1 = found (at least 3 such lines); 0 = no usual yet (the outputs are not touched). */
