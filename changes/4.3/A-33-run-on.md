@@ -28,7 +28,9 @@ Uses F's helpers (`x3d_read`, `x3d_run_choices`, `x3d_run_parse`, Task 30) and C
   - Usage lines, `bench --help`, `cachemem --help` and the main help name the option.
 - **Window** (`gui_gtk.c`): a **Run on** drop-down beside the other controls of the CPU Benchmark and Cache & Memory
   pages, with `x3d_run_choices`' labels ("whole CPU", "CCD 0 (V-Cache)", "CCD 1"). The CPU is read once, when the page is
-  built (`x3d_read`; nothing more on the GTK thread then); a CCD SRS may not use (taskset, a cgroup) is refused when Run
+  built (`x3d_read`: small kernel-file reads of /sys, plus /proc/cpuinfo on chips with two L3 caches, on the GTK
+  thread; nothing more then); pressing Run with a CCD chosen calls `bench_ccd_cpus` on the GTK thread (the same small
+  reads, and the process's CPU affinity); a CCD SRS may not use (taskset, a cgroup) is refused when Run
   is pressed. Shown only when `x3d_run_choices` > 0; a hidden choice always runs on the whole CPU, whatever SRSDEF.ini
   says (a file copied from another PC cannot block every run).
   - Kept per page in SRSDEF.ini: `Benchmark Run On` / `Cache Memory Run On` = `all` / `ccd0` / `ccd1`. Changing it
@@ -61,10 +63,16 @@ Uses F's helpers (`x3d_read`, `x3d_run_choices`, `x3d_run_parse`, Task 30) and C
 - `tests/bootcheck-gui-test.sh` (`make test-bootcheck`): the CPU Benchmark and Cache & Memory tabs on the one-CCD and
   Intel trees (no Run on; with a saved `ccd1` from another PC too) and on the two-CCD tree (whole CPU | CCD 0 (V-Cache) |
   CCD 1, whole CPU chosen, SRSDEF.ini untouched); `SRS_TEST_RUNON_PICK=2` (SRS_TESTING=1 only) picks CCD 1 through the
-  drop-down: only its key is written (Theme kept, no key of a full save), and it comes back at the next opening. (No
-  Run is pressed: the window's refusal path - "Not started: <why>" - is not driven by a test; the CLI test covers the
-  same engine check.) The
+  drop-down: only its key is written (Theme kept, no key of a full save), and it comes back at the next opening. (Run
+  is pressed in the fix-round-1 cases below.) The
   tab dump (`SRS_TEST_TAB_DUMP`) has a `runon=` line on these two pages only.
+- Fix round 1: `tests/bootcheck-gui-test.sh` presses Run on Cache & Memory (the existing `SRS_TEST_BENCH_AUTO` hook, 0.2 s,
+  1 thread) with `Cache Memory Run On=ccd1` saved on the two-CCD tree: under `taskset -c 0-3` the status line and the
+  `SRS-TEST: bench run-on not started` line say "Not started: SRS may not use the CPUs of CCD 1 ..." and nothing runs;
+  unrestricted it finishes with "Ran on: CCD 1", ` ccd=1` in the history and every pinned thread on CCD 1.
+  `tests/run-on-cli-test.sh`: `taskset -c 0-7 ... --run-on ccd1 --yes` for bench and cachemem (exit 1, the sentence, no
+  "could not allocate", no result, no history line); the stopped CPU Benchmark run's exit 1 asserted; question-only
+  checks for modes pc and dd (count and time follow CCD 1), so a change in bench_ask_text's wording fails a test.
 
 ### Notes
 

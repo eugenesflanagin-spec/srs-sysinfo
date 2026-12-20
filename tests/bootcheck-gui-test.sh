@@ -471,6 +471,46 @@ for pg in benchmark:Benchmark cache-memory:Cache\ Memory; do
     has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=2' && ok "  ... and comes back at the next opening" || bad "$item saved: $(grep '^runon=' "$DUMP")"
 done
 
+echo "== Task 33 fix round 1: Run pressed on Cache & Memory with CCD 1 saved (the made-up two-CCD tree)"
+# benchauto TAG PREFIX: srs-gui opens Cache & Memory (SRS_OPEN=cachemem) with "Cache Memory Run On=ccd1" saved; the existing
+# SRS_TEST_BENCH_AUTO hook sets the smallest settings (0.2 s a test, 1 thread), presses Run and answers the question Yes;
+# srs-gui is ended once its log says the run ended or did not start. PREFIX (e.g. "taskset -c 0-3") runs before srs-gui.
+# A quiet made-up /proc for the busy figures; pinned threads write their CPU list to $AFF (SRS_TEST_BENCH_AFFINITY_DUMP).
+benchauto() {
+    local tag=$1 pre=$2
+    fresh "ba-$tag"; printf '[SRSDEF]\nTheme=Light\nCache Memory Run On=ccd1\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    LOG=$TMP/ba-$tag.log AFF=$TMP/ba-$tag.aff; rm -f "$LOG" "$AFF"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" SRS_TEST_BUSY_PROC="$SRC/tests/busy_fixtures/quiet" \
+        SRS_TEST_BENCH_AFFINITY_DUMP="$AFF" SRS_TEST_TERMS_ANSWER=agree SRS_TEST_BENCH_AUTO=cachemem,0.2,1,0 SRS_OPEN=cachemem \
+        timeout 150 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
+            $2 nice -n 19 "$0" >"$1" 2>&1 & g=$!
+            for i in $(seq 1 240); do grep -qE "SRS-TEST: bench .*(done|not started)" "$1" && break; kill -0 $g 2>/dev/null || break; sleep 0.5; done
+            kill $g 2>/dev/null; wait $g 2>/dev/null; exit 0' "$GUI" "$LOG" "$pre"
+    [ -s "$LOG" ] || { bad "benchauto $tag: no log"; : >"$LOG"; }
+    grep -q 'SRS-TEST: bench cachemem run pressed' "$LOG" || bad "benchauto $tag: Run was not pressed: $(grep SRS-TEST "$LOG" | tail -3)"
+    srs_glib_check "$LOG" "benchauto $tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+}
+CM_TXT() { cat "$XDG_CACHE_HOME/srs/bench-cachemem.txt" 2>/dev/null; }
+REFUSE='Not started: SRS may not use the CPUs of CCD 1 (taskset or a cgroup keeps it off them). Run it on the whole CPU.'
+benchauto taskset "taskset -c 0-3"
+grep -qxF "SRS-TEST: bench run-on not started status=$REFUSE" "$LOG" && ok "under taskset -c 0-3: '$REFUSE' (status line and the SRS-TEST line)" \
+    || bad "taskset: $(grep SRS-TEST "$LOG" | tail -3)"
+! grep -q 'SRS-TEST: bench cachemem done' "$LOG" && [ -z "$(CM_TXT)" ] && [ ! -e "$AFF" ] && ok "  ... nothing ran: no worker, no result file, nothing pinned" \
+    || bad "  ... something ran: $(grep SRS-TEST "$LOG" | tail -2)"
+if python3 -I -c 'import os, sys; sys.exit(not {8,9,10,11,12,13,14,15,24,25,26,27,28,29,30} & os.sched_getaffinity(0))'; then
+    benchauto run ""
+    grep -qF 'SRS-TEST: bench cachemem done stopped=0 rc=0 run=1 status=Finished' "$LOG" && ok "unrestricted: the run finished ($(grep -o 'done.*' "$LOG" | tail -1))" \
+        || bad "run: $(grep SRS-TEST "$LOG" | tail -3)"
+    CM_TXT | grep -qx 'Ran on: CCD 1' && ok "  ... the result says 'Ran on: CCD 1' (bench-cachemem.txt)" || bad "  ... result: $(CM_TXT | head -12 | tr '\n' '|')"
+    tail -1 "$XDG_CACHE_HOME/srs/bench-history.tsv" 2>/dev/null | cut -f3 | grep -q ' ccd=1$' && ok "  ... history settings end in ' ccd=1'" \
+        || bad "  ... history: $(tail -1 "$XDG_CACHE_HOME/srs/bench-history.tsv" 2>/dev/null)"
+    aff=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$AFF" 2>/dev/null | sort -un | tr '\n' ' ')
+    [ -n "$aff" ] && [ -z "$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$AFF" | grep -vxE '8|9|1[0-5]|2[4-9]|30')" ] \
+        && ok "  ... every pinned thread on one CPU of CCD 1 (8-15,24-30): $aff" || bad "  ... pinned: '$aff'"
+else
+    echo "  skip  this runner may not use any CPU of CCD 1 of the made-up tree (8-15,24-30)"
+fi
+
 [ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 
 srs_rt_check && nok=$((nok + 1)) || { bad "the real runtime folder changed"; }

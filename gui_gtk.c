@@ -22,7 +22,8 @@
 #include "bench.h"
 #include "bench_cachemem.h"
 #include "x3d_cache.h"   /* 4.3 Task 33: Run on (x3d_read, x3d_run_choices) */
-/* cli.c (4.3 Task 33): the CPU Benchmark's start question for a run on one CCD - its thread count and time follow that CCD */
+/* cli.c (4.3 Task 33): the CPU Benchmark's start question for a run on one CCD - its thread count and time follow that CCD.
+   A stop-gap: this prototype and the function go away once stream C's bench_ask gets a CCD field (requested). */
 void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn);
 #include "bench_os.h"
 #include "bench_compute.h"

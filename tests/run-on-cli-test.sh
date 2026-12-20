@@ -138,10 +138,56 @@ else
     SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 "$BIN" bench as --seconds 0.1 --run-on ccd1 --yes >|"$TMP/b1" 2>&1; rc=$?
     s=$(tail -1 "$H" | cut -f3)
     # (exit 1: SRS_TEST_BENCH_STOP_ROWS stops the run after one CPU, which the CPU Benchmark reports as Stopped)
-    grep -qx 'Ran on: CCD 1' "$TMP/b1" && [[ "$s" == "mode=benchmark-as seconds=0.1 cpus=1 ccd=1" ]] \
+    [ $rc = 1 ] && grep -qx 'Ran on: CCD 1' "$TMP/b1" && [[ "$s" == "mode=benchmark-as seconds=0.1 cpus=1 ccd=1" ]] \
         && ok "bench as --run-on ccd1: 'Ran on: CCD 1', settings '$s' (exit $rc: stopped after one CPU)" || { bad "bench as --run-on ccd1: exit $rc, settings '$s'"; sed 's/^/        /' "$TMP/b1"; }
     cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$DUMP" 2>/dev/null | sort -u | tr '\n' ' ')
     [ "$cpus" = "8 " ] && ok "the CPU Benchmark's one measured thread was pinned to CPU 8 (CCD 1's first)" || { bad "pinned threads: '$cpus'"; cat "$DUMP" 2>/dev/null | sed 's/^/        /'; }
+fi
+
+echo "== a CCD this process may not use (taskset -c 0-7 keeps it off CCD 1's CPUs 8-15,24-30): exit 1, nothing ran"
+if ! command -v taskset >/dev/null; then bad "no taskset on this runner"
+elif ! python3 -I -c 'import os, sys; sys.exit(not set(range(8)) <= os.sched_getaffinity(0))'; then
+    echo "  skip  this runner may not use CPUs 0-7 itself"
+else
+    for cmd in "bench as" "${CM[*]}"; do
+        n0=$(nhist); rm -f "$DUMP" "$C" "$HOME/.cache/srs/bench-benchmark-as.txt"
+        before=$(ls -l --time-style=+%s.%N "$HOME/.cache/srs" 2>/dev/null | md5sum)
+        # shellcheck disable=SC2086
+        SRS_TEST_SYSFS_ROOT=$T2 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP SRS_TEST_BENCH_STOP_ROWS=1 taskset -c 0-7 "$BIN" $cmd --run-on ccd1 --yes >|"$TMP/ts" 2>&1; rc=$?
+        [ $rc = 1 ] && grep -qF 'SRS may not use the CPUs of CCD 1 (taskset or a cgroup keeps it off them). Run it on the whole CPU.' "$TMP/ts" \
+            && ! grep -q 'could not allocate' "$TMP/ts" && ! grep -q 'Ran on' "$TMP/ts" && [ ! -e "$DUMP" ] && [ ! -e "$C" ] && [ ! -e "$HOME/.cache/srs/bench-benchmark-as.txt" ] && [ "$(nhist)" = "$n0" ] \
+            && [ "$(ls -l --time-style=+%s.%N "$HOME/.cache/srs" 2>/dev/null | md5sum)" = "$before" ] \
+            && ok "${cmd%% *} --run-on ccd1 under taskset -c 0-7: exit 1, 'SRS may not use the CPUs of CCD 1', no result, no history line, nothing pinned" \
+            || { bad "${cmd%% *} under taskset: exit $rc"; sed 's/^/        /' "$TMP/ts"; }
+    done
+fi
+
+echo "== the question only (no --yes, stdin not a terminal: nothing runs) for modes pc and dd: count and time follow CCD 1"
+# expected values from the whole-CPU question on the same runner: pc keeps the CCD's share of the physical cores and the
+# same time (all at once); dd takes all of CCD 1's k threads and one core (two threads) at a time: time = cores x 2 x 1 s + 0.5
+q() { "$BIN" bench "$1" --seconds 1 ${2:+--run-on $2} </dev/null 2>&1 | tr '\n' ' ' | sed 's/  */ /g'; }
+if [ "$k" -gt 0 ]; then
+    for m in pc dd; do
+        SRS_TEST_SYSFS_ROOT=$T2 q $m >|"$TMP/qw"; SRS_TEST_SYSFS_ROOT=$T2 q $m ccd1 >|"$TMP/qc"
+        want=$(python3 -I - "$m" "$k" "$TMP/qw" <<'PY'
+import os, re, sys
+m, k, w = sys.argv[1], int(sys.argv[2]), open(sys.argv[3]).read()
+n = int(re.search(r" on (\d+) CPU thread", w).group(1)); ncpu = os.cpu_count()
+nk = k if n >= ncpu else max(1, (n * k + ncpu // 2) // ncpu)
+if m == "pc":
+    t = re.search(r"per measurement: (.*?)\. ", w).group(1)
+else:
+    cores = (k + 1) // 2 if "two halves of one core" in w else k
+    s = cores * 2 * 1.0 + 0.5
+    t = "under a second" if s < 1 else "about a second" if s < 1.5 else "about %.0f seconds" % s if s < 90 else "about %.0f minutes" % (s / 60)
+print("on %d CPU thread%s of CCD 1, 1.0 s per measurement: %s." % (nk, "" if nk == 1 else "s", t))
+PY
+)
+        grep -qF "$want" "$TMP/qc" && grep -qF 'not started' "$TMP/qc" && ok "bench $m --run-on ccd1, the question: '$want'" \
+            || { bad "bench $m question, want '$want':"; sed 's/^/        /' "$TMP/qc"; }
+    done
+else
+    echo "  skip  this runner may not use any CPU of CCD 1 (8-15,24-30)"
 fi
 
 echo "== cpu checks: the last warning is kept whole (Task 17: a joined warning may be longer than 200 characters)"

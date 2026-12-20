@@ -1705,7 +1705,9 @@ static void runon_time(double s, char *b, size_t n)   /* bench.c's ask_time: the
    CPU's threads; on one CCD only k CPU threads (bench_ccd_cpus' count) take part, so the count and the time follow that
    CCD: "on 8 CPU threads of CCD 1, ...". A mode that keeps only some CPUs (physical / logical cores) keeps the same share
    of the CCD (two-CCD chips have the same CPUs on both CCDs). Changes body in place; a text this does not recognise gets
-   a sentence added instead. Shared with the window (gui_gtk.c). */
+   a sentence added instead. Shared with the window (gui_gtk.c). Stop-gap: this function (and its hand-written prototype in
+   gui_gtk.c) goes away once stream C's bench_ask gets a CCD field and bench_ask_text counts that CCD itself (requested,
+   Task 33); tests/run-on-cli-test.sh checks its result for modes as, pc and dd. */
 void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn)
 {
     char out[2400], t[64], *p = body, *q, *e;
