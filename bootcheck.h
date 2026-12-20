@@ -63,7 +63,7 @@ const char *bc_short(const char *key);  /* the short names below */
 /* bc_short: mem.fclk FCLK, mem.uclk UCLK, mem.mclk MCLK, mem.mts "memory speed", mem.ratio "UCLK:MCLK", mem.expo EXPO,
  * mem.timing.* "memory timings", mem.interleave interleaving, mem.dimms DIMMs, cpu.co.* CO, cpu.pbo.* PBO, cpu.eclk eCLK,
  * cpu.boost boost, cpu.fmax Fmax, cpu.epp EPP, cpu.pstate_driver "CPU driver", gpu*.od.* "GPU tuning", gpu*.power_cap_w
- * "GPU power limit", gpu*.vbios VBIOS, bios.* BIOS, board board, cpu.model CPU. Any other key (the software items, an
+ * "GPU power limit", gpu*.vbios VBIOS, bios.* BIOS, board board, cpu.model CPU, os.x3d_mode "X3D switch". Any other key (the software items, an
  * unknown key) gives the key itself; NULL gives "". Never NULL. */
 int  bc_due(const bc_snap *now, const bc_diffs *vs_good, const bc_opts *o, bc_diffs *due);
 int  bc_end_due(const bc_snap *now, const bc_opts *o);  /* the ending notifies and was not notified for this boot */

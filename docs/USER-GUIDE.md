@@ -7689,7 +7689,8 @@ emulator, a build using one thread), the warning names it instead (4.3), in the 
 program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower" - the same
 rule as the benchmarks ([9.10.2](#9102-another-program-was-busy-43)). It is measured from the check's start to the end of
 its last load, so it comes when the check ends; the result in plain words then says "amiberry kept one core 58 % busy
-during this check, so these numbers are lower than they should be. Run it again when the PC is idle." SRS's own programs
+during this check, so these numbers are lower than they should be. Run it again when the PC is idle." (a program whose
+threads together used more than one core reads "kept 1.8 cores busy"). SRS's own programs
 and the kernel's own threads never count. Several warnings together are joined with "; ", each kept whole. **Save result** writes
 `~/.cache/srs/cpu-check-*.txt`; **Copy result** copies the table (masked by Options > Redact).
 

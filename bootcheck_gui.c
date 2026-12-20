@@ -26,12 +26,7 @@
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
 #include "gpu_tune.h"   /* gtune_badge_pci: the card-name list loaded first (bootcheck_page_new) */
-/* bootcheck.h names a FUNCTION bc_dirs, burner_card.h (through gpu_tune.h) a TYPE bc_dirs: the function is declared under
-   another C name with its link name, as cli.c does, so both headers can be included here */
-int bcg_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
-#define bc_dirs bcg_state_dirs
 #include "bootcheck_gui.h"
-#undef bc_dirs
 #include "explain.h"
 #include "sec.h"
 

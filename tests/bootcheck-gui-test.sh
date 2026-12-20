@@ -15,8 +15,8 @@
 # words; srs-root's data coming after the page was read (the button stores it; no note to press again); the last warnings
 # with their identifiers hidden (a made-up UUID and MAC, and this PC's own host name, written into the scratch fixture at
 # run time only); the classic view without --gui-new (what the notification starts); identifiers hidden (the command
-# line's UUID), never a boot ID. At the end it runs tests/bench-colour-gui-test.sh (4.3 Task 33b: a benchmark result keeps
-# its colours in the window; two short Cache & Memory runs).
+# line's UUID), never a boot ID. (The benchmark colours have their own target:
+# make test-bench-colour, tests/bench-colour-gui-test.sh.)
 #
 # SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
 # folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
@@ -511,11 +511,6 @@ if python3 -I -c 'import os, sys; sys.exit(not {8,9,10,11,12,13,14,15,24,25,26,2
 else
     echo "  skip  this runner may not use any CPU of CCD 1 of the made-up tree (8-15,24-30)"
 fi
-
-echo "== Task 33b: a benchmark result keeps its colours in the window (tests/bench-colour-gui-test.sh)"
-if "$SRC/tests/bench-colour-gui-test.sh" "$GUI" >"$TMP/bench-colour.out" 2>&1; then ok "bench-colour-gui-test: $(tail -1 "$TMP/bench-colour.out")"
-else bad "bench-colour-gui-test: $(tail -1 "$TMP/bench-colour.out")"; fi
-sed 's/^/    /' "$TMP/bench-colour.out"
 
 [ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 

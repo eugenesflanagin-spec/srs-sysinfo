@@ -352,7 +352,8 @@ const char *const *srs_runenv_sandbox_limits(void)
         "Run as root (srs-root) is not available: a sandbox has no administrator prompt. The root-only details cannot be "
         "collected here: SMART drive health, memory SPD, DMI serial numbers, MSRs, ACPI table copies, the kernel log",
         "If a normal install of SRS collected them before, they are shown from that copy (~/.cache/srs/root), as old as it is",
-        "Refresh root data at boot, Start with the desktop and the tray icon are not available from inside the sandbox",
+        "Refresh root data at boot, Check each boot and tell me what changed, Start with the desktop and the tray icon are not "
+        "available from inside the sandbox",
         "The Overview cannot check the free space of the system disk, and drive health only from such an older copy",
         "Device lists that come from the system's device database (udev): Devices, Device properties and the like are empty; "
         "the PCI, USB, sensor, drive and graphics pages read the kernel directly and are complete",
@@ -372,7 +373,8 @@ const char *const *srs_runenv_sandbox_limits(void)
         "Processes: The Big Top and the Performance tab can show the PC's processes but cannot stop or change them",
         "Run as root (srs-root) is not available: a strict snap has no administrator prompt. The root-only details stay empty: "
         "SMART drive health, memory SPD, DMI serial numbers, MSRs, ACPI table copies, the kernel log",
-        "Refresh root data at boot and Start with the desktop are not available from inside the snap",
+        "Refresh root data at boot, Check each boot and tell me what changed and Start with the desktop are not available from "
+        "inside the snap",
         "The Overview cannot check drive health (SMART)",
         "A reading whose snap interface is not connected stays empty: snap connections srs-sysinfo",
         "Helper programs of the system (sensors, smartctl, dmidecode, lsusb, iw, nmcli, vulkaninfo, clinfo, inxi, ...) are not "

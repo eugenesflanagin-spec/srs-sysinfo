@@ -27,6 +27,7 @@ umask 022
 GATES=(check-licence check-items check-guide test-power test-packaging test-reports cpu-cli test-cpu-see test-search
        test-bootcheck test-bootend test-busy test-bench-cmp)   # 4.3: Boot Check, the last start-up, busy PC, vs last / best
 GATES+=(test-x3d)   # 4.3 F: the X3D V-Cache panel, where interrupts land, AOD detection
+GATES+=(test-bench-colour)   # 4.3: a benchmark result keeps its colours in the window
 METAINFO=packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }

@@ -421,12 +421,14 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreeme
     && ok "--setup --accept-agreement=1: the drop-in now adds the CAP_SYS_ADMIN line (no capset: nothing drops the capability any more), reload and restart" || { bad "setup drop-in (agreement): exit $rc"; cat "$TMP/su"; cat "$DROP"; }
 n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$' "$DROP")
 [ "$n" = 0 ] && ok "  ... it holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
-grep -q "^# TRIPWIRE: the unit holds CAP_SYS_ADMIN (4.2.2, with or without this file), so NEVER add @mount (or any mount-related" "$DROP" && grep -q "or SystemCallFilter=~@keyring open_tree lines" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount or open_tree, never drop RestrictNamespaces=, ~@privileged or ~@keyring open_tree)" || bad "no TRIPWIRE in the drop-in"
+grep -q "^# TRIPWIRE: the unit holds CAP_SYS_ADMIN (4.2.2, with or without this file), so NEVER add @mount (or any mount-related" "$DROP" && grep -q "SystemCallFilter=~@keyring open_tree or (4.3) SystemCallFilter=~setns unshare io_uring_setup ... lines" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount or open_tree, never drop RestrictNamespaces=, ~@privileged, ~@keyring open_tree or the 4.3 ~setns unshare io_uring_... line)" || bad "no TRIPWIRE in the drop-in"
 U=$HERE/../srs-burnerd.service.in
 grep -qx 'RestrictNamespaces=yes' "$U" && grep -qx 'SystemCallFilter=~@privileged @resources' "$U" && grep -qx 'SystemCallFilter=@system-service' "$U" \
     && grep -qx 'SystemCallFilter=~@keyring open_tree' "$U" && grep -q "NEVER remove the SystemCallFilter=~@privileged or ~@keyring open_tree lines" "$U" \
+    && grep -qx 'SystemCallFilter=~setns unshare io_uring_setup io_uring_enter io_uring_register userfaultfd process_vm_readv process_vm_writev name_to_handle_at' "$U" \
+    && grep -q "or the fourth line (~setns unshare io_uring_setup ...), and NEVER remove RestrictNamespaces=yes" "$U" \
     && ! grep -E '^SystemCallFilter=' "$U" | grep -q '@mount' && grep -q "^# TRIPWIRE: this unit holds CAP_SYS_ADMIN" "$U" && grep -q "NEVER add @mount" "$U" \
-    && ok "the unit keeps the lines CAP_SYS_ADMIN's sandbox depends on (RestrictNamespaces=yes, ~@privileged, ~@keyring open_tree, no @mount) and its TRIPWIRE says so" || bad "the unit's TRIPWIRE lines"
+    && ok "the unit keeps the lines CAP_SYS_ADMIN's sandbox depends on (RestrictNamespaces=yes, ~@privileged, ~@keyring open_tree, the 4.3 ~setns unshare io_uring_... line, no @mount) and its TRIPWIRE says so" || bad "the unit's TRIPWIRE lines"
 if command -v systemd-analyze >/dev/null; then   # the unit with the drop-in, parsed (nothing is installed or started)
     mkdir -p "$TMP/unit/srs"; printf '#!/bin/sh\nexit 0\n' >"$TMP/unit/srs/srs-burnerd"; chmod 755 "$TMP/unit/srs/srs-burnerd"
     sed "s|@LIBDIR@|$TMP/unit|g" "$HERE/../srs-burnerd.service.in" >"$TMP/unit/srs-burnerd.service"; cp "$HERE/../srs-burnerd.socket" "$TMP/unit/"

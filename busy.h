@@ -1,6 +1,7 @@
 /* busy.h - another program was busy during a benchmark or check (SRS 4.3): which program, how much of one core and of the
  * whole CPU, from /proc read as the user (at most one /proc/stat read per BUSY_SAMPLE_MS, one /proc scan at the start and
- * at the end of a run). Kernel threads, SRS itself and its children never count as "another program". Read only.
+ * at the end of a run). Kernel threads are never named as "another program" (their time is part of a CPU run's total); SRS itself and its
+ * children never count. Read only.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_BUSY_H

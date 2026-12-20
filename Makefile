@@ -45,7 +45,7 @@ SECHDRS   += gpu_energy.h sensor_log.h
 # 4.3: Boot Check (bootcheck_*.c), how the last start-up ended (bootend.c), the busy-PC sampler (busy.c), vs last / vs best
 # (bench_cmp.c). Task 1 made them stubs with the shared headers; streams A - D fill them in without editing this file
 SECS      += bootcheck_snap.c bootcheck_state.c bootcheck_collect.c bootcheck_il.c bootcheck_render.c bootend.c busy.c bench_cmp.c
-SECHDRS   += bootcheck.h bootend.h busy.h bench_cmp.h
+SECHDRS   += bootcheck.h bootcheck_share.h bootend.h busy.h bench_cmp.h
 # 4.3 streams: stream F/G append their new .c files here (Tasks 24/30/34/37), never to individual link lines.
 # T43LIB is the 4.3 report-engine files plus the readers their code links against (reset_hist.c and what it reads with).
 # Every hand-listed test link below that names a file a 4.3 stream changes (bench*.c, cpu_checks.c, cycler.c, core_test.c,
@@ -58,7 +58,7 @@ SECHDRS   += bootcheck.h bootend.h busy.h bench_cmp.h
 # (bench_build_tag) itself: hand those in from the caller, or keep them in functions those tests never reach
 T43LIB    := bootcheck_snap.c bootcheck_state.c bootcheck_collect.c bootcheck_il.c bootcheck_render.c bootend.c busy.c bench_cmp.c \
              reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c runenv.c
-T43HDRS   := bootcheck.h bootend.h busy.h bench_cmp.h reset_hist.h mce_monitor.h mce_watch.h explain.h explain_data.inc cpu_topo.h tjson.h runenv.h
+T43HDRS   := bootcheck.h bootcheck_share.h bootend.h busy.h bench_cmp.h reset_hist.h mce_monitor.h mce_watch.h explain.h explain_data.inc cpu_topo.h tjson.h runenv.h
 # 4.3 F (Task 24): the X3D V-Cache panel, where interrupts land, AOD detection. In SECS and in T43LIB, because C's hooks
 # (Task 29) call irq_map.c / x3d_cache.c from cycler.c and the CPU checks, whose test links use T43LIB
 SECS      += x3d_cache.c irq_map.c aod.c
@@ -987,7 +987,7 @@ test-slc-gui: native
 # engine ($(CORE) plat_posix.c $(SECS), cli.c's main left out with SRS_NO_MAIN) under ASan + UBSan, so a stream may call any
 # function of SECS without changing a link line. The units run from the repository root with SRS_BURNERD_SOCKET pointing at
 # nothing (never the real GPU / CPU service) and FAKE_SYSFS_SO naming the made-up sysfs shim (bootcheck-unit also gets
-# FAKE_NOTIFYD). The test scripts run only once they exist; each is called as
+# FAKE_NOTIFYD). A missing test script fails its target; each is called as
 #   SCRIPT SYSREPORT-SEARCH SRS-GUI   (tests/busy-bench-test.sh: SCRIPT SYSREPORT-SEARCH)
 # with SRS_BURNERD_SOCKET and FAKE_SYSFS_SO in the environment (the Boot Check scripts also FAKE_NOTIFYD:
 # tests/fake_notifyd.c, a stand-in notification daemon), all paths absolute. make test-asan also runs
@@ -1002,17 +1002,24 @@ T43LINK  = $(CC) $(WFLAGS) $(TESTSAN) $(LINUX) $(CPPFLAGS) -I. -DSRS_NO_MAIN -ff
 T43BOOTCHECK := tests/bootcheck-cli-test.sh tests/srs-root-bootcheck-test.sh tests/bootcheck-notify-test.sh tests/bootcheck-gui-test.sh
 test-bootcheck: native $(DIST)/test/bootcheck-unit $(DIST)/test/fake-notifyd $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(T43NOTIFYD) $(DIST)/test/bootcheck-unit
-	@for t in $(T43BOOTCHECK); do [ -f $$t ] || { echo "== $$t (not written yet)"; continue; }; echo "== $$t"; \
+	@for t in $(T43BOOTCHECK); do [ -f $$t ] || { echo "MISSING test script: $$t"; exit 1; }; echo "== $$t"; \
 	    $(T43ENV) $(T43NOTIFYD) $$t $(abspath $(NATIVE)/sysreport-search) $(abspath $(NATIVE)/srs-gui) || exit 1; done
+	@t=tests/run-on-cli-test.sh; [ -f $$t ] || { echo "MISSING test script: $$t"; exit 1; }; echo "== $$t"; \
+	    $(T43ENV) $$t $(abspath $(NATIVE)/sysreport-search)
+# 4.3 (Task 33b): a benchmark result keeps its colours in the window (tests/bench-colour-gui-test.sh, under Xvfb: two Cache &
+# Memory runs at the smallest settings, one thread, 0.2 s a test, nice 19, on the made-up two-CCD tree)
+test-bench-colour: native $(DIST)/test/fake-sysfs.so
+	@t=tests/bench-colour-gui-test.sh; [ -f $$t ] || { echo "MISSING test script: $$t"; exit 1; }; echo "== $$t"; \
+	    $(T43ENV) $$t $(abspath $(NATIVE)/srs-gui)
 test-bootend: $(DIST)/test/bootend-unit $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(DIST)/test/bootend-unit
 test-busy: $(DIST)/test/busy-unit $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(DIST)/test/busy-unit
-	@t=tests/busy-bench-test.sh; [ -f $$t ] || { echo "== $$t (not written yet)"; exit 0; }; echo "== $$t"; \
+	@t=tests/busy-bench-test.sh; [ -f $$t ] || { echo "MISSING test script: $$t"; exit 1; }; echo "== $$t"; \
 	    $(T43ENV) $$t $(abspath $(NATIVE)/sysreport-search)
 test-bench-cmp: $(DIST)/test/bench-cmp-unit $(DIST)/test/fake-sysfs.so
 	$(T43UNIT) $(DIST)/test/bench-cmp-unit
-.PHONY: test-bootcheck test-bootend test-busy test-bench-cmp
+.PHONY: test-bootcheck test-bootend test-busy test-bench-cmp test-bench-colour
 $(DIST)/test/bootcheck-unit: tests/bootcheck_unit.c $(T43DEPS)
 	@mkdir -p $(@D)
 	$(T43LINK)

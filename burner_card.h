@@ -140,16 +140,16 @@ int bc_pci_ok(const char *s);
 /* srs-burnerd's writer: the card's device folder (the /sys/devices/... folder that /sys/class/drm/cardN/device points
    to, resolved ONCE) and its hwmon folder, held open (O_PATH), so every later read and write goes through them
    (openat, no link followed) and never re-resolves a path. -1 = not open */
-typedef struct { int dev, hw; } bc_dirs;
-int  bc_open_dirs(const char *root, const bc_card *c, bc_dirs *d);   /* 0 = open */
-void bc_close_dirs(bc_dirs *d);
+typedef struct { int dev, hw; } bc_card_dirs;
+int  bc_open_dirs(const char *root, const bc_card *c, bc_card_dirs *d);   /* 0 = open */
+void bc_close_dirs(bc_card_dirs *d);
 /* the card read again through the open folders: its ids and PCI address, its sleep state and, when awake, the
    OverDrive table and the power limit (c->card, c->driver, c->vendor and c->hwmon are kept). 0 = read */
-int  bc_read_dirs(const bc_dirs *d, bc_card *c);
+int  bc_read_dirs(const bc_card_dirs *d, bc_card *c);
 /* for a write: anything but "active" counts as asleep - powered down, on the way down or up ("suspended",
    "suspending", "resuming"), and also a state the kernel does not give ("unsupported", "error") or a file that cannot
    be read: a write is made only to a card the kernel says is awake */
-int  bc_dirs_asleep(const bc_dirs *d);
+int  bc_dirs_asleep(const bc_card_dirs *d);
 
 /* the card's OverDrive fan settings, gpu_od/fan_ctrl/<name> (amdgpu_pm.c; SMU 13 / 14 cards with the fan feature).
    They are part of the same driver table as pp_od_clk_voltage: amdgpu shows the STAGED values there, and a commit
@@ -167,7 +167,7 @@ typedef struct {
 } bc_fan;
 /* every fan file, read through the card's held-open folder (no link followed); a card that is not awake is not read
    (every file then counts as unreadable) */
-void bc_read_fan(const bc_dirs *d, bc_fan *f);
+void bc_read_fan(const bc_card_dirs *d, bc_fan *f);
 /* 3.0, owner F4: a systemd unit file UNIT is there (under /etc, /run, /usr/lib or /lib systemd/system) or enabled (a link in
    a *.wants folder). 1 = yes */
 int bc_unit_there(const char *root, const char *unit);

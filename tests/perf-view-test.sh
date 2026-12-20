@@ -23,7 +23,7 @@ trap 'rm -rf "$TMP"' EXIT
 . "$PWD/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 CC=/usr/bin/gcc   # full path, like the Makefile (/opt/aocc/bin shadows gcc here; $CC may be clang)
 FLAGS="-std=c11 -Wall -Wextra -Werror -Wno-format-truncation -O2 -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I."
-DATA="perf_data.c cpu_clock.c power_src.c power_model.c gpu_energy.c gpu_top.c gpu_top_amd.c gpu_top_nvml.c lists.c plat_posix.c cpu_hwread_client.c cpu_hwread.c tjson.c runenv.c sec_core.c tests/pd_bd_stub.c"
+DATA="perf_data.c cpu_clock.c power_src.c power_model.c gpu_energy.c gpu_top.c gpu_top_amd.c gpu_top_nvml.c lists.c plat_posix.c cpu_hwread_client.c cpu_hwread.c tjson.c runenv.c sec_core.c pcie_pm.c tests/pd_bd_stub.c"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }

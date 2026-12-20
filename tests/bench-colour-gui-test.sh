@@ -4,7 +4,7 @@
 # black. srs-gui opens Cache & Memory (SRS_OPEN=cachemem); the SRS_TEST_BENCH_AUTO hook sets the smallest settings (0.2 s a
 # test, 1 thread), presses Run and answers the question Yes; with SRS_TESTING=1, SRS_TEST_BENCH_VIEW_DUMP gets the result
 # view's text with each run of text after its colour ("{teal,b,m}Compared with earlier runs"). Two runs on one scratch
-# home: the second has a vs last value. Run by tests/bootcheck-gui-test.sh (make test-bootcheck), or by hand:
+# home: the second has a vs last value. Run by make test-bench-colour, or by hand:
 #
 #   tests/bench-colour-gui-test.sh SRS-GUI      (an absolute or relative path)
 #

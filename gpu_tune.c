@@ -1673,7 +1673,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, u->pci)) g = &cards[i];
     if (!g) { fprintf(stderr, "burner plan: the card at PCI %s could not be read again\n", u->pci); free(st); return 2; }
     {   /* the service's own sleep test for a write: only "active" counts as awake (also unreadable = asleep) */
-        bc_dirs d;
+        bc_card_dirs d;
         if (bc_open_dirs(t_root(), g, &d)) g->asleep = 1;
         else { if (bc_dirs_asleep(&d)) g->asleep = 1; bc_close_dirs(&d); }
     }

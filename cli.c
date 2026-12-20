@@ -9134,13 +9134,8 @@ static int cmd_resets(int argc, char **argv)
    child stores it and hands over only the boot items (and the ending) that are due.
    The other forms never wait for the settle: they store the user part only when no login step is at work (another
    process holding login.lock, seen read-only in /proc/locks), so the login step's settled reading is the one kept. */
-/* bootcheck.h names a FUNCTION bc_dirs, burner_card.h (through gpu_tune.h, above) a TYPE bc_dirs: the function is
-   declared here under another C name with its link name, so both stay usable in this file */
-int bcl_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
-#define bc_dirs bcl_state_dirs
 #include "bootcheck.h"
 #include "bootcheck_share.h"   /* the reading, the sentences and the words shared with the report item and srs-gui's page */
-#undef bc_dirs
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -9433,7 +9428,7 @@ static int cmd_bootcheck(int argc, char **argv)
     }
     if (notify && (json || accept || keep)) { fprintf(stderr, "boot-check: --notify goes alone (it is the login step)\n%s\n", bcl_use); return 2; }
     if (accept && keep) { fprintf(stderr, "boot-check: --accept and --keep do not go together (--accept keeps everything)\n%s\n", bcl_use); return 2; }
-    if (bcl_state_dirs(cache, sizeof cache, data, sizeof data)) {
+    if (bc_dirs(cache, sizeof cache, data, sizeof data)) {
         fprintf(stderr, "boot-check: Boot Check's folders (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check) could not be made\n");
         return 2;
     }

@@ -747,7 +747,7 @@ static int at_long(int dirfd, const char *name, long long *v)
     return ok;
 }
 
-int bc_open_dirs(const char *root, const bc_card *c, bc_dirs *d)
+int bc_open_dirs(const char *root, const bc_card *c, bc_card_dirs *d)
 {
     char p[400];
     int hw;
@@ -764,7 +764,7 @@ int bc_open_dirs(const char *root, const bc_card *c, bc_dirs *d)
     return 0;
 }
 
-void bc_close_dirs(bc_dirs *d)
+void bc_close_dirs(bc_card_dirs *d)
 {
     if (d->dev >= 0) close(d->dev);
     if (d->hw >= 0) close(d->hw);
@@ -772,7 +772,7 @@ void bc_close_dirs(bc_dirs *d)
 }
 
 /* 3.0 phase 3 re-check: an unreadable or unknown state used to count as awake; now only "active" does (fail closed) */
-int bc_dirs_asleep(const bc_dirs *d)
+int bc_dirs_asleep(const bc_card_dirs *d)
 {
     char *b = at_slurp(d->dev, "power/runtime_status", 63);
     int a;
@@ -803,7 +803,7 @@ void bc_nv_clear(bc_card *c)
     c->nv_reasons = ~0ULL;
 }
 
-int bc_read_dirs(const bc_dirs *d, bc_card *c)
+int bc_read_dirs(const bc_card_dirs *d, bc_card *c)
 {
     char *ue, *od;
     long long v;
@@ -850,7 +850,7 @@ const char *const bc_fan_names[BC_FAN_FILES] = { "fan_curve", "acoustic_limit_rp
                                                  "fan_minimum_pwm", "fan_target_temperature", "fan_zero_rpm_enable",
                                                  "fan_zero_rpm_stop_temperature" };
 
-void bc_read_fan(const bc_dirs *d, bc_fan *f)
+void bc_read_fan(const bc_card_dirs *d, bc_fan *f)
 {
     int od = -1, fc = -1, k, dir_state = 0;
     memset(f, 0, sizeof *f);

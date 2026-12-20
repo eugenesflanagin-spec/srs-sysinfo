@@ -827,6 +827,22 @@ quit" $CK SRS_TEST_CPUSEE_OTHER_PCT=35
 sect "$TMP/gui-ckother.log" 1 >"$TMP/s3"
 grep -qF "Another program used 35 % of the CPU during this check, so these numbers are lower than they should be. Run it again when the PC is idle." "$TMP/s3" \
     && ok "(release, item 12) another program's CPU use in plain words: 35 %, numbers lower, run it again when idle" || bad "the background-load sentence: $(grep '^checks \(result\|warn\)' "$TMP/s3")"
+rm -f "$REC"
+gui ckbusy "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_OTHER_PCT=3 SRS_TEST_BUSY_PROC="$HERE/busy_fixtures/run"
+sect "$TMP/gui-ckbusy.log" 1 >"$TMP/s4"
+grep -qF "amiberry kept one core 58 % busy during this check, so these numbers are lower than they should be. Run it again when the PC is idle." "$TMP/s4" \
+    && ok "(4.3) one program kept a core busy, in plain words: amiberry, 58 %, numbers lower, run it again when idle" || bad "the one-program sentence: $(grep '^checks \(result\|warn\)' "$TMP/s4")"
+grep -qF "another program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower" "$TMP/s4" \
+    && ok "  ... and the warning line has busy_warning's words" || bad "the warning line: $(grep '^checks warn' "$TMP/s4")"
+grep -q "Another program used" "$TMP/s4" && bad "  ... the total's sentence too (3 % is under 10 %)" || ok "  ... and no total sentence (3 % is under 10 %)"
 
 echo "== (release, owner 2026-12-10) Checks on a made-up 8-core CPU: all 8 result rows show; a taller window gives a taller table"
 R8=$TMP/sysfs8

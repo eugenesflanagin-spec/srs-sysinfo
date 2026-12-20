@@ -262,7 +262,7 @@ static int power_now(bn_dev *dv, bn_op *op, int reset, char *err, size_t n)
 
 /* one step: the card checked (awake, no reset reported, no other tool begun, NVML still answers for the same card) right
    before it. refuse: a reason found before it ("" or NULL = none). 0 = done */
-static int one(const bd_ctx *ctx, const bc_dirs *d, bn_dev *dv, const char *pci, const bn_op *op_in, nv_log *L, const char *refuse, char *why, size_t wn)
+static int one(const bd_ctx *ctx, const bc_card_dirs *d, bn_dev *dv, const char *pci, const bn_op *op_in, nv_log *L, const char *refuse, char *why, size_t wn)
 {
     char err[300] = "", what[80];
     bn_op op = *op_in;
@@ -308,7 +308,7 @@ static int one(const bd_ctx *ctx, const bc_dirs *d, bn_dev *dv, const char *pci,
 /* a step with SRS's own lock record around it (3.0 phase 11 triple check): a lock is set only AFTER its record was
    written to the state folder (NVML cannot read a lock back, so a lock SRS could not record would be lost at the next
    restart of the service), and the earlier record comes back when NVML refuses the lock; a removed lock drops it */
-static int lock_step(const bd_ctx *ctx, const bc_dirs *d, bn_dev *dv, const char *pci, const bn_op *op, nv_log *L, char *why, size_t wn)
+static int lock_step(const bd_ctx *ctx, const bc_card_dirs *d, bn_dev *dv, const char *pci, const bn_op *op, nv_log *L, char *why, size_t wn)
 {
     int had = 0, pmn = BC_NONE, pmx = BC_NONE, rc;
     const char *refuse = NULL;
@@ -406,7 +406,7 @@ static int nothing_to_remove(const bn_op *op, const nv_log *L, int srs_lock)
     return op->op == BN_OP_UNLOCK_MEM || (op->op == BN_OP_UNLOCK && !srs_lock);
 }
 
-void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *gt, const bc_dirs *d, const bc_card *before_in)
+void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *gt, const bc_card_dirs *d, const bc_card *before_in)
 {
     bc_card before = *before_in, after;
     bn_plan plan;

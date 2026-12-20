@@ -11,7 +11,7 @@
 
 /* bd_write's NVIDIA branch, after its shared first checks (the write lock is held; d = the card's held-open folder,
    before = the card as read through it, with NVML's values) */
-void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *gt, const bc_dirs *d, const bc_card *before);
+void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *gt, const bc_card_dirs *d, const bc_card *before);
 /* gpu_vf_snapshot (read) */
 void bd_nv_snapshot(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* the service's hook for the card reader (bc_nv_fill): NVML's values and SRS's own record of the clock lock */

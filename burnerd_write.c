@@ -145,7 +145,7 @@ typedef struct {
 
 typedef struct {
     const bd_ctx *ctx;
-    bc_dirs d;
+    bc_card_dirs d;
     bc_card card;                   /* name, driver, vendor word, hwmon name, ids as found first */
 } wr_card;
 
@@ -694,7 +694,7 @@ static void fan_own_save(void)
     if (o && o < sizeof b && bs_state_put("fan-own", b)) fprintf(stderr, "<4>srs-burnerd: the card's own fan curve could not be noted in the state folder\n");
 }
 /* right after a successful "r": note the curve the card shows now as its own */
-static void fan_own_note(const bc_dirs *d, const bc_card *card)
+static void fan_own_note(const bc_card_dirs *d, const bc_card *card)
 {
     bc_fan *f = malloc(sizeof *f);
     bf_curve c;
@@ -723,7 +723,7 @@ static void fan_own_note(const bc_dirs *d, const bc_card *card)
 /* the start-of-service check of one card that is awake (its folders open): a staged fan curve outside SRS's rules marks it
    (FD_FOUND) - only a curve SRS can judge (points, the driver's range, 100 % allowed; not the all-zero curve) and not
    the card's own curve SRS saw after its "r". Each card once per run of the service */
-static void fan_start_check(const bc_dirs *d, const bc_card *card)
+static void fan_start_check(const bc_card_dirs *d, const bc_card *card)
 {
     size_t i;
     bc_fan *f;
@@ -794,7 +794,7 @@ void bd_write_fan_load(const char *root)
     }
     n = bc_cards(fd_root, cards, BC_MAXGPU, 0);
     for (k = 0; k < n; k++) {
-        bc_dirs d;
+        bc_card_dirs d;
         if (cards[k].asleep || strcmp(cards[k].vendor, "amd") || bc_open_dirs(fd_root, &cards[k], &d)) continue;
         fan_start_check(&d, &cards[k]);
         bc_close_dirs(&d);

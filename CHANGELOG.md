@@ -149,7 +149,8 @@ here" on every PC. If you see something wrong, please report it on GitHub (issue
   V/F picture, Efficiency): when other programs together stayed under 10 % of the CPU but one kept 50 % or more of one
   core busy over the whole check, the warning names it in the same words as a benchmark, and the result in plain words
   says "amiberry kept one core 58 % busy during this check, so these numbers are lower than they should be. Run it again
-  when the PC is idle." It never stops a check.
+  when the PC is idle." A program whose threads together used more than one core reads "amiberry kept 1.8 cores busy
+  during this check". It never stops a check.
 - **A note under a core when it also handled most of one device's interrupts** (Core Cycler; the CPU checks' Clock
   stretch & frequency and V/F picture's one-core steps): "Interrupts: core 3 also handled most of the NVMe interrupts
   during this test (41,000) - results on this core can be a little lower", when the core under test handled at least

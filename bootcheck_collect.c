@@ -44,11 +44,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
-/* The bc_dirs clash: burner_card.h (through gpu_tune.h) names a TYPE bc_dirs; bootcheck.h names a FUNCTION bc_dirs. Only the type is renamed,
-   in this file only: a C type has no link name, so gpu_tune.c / burner_card.c and this file still agree on every call */
-#define bc_dirs burner_card_dirs
 #include "gpu_tune.h"
-#undef bc_dirs
 #include "bootcheck.h"
 #include "cpu_clock.h"
 #include "cpu_pm.h"
