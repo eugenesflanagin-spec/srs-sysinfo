@@ -6,15 +6,23 @@
  *   begin [ignore] [accept] [floor N]    set CORE CO [ignore]    hb    end    check    status    tools    sleep MS
  *   agree-get    agree-set    agree-withdraw    par N
  *
+ * 4.3 Task 37 (stream G): "cpu-tune-harness archmode" (an argument, no standard input) runs its own check of archmode's loop
+ * sub-commands on a made-up /proc in a scratch folder: cpw_pstate_programs and ctune_programs name "archmode" only while its
+ * script runs "scaling", "automode" or "charger" ("archmode status" run by hand is not a conflict). Run by make test-x3d;
+ * the scripts that drive the harness on standard input (tests/cpu-tune-test.sh, tests/cpu-write-test.sh) are unchanged.
+ *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "cpu_tune.h"
+#include "cpu_pstate.h"
 #ifdef CTUNE_D_HARNESS
 #include "load_gate.h"
 #endif
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void jstr(const char *s)
@@ -94,12 +102,100 @@ static void dsess(const ctune_session *s)
 }
 #endif
 
-int main(void)
+/* ---- 4.3 Task 37: archmode's loops in the "other power programs" list (see the top of this file) ---- */
+static int am_pass, am_fail;
+static char am_root[512];
+
+static int am_write(const char *path, const char *data, size_t len)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    if (fwrite(data, 1, len, f) != len) { fclose(f); return -1; }
+    return fclose(f);
+}
+/* one made-up process: /proc/<pid>/cmdline (NUL-separated, as the kernel gives it) and /proc/<pid>/comm */
+static void am_proc(int pid, const char *cmdline, size_t len, const char *comm)
+{
+    char d[600], f[700];
+    snprintf(d, sizeof d, "%s/proc/%d", am_root, pid);
+    if (mkdir(d, 0755) && errno != EEXIST) { am_fail++; printf("FAIL mkdir %s\n", d); return; }
+    snprintf(f, sizeof f, "%s/cmdline", d);
+    if (am_write(f, cmdline, len)) { am_fail++; printf("FAIL write %s\n", f); }
+    snprintf(f, sizeof f, "%s/comm", d);
+    if (am_write(f, comm, strlen(comm))) { am_fail++; printf("FAIL write %s\n", f); }
+}
+static void am_unproc(int pid)
+{
+    char f[700];
+    snprintf(f, sizeof f, "%s/proc/%d/cmdline", am_root, pid); unlink(f);
+    snprintf(f, sizeof f, "%s/proc/%d/comm", am_root, pid); unlink(f);
+    snprintf(f, sizeof f, "%s/proc/%d", am_root, pid); rmdir(f);
+}
+/* both lists for one made-up process: named = 1 means both must say "archmode", 0 means neither may */
+static void am_case(const char *what, const char *cmdline, size_t len, const char *comm, int named)
+{
+    char ps[400], pst[400], cool[400];
+    int rc;
+    am_proc(4101, cmdline, len, comm);
+    cpw_pstate_programs(am_root, ps, sizeof ps);
+    rc = ctune_programs(pst, sizeof pst, cool, sizeof cool);
+    am_unproc(4101);
+    if (named ? (!strcmp(ps, "archmode") && rc == 1 && !strcmp(pst, "archmode"))
+              : (!strcmp(ps, "") && rc == 0 && !strcmp(pst, ""))) {
+        am_pass++;
+        printf("OK %s: cpw_pstate_programs \"%s\", ctune_programs %d \"%s\"\n", what, ps, rc, pst);
+    } else {
+        am_fail++;
+        printf("FAIL %s: cpw_pstate_programs \"%s\", ctune_programs %d \"%s\" (want %s)\n", what, ps, rc, pst, named ? "archmode in both" : "none in both");
+    }
+}
+#define AM(what, lit, comm, named) am_case(what, lit, sizeof lit - 1, comm, named)
+
+static int archmode_check(void)
+{
+    const char *tmp = getenv("TMPDIR");
+    char d[600], l[700];
+    snprintf(am_root, sizeof am_root, "%s/cth-archmode-XXXXXX", tmp && tmp[0] == '/' && strlen(tmp) < 150 ? tmp : "/tmp");
+    if (!mkdtemp(am_root)) { puts("FAIL archmode: mkdtemp"); return 1; }
+    snprintf(d, sizeof d, "%s/proc", am_root);
+    if (mkdir(d, 0755)) { puts("FAIL archmode: mkdir proc"); return 1; }
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", am_root, 1);   /* ctune_programs' root (absolute, made up) */
+
+    AM("archmode scaling (bash, the script, its loop)", "bash\0/usr/bin/archmode\0scaling\0", "archmode", 1);
+    AM("archmode automode (/usr/bin/bash, /usr/local/bin)", "/usr/bin/bash\0/usr/local/bin/archmode\0automode\0", "archmode", 1);
+    AM("archmode charger start (bash -e)", "/bin/bash\0-e\0/usr/bin/archmode\0charger\0start\0AC\0", "archmode", 1);
+    AM("archmode status run by hand: not a conflict", "bash\0/usr/bin/archmode\0status\0", "archmode", 0);
+    AM("archmode without a sub-command", "bash\0/usr/bin/archmode\0", "archmode", 0);
+    AM("archmode aspm status", "bash\0/usr/bin/archmode\0aspm\0status\0", "archmode", 0);
+    AM("another script's scaling argument", "bash\0/usr/bin/notarchmode\0scaling\0", "notarchmode", 0);
+
+    /* archmode.service is a oneshot "restore-state" at start-up, not a loop: enabled at boot it is not named */
+    snprintf(d, sizeof d, "%s/etc", am_root); mkdir(d, 0755);
+    snprintf(d, sizeof d, "%s/etc/systemd", am_root); mkdir(d, 0755);
+    snprintf(d, sizeof d, "%s/etc/systemd/system", am_root); mkdir(d, 0755);
+    snprintf(d, sizeof d, "%s/etc/systemd/system/multi-user.target.wants", am_root); mkdir(d, 0755);
+    snprintf(l, sizeof l, "%s/archmode.service", d);
+    if (symlink("/usr/lib/systemd/system/archmode.service", l)) { am_fail++; puts("FAIL archmode: symlink"); }
+    AM("archmode.service enabled at boot, archmode status running", "bash\0/usr/bin/archmode\0status\0", "archmode", 0);
+    unlink(l);
+    rmdir(d);
+    snprintf(d, sizeof d, "%s/etc/systemd/system", am_root); rmdir(d);
+    snprintf(d, sizeof d, "%s/etc/systemd", am_root); rmdir(d);
+    snprintf(d, sizeof d, "%s/etc", am_root); rmdir(d);
+    snprintf(d, sizeof d, "%s/proc", am_root); rmdir(d);
+    rmdir(am_root);
+    printf("cpu-tune-harness archmode: %d passed, %d failed\n", am_pass, am_fail);
+    return am_fail ? 1 : 0;
+}
+
+int main(int argc, char **argv)
 {
     ctune_session *s = calloc(1, sizeof *s);
     ctune_svc *v = calloc(1, sizeof *v);
     cs_read *rb = calloc(1, sizeof *rb);
     char line[256];
+    if (argc > 1 && !strcmp(argv[1], "archmode")) { free(s); free(v); free(rb); return archmode_check(); }
     if (!s || !v || !rb) return 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
     while (fgets(line, sizeof line, stdin)) {
