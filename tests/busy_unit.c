@@ -480,9 +480,13 @@ static void t_bench_ccd_cpus(void)
     x3d_root("2ccd-9950x3d");
     n = bench_ccd_cpus(X3D_RUN_ALL, cpus, 64, lab, sizeof lab, why, sizeof why);
     CHECK(n == 0 && !lab[0] && !why[0], "whole CPU: 0 (pin nothing), no label, no why: %d '%s' '%s'", n, lab, why);
-    n = bench_ccd_cpus(0, cpus, 64, lab, sizeof lab, why, sizeof why);
-    for (i = 0, in = 1; i < n; i++) if (!(cpus[i] <= 7 || (cpus[i] >= 16 && cpus[i] <= 23))) in = 0;
-    CHECK(n > 0 && in && !strcmp(lab, "CCD 0 (V-Cache)"), "2ccd-9950x3d CCD 0: %d CPUs, all of 0-7,16-23 %d, '%s' (%s)", n, in, lab, why);
+    for (i = 0, in = 0; i < 24; i++) if ((i <= 7 || i >= 16) && may_use(i)) in = 1;
+    if (!in) printf("skip: CCD 0 of 2ccd-9950x3d (CPUs 0-7,16-23) - this runner may use none of them\n");
+    else {
+        n = bench_ccd_cpus(0, cpus, 64, lab, sizeof lab, why, sizeof why);
+        for (i = 0, in = 1; i < n; i++) if (!(cpus[i] <= 7 || (cpus[i] >= 16 && cpus[i] <= 23))) in = 0;
+        CHECK(n > 0 && in && !strcmp(lab, "CCD 0 (V-Cache)"), "2ccd-9950x3d CCD 0: %d CPUs, all of 0-7,16-23 %d, '%s' (%s)", n, in, lab, why);
+    }
     if (!may_use(8) || !may_use(9)) printf("skip: CCD 1 of 2ccd-9950x3d (CPUs 8-15) - this runner may not use CPUs 8 and 9\n");
     else {
         n = bench_ccd_cpus(1, cpus, 64, lab, sizeof lab, why, sizeof why);

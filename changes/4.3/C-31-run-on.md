@@ -91,3 +91,5 @@ x3d-toggle (see F-30-run-on.md: idea only, no code).
   a CCD run is only compared with runs on the same CCD. A CCD the CPU does not have is refused before the run starts."
 - **packaging/release-notes** (4.3.0, untested hardware): as F-30-run-on.md - Run on is untested on a real two-CCD chip
   (the author's CPU has one CCD; tested on made-up /sys trees with this PC's CPUs 8 and 9); reports welcome.
+
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

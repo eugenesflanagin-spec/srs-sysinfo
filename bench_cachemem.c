@@ -194,7 +194,8 @@ static int core_list(const int *cpus, int n, int *out)
         if ((f = fopen(p, "r"))) { if (fscanf(f, "%ld", &first) != 1) first = cpus[i]; fclose(f); }
         if (first == cpus[i]) out[k++] = cpus[i];
     }
-    return k ? k : n;
+    if (!k) for (i = 0; i < n; i++) out[k++] = cpus[i];   /* none is first of its core: the CPUs as given (never a stale list) */
+    return k;
 }
 
 static long mem_available_mib(void)
