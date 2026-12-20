@@ -401,7 +401,7 @@ echo "== Task 28: the Processor page's tabs (Enthusiast lineup): X3D V-Cache and
 # before it, its buttons and its text, then srs-gui ends
 tabdump() {
     local tag=$1 item=$2; shift 2
-    fresh "tab-$tag"; printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Enthusiast\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    fresh "tab-$tag"; printf '[SRSDEF]\nTheme=Light\n%s[Tabs]\nLineup=Enthusiast\n' "${TAB_INI:-}" >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # TAB_INI: more [SRSDEF] lines (Task 33)
     DUMP=$TMP/tab-$tag; rm -f "$DUMP"
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_TAB_DUMP="$DUMP" "$@" \
         timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new "--gui-open=$item" >"$TMP/gui-tab-$tag.out" 2>&1
@@ -443,6 +443,33 @@ grep -qxF "aod: AMD's overclocking interface: driver amd-wmi-aod loaded: 3 setti
     && ok "a made-up driver (none exists for this PC): its name and 3 settings readable" || bad "aod driver: $(grep '^aod' "$L")"
 ctw absent "$AFIX/absent"
 grep -qxF "aod: (none)" "$L" && ok "no interface on the board: nothing shown" || bad "aod absent: $(grep '^aod' "$L")"
+
+echo "== Task 33: the Run on choice on the CPU Benchmark and Cache & Memory pages (two-CCD AMD chips only)"
+# tabdump (above) on the benchmark pages: the dump's runon= line lists the drop-down's entries and the chosen one, or says
+# "hidden". SRS_TEST_RUNON_PICK=N (SRS_TESTING=1) picks entry N through the drop-down itself first; its own handler then writes
+# only its key to SRSDEF.ini (never the keys only a full save writes). Nothing runs: no Run is pressed.
+ini() { cat "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+inikeys() { ini | grep -c '='; }
+for pg in benchmark:Benchmark cache-memory:Cache\ Memory; do
+    item=${pg%%:*} key="${pg#*:} Run On"
+    tabdump "ro1-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/1ccd-7800x3d"
+    has 'runon=hidden' && ok "$item, one-CCD 7800X3D: no Run on choice" || bad "$item 1ccd: $(grep '^runon=' "$DUMP" || echo 'no runon line')"
+    TAB_INI="$key=ccd1"$'\n' tabdump "roi-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/intel"   # (a key from another PC: still hidden)
+    has 'runon=hidden' && ok "$item, Intel: no Run on choice" || bad "$item intel: $(grep '^runon=' "$DUMP" || echo 'no runon line')"
+    n0=2   # fresh(): Theme and Lineup
+    tabdump "ro2-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+    has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=0' && ok "$item, two-CCD 9950X3D: whole CPU | CCD 0 (V-Cache) | CCD 1, whole CPU chosen" \
+        || bad "$item 2ccd: $(grep '^runon=' "$DUMP" || echo 'no runon line')"
+    [ "$(inikeys)" = "$n0" ] && ! ini | grep -q 'Run On' && ok "  ... opening the page wrote nothing to SRSDEF.ini" || bad "  ... SRSDEF.ini changed: $(ini | tr '\n' ' ')"
+    tabdump "ro2p-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" SRS_TEST_RUNON_PICK=2
+    has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=2' && ok "$item: CCD 1 picked" || bad "$item pick: $(grep '^runon=' "$DUMP")"
+    ini | grep -qxF "$key=ccd1" && ok "  ... SRSDEF.ini: $key=ccd1" || bad "  ... SRSDEF.ini: $(ini | tr '\n' ' ')"
+    ini | grep -qxF 'Theme=Light' && ! ini | grep -qE '^(Colour Find Text|Text Size|Tray Icon|Classic View)=' && [ "$(inikeys)" = $((n0 + 1)) ] \
+        && ok "  ... only that key was written (Theme kept, no key of a full save)" || bad "  ... SRSDEF.ini: $(ini | tr '\n' ' ')"
+    # the saved choice comes back at the next opening (a new scratch home with only that key)
+    TAB_INI="$key=ccd1"$'\n' tabdump "ro2s-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+    has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=2' && ok "  ... and comes back at the next opening" || bad "$item saved: $(grep '^runon=' "$DUMP")"
+done
 
 [ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 

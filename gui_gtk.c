@@ -21,6 +21,9 @@
 #include "burner.h"
 #include "bench.h"
 #include "bench_cachemem.h"
+#include "x3d_cache.h"   /* 4.3 Task 33: Run on (x3d_read, x3d_run_choices) */
+/* cli.c (4.3 Task 33): the CPU Benchmark's start question for a run on one CCD - its thread count and time follow that CCD */
+void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn);
 #include "bench_os.h"
 #include "bench_compute.h"
 #include "bench_work.h"
@@ -131,6 +134,9 @@ static int g_opt_sort = 1;     /* Options > Sortable tables (SRSDEF.ini "Sortabl
 /* 4.3: Options > Check each boot and tell me what changed (SRSDEF.ini "Boot Check At Login"): 1 / 0 as last set; -1 = the
    key is absent, the default is not decided yet (bootcheck_login_default) and settings_save leaves the key out */
 static int g_opt_bootcheck = -1;
+/* 4.3 Task 33: the Run on choice of the CPU Benchmark / Cache & Memory pages (SRSDEF.ini "Benchmark Run On" / "Cache Memory
+   Run On": all / ccd0 / ccd1); "" = never chosen (the whole CPU), and settings_save leaves the key out */
+static char g_runon_bench[8], g_runon_cm[8];
 
 typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER, W_COSEARCH, W_MEMTEST } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c); W_COSEARCH (4.0 A): the CO Search tab (co_search_gui.c); W_MEMTEST (4.0 B): the Memory Test tab (memtest_gui.c) */
 enum { BK_BENCH, BK_IPI, BK_LAT, BK_PI, BK_CRYPTO, BK_PRIME, BK_CACHEMEM, BK_STORAGE, BK_OSLAT, BK_COMPUTE, BK_WORK, BK_NET, BK_GPU, BK_GPUBURN, BK_GPUCOMPARE, BK_LAST = BK_GPUCOMPARE };
@@ -190,6 +196,8 @@ typedef struct swin {
     GtkWidget *st_mode, *st_size_l, *st_secs_l;   /* 4.2: Test (0 read / write speed, 1 SLC cache size) and the labels it greys out */
     GtkWidget *cp_isa, *cp_single;
     GtkWidget *bm_runall;  /* Run All (Everyday Work, GPU Compute comparison): every test / back end ticked, then Run */
+    GtkWidget *bm_runon;   /* 4.3 Run on (CPU Benchmark, Cache & Memory; two-CCD AMD chips only, else NULL): runon_ccd[i] per entry */
+    int runon_ccd[4], runon_n;
     GtkWidget *allcores;   /* All Cores (Ma_x) toggle (benchmark threads / Stress CPU threads): this run only, the page's own values come back */
     GtkWidget *wk_grp[WK_NGROUP], *wk_lib[WK_NLIB], *wk_row;
     GtkWidget *nt_local, *nt_inet, *nt_ipv, *nt_info;
@@ -1020,6 +1028,16 @@ static void settings_load(void)
             int v = g_key_file_get_integer(kf, "SRSDEF", "Boot Check At Login", &eb);
             if (!eb) g_opt_bootcheck = v != 0; else g_error_free(eb);
         }
+        {   /* 4.3 Task 33: Run on, per page (all / ccd0 / ccd1; anything else: never chosen) */
+            static const char *const rk[] = { "Benchmark Run On", "Cache Memory Run On" };
+            char *rv[] = { g_runon_bench, g_runon_cm };
+            int k;
+            for (k = 0; k < 2; k++) {
+                char *r = g_key_file_get_string(kf, "SRSDEF", rk[k], NULL);
+                if (r && (!strcmp(r, "all") || !strcmp(r, "ccd0") || !strcmp(r, "ccd1"))) snprintf(rv[k], sizeof g_runon_bench, "%s", r);
+                g_free(r);
+            }
+        }
         memtest_settings_load(kf);   /* 4.0: [Memory Test] Profile, Recent TM5 1 .. 10 */
         g_free(c);
         g_free(gc);
@@ -1074,6 +1092,8 @@ static void settings_save(void)
     g_key_file_set_integer(kf, "SRSDEF", "Text Size", g_text_pct);
     g_key_file_set_integer(kf, "SRSDEF", "Update Interval", g_update_ms);
     if (g_opt_bootcheck >= 0) g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", g_opt_bootcheck);   /* 4.3: absent until decided */
+    if (g_runon_bench[0]) g_key_file_set_string(kf, "SRSDEF", "Benchmark Run On", g_runon_bench);   /* 4.3 Task 33: absent until chosen */
+    if (g_runon_cm[0]) g_key_file_set_string(kf, "SRSDEF", "Cache Memory Run On", g_runon_cm);
     memtest_settings_save(kf);   /* 4.0: [Memory Test] */
     g_key_file_save_to_file(kf, g_ini, NULL);
     g_key_file_free(kf);
@@ -3689,6 +3709,7 @@ typedef struct {
     double secs, limit, size_mb;
     int large;                            /* 4.1: GPU Compute: gpucmp_cfg.large_n */
     int slc;                              /* 4.2: Storage: the SLC cache size test instead of the speed test */
+    int ccd;                              /* 4.3 Run on (CPU Benchmark, Cache & Memory): X3D_RUN_ALL = the whole CPU, 0 / 1 = that CCD */
     long max;
     size_t digits;
     char *dir, why[1024];   /* (fix round 3, F-2: the whole ROCm refusal) */
@@ -4272,6 +4293,18 @@ static int gpu_compare_child_main(int argc, char **argv)
     _exit(GCC_EXIT_BASE + rc);
 }
 
+/* 4.3 Task 33: a run on one CCD the engine refused (its check, bench_ccd_cpus): j->rc -4 and its sentence in j->why
+   ("Not started: CCD 1 is not on this CPU - ..."); 0 when the CCD is fine (the run refused for another reason) */
+static int runon_why(benchjob *j)
+{
+    int cp[BURN_MAXCPU];
+    j->why[0] = 0;
+    if (bench_ccd_cpus(j->ccd, cp, BURN_MAXCPU, NULL, 0, j->why, sizeof j->why) >= 0) return 0;
+    if (!j->why[0]) snprintf(j->why, sizeof j->why, "the chosen CCD cannot be used. Run it on the whole CPU.");
+    j->rc = -4;
+    return 1;
+}
+
 static gpointer bench_worker(gpointer data)
 {
     benchjob *j = data;
@@ -4292,8 +4325,13 @@ static gpointer bench_worker(gpointer data)
         cm_cfg_default(&c);
         c.threads = j->threads;
         c.seconds = j->secs;
+        c.ccd = j->ccd;
         j->rc = bench_cachemem(&c, NULL, &j->cancel);
         if (j->rc == 1) { j->rc = 0; j->stopped = 1; }   /* stopped: the partial result is shown, marked as stopped */
+        else if (j->rc == 2 && !runon_why(j)) {   /* 4.3: not started - Run on refused (runon_why: the engine's sentence) */
+            j->rc = -4;
+            snprintf(j->why, sizeof j->why, "the chosen CCD could not be used. Run it on the whole CPU.");
+        }
     } else if (j->sub == BK_STORAGE && j->slc) {   /* 4.2: one long write until the speed drops (asked first) */
         slc_cfg c;
         memset(&c, 0, sizeof c);
@@ -4362,7 +4400,15 @@ static gpointer bench_worker(gpointer data)
         c.software_only = g_gpu_software_only;
         j->rc = gpucmp_run_child(j, &c, j->why, sizeof j->why);   /* 2.6.0: in a child process (see above) */
     }
-    else if (bench_run((bench_mode)j->mode, j->secs, NULL) == 1) j->stopped = 1;
+    else {   /* the CPU Benchmark; 4.3: on the Run on choice */
+        bench_cpu_cfg cfg;
+        int rc;
+        bench_cpu_cfg_default(&cfg);
+        cfg.ccd = j->ccd;
+        rc = bench_run_cfg((bench_mode)j->mode, j->secs, &cfg, NULL);
+        if (rc == 1) j->stopped = 1;
+        else if (rc == -1 && j->ccd != X3D_RUN_ALL) runon_why(j);   /* refused on that CCD: not started (else: no E-cores, as before) */
+    }
     bench_set_cancel(NULL);
     g_idle_add(bench_done, j);
     return NULL;
@@ -4456,6 +4502,7 @@ static void ctk_maybe_ask(GtkWindow *parent, int force);   /* the NVIDIA CUDA to
 static void on_bench_run(GtkWidget *x, gpointer data);
 /* tests: SRS_TEST_BENCH_AUTO set = the start questions of the benchmark pages answer Yes (never the internet test's) */
 static int bench_test_yes(void) { return getenv("SRS_TEST_BENCH_AUTO") != NULL; }
+static int runon_get(swin *w);   /* 4.3 Task 33: the page's Run on choice (below, with the page) */
 
 /* Storage: remember the folder of the last run for next time (both tests) */
 static void storage_remember_dir(const char *dir)
@@ -4514,15 +4561,32 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         gtk_label_set_text(GTK_LABEL(w->bm_status), "Not started - another SRS benchmark is running (see bench.lock); wait for it");
         return;
     }
+    /* 4.3 Task 33: Run on one CCD - the engine's own check before the question (a CCD this CPU does not have, or one SRS may
+       not use): "Not started: <why>" and nothing starts. ron_k = the CCD's CPU threads SRS may use (0 = the whole CPU) */
+    int runon = runon_get(w), ron_k = 0;
+    char ron_label[48] = "", ron_why[256] = "";
+    if (runon != X3D_RUN_ALL) {
+        int cp[BURN_MAXCPU];
+        if ((ron_k = bench_ccd_cpus(runon, cp, BURN_MAXCPU, ron_label, sizeof ron_label, ron_why, sizeof ron_why)) < 0) {
+            char b[400];
+            gtk_widget_error_bell(w->win);
+            snprintf(b, sizeof b, "Not started: %s", ron_why);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), b);
+            if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: bench run-on not started status=%s\n", b);
+            return;
+        }
+    }
     if (w->sub == BK_CACHEMEM) {
         GtkWidget *d;
         int ok;
+        char on[120] = "";
         if (!cm_available()) { gtk_label_set_text(GTK_LABEL(w->bm_status), "Not available: needs an x86-64 CPU"); return; }
+        if (ron_k > 0) snprintf(on, sizeof on, " of %s (at most its %d)", ron_label, ron_k);
         d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
                                    "Start the Cache & Memory benchmark?");
         gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-            "It keeps the chosen CPU threads and the memory bus busy for about 20 seconds.\n"
-            "For accurate results close other programs, and do not run any other benchmark at the same time.");
+            "It keeps the chosen CPU threads%s and the memory bus busy for about 20 seconds.\n"
+            "For accurate results close other programs, and do not run any other benchmark at the same time.", on);
         ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
         gtk_widget_destroy(d);
         if (!ok || w->running || g_bench_busy || burn_active()) return;
@@ -4645,6 +4709,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
             }
         }
         heavy = bench_ask_text(&q, title, sizeof title, body, sizeof body);
+        if (heavy >= 0 && w->sub == BK_BENCH && ron_k > 0) srs_runon_ask_fix(q.mode, q.secs, ron_k, ron_label, body, sizeof body);   /* that CCD's threads */
         if (heavy >= 0) {   /* -1: nothing would run in this mode (no efficiency cores): the run only says so */
             GtkWidget *d;
             int ok;
@@ -4879,6 +4944,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
     j = g_new0(benchjob, 1);
     j->w = w;
     j->sub = w->sub;
+    j->ccd = runon;   /* 4.3: X3D_RUN_ALL except on the CPU Benchmark / Cache & Memory pages with a CCD chosen */
     j->all_only = allcores_on(w);   /* All Cores: Crypto, Compute and Everyday Work skip their 1-thread pass */
     if (w->sub == BK_BENCH) {
         gtk_spin_button_update(GTK_SPIN_BUTTON(w->bm_secs));
@@ -5145,6 +5211,69 @@ static void gpu_device_combo(swin *w, GtkWidget *row)
     gtk_box_pack_start(GTK_BOX(row), w->gp_dev, FALSE, FALSE, 0);
 }
 
+/* 4.3 Task 33 (spec F4): "Run on" - the whole CPU (the default) or one CCD - on the CPU Benchmark and Cache & Memory pages.
+   Offered only on AMD CPUs with two CCDs (x3d_run_choices; hidden elsewhere, and a hidden choice always runs on the whole CPU,
+   whatever SRSDEF.ini says). The CPU's CCDs are read once, when the page is built (x3d_read: /sys, nothing more on the GTK
+   thread then); a CCD SRS may not use (taskset, a cgroup) is refused when Run is pressed (bench_ccd_cpus: "Not started:
+   <why>"). The choice is kept per page in SRSDEF.ini ("Benchmark Run On" /
+   "Cache Memory Run On": all / ccd0 / ccd1), and only that key is written when it changes (settings_save would also store
+   choices nobody made yet - see bootcheck_login_default). Only the benchmark's own threads are pinned, by the engine. */
+static char *runon_saved(int sub) { return sub == BK_BENCH ? g_runon_bench : g_runon_cm; }
+static void ini_set_one(const char *key, const char *val)
+{
+    GKeyFile *kf = g_key_file_new();
+    char *dir = g_path_get_dirname(g_ini);
+    g_mkdir_with_parents(dir, 0755);
+    g_free(dir);
+    g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_string(kf, "SRSDEF", key, val);
+    g_key_file_save_to_file(kf, g_ini, NULL);
+    g_key_file_free(kf);
+}
+static void on_runon(GtkComboBox *cb, gpointer d)
+{
+    swin *w = d;
+    int i = gtk_combo_box_get_active(cb);
+    char *v = runon_saved(w->sub);
+    if (i < 0 || i >= w->runon_n) return;
+    if (w->runon_ccd[i] == X3D_RUN_ALL) snprintf(v, sizeof g_runon_bench, "all");
+    else snprintf(v, sizeof g_runon_bench, "ccd%d", w->runon_ccd[i]);
+    ini_set_one(w->sub == BK_BENCH ? "Benchmark Run On" : "Cache Memory Run On", v);
+}
+/* the page's choice: X3D_RUN_ALL (the whole CPU) when it is hidden or nothing is chosen */
+static int runon_get(swin *w)
+{
+    int i = w->bm_runon ? gtk_combo_box_get_active(GTK_COMBO_BOX(w->bm_runon)) : -1;
+    return i >= 0 && i < w->runon_n ? w->runon_ccd[i] : X3D_RUN_ALL;
+}
+static void runon_add(swin *w, GtkWidget *row)
+{
+    x3d_info *x = g_new0(x3d_info, 1);
+    int ccd[4], n, i, act = 0, want = X3D_RUN_ALL;
+    char label[4][40];
+    const char *sv = runon_saved(w->sub);
+    x3d_read(x);
+    n = x3d_run_choices(x, ccd, label, 4);
+    g_free(x);
+    if (n <= 1) return;   /* not a two-CCD AMD chip: no choice, the whole CPU */
+    if (!strncmp(sv, "ccd", 3)) want = sv[3] - '0';
+    w->bm_runon = gtk_combo_box_text_new();
+    w->runon_n = 0;
+    for (i = 0; i < n && w->runon_n < 4; i++) {
+        if (ccd[i] == want) act = w->runon_n;
+        w->runon_ccd[w->runon_n++] = ccd[i];
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w->bm_runon), label[i]);
+    }
+    gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_runon), act);
+    gtk_widget_set_tooltip_text(w->bm_runon, "Whole CPU (the default) or one CCD - the group of cores that shares one L3 cache; "
+                                             "\"(V-Cache)\" marks the CCD with the stacked cache. On one CCD only this benchmark's own "
+                                             "threads are kept on that CCD's CPU threads while it runs; nothing else on the PC is moved "
+                                             "or changed. A CCD run is compared only with earlier runs on the same CCD.");
+    g_signal_connect(w->bm_runon, "changed", G_CALLBACK(on_runon), w);   /* after set_active: opening the page writes nothing */
+    gtk_box_pack_start(GTK_BOX(row), lbl("Run on"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), w->bm_runon, FALSE, FALSE, 0);
+}
+
 static void build_bench(swin *w, GtkWidget *vb)
 {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -5396,6 +5525,7 @@ static void build_bench(swin *w, GtkWidget *vb)
         gtk_spin_button_set_digits(GTK_SPIN_BUTTON(w->bm_secs), 1);
         gtk_box_pack_start(GTK_BOX(row), w->bm_secs, FALSE, FALSE, 0);
     }
+    if (w->sub == BK_BENCH || w->sub == BK_CACHEMEM) runon_add(w, row);   /* 4.3: two-CCD AMD chips only */
     w->bm_run = sbtn("_Run");
     g_signal_connect(w->bm_run, "clicked", G_CALLBACK(on_bench_run), w);
     gtk_box_pack_start(GTK_BOX(row), w->bm_run, FALSE, FALSE, 0);
@@ -9883,6 +10013,11 @@ static gboolean tab_dump(gpointer d)
     pg = at >= 0 ? gtk_notebook_get_nth_page(nb, at) : NULL;
     t = pg ? g_object_get_data(G_OBJECT(pg), "swin") : NULL;
     if (!t || !t->buf) exit(3);
+    {   /* 4.3 Task 33 (tests, SRS_TESTING=1): SRS_TEST_RUNON_PICK=<n> picks entry n of the page's Run on choice first, through
+           the drop-down itself (its own handler stores the key) */
+        const char *ts = getenv("SRS_TESTING"), *pk = getenv("SRS_TEST_RUNON_PICK");
+        if (t->bm_runon && ts && !strcmp(ts, "1") && pk) gtk_combo_box_set_active(GTK_COMBO_BOX(t->bm_runon), atoi(pk));
+    }
     if (!(f = fopen(getenv("SRS_TEST_TAB_DUMP"), "w"))) exit(3);
     item_title(t->id, title, sizeof title);
     prev = at > 0 ? gtk_notebook_get_nth_page(nb, at - 1) : NULL;
@@ -9895,7 +10030,26 @@ static gboolean tab_dump(gpointer d)
         tab_dump_buttons(pg, b);
         gtk_text_buffer_get_bounds(t->buf, &a, &e);
         txt = gtk_text_buffer_get_text(t->buf, &a, &e, FALSE);
-        fprintf(f, "page=%s\ntab=%s\nafter=%s\nitem=%s\nbuttons=%s\n%s\n", g_cats[cat].title, title, before, t->id, b->str, txt);
+        fprintf(f, "page=%s\ntab=%s\nafter=%s\nitem=%s\nbuttons=%s\n", g_cats[cat].title, title, before, t->id, b->str);
+        if (t->kind == W_BENCH && (t->sub == BK_BENCH || t->sub == BK_CACHEMEM)) {   /* 4.3 Task 33: the Run on choice, or "hidden" */
+            int i;
+            fprintf(f, "runon=");
+            if (!t->bm_runon) fprintf(f, "hidden");
+            if (t->bm_runon) {
+                GtkTreeModel *m = gtk_combo_box_get_model(GTK_COMBO_BOX(t->bm_runon));
+                GtkTreeIter it;
+                gboolean more = gtk_tree_model_get_iter_first(m, &it);
+                for (i = 0; more; i++, more = gtk_tree_model_iter_next(m, &it)) {
+                    char *l = NULL;
+                    gtk_tree_model_get(m, &it, 0, &l, -1);
+                    fprintf(f, "%s%s", i ? "|" : "", l ? l : "");
+                    g_free(l);
+                }
+                fprintf(f, " active=%d", gtk_combo_box_get_active(GTK_COMBO_BOX(t->bm_runon)));
+            }
+            fprintf(f, "\n");
+        }
+        fprintf(f, "%s\n", txt);
         g_free(txt);
         g_string_free(b, TRUE);
     }

@@ -54,7 +54,7 @@ sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over]
 sysreport-search co-search agree [--show | --withdraw]  |  co-search status  |  co-search --check-write CORE
 sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
 sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
-sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
+sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--run-on all|ccd0|ccd1] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
 sysreport-search pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N] [--method chudnovsky|agm] [--save-digits FILE] [--yes]
@@ -62,7 +62,7 @@ sysreport-search crypto [--threads N] [--seconds S] [--all-threads-only] [--yes]
 sysreport-search prime [--limit 1e8|1e9|1e10|1e11|N] [--threads N] [--yes]
 sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
 sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
-sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]
+sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]
 sysreport-search os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
 sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [--code auto|c|sse2|avx2|avx512] [--single | --all-threads-only] [--yes]
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
@@ -2670,7 +2670,7 @@ sysreport-search cpu-tune check-write limits --yes                 # each limit 
 ### `bench` - Dhrystone and Whetstone
 
 ```
-sysreport-search bench MODE [--seconds S] [--yes]
+sysreport-search bench MODE [--seconds S] [--run-on all|ccd0|ccd1] [--yes]
 ```
 
 | Mode | What runs |
@@ -2691,6 +2691,14 @@ stored and shown in the window and in `-save` reports. Results: DMIPS (Dhrystone
 Exit code 0 when it ran, 1 when there is nothing to run in that mode on this CPU (for example
 `ec` without efficiency cores; then there is no question either), 2 for a bad mode or option, or
 when it was not started.
+
+**Run on one CCD (4.3, `--run-on`):** on an AMD CPU with two CCDs (such as a Ryzen 9 7950X3D or
+9950X) `--run-on ccd0` or `--run-on ccd1` runs the benchmark on that CCD only - the group of cores
+that shares one L3 cache. `--run-on all` is the whole CPU, the default; it is accepted on every CPU
+and pins nothing. See [Run on one CCD](#run-on-one-ccd---run-on) below `cachemem`; it works the same
+way for both commands. On one CCD the question counts that CCD's CPU threads (`... on 8 CPU threads
+of CCD 1 ...`), and the time follows them. A run on one CCD that is stopped (Ctrl+C) exits 1, like any
+stopped run.
 
 ### `ipi` - core-to-core delay
 
@@ -2775,7 +2783,7 @@ also warns about unstable overclocks); `--yes` starts at once. Exit code 1 when 
 ```
 sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M]
                           [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib]
-                          [--mem-write auto|clzero|stream] [--yes]
+                          [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]
 ```
 
 Read / Write / Copy (MB/s, caches in GB/s) and Latency (ns) of the RAM and the L1, L2 and L3
@@ -2792,9 +2800,55 @@ caches. It loads every CPU thread and the memory bus for about 20 seconds and **
 | `--only` / `--tests` | Run only some rows / columns, e.g. `--only l1 --tests read` |
 | `--mib` | Binary units (MiB/s, GiB/s) |
 | `--mem-write` | RAM write method: `auto` (CLZERO on AMD CPUs that have it), `clzero`, `stream` |
+| `--run-on` | (4.3) `all` (the whole CPU, the default), `ccd0` or `ccd1`: one CCD of an AMD CPU with two CCDs; see below |
 
-x86-64 only. Exit code 0 when it ran, 1 if memory could not be allocated, 2 for a bad option or no
-confirmation. See [tools.md](SECTIONS/tools.md#cache--memory-benchmark).
+x86-64 only. Exit code 0 when it ran, 1 if memory could not be allocated or a CCD run was refused
+before it started (the message says why; SRS does not then say "could not allocate"), 2 for a bad
+option or no confirmation. See [tools.md](SECTIONS/tools.md#cache--memory-benchmark).
+
+#### Run on one CCD (`--run-on`)
+
+`bench` and `cachemem` take `--run-on all|ccd0|ccd1` (4.3). It is for AMD CPUs with **two CCDs**
+(such as a Ryzen 9 7950X3D, 9950X3D or 9950X): a CCD is a group of cores that shares one L3 cache,
+and on X3D chips one of them carries the stacked cache, marked "(V-Cache)".
+
+- `all` - the whole CPU, as before 4.3 (the default). Accepted on every CPU; nothing is pinned.
+- `ccd0` / `ccd1` - only that CCD's CPU threads run the benchmark, one worker per CPU thread, so at
+  most that many threads (`cachemem --threads` is cut to it). Each of the benchmark's own threads is
+  kept on one of those CPU threads while it runs; no other program is moved and nothing on the PC is
+  changed. The result has a line `Ran on: CCD 1` (or `Ran on: CCD 0 (V-Cache)`), in the terminal and in
+  the saved result, and its Benchmark History settings end with ` ccd=1`, for example
+  `mode=benchmark-as seconds=1 cpus=8 ccd=1` or `threads=8 seconds=1.0 code=AVX-512 ccd=1`. A CCD run
+  is compared (vs last, vs best, Cache & Memory's "your usual" RAM speed) only with earlier runs on
+  the same CCD - never with a whole-CPU run or the other CCD. Cache & Memory sizes its cache tests by
+  that CCD's own caches.
+
+Where `ccd0` / `ccd1` cannot be used, nothing starts. Exit code **2**, with one of these sentences
+(the command's name first, e.g. `bench: this CPU has one CCD: ...`):
+
+| The CPU | The sentence |
+|---|---|
+| One CCD (one L3 cache, such as a Ryzen 7 7800X3D; Intel CPUs with one L3 cache too) | `this CPU has one CCD: --run-on is for two-CCD chips` |
+| Two L3 caches but not an AMD CPU (or `/proc/cpuinfo` could not be read) | `this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips` |
+| Three or more CCDs (Threadripper, EPYC) | `this CPU has N CCDs: --run-on is for two-CCD chips` |
+| No L3 cache that SRS could read in `/sys` | `this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips` |
+
+A value other than `all`, `ccd0` or `ccd1` is refused the same way (exit code 2, `unknown --run-on
+value '...' (valid: all, ccd0, ccd1)`). When the CCD is there but SRS may not use any of its CPU
+threads (`taskset` or a cgroup keeps it off them), the run does not start and says so: `SRS may not
+use the CPUs of CCD 1 (taskset or a cgroup keeps it off them). Run it on the whole CPU.` (exit code
+1, as the benchmark itself refuses it). Linux only, like the other benchmark commands. Untested on a
+real two-CCD chip: the author's PC has one CCD (it was tested on made-up two-CCD CPUs); reports are
+welcome.
+
+Example (a two-CCD PC):
+
+```
+$ sysreport-search cachemem --run-on ccd0 --yes
+...
+Ran on: CCD 0 (V-Cache)
+...
+```
 
 ### `storage` - drive read / write speed
 

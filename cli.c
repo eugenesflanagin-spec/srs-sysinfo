@@ -85,9 +85,9 @@ static const char *HELP =
     "          |  --import FILE.cfg --print  |  --discard-record [--yes]\n"
     "        Memory Test: tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
     "        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started\n"
-    "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
+    "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--run-on all|ccd0|ccd1] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
-    "        asks first, --yes starts at once\n"
+    "        --run-on: the whole CPU (default) or one CCD of an AMD CPU with two CCDs; asks first, --yes starts at once\n"
     "  ipi [--cpus N] [--rounds R] [--yes]\n"
     "        core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once\n"
     "  latency [--max MB] [--yes]\n"
@@ -103,9 +103,9 @@ static const char *HELP =
     "        --all-threads-only skips the 1-thread pass (the GUI's All Cores; about half the time);\n"
     "        asks first, --yes starts at once\n"
     "  cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3]\n"
-    "           [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]\n"
+    "           [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]\n"
     "        Cache & Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1-L3 (all threads,\n"
-    "        ~20 s; asks first, --yes starts at once)\n"
+    "        ~20 s; --run-on: the whole CPU or one CCD of a two-CCD AMD CPU; asks first, --yes starts at once)\n"
     "  storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]\n"
     "  storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]\n"
     "        read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,\n"
@@ -1660,41 +1660,131 @@ static int cmd_co_search(int argc, char **argv)
     return rc;
 }
 
-/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
-static int ask_bench(const char *cmd, const bench_ask *a)
+/* ---- 4.3 Task 33 (spec F4): "Run on" - the whole CPU or one CCD of a two-CCD AMD chip, for the CPU Benchmark (bench) and
+   Cache & Memory (cachemem): --run-on all|ccd0|ccd1. Only the benchmark's own threads are pinned, by the engines (bench.h,
+   bench_run_cfg / cm_cfg.ccd); the CPU is read as x3d_read reads it (SRS_TEST_SYSFS_ROOT with SRS_TESTING=1). ---- */
+#include "x3d_cache.h"
+#include <ctype.h>
+
+/* the value of --run-on -> *ccd (X3D_RUN_ALL = the whole CPU: pin nothing). 0 = good; 2 = refused, said on stderr: a word
+   other than all / ccd0 / ccd1, or ccd0 / ccd1 where Run on is not offered (x3d_run_parse: AMD CPUs with exactly two CCDs).
+   "all" is good on every CPU and reads nothing. The refusal says what this CPU has: one CCD (one L3 cache - Intel's
+   one-L3 chips too), no L3 cache SRS could read, two L3 caches on a CPU that is not AMD's (or /proc/cpuinfo unread), or
+   three CCDs and more (Threadripper / EPYC). */
+static int cli_run_on(const char *cmd, const char *v, int *ccd)
+{
+    x3d_info *x;
+    int got = X3D_RUN_ALL;
+    if (strcmp(v, "all") && strcmp(v, "ccd0") && strcmp(v, "ccd1")) {
+        fprintf(stderr, "%s: unknown --run-on value '%s' (valid: all, ccd0, ccd1)\n", cmd, v);
+        return 2;
+    }
+    *ccd = X3D_RUN_ALL;
+    if (!strcmp(v, "all")) return 0;
+    if (!(x = calloc(1, sizeof *x))) { fprintf(stderr, "%s: out of memory\n", cmd); return 2; }
+    x3d_read(x);
+    if (!x3d_run_parse(v, x, &got)) { *ccd = got; free(x); return 0; }   /* the return says it, never got (all = -1) */
+    if (x->nccd == 1) fprintf(stderr, "%s: this CPU has one CCD: --run-on is for two-CCD chips\n", cmd);
+    else if (x->nccd < 1) fprintf(stderr, "%s: this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips\n", cmd);
+    else if (x->nccd == 2) fprintf(stderr, "%s: this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips\n", cmd);
+    else fprintf(stderr, "%s: this CPU has %d CCDs: --run-on is for two-CCD chips\n", cmd, x->nccd);
+    free(x);
+    return 2;
+}
+
+static void runon_time(double s, char *b, size_t n)   /* bench.c's ask_time: the same words */
+{
+    if (s < 1) snprintf(b, n, "under a second");
+    else if (s < 1.5) snprintf(b, n, "about a second");
+    else if (s < 90) snprintf(b, n, "about %.0f seconds", s);
+    else if (s < 5400) snprintf(b, n, "about %.0f minutes", s / 60);
+    else snprintf(b, n, "about %.1f hours", s / 3600);
+}
+
+/* The CPU Benchmark's start question (bench_ask_text, BA_BENCH) for a run on one CCD: bench_ask_text counts the whole
+   CPU's threads; on one CCD only k CPU threads (bench_ccd_cpus' count) take part, so the count and the time follow that
+   CCD: "on 8 CPU threads of CCD 1, ...". A mode that keeps only some CPUs (physical / logical cores) keeps the same share
+   of the CCD (two-CCD chips have the same CPUs on both CCDs). Changes body in place; a text this does not recognise gets
+   a sentence added instead. Shared with the window (gui_gtk.c). */
+void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn)
+{
+    char out[2400], t[64], *p = body, *q, *e;
+    long nall = -1;
+    int ncpu = burn_ncpu(), nk, conc = mode == BM_AC || mode == BM_PC || mode == BM_LC || mode == BM_EC;
+    size_t l;
+    if (k <= 0 || !label || !label[0] || !bn) return;
+    if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
+    for (; (p = strstr(p, " on ")); p += 4)   /* " on <n> CPU thread" */
+        if (isdigit((unsigned char)p[4])) { nall = strtol(p + 4, &q, 10); if (!strncmp(q, " CPU thread", 11)) break; nall = -1; }
+    if (nall < 1) {
+        l = strlen(body);
+        snprintf(body + l, bn - l, "\n\nRun on %s: only its %d CPU thread%s take part.", label, k, k == 1 ? "" : "s");
+        return;
+    }
+    nk = nall >= ncpu ? k : (int)((nall * k + ncpu / 2) / ncpu);
+    if (nk < 1) nk = 1;
+    q += 11;
+    if (*q == 's') q++;
+    l = (size_t)(p - body);
+    snprintf(out, sizeof out, "%.*s on %d CPU thread%s of %s", (int)l, body, nk, nk == 1 ? "" : "s", label);
+    if (!conc && (e = strstr(q, "per measurement: ")) && strstr(e, ". ")) {   /* one CPU (or one core) at a time: the time follows */
+        double s = (mode == BM_DD || mode == BM_DW ? (strstr(body, "two halves of one core") ? (k + 1) / 2 : k) : nk) * 2 * secs + 0.5;
+        runon_time(s, t, sizeof t);
+        e += 17;
+        l = strlen(out);
+        snprintf(out + l, sizeof out - l, "%.*s%s%s", (int)(e - q), q, t, strstr(e, ". "));
+    } else {
+        l = strlen(out);
+        snprintf(out + l, sizeof out - l, "%s", q);
+    }
+    snprintf(body, bn, "%s", out);
+}
+
+/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start. Run on one CCD: k of its CPU
+   threads (bench_ccd_cpus), label "CCD 1"; k 0 = the whole CPU */
+static int ask_bench_ccd(const char *cmd, const bench_ask *a, int k, const char *label)
 {
     char title[200], body[2048], what[2400];
-    size_t i, k = 0, col = strlen(cmd) + 16, last = 0;   /* the first line starts after "cmd: not started - " */
+    size_t i, k2 = 0, col = strlen(cmd) + 16, last = 0;   /* the first line starts after "cmd: not started - " */
     if (bench_ask_text(a, title, sizeof title, body, sizeof body) < 0) return 1;   /* nothing would run: the run says so */
-    for (i = 0; body[i] && k + 2 < sizeof what; i++) {   /* wrap at about 100 columns on spaces */
-        what[k] = body[i];
+    if (a->kind == BA_BENCH && k > 0) srs_runon_ask_fix(a->mode, a->secs, k, label, body, sizeof body);
+    for (i = 0; body[i] && k2 + 2 < sizeof what; i++) {   /* wrap at about 100 columns on spaces */
+        what[k2] = body[i];
         if (body[i] == '\n') col = last = 0;
-        else if (body[i] == ' ') last = k;
-        if (++col > 100 && last && what[last] == ' ') { what[last] = '\n'; col = k - last; last = 0; }
-        k++;
+        else if (body[i] == ' ') last = k2;
+        if (++col > 100 && last && what[last] == ' ') { what[last] = '\n'; col = k2 - last; last = 0; }
+        k2++;
     }
-    what[k] = 0;
+    what[k2] = 0;
     return ask_start(cmd, what);
 }
 
-/* bench MODE [--seconds S] | ipi [--cpus N] [--rounds R] | latency [--max MB] - explicit runs only; asks first unless --yes */
+/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
+static int ask_bench(const char *cmd, const bench_ask *a) { return ask_bench_ccd(cmd, a, 0, NULL); }
+
+/* bench MODE [--seconds S] [--run-on all|ccd0|ccd1] | ipi [--cpus N] [--rounds R] | latency [--max MB] - explicit runs
+   only; asks first unless --yes */
 static int cmd_bench(int argc, char **argv)
 {
     srs_out o;
     bench_ask q;
-    const char *cmd = argv[1], *mode = NULL;
+    bench_cpu_cfg cfg;
+    const char *cmd = argv[1], *mode = NULL, *runon = NULL;
     double secs = 1;
     long mb = 256;
     int i, m, yes = 0, cpus = 0, rounds = 20000;
     memset(&q, 0, sizeof q);
+    bench_cpu_cfg_default(&cfg);
     so_text_init(&o, stdout);
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        int need = (!strcmp(cmd, "bench") && !strcmp(a, "--seconds")) ||
+        int need = (!strcmp(cmd, "bench") && (!strcmp(a, "--seconds") || !strcmp(a, "--run-on"))) ||
                    (!strcmp(cmd, "ipi") && (!strcmp(a, "--cpus") || !strcmp(a, "--rounds"))) ||
                    (!strcmp(cmd, "latency") && !strcmp(a, "--max"));
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            puts(!strcmp(cmd, "bench") ? "usage: sysreport-search bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]" :
+            puts(!strcmp(cmd, "bench") ? "usage: sysreport-search bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--run-on all|ccd0|ccd1] [--yes]\n"
+                 "  --run-on: the whole CPU (all, the default) or one CCD of an AMD CPU with two CCDs (ccd0 / ccd1);\n"
+                 "  only the benchmark's own threads are kept on that CCD while it runs" :
                  !strcmp(cmd, "ipi") ? "usage: sysreport-search ipi [--cpus N] [--rounds R] [--yes]" :
                  "usage: sysreport-search latency [--max MB] [--yes]\n"
                  "  times random memory reads by block size, on 4 KiB pages and then on 2 MiB pages;\n"
@@ -1706,6 +1796,7 @@ static int cmd_bench(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "%s: %s needs a value\n", cmd, a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--seconds") && need) secs = opt_num(v);
+        else if (!strcmp(a, "--run-on") && need) runon = v;
         else if (!strcmp(a, "--cpus") && need) cpus = atoi(v);
         else if (!strcmp(a, "--rounds") && need) rounds = atoi(v);
         else if (!strcmp(a, "--max") && need) mb = atol(v);
@@ -1715,11 +1806,20 @@ static int cmd_bench(int argc, char **argv)
     if (!strcmp(cmd, "bench")) {
         if (!mode) return usage_error("bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S]");
         if (secs < 0.1 || secs > 60) return usage_error("--seconds must be 0.1..60");
+        if (runon && cli_run_on("bench", runon, &cfg.ccd)) return 2;
         for (m = 0; m < BM_COUNT; m++)
             if (!strcmp(mode, bench_mode_id((bench_mode)m) + 10)) {
+                int k = 0, ccpu[BURN_MAXCPU];
+                char label[48], why[256];
                 q.kind = BA_BENCH; q.mode = m; q.secs = secs;
-                if (!yes && !ask_bench("bench", &q)) return 2;
-                return bench_run((bench_mode)m, secs, &o) ? 1 : 0;
+                /* Run on one CCD: the engine's own check, before the question (it says why and starts nothing: exit 1, as the
+                   run itself would refuse it) */
+                if (cfg.ccd != X3D_RUN_ALL && (k = bench_ccd_cpus(cfg.ccd, ccpu, BURN_MAXCPU, label, sizeof label, why, sizeof why)) < 0) {
+                    so_err(&o, why);
+                    return 1;
+                }
+                if (!yes && !ask_bench_ccd("bench", &q, k, label)) return 2;
+                return bench_run_cfg((bench_mode)m, secs, &cfg, &o) ? 1 : 0;   /* -1 refused (Run on, no E-cores), 1 stopped */
             }
         return usage_error("bench: unknown mode");
     }
@@ -1776,7 +1876,9 @@ static int cmd_cachemem(int argc, char **argv)
     srs_out o;
     cm_cfg c;
     unsigned lvmask = 0, temask = 0;
-    int i, lv, te, yes = 0, rc;
+    int i, lv, te, yes = 0, rc, k = 0, ccpu[BURN_MAXCPU];
+    const char *runon = NULL;
+    char label[48] = "", why[256];
     so_text_init(&o, stdout);
     cm_cfg_default(&c);
     for (i = 2; i < argc; i++) {
@@ -1784,11 +1886,13 @@ static int cmd_cachemem(int argc, char **argv)
         static const int lvb[] = { CM_MEM, CM_L1, CM_L2, CM_L3 }, teb[] = { CM_READ, CM_WRITE, CM_COPY, CM_LAT, CM_LAT };
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         int need = !strcmp(a, "--threads") || !strcmp(a, "--seconds") || !strcmp(a, "--mem-mib") || !strcmp(a, "--mem-write") ||
-                   !strcmp(a, "--isa") || !strcmp(a, "--only") || !strcmp(a, "--tests");
+                   !strcmp(a, "--isa") || !strcmp(a, "--only") || !strcmp(a, "--tests") || !strcmp(a, "--run-on");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             puts("usage: sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M]\n"
                  "                                 [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib]\n"
-                 "                                 [--mem-write auto|clzero|stream] [--yes]");
+                 "                                 [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]\n"
+                 "  --run-on: the whole CPU (all, the default) or one CCD of an AMD CPU with two CCDs (ccd0 / ccd1);\n"
+                 "  only the benchmark's own threads are kept on that CCD while it runs (--threads is cut to its CPU threads)");
             help_risk();
             return 0;
         }
@@ -1798,6 +1902,7 @@ static int cmd_cachemem(int argc, char **argv)
         else if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--mem-mib")) c.mem_mib = atol(v);
         else if (!strcmp(a, "--mib")) c.mb = 1048576.0;
+        else if (!strcmp(a, "--run-on")) runon = v;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
         else if (!strcmp(a, "--mem-write")) {
             if (!strcmp(v, "stream")) c.mem_write = CM_MW_STREAM;
@@ -1816,6 +1921,12 @@ static int cmd_cachemem(int argc, char **argv)
         } else { fprintf(stderr, "cachemem: unknown option '%s'\n", a); return 2; }
     }
     if (c.seconds < 0.1 || c.seconds > 60) return usage_error("cachemem: --seconds must be 0.1..60");
+    if (runon && cli_run_on("cachemem", runon, &c.ccd)) return 2;
+    /* Run on one CCD: the engine's own check, before the question (it says why and starts nothing: exit 1, as the run would) */
+    if (c.ccd != X3D_RUN_ALL && (k = bench_ccd_cpus(c.ccd, ccpu, BURN_MAXCPU, label, sizeof label, why, sizeof why)) < 0) {
+        so_err(&o, why);
+        return 1;
+    }
     if (lvmask || temask) {
         if (!lvmask) lvmask = 0xF;
         if (!temask) temask = 0xF;
@@ -1826,18 +1937,22 @@ static int cmd_cachemem(int argc, char **argv)
     if (!cm_available()) { bench_cachemem(&c, &o, NULL); return 1; }
     if (!yes) {
         char ans[16];
+        char load[120];
+        int nt = c.threads > 0 && c.threads < k ? c.threads : k;
+        if (k > 0) snprintf(load, sizeof load, "%d CPU thread%s of %s", nt, nt == 1 ? "" : "s", label);
+        else snprintf(load, sizeof load, "every CPU thread");
         if (!isatty(0)) {
-            fprintf(stderr, "cachemem: not started - it loads every CPU thread and the memory bus for about 20 s.\n"
-                            "          Run it from a terminal to be asked, or pass --yes to start without asking.\n");
+            fprintf(stderr, "cachemem: not started - it loads %s and the memory bus for about 20 s.\n"
+                            "          Run it from a terminal to be asked, or pass --yes to start without asking.\n", load);
             return 2;
         }
-        fprintf(stderr, "The Cache & Memory benchmark loads every CPU thread and the memory bus for about 20 seconds.\n"
-                        "Close other programs (and other benchmarks) for accurate results. Start now? [y/N] ");
+        fprintf(stderr, "The Cache & Memory benchmark loads %s and the memory bus for about 20 seconds.\n"
+                        "Close other programs (and other benchmarks) for accurate results. Start now? [y/N] ", load);
         fflush(stderr);
         if (!fgets(ans, sizeof ans, stdin) || (ans[0] != 'y' && ans[0] != 'Y')) { fprintf(stderr, "cachemem: not started\n"); return 2; }
     }
     rc = bench_cachemem(&c, &o, NULL);
-    if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");
+    if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");   /* (2 = not started: Run on refused, said in o) */
     return rc == 0 ? 0 : 1;
 }
 
@@ -6404,7 +6519,7 @@ static int cmd_cpu_checks(int argc, char **argv)
     cpk_cfg c;
     cpk_status st;
     ct_core all[CT_MAX_CORES];
-    char why[300], err[300], ask_why[300] = "", path[600], last[200] = "", lastw[200] = "", res[1500];
+    char why[300], err[300], ask_why[300] = "", path[600], last[200] = "", lastw[sizeof st.warn] = "", res[1500];
     int i, nall, yes = 0, tty, rc, nsel, steps = 0, secs, minutes, stopping = 0, kind = -1, saved;
     const char *kinds[4] = { "boost", "stretch", "vf", "efficiency" }, *list = NULL;
     char *report;

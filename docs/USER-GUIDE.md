@@ -2782,6 +2782,20 @@ mode, about how long it takes and how many CPU threads are busy; for the modes t
 threads at once - `ac`, `pc`, `lc` - **No** is the default answer), **Stop** (2.5: at the next CPU or
 set of CPUs; the CPUs measured so far are shown, marked stopped). Command line:
 `sysreport-search bench ac` (asks first; `--yes` starts at once).
+
+**Run on** (4.3; only on AMD CPUs with two CCDs, such as a Ryzen 9 7950X3D, 9950X3D or 9950X): **whole CPU**
+(the default) or **CCD 0** / **CCD 1** - the group of cores that shares one L3 cache; on X3D chips the CCD with the
+stacked cache is marked "(V-Cache)", so you can compare the cache-rich CCD with the faster one. On one CCD the benchmark
+runs only on that CCD's CPU threads (at most that many threads), and each of its threads is kept on one of them while it
+runs; nothing else on the PC is moved or changed. The result says "Ran on: CCD 0 (V-Cache)", and Benchmark History
+records `ccd=0` at the end of the settings. A CCD run is compared (vs last, vs best) only with earlier runs on the
+same CCD - never with a whole-CPU run or the other CCD. On one CCD the question before the run counts that CCD's CPU threads ("on 8 CPU threads of CCD 1"). The page remembers the choice (SRSDEF.ini "Benchmark Run On"). On a CPU
+with one CCD (for example a Ryzen 7 7800X3D), on Threadripper and EPYC, and on Intel or Arm CPUs the choice is not shown,
+and the benchmark always runs on the whole CPU. If the chosen CCD cannot be used when you press Run (SRS may not use its
+CPU threads: `taskset` or a cgroup keeps it off them), nothing starts and the status line says why ("Not started: ...").
+Command line: `--run-on all|ccd0|ccd1` ([CLI reference](CLI-REFERENCE.md#run-on-one-ccd---run-on)). Untested on the
+author's PC (one CCD; tested on made-up two-CCD CPUs): reports are welcome.
+
 The modes, as in SIV:
 
 | Mode | What runs |
@@ -3164,6 +3178,19 @@ Controls: **Threads** (default all; the bandwidth results need all of them), **S
 (up to 60, default 1), **Run** (asks first: every thread and the memory bus are busy for about 20 seconds),
 **Stop**. The status line names the value being measured. A stopped run shows the values it
 finished and says so. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+
+**Run on** (4.3; only on AMD CPUs with two CCDs, such as a Ryzen 9 7950X3D, 9950X3D or 9950X): **whole CPU**
+(the default) or **CCD 0** / **CCD 1** - the group of cores that shares one L3 cache; on X3D chips the CCD with the
+stacked cache is marked "(V-Cache)", so you can compare the cache-rich CCD with the faster one. On one CCD the benchmark
+runs only on that CCD's CPU threads (at most that many threads), and each of its threads is kept on one of them while it
+runs; nothing else on the PC is moved or changed. The result says "Ran on: CCD 0 (V-Cache)", and Benchmark History
+records `ccd=0` at the end of the settings. A CCD run is compared (vs last, vs best, "your usual" RAM speed) only with earlier runs on the
+same CCD - never with a whole-CPU run or the other CCD. Cache & Memory sizes its cache tests by that CCD's own caches (on a 9950X3D: 96 MB of L3 on CCD 0, 32 MB on CCD 1), and **Threads** is cut to the CCD's CPU threads. The page remembers the choice (SRSDEF.ini "Cache Memory Run On"). On a CPU
+with one CCD (for example a Ryzen 7 7800X3D), on Threadripper and EPYC, and on Intel or Arm CPUs the choice is not shown,
+and the benchmark always runs on the whole CPU. If the chosen CCD cannot be used when you press Run (SRS may not use its
+CPU threads: `taskset` or a cgroup keeps it off them), nothing starts and the status line says why ("Not started: ...").
+Command line: `--run-on all|ccd0|ccd1` ([CLI reference](CLI-REFERENCE.md#run-on-one-ccd---run-on)). Untested on the
+author's PC (one CCD; tested on made-up two-CCD CPUs): reports are welcome.
 
 Close other programs first and **never run another benchmark at the same time** (SRS lets only one
 run; it cannot stop other programs). The base clock is measured, so boards with a raised reference
