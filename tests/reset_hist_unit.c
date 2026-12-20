@@ -685,6 +685,37 @@ int main(void)
         CHECK(!strcmp(r->boot[0].id, want), "  ... in order, oldest of them first (%s)", r->boot[0].id);
         free(big);
     }
+    /* (7b) 4.3 re-review (N1): the table keeps the NEWEST RH_MAX_PSTORE records, whatever order they are met in */
+    memset(r, 0, sizeof *r);
+    for (int i = 0; i < RH_MAX_PSTORE; i++) {
+        char nm[64];
+        snprintf(nm, sizeof nm, "17650000%02d/dmesg.txt", i);
+        rh_pstore_add(r, nm, T0 - 86400 * 30 + i, 100, 1);
+    }
+    CHECK(r->npstore == RH_MAX_PSTORE && r->pstore_more == 0 && !strcmp(r->ps[0].name, "1765000000/dmesg.txt")
+          && !strcmp(r->ps[RH_MAX_PSTORE - 1].name, "1765000031/dmesg.txt"), "N1: exactly %d records: all kept, in the order met, none counted as more (got %d, %d more)",
+          RH_MAX_PSTORE, r->npstore, r->pstore_more);
+    for (int i = RH_MAX_PSTORE; i < 40; i++) {
+        char nm[64];
+        snprintf(nm, sizeof nm, "17650000%02d/dmesg.txt", i);
+        rh_pstore_add(r, nm, T0 - 86400 * 30 + i, 100, 1);
+    }
+    rh_pstore_add(r, "1768099999/dmesg.txt", T0 + 77, 4321, 1);   /* the new crash record, met last */
+    rh_pstore_add(r, "1760000000/dmesg.txt", T0 - 86400 * 90, 5, 1);   /* and one older than all that are kept */
+    rh_pstore_add(r, "dmesg-efi-0", 0, 5, 0);   /* (a time not known never pushes a dated record out) */
+    {
+        int have_new = 0, have_old0 = 0, have_oldest = 0, have_unknown = 0, newest_old = 0;
+        for (int i = 0; i < r->npstore; i++) {
+            if (!strcmp(r->ps[i].name, "1768099999/dmesg.txt") && r->ps[i].t == T0 + 77 && r->ps[i].size == 4321 && r->ps[i].var == 1) have_new = 1;
+            if (!strcmp(r->ps[i].name, "1765000000/dmesg.txt")) have_old0 = 1;
+            if (!strcmp(r->ps[i].name, "1760000000/dmesg.txt")) have_oldest = 1;
+            if (!strcmp(r->ps[i].name, "dmesg-efi-0")) have_unknown = 1;
+            if (!strcmp(r->ps[i].name, "1765000039/dmesg.txt")) newest_old = 1;
+        }
+        CHECK(have_new, "N1: 40 older records met first, then a new one: the new one is kept");
+        CHECK(r->npstore == RH_MAX_PSTORE && r->pstore_more == 11, "N1: still %d kept, the other 11 counted (got %d, %d more)", RH_MAX_PSTORE, r->npstore, r->pstore_more);
+        CHECK(!have_old0 && newest_old && !have_oldest && !have_unknown, "N1: the oldest went, the newest of the old stayed; an older or undated record met when full is not kept");
+    }
     /* (8) absurd numbers are not cast: a time of 1e300 us is "not known" (0), a pstore time past the year 9999 too, and a
        marker time with 30 digits does not overflow (UBSan) */
     memset(r, 0, sizeof *r);

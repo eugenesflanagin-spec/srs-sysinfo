@@ -705,6 +705,23 @@ static void t_be_pstore_near_end(void)
     fx_set(&x.pstore, "1797669476/dmesg.txt 9120 1797673150 var\n");   /* saved an hour into this start-up: not this ending's */
     fx_run(&x, &r);
     CHECK(r.cls == BE_NO_SHUTDOWN, "B3: a saved record from an hour into this start-up: no shutdown (got %s)", be_class_key(r.cls));
+    /* 4.3 re-review (N1): the newest records are the ones kept - a folder of saved records only grows, and the new crash's
+       record is listed after 40 older ones (dated folder names sort oldest first) */
+    {
+        char many[8192];
+        size_t u = 0;
+        for (int i = 0; i < 40; i++) u += (size_t)snprintf(many + u, sizeof many - u, "17650000%02d/dmesg.txt 9120 %d var\n", i, 1765000000 + i);
+        snprintf(many + u, sizeof many - u, "1797669476/dmesg.txt 9120 1797669555 var\n");
+        fx_set(&x.pstore, many);
+        fx_run(&x, &r);
+        CHECK(r.cls == BE_PANIC && r.pstore == 1, "N1: 40 older saved records listed before the new one: still kernel error (got %s, pstore %d)", be_class_key(r.cls), r.pstore);
+        u = 0;   /* exactly the cap: 31 older ones and the new one */
+        for (int i = 0; i < RH_MAX_PSTORE - 1; i++) u += (size_t)snprintf(many + u, sizeof many - u, "17650000%02d/dmesg.txt 9120 %d var\n", i, 1765000000 + i);
+        snprintf(many + u, sizeof many - u, "1797669476/dmesg.txt 9120 1797669555 var\n");
+        fx_set(&x.pstore, many);
+        fx_run(&x, &r);
+        CHECK(r.cls == BE_PANIC && r.pstore == 1, "N1: exactly %d records, the new one last: kernel error (got %s, pstore %d)", RH_MAX_PSTORE, be_class_key(r.cls), r.pstore);
+    }
     fx_free(&x);
     /* a finished shutdown stays clean whatever pstore holds */
     fx_load(&x, "clean_poweroff_plasma");
@@ -1380,6 +1397,38 @@ static void t_from_live_standin(void)
         CHECK(got.cls == BE_PANIC && got.pstore == 1, "B3: a record systemd-pstore saved in this start-up's first minutes: kernel error, got %s, pstore %d", be_class_key(got.cls), got.pstore);
     }
     live_done();
+    /* 4.3 re-review (N1): the newest records are kept, not the first ones met. (a) 33 old records in the firmware's folder
+       (listed first) and the new saved one in /var; (b) 40 old saved records and the new one, all in /var; (c) exactly the
+       cap: 31 old ones and the new one */
+    for (int v = 0; v < 3; v++) {
+        if (!live_setup("no_shutdown", NULL)) {
+            char p[900];
+            FILE *o;
+            int nold = v == 0 ? 33 : v == 1 ? 40 : RH_MAX_PSTORE - 1;
+            struct timespec ts[2] = { { (time_t)(E_US / 1000000 + 80), 0 }, { (time_t)(E_US / 1000000 + 80), 0 } };
+            snprintf(p, sizeof p, "%s/pstore", g_live); mkdir(p, 0700);
+            snprintf(p, sizeof p, "%s/pstore/sys", g_live); mkdir(p, 0700);
+            snprintf(p, sizeof p, "%s/pstore/var", g_live); mkdir(p, 0700);
+            for (int i = 0; i < nold; i++) {
+                struct timespec to[2] = { { (time_t)(1765000000 + i), 0 }, { (time_t)(1765000000 + i), 0 } };
+                if (v == 0) snprintf(p, sizeof p, "%s/pstore/sys/dmesg-efi-17650000%02d001", g_live, i);
+                else { snprintf(p, sizeof p, "%s/pstore/var/17650000%02d", g_live, i); mkdir(p, 0700); snprintf(p, sizeof p, "%s/pstore/var/17650000%02d/dmesg.txt", g_live, i); }
+                if ((o = fopen(p, "w"))) { fputs("made-up\n", o); fclose(o); }
+                if (utimensat(AT_FDCWD, p, to, 0)) CHECK(0, "date an old made-up record");
+            }
+            snprintf(p, sizeof p, "%s/pstore/var/1797669476", g_live); mkdir(p, 0700);
+            snprintf(p, sizeof p, "%s/pstore/var/1797669476/dmesg.txt", g_live);
+            if ((o = fopen(p, "w"))) { fputs("made-up\n", o); fclose(o); }
+            CHECK(utimensat(AT_FDCWD, p, ts, 0) == 0, "date the made-up saved record");
+            snprintf(p, sizeof p, "%s/pstore", g_live);
+            setenv("SRS_TEST_RESETS_PSTORE", p, 1);
+            memset(&got, 0x5a, sizeof got);
+            CHECK(be_from_live(&got) == 0, "N1 live (%d old): 0", nold);
+            CHECK(got.cls == BE_PANIC && got.pstore == 1, "N1: %d older records %s and the new saved one: kernel error, got %s, pstore %d", nold,
+                  v == 0 ? "in the firmware's folder" : "in the saved folder", be_class_key(got.cls), got.pstore);
+        }
+        live_done();
+    }
     /* the user's own journal only: no kernel lines for either start-up, no system lines -> not known, never "no shutdown" */
     if (!live_setup("journal_unreadable", "live_no_access")) {
         memset(&got, 0x5a, sizeof got);

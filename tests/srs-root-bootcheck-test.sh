@@ -367,6 +367,44 @@ boot.txt ok' ] && ok "budget: once spent, every later journal step says 'skipped
 [ -s "$BC/boot.txt" ] && [ -z "$(find "$BC" -type f -newer "$BC/boot.txt")" ] && ok "budget: boot.txt present and still last" || bad "budget: boot.txt"
 [ "$SECS" -le 8 ] && ok "budget: the run took ${SECS} s" || bad "budget: the run took ${SECS} s"
 
+echo "== 4.3 re-review N1: the saved-records folder holds more files than are listed - the NEWEST are the ones listed"
+# 70 old records in dated folders that sort before the new one's, as systemd-pstore names them (oldest first), then the new one
+many_old() {   # many_old CASE N: N old saved records (17650000NN/dmesg.txt, a second apart) in the case's made-up /var folder
+    local i d
+    for i in $(seq 1 "$2"); do
+        d=$T/case-$1/root/var/lib/systemd/pstore/$((1765000000 + i)); mkdir -p "$d"; printf 'old\n' >"$d/dmesg.txt"; touch -d @$((1765000000 + i)) "$d/dmesg.txt"
+    done
+}
+many_old many 70
+mkdir -p "$T/case-many/root/var/lib/systemd/pstore/1766000400"; printf 'new crash\n' >"$T/case-many/root/var/lib/systemd/pstore/1766000400/dmesg.txt"
+touch -d @1766000401 "$T/case-many/root/var/lib/systemd/pstore/1766000400/dmesg.txt"
+run_case many normal
+has_line "$BC/pstore.txt" "1766000400/dmesg.txt 10 1766000401 var" && ok "many: 70 older saved records sort before it, and the new record is still listed" || { bad "many: the new record is not in pstore.txt:"; tail -3 "$BC/pstore.txt" 2>&1 | sed 's/^/        /'; }
+[ "$(grep -c ' var$' "$BC/pstore.txt" 2>/dev/null)" = 64 ] && ok "many: 64 saved records listed (the limit stays)" || bad "many: $(grep -c ' var$' "$BC/pstore.txt" 2>&1) saved records listed, want 64"
+has_line "$BC/pstore.txt" "1766000100/dmesg.txt 28 1766000101 var" && has_line "$BC/pstore.txt" "1765000070/dmesg.txt 4 1765000070 var" && ! grep -q '^1765000009/' "$BC/pstore.txt" && ! grep -q '^1765000001/' "$BC/pstore.txt" \
+    && has_line "$BC/pstore.txt" "1765000010/dmesg.txt 4 1765000010 var" && ok "many: the 64 newest by their date (the 9 oldest are the ones left out)" || { bad "many: not the newest 64:"; head -3 "$BC/pstore.txt" 2>&1 | sed 's/^/        /'; }
+has_line "$BC/pstore.txt" "dmesg-efi_pstore-1766000000001 22 1766000000" && ok "many: the firmware's own record is listed as before" || bad "many: the firmware's record is missing"
+! grep -rq 'new crash' "$C/home" && ok "many: no record's contents were copied" || bad "many: a record's contents reached the cache"
+many_old cap 61
+mkdir -p "$T/case-cap/root/var/lib/systemd/pstore/1766000400"; printf 'new crash\n' >"$T/case-cap/root/var/lib/systemd/pstore/1766000400/dmesg.txt"
+touch -d @1766000401 "$T/case-cap/root/var/lib/systemd/pstore/1766000400/dmesg.txt"
+run_case cap normal
+[ "$(grep -c ' var$' "$BC/pstore.txt" 2>/dev/null)" = 64 ] && has_line "$BC/pstore.txt" "1766000400/dmesg.txt 10 1766000401 var" && has_line "$BC/pstore.txt" "1765000001/dmesg.txt 4 1765000001 var" \
+    && ok "cap: exactly 64 saved records: every one listed, the oldest and the newest too" || { bad "cap: $(grep -c ' var$' "$BC/pstore.txt" 2>&1) listed:"; tail -2 "$BC/pstore.txt" 2>&1 | sed 's/^/        /'; }
+[ "$(grep ' var$' "$BC/pstore.txt" 2>/dev/null | sed -n '1p;$p' | tr '\n' '|')" = "1765000001/dmesg.txt 4 1765000001 var|1766000200/sub/dmesg-efi_pstore-176600020001001 27 1766000201 var|" ] \
+    && ok "cap: in the order they were always listed (by name, the deeper folders last)" || bad "cap: order: $(grep ' var$' "$BC/pstore.txt" 2>/dev/null | sed -n '1p;$p' | tr '\n' '|')"
+
+# more names than are looked at (4096): 4200 old files in one old folder sort before the new record's folder - the names are
+# looked at from the end of the sorted list, so the new record is seen
+mkdir -p "$T/case-huge/root/var/lib/systemd/pstore/1765000000" "$T/case-huge/root/var/lib/systemd/pstore/1766000400"
+(cd "$T/case-huge/root/var/lib/systemd/pstore/1765000000" && seq -f 'part-%04g' 1 4200 | xargs touch -d @1765000000)
+printf 'new crash\n' >"$T/case-huge/root/var/lib/systemd/pstore/1766000400/dmesg.txt"; touch -d @1766000401 "$T/case-huge/root/var/lib/systemd/pstore/1766000400/dmesg.txt"
+run_case huge normal
+has_line "$BC/pstore.txt" "1766000400/dmesg.txt 10 1766000401 var" && [ "$(grep -c ' var$' "$BC/pstore.txt" 2>/dev/null)" = 64 ] && has_line "$BC/status.txt" "pstore.txt ok" \
+    && ok "huge: 4200 older files before it, more than are looked at: the new record is still listed, 64 in all" || { bad "huge: $(grep -c ' var$' "$BC/pstore.txt" 2>&1) listed:"; tail -2 "$BC/pstore.txt" 2>&1 | sed 's/^/        /'; }
+has_line "$BC/pstore.txt" "1765000000/part-4200 0 1765000000 var" && ! grep -q '^1765000000/part-0001 ' "$BC/pstore.txt" && ok "huge: of the old files with one date, the later names are the ones kept" || bad "huge: which old files: $(sed -n '2,3p' "$BC/pstore.txt" 2>&1 | tr '\n' '|')"
+[ "$SECS" -le 8 ] && ok "huge: the run took ${SECS} s" || bad "huge: the run took ${SECS} s"
+
 echo "== not root and no seams: nothing real is read (fails closed)"
 run_case noseam normal noseam
 [ ! -s "$C/jc/argv.log" ] && ok "noseam: no journalctl ran" || bad "noseam: the stand-in ran"

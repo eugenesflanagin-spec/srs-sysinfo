@@ -577,7 +577,12 @@ bc_prev prev-logind.json 50 -b -1 -o json -n 50 SYSLOG_IDENTIFIER=systemd-logind
 bc_prev prev-ras.json 200 -b -1 -o json -n 200 SYSLOG_IDENTIFIER=rasdaemon --output-fields=MESSAGE
 # pstore: names, sizes and times only (stat); a link or an odd name is left out. "name size mtime" for the firmware's own
 # folder; "name size mtime var" for /var/lib/systemd/pstore, where systemd-pstore.service has already moved the records by the
-# time this runs (4.3 final review, B3; its dated folders, two levels at most, the name with its folders). Never the contents
+# time this runs (4.3 final review, B3; its dated folders, two levels at most, the name with its folders). Never the contents.
+# The saved-records folder only grows: at most 64 of its records are listed, and they are the NEWEST 64 by their date, in
+# the order they were always listed (4.3 re-review, N1: never the first 64 by name - the last crash's record sorts last).
+# At most 4096 of its names are looked at (a bound on the time a huge or hostile folder can take: RH_PSTORE_SCAN in
+# reset_hist.h), from the END of the sorted list: the dated folders sort oldest first, so past the limit it is the oldest
+# names that are not seen. One stat for all of them
 bc_ps=$bc_pre/sys/fs/pstore bc_pv=$bc_pre/var/lib/systemd/pstore
 : > boot-check/pstore.txt
 if [ "$me" != 0 ] && [ -z "$bc_pre" ]; then bc_st "pstore.txt skipped no made-up root (a test)"
@@ -588,8 +593,10 @@ elif [ -d "$bc_ps" ] || [ -d "$bc_pv" ]; then
       case ${bc_p##*/} in *[!A-Za-z0-9._-]*) continue ;; esac
       printf '%s %s\n' "${bc_p##*/}" "$(stat -c '%s %Y' -- "$bc_p")"
     done
-    bc_n=0
-    for bc_p in "$bc_pv"/* "$bc_pv"/*/* "$bc_pv"/*/*/*; do
+    bc_w=("$bc_pv"/* "$bc_pv"/*/* "$bc_pv"/*/*/*) bc_k=0 bc_a=()
+    bc_n=${#bc_w[@]}
+    while [ "$bc_n" -gt 0 ] && [ "$bc_k" -lt 4096 ]; do
+      bc_n=$((bc_n - 1)) bc_k=$((bc_k + 1)); bc_p=${bc_w[bc_n]}
       [ -f "$bc_p" ] && [ ! -L "$bc_p" ] || continue
       bc_v=${bc_p#"$bc_pv"/}
       case $bc_v in *[!A-Za-z0-9._/-]*) continue ;; esac
@@ -597,9 +604,16 @@ elif [ -d "$bc_ps" ] || [ -d "$bc_pv" ]; then
       case /${bc_v%/*}/ in */../*|*/./*) continue ;; esac
       bc_d=${bc_p%/*}; while [ "$bc_d" != "$bc_pv" ] && [ ! -L "$bc_d" ]; do bc_d=${bc_d%/*}; done
       [ "$bc_d" = "$bc_pv" ] || continue   # (a linked folder is not followed)
-      bc_n=$((bc_n + 1)); [ "$bc_n" -le 64 ] || break
-      printf '%s %s var\n' "$bc_v" "$(stat -c '%s %Y' -- "$bc_p")"
+      bc_a+=("$bc_v")
     done
+    # "mtime size name" per record, numbered as looked at (the last name first); the 64 newest (the same date: the later
+    # name); back in the sorted list's order. (sort's "broken pipe" complaint when head has its 64 is not an error)
+    [ ${#bc_a[@]} -eq 0 ] || (cd "$bc_pv" && stat -c '%Y %s %n' -- "${bc_a[@]}" 2>/dev/null) | awk '{ print NR, $0 }' \
+      | LC_ALL=C sort -k2,2nr -k1,1n 2>/dev/null | head -n 64 | LC_ALL=C sort -k1,1nr \
+      | while read -r bc_q bc_t bc_s bc_v; do
+          case $bc_t$bc_s in ''|*[!0-9]*) continue ;; esac
+          printf '%s %s %s var\n' "$bc_v" "$bc_s" "$bc_t"
+        done
   } >> boot-check/pstore.txt
   bc_st "pstore.txt ok"
 else bc_st "pstore.txt skipped /sys/fs/pstore is not there"; fi

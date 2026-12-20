@@ -327,9 +327,19 @@ void rh_kernel_text(rh_boot *b, const char *text)
 void rh_pstore_add(rh_report *r, const char *name, long long t, long long size, int var)
 {
     rh_pstore *s;
-    if (r->npstore >= RH_MAX_PSTORE) { r->pstore_more++; return; }
-    s = &r->ps[r->npstore++];
     if (t < 0 || t > 253402300799LL) t = 0;   /* a time before 1970 or past the year 9999: not known (never multiplied past a long long) */
+    /* the table is full: the NEWEST records are the ones kept (4.3 re-review, N1: a folder of saved records only grows, and
+       the record of the last crash must not be the one left out). The oldest kept one goes when this one is newer; the
+       rest keep the order they were met in; a time not known counts as the oldest */
+    if (r->npstore >= RH_MAX_PSTORE) {
+        int old = 0, i;
+        r->pstore_more++;
+        for (i = 1; i < r->npstore; i++) if (r->ps[i].t < r->ps[old].t) old = i;
+        if (t <= r->ps[old].t) return;
+        memmove(&r->ps[old], &r->ps[old + 1], (size_t)(r->npstore - old - 1) * sizeof r->ps[0]);
+        r->npstore--;
+    }
+    s = &r->ps[r->npstore++];
     snprintf(s->name, sizeof s->name, "%s", name);
     s->t = t; s->size = size; s->var = var;
 }

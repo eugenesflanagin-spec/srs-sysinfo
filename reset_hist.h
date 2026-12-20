@@ -46,7 +46,10 @@
 
 #define RH_DEFAULT_BOOTS 20
 #define RH_MAX_BOOTS 100
-#define RH_MAX_PSTORE 32
+#define RH_MAX_PSTORE 32      /* pstore records kept: the newest by their date (4.3 re-review, N1) */
+#define RH_PSTORE_SCAN 4096   /* folder entries Boot Check looks at in the two pstore folders together before it stops (files and
+                                 folders; srs-root has the same limit for the saved-records folder): a bound on time for a huge
+                                 or hostile folder. Past it, a record met later is not seen */
 #define RH_BEGAN_SECS 300     /* a shutdown line and the log going on longer than this after it: "began", not "clean" */
 #define RH_JOURNAL_SECS 10    /* each journalctl run's time limit */
 #define RH_TOTAL_SECS 30      /* the whole reading's time limit */

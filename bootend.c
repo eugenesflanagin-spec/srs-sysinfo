@@ -786,19 +786,26 @@ static char *jq(const char *const *argv, char *nbuf, size_t nsz, int want, size_
     return out;
 }
 
-/* one pstore folder's files as pstore.txt has them: "name size mtime" (var: "name size mtime var", the name with its dated
-   folders, two levels at most); names and dates only, never the contents; a link or an odd name is left out. 1 = listed */
-typedef struct { char *out; size_t used, cap; int n; } pslist;
+/* one pstore folder's files for pstore.txt's lines: "name size mtime" (var: "name size mtime var", the name with its dated
+   folders, two levels at most); names and dates only, never the contents; a link or an odd name is left out. 1 = listed.
+   4.3 re-review (N1): the NEWEST RH_MAX_PSTORE records of both folders together are kept (the oldest kept one goes when a
+   newer one is met; the rest stay in the order met), never the first ones met - the saved-records folder only grows, and
+   the last crash's record must not be the one left out. At most RH_PSTORE_SCAN folder entries are looked at in all */
+typedef struct { char name[160]; long long size, t; int var; } psrec;
+typedef struct { psrec e[RH_MAX_PSTORE]; int n, seen; } pslist;
 static int pstore_dir(pslist *l, const char *dir, const char *rel, int var, int depth)
 {
     DIR *d = opendir(dir);
     struct dirent *e;
     if (!d) return 0;
-    while ((e = readdir(d)) && l->n < RH_MAX_PSTORE) {
+    while (l->seen < RH_PSTORE_SCAN && (e = readdir(d))) {
         char path[900], name[160];
         struct stat sb;
-        int w;
+        psrec *s;
+        long long mt;
         size_t k = strlen(e->d_name), i;
+        if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2]))) continue;   /* (. and .. are not entries) */
+        l->seen++;
         if (e->d_name[0] == '.' || strlen(rel) + k > 150) continue;
         for (i = 0; i < k; i++) if ((unsigned char)e->d_name[i] <= ' ' || (unsigned char)e->d_name[i] >= 0x7f) break;
         if (i < k) continue;
@@ -807,10 +814,18 @@ static int pstore_dir(pslist *l, const char *dir, const char *rel, int var, int 
         if (lstat(path, &sb)) continue;
         if (S_ISDIR(sb.st_mode)) { if (var && depth < 2) pstore_dir(l, path, name, var, depth + 1); continue; }
         if (!S_ISREG(sb.st_mode)) continue;
-        w = snprintf(l->out + l->used, l->cap - l->used, "%s %lld %lld%s\n", name, (long long)sb.st_size, (long long)sb.st_mtime, var ? " var" : "");
-        if (w < 0 || (size_t)w >= l->cap - l->used) { l->out[l->used] = 0; break; }
-        l->used += (size_t)w;
-        l->n++;
+        mt = (long long)sb.st_mtime;
+        if (mt < 0 || mt > 253402300799LL) mt = 0;   /* (as rh_pstore_add reads it: not known, so the oldest) */
+        if (l->n >= RH_MAX_PSTORE) {
+            int old = 0, j;
+            for (j = 1; j < l->n; j++) if (l->e[j].t < l->e[old].t) old = j;
+            if (mt <= l->e[old].t) continue;
+            memmove(&l->e[old], &l->e[old + 1], (size_t)(l->n - old - 1) * sizeof l->e[0]);
+            l->n--;
+        }
+        s = &l->e[l->n++];
+        snprintf(s->name, sizeof s->name, "%s", name);
+        s->size = (long long)sb.st_size; s->t = mt; s->var = var;
     }
     closedir(d);
     return 1;
@@ -821,8 +836,9 @@ static int pstore_dir(pslist *l, const char *dir, const char *rel, int var, int 
    and /var only. NULL = neither could be listed */
 static char *pstore_list(void)
 {
-    char sys[600] = "/sys/fs/pstore", var[600] = "/var/lib/systemd/pstore";
-    pslist l = { NULL, 0, 48 * KIB, 0 };
+    char sys[600] = "/sys/fs/pstore", var[600] = "/var/lib/systemd/pstore", *out;
+    size_t used = 0, cap = 48 * KIB;
+    pslist *l;
     int any;
     if (testing()) {
         const char *t = getenv("SRS_TEST_RESETS_PSTORE");
@@ -830,12 +846,18 @@ static char *pstore_list(void)
         snprintf(sys, sizeof sys, "%s/sys", t);
         snprintf(var, sizeof var, "%s/var", t);
     }
-    if (!(l.out = malloc(l.cap))) return NULL;
-    l.out[0] = 0;
-    any = pstore_dir(&l, sys, "", 0, 0);
-    any |= pstore_dir(&l, var, "", 1, 0);
-    if (!any) { free(l.out); return NULL; }
-    return l.out;
+    if (!(l = calloc(1, sizeof *l))) return NULL;
+    any = pstore_dir(l, sys, "", 0, 0);
+    any |= pstore_dir(l, var, "", 1, 0);
+    if (!any || !(out = malloc(cap))) { free(l); return NULL; }
+    out[0] = 0;
+    for (int i = 0; i < l->n; i++) {
+        int w = snprintf(out + used, cap - used, "%s %lld %lld%s\n", l->e[i].name, l->e[i].size, l->e[i].t, l->e[i].var ? " var" : "");
+        if (w < 0 || (size_t)w >= cap - used) { out[used] = 0; break; }
+        used += (size_t)w;
+    }
+    free(l);
+    return out;
 }
 
 static void st_add(char *st, size_t n, const char *file, int lines, int ran)
