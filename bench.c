@@ -5,9 +5,15 @@
 #include "burner.h"
 #include "live_note.h"   /* 4.0 chain D: srs_live_note() */
 #include "thp_info.h"    /* 4.2: the huge-page reader (Memory Latency's 2 MiB pass) */
+#include "bench_cmp.h"   /* 4.3 Task 20: vs last / vs best (bench_cmp_run) */
+#include "x3d_cache.h"   /* 4.3 Task 31: Run on one CCD (x3d_read, x3d_run_cpus, x3d_run_label) */
+#include "runcond.h"    /* 4.3 Task 36: the run conditions (rc_last, rc_line, rc_warning, rc_diff, rc_encode) */
 
+#include <ctype.h>
+#include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -234,10 +240,31 @@ static void calibrate(double secs)
     if (calib_w < 10) calib_w = 10;
 }
 
+/* 4.3 Task 31, test hook (SRS_TESTING=1 only): SRS_TEST_BENCH_AFFINITY_DUMP=<file> - each worker thread, once pinned,
+   appends its own Cpus_allowed_list line (/proc/thread-self/status) to the file, in one write */
+static void affinity_note(void)
+{
+    const char *t = getenv("SRS_TESTING"), *f = getenv("SRS_TEST_BENCH_AFFINITY_DUMP");
+    char l[512];
+    FILE *s;
+    int fd;
+    if (!t || strcmp(t, "1") || !f || f[0] != '/' || !(s = fopen("/proc/thread-self/status", "r"))) return;
+    while (fgets(l, sizeof l, s))
+        if (!strncmp(l, "Cpus_allowed_list:", 18)) {
+            if ((fd = open(f, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644)) >= 0) {
+                if (write(fd, l, strlen(l)) < 0) { }
+                close(fd);
+            }
+            break;
+        }
+    fclose(s);
+}
+
 static void *job_main(void *arg)
 {
     job *j = arg;
     pin_self(j->cpu);
+    affinity_note();
     if (j->kind == 'D' || j->kind == 'B') j->dmips = dhrystone_dmips(calib_d, NULL);
     if (j->kind == 'W' || j->kind == 'B') j->mwips = whetstone_mwips(calib_w, NULL);
     return NULL;
@@ -289,7 +316,7 @@ int bench_ecores(unsigned char *is_e, int ncpu)
 
 typedef struct { int cpu; double d, w; } brow;
 
-static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double secs, const char *note)
+static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double secs, const char *note, const bench_cmp *cmp, const char *ran_on)
 {
     static const int tabs[] = { 80, 200, 320 };
     double td = 0, tw = 0;
@@ -298,10 +325,12 @@ static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double 
     time_t now = time(NULL);
     snprintf(t, sizeof t, "CPU Benchmark [%s]", mode_ids[m] + 10);
     so_siv_header(o, t);
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 3);
     so_kv(o, "Mode", C_TEAL, mode_desc[m]);
     strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
     so_kvf(o, "Run", C_GRAY, "%s, %.1f s per measurement", t, secs);
+    if (ran_on && *ran_on) { so_f(o, C_TEAL, "Ran on: %s", ran_on); so_par(o); }   /* 4.3 Run on one CCD (whole CPU: no line) */
     if (note) so_kv(o, "Note", C_ORANGE, note);
     so_par(o);
     so_row(o, 3, (const char *const[]){ "CPU", "Dhrystone", "Whetstone" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
@@ -316,7 +345,65 @@ static void render_bench(srs_out *o, bench_mode m, const brow *r, int n, double 
     }
     so_par(o);
     so_f(o, C_GREEN, note ? "Total (partial)" : "Total"); so_tab(o);   /* a Stopped run sums what it measured */ so_f(o, C_GREEN, "%.0f DMIPS", td); so_tab(o); so_f(o, C_GREEN, "%.0f MWIPS", tw); so_par(o);
+    bench_cmp_show(o, cmp);   /* 4.3: vs last / vs best of the totals */
     so_board_footer(o);
+}
+
+/* 4.3 (spec 8): the busy-PC figures of the run that just ended. busy_end ends a live run (idempotent: bench_save_render and
+   bench_history_add both call it, in either order); busy_last gives the result only when it is younger than 60 s, so a
+   result of some earlier run is never reported as this one's. 0 = not measured. */
+static int bench_busy(busy_result *r)
+{
+    busy_end(NULL);
+    return busy_last(r);
+}
+
+/* no tab, newline or control byte in a name or a TSV field (busy_scan already cleans a program's name: the same rule once more) */
+static void clean_ctl(char *b)
+{
+    for (; *b; b++) if ((unsigned char)*b < 0x20 || *b == 0x7f) *b = '?';
+}
+
+/* 4.3: the "Warning: another program ..." line of the run being rendered: bench_save_render sets it around its render calls
+   (thread-local: a GPU and a CPU benchmark may render at the same moment in the window), bench_busy_note prints it */
+static _Thread_local char g_busy_line[300];
+/* 4.3 Task 36: the run conditions' lines, the same way (bench_save_render sets them, bench_busy_note prints them under the busy
+   line): "Run conditions: ...", the warning ("" = none), "Run conditions changed during the run: ..." ("" = none) */
+static _Thread_local char g_cond_line[640], g_cond_warn[320], g_cond_chg[360];
+
+void bench_busy_note(srs_out *o)
+{
+    if (!o) return;
+    if (g_busy_line[0]) {
+        so_t(o, C_ORANGE, g_busy_line);
+        so_par(o);
+        so_par(o);
+    }
+    if (g_cond_line[0]) {
+        so_t(o, C_GRAY, g_cond_line);
+        so_par(o);
+        if (g_cond_warn[0]) { so_t(o, C_ORANGE, g_cond_warn); so_par(o); }
+        if (g_cond_chg[0]) { so_t(o, C_ORANGE, g_cond_chg); so_par(o); }
+        so_par(o);
+    }
+}
+
+/* the conditions' lines of the run being rendered: the copy busy_begin took at its start (rc_last; none = no line), its
+   warning, and what a fresh reading now (busy_cond_now: the same drive) shows changed. Never a refusal: lines only */
+static void cond_lines(void)
+{
+    rc_info st, now;
+    char d[300];
+    g_cond_line[0] = g_cond_warn[0] = g_cond_chg[0] = 0;
+    if (!rc_last(&st)) return;
+    rc_line(&st, g_cond_line, sizeof g_cond_line);
+    if (!g_cond_line[0]) return;
+    clean_ctl(g_cond_line);
+    if (rc_warning(&st, d, sizeof d)) snprintf(g_cond_warn, sizeof g_cond_warn, "Warning: %s", d);
+    if (busy_cond_now(&now) && rc_diff(&st, &now, d, sizeof d) > 0) {
+        clean_ctl(d);
+        snprintf(g_cond_chg, sizeof g_cond_chg, "Run conditions changed during the run: %s", d);
+    }
 }
 
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o)
@@ -324,10 +411,190 @@ void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ct
     char path[1100];
     FILE *f;
     srs_out to;
+    busy_result br;
     const char *ln = srs_live_note();   /* 4.0 chain D (IR-10): live CPU settings, one line at the end of every benchmark and GPU test report */
+    /* 4.3: another program busy during the run - the render function prints the line right under its title (bench_busy_note) */
+    g_busy_line[0] = 0;
+    if (bench_busy(&br)) {
+        clean_ctl(br.prog);
+        if (busy_warning(&br, g_busy_line + 9, sizeof g_busy_line - 9)) memcpy(g_busy_line, "Warning: ", 9);
+        else g_busy_line[0] = 0;
+    }
+    cond_lines();   /* 4.3 Task 36: the run conditions - under the busy line (bench_busy_note); one fresh reading for both renders */
     snprintf(path, sizeof path, "%s/bench-%s.txt", cache_dir(), name);
     if ((f = fopen(path, "w"))) { so_text_init(&to, f); fn(&to, ctx); if (ln[0]) { so_t(&to, C_ORANGE, ln); so_par(&to); } fclose(f); }
     if (o) { fn(o, ctx); if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); } }
+    g_busy_line[0] = 0;
+    g_cond_line[0] = g_cond_warn[0] = g_cond_chg[0] = 0;
+}
+
+/* ---- 4.3 (Task 20): vs last / vs best (see bench.h) ---- */
+bench_cmp_row *bench_cmp_add(bench_cmp *c, const char *row, const char *label, double v, int dir, const char *fmt, ...)
+{
+    bench_cmp_row *r;
+    va_list ap;
+    if (!c || !row || !*row || !isfinite(v) || v <= 0) return NULL;   /* not measured: not in the table at all */
+    if (c->n >= BENCH_CMP_MAX) { c->dropped++; return NULL; }
+    r = &c->r[c->n++];
+    memset(r, 0, sizeof *r);
+    snprintf(r->name, sizeof r->name, "%s", row);
+    snprintf(r->label, sizeof r->label, "%s", label && *label ? label : row);
+    r->v = v;
+    r->dir = dir > 0 ? BENCH_HIGHER : dir < 0 ? BENCH_LOWER : BENCH_NODIR;
+    va_start(ap, fmt);
+    vsnprintf(r->value, sizeof r->value, fmt, ap);
+    va_end(ap);
+    snprintf(r->last, sizeof r->last, "-");
+    snprintf(r->best, sizeof r->best, "-");
+    r->clast = r->cbest = C_GRAY;
+    return r;
+}
+
+/* a cell's colour: within normal variation grey, else green (better) / red (worse) when the row has a direction */
+static int cmp_color(int have, double pct, int in_noise, int dir)
+{
+    if (!have) return C_GRAY;
+    if (in_noise) return C_GRAY;
+    if (!dir) return C_VALUE;
+    return pct * dir < 0 ? C_RED : C_GREEN;
+}
+
+/* a compared row's cells, colours and marks from bcmp_compare's answer */
+static void cmp_fill(bench_cmp_row *r, const bcmp_cmp *k)
+{
+    size_t l;
+    bcmp_cells(k, r->last, sizeof r->last, r->best, sizeof r->best);
+    r->clast = cmp_color(k->have_last, k->vs_last_pct, k->in_noise_last, r->dir);
+    r->cbest = cmp_color(k->have_best, k->vs_best_pct, k->in_noise_best, r->dir);
+    if (k->have_last && k->in_noise_last) { l = strlen(r->last); snprintf(r->last + l, sizeof r->last - l, " ~"); }
+    if (k->have_best && k->in_noise_best) { l = strlen(r->best); snprintf(r->best + l, sizeof r->best - l, " ~"); }
+    if (k->have_last && k->last_busy) { l = strlen(r->last); snprintf(r->last + l, sizeof r->last - l, " (busy)"); }
+    r->have_last = k->have_last;
+    r->have_best = k->have_best;
+    r->in_noise_last = k->have_last && k->in_noise_last;
+    r->in_noise_best = k->have_best && k->in_noise_best;
+    r->vs_last_pct = k->vs_last_pct;
+    r->vs_best_pct = k->vs_best_pct;
+    r->in_noise = r->in_noise_last || r->in_noise_best;
+    r->legacy = k->legacy;
+    r->last_busy = k->have_last && k->last_busy;
+    r->noise_pct = k->noise_pct;
+}
+
+void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
+{
+    bcmp_row rows[BENCH_CMP_MAX];
+    int i, n = 0, first = -1;
+    if (!c || !test) return;
+    busy_end(NULL);   /* the busy figures bcmp_save reads (busy_last) are this run's */
+    for (i = 0; i < c->n; i++) {
+        if (c->r[i].done) continue;
+        if (c->r[i].keep_out) { c->r[i].done = 1; continue; }   /* shown with "-", never saved or compared */
+        if (first < 0) first = i;
+        snprintf(rows[n].row, sizeof rows[n].row, "%s", c->r[i].name);
+        rows[n].v = c->r[i].v;
+        rows[n].dir = c->r[i].dir;
+        n++;
+    }
+    if (!n) return;
+    if (save) bcmp_save(test, params ? params : "", rows, n);   /* a row that was not measured (0, not finite) is never written */
+    for (i = first, n = 0; i < c->n; i++) {
+        bench_cmp_row *r = &c->r[i];
+        bcmp_cmp k;
+        if (r->done) continue;   /* (keep_out rows were marked done above) */
+        r->done = 1;
+        r->have = bcmp_compare(test, params ? params : "", &rows[n++], &k) == 1;
+        if (!r->have) continue;
+        cmp_fill(r, &k);
+        if (!c->note[0] && k.settings_note[0]) snprintf(c->note, sizeof c->note, "%s - see Boot Check", k.settings_note);
+        if (!c->cond_note[0] && k.cond_note[0]) snprintf(c->cond_note, sizeof c->cond_note, "%s", k.cond_note);   /* Task 36 */
+    }
+}
+
+int bench_cmp_row_now(const char *test, const char *options, const char *row, double v, int dir, bench_cmp_row *r, char *note, size_t nn,
+                      char *cnote, size_t cn)
+{
+    bcmp_row b;
+    bcmp_cmp k;
+    if (note && nn) note[0] = 0;
+    if (cnote && cn) cnote[0] = 0;
+    if (!r) return 0;
+    memset(r, 0, sizeof *r);
+    snprintf(r->name, sizeof r->name, "%s", row ? row : "");
+    snprintf(r->label, sizeof r->label, "%s", r->name);
+    r->v = v;
+    r->dir = dir > 0 ? BENCH_HIGHER : dir < 0 ? BENCH_LOWER : BENCH_NODIR;
+    snprintf(r->last, sizeof r->last, "-");
+    snprintf(r->best, sizeof r->best, "-");
+    r->clast = r->cbest = C_GRAY;
+    r->done = 1;
+    snprintf(b.row, sizeof b.row, "%s", r->name);
+    b.v = v;
+    b.dir = r->dir;
+    r->have = bcmp_compare(test, options ? options : "", &b, &k) == 1;
+    r->noise_pct = k.noise_pct;
+    if (!r->have) return 0;
+    cmp_fill(r, &k);
+    if (note && nn && k.settings_note[0]) snprintf(note, nn, "%s", k.settings_note);
+    if (cnote && cn && k.cond_note[0]) snprintf(cnote, cn, "%s", k.cond_note);   /* Task 36 */
+    return 1;
+}
+
+const char *bench_cmp_flavour(void) { return bcmp_flavour(); }
+
+void bench_cmp_show(srs_out *o, const bench_cmp *c)
+{
+    int tabs[3], i, any = 0, noise = 0, legacy = 0, busy = 0;
+    size_t w = 0;
+    double lo = 0, hi = 0;
+    char b[200];
+    if (!o || !c || c->n <= 0) return;
+    for (i = 0; i < c->n; i++) if (strlen(c->r[i].label) > w) w = strlen(c->r[i].label);   /* the first column fits the longest label */
+    tabs[0] = w * 7 + 21 > 250 ? (int)(w * 7 + 21) : 250;
+    if (tabs[0] > 560) tabs[0] = 560;
+    tabs[1] = tabs[0] + 180;
+    tabs[2] = tabs[1] + 140;
+    so_par(o);
+    so_b(o, C_TEAL, "Compared with earlier runs");
+    so_par(o);
+    so_tabs(o, tabs, 3);
+    so_row(o, 4, (const char *const[]){ "Row", "This run", "vs last", "vs best" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+    for (i = 0; i < c->n; i++) {
+        const bench_cmp_row *r = &c->r[i];
+        so_row(o, 4, (const char *const[]){ r->label, r->value, r->last, r->best }, (const int[]){ C_VALUE, C_BLACK, r->clast, r->cbest });
+        if (!r->have) continue;
+        any = 1;
+        legacy |= r->legacy;
+        busy |= r->last_busy;
+        if (r->in_noise) {
+            if (!noise || r->noise_pct < lo) lo = r->noise_pct;
+            if (!noise || r->noise_pct > hi) hi = r->noise_pct;
+            noise = 1;
+        }
+    }
+    if (c->dropped) {
+        snprintf(b, sizeof b, "%d more measured row%s not in this table (it holds %d): not compared and not kept for later comparisons.",
+                 c->dropped, c->dropped == 1 ? " is" : "s are", BENCH_CMP_MAX);
+        so_note(o, b);
+    }
+    for (i = 0; i < c->n; i++) if (c->r[i].keep_out) break;
+    if (i < c->n) so_note(o, "A row with \"(not valid)\" is shown but never compared or kept for later comparisons.");
+    if (!any) {
+        so_note(o, "Nothing to compare with yet: vs last and vs best start with the next run of the same test with the same options and build.");
+        return;
+    }
+    so_note(o, "vs last = the newest earlier run, vs best = the best earlier run while no other program was busy; both of the same "
+               "test with the same options and build. + means this run's number is higher; green is better, red is worse "
+               "(for times and latencies lower is better).");
+    if (noise) {
+        if (hi - lo < 0.05) snprintf(b, sizeof b, "~ = within normal variation (inside this row's usual run-to-run spread, +/- %.1f %%), shown in grey.", hi);
+        else snprintf(b, sizeof b, "~ = within normal variation (inside each row's usual run-to-run spread, +/- %.1f to %.1f %%), shown in grey.", lo, hi);
+        so_note(o, b);
+    }
+    if (busy) { so_t(o, C_ORANGE, "(busy) vs last: that run was marked busy (other programs were using the CPU), so its result was likely lower than this PC can do."); so_par(o); }
+    if (legacy) so_note(o, "older run: compared with the Benchmark History from before SRS 4.3 (no newer run with the same options and build yet).");
+    if (c->note[0]) { so_t(o, C_ORANGE, c->note); so_par(o); }
+    if (c->cond_note[0]) { so_t(o, C_ORANGE, c->cond_note); so_par(o); }   /* 4.3 Task 36: like the settings note */
 }
 
 #if defined(__linux__)
@@ -437,8 +704,70 @@ void bench_set_cancel(volatile int *cancel) { g_bench_cancel = cancel; }
 static int g_test_stop;   /* test hook (SRS_TESTING=1, SRS_TEST_BENCH_STOP_ROWS=N): the one-CPU-at-a-time modes act as Stopped after N CPUs */
 int bench_cancelled(void) { return g_test_stop || (g_bench_cancel && *g_bench_cancel); }
 
-typedef struct { bench_mode m; brow *r; int n; double secs; const char *note; } bctx;
-static void bench_fn(srs_out *o, void *c) { bctx *b = c; render_bench(o, b->m, b->r, b->n, b->secs, b->note); }
+typedef struct { bench_mode m; brow *r; int n; double secs; const char *note; bench_cmp cmp; char ran_on[48]; } bctx;
+static void bench_fn(srs_out *o, void *c) { bctx *b = c; render_bench(o, b->m, b->r, b->n, b->secs, b->note, &b->cmp, b->ran_on); }
+
+/* ---- 4.3 Task 31 (spec F4): Run on one CCD (bench.h) ---- */
+_Static_assert(X3D_RUN_ALL == -1, "bench.h and bench_cachemem.h document whole CPU as -1");
+#define X3D_RUN_CPUS_MAX 8192   /* x3d_cache.c's CPU limit */
+void bench_cpu_cfg_default(bench_cpu_cfg *c) { memset(c, 0, sizeof *c); c->ccd = X3D_RUN_ALL; }
+
+int bench_params_ccd(char *params, size_t n, int ccd)
+{
+    char w[24];
+    size_t l;
+    if (ccd < 0 || !params) return 1;   /* whole CPU: the settings stay exactly as before 4.3 */
+    snprintf(w, sizeof w, " ccd=%d", ccd);
+    l = strlen(params);
+    if (l + strlen(w) + 1 > n) return 0;
+    memcpy(params + l, w, strlen(w) + 1);
+    return 1;
+}
+
+int bench_test_ccd(int ccd)
+{
+    const char *t = getenv("SRS_TESTING"), *v = getenv("SRS_TEST_BENCH_CCD"), *d;
+    if (ccd != X3D_RUN_ALL || !t || strcmp(t, "1") || !v || !*v || strlen(v) > 2) return ccd;
+    for (d = v; *d; d++) if (!isdigit((unsigned char)*d)) return ccd;
+    return atoi(v);
+}
+
+int bench_ccd_cpus(int ccd, int *cpus, int max, char *label, size_t ln, char *why, size_t wn)
+{
+    x3d_info *x;
+    char arg[24];
+    int got = X3D_RUN_ALL, n, i, k = 0, *all;
+    cpu_set_t mine;
+    if (label && ln) label[0] = 0;
+    if (why && wn) why[0] = 0;
+    if (ccd == X3D_RUN_ALL) return 0;
+    if (!cpus || max <= 0) return -1;
+    x = calloc(1, sizeof *x);
+    all = calloc(X3D_RUN_CPUS_MAX, sizeof *all);
+    if (!x || !all) { free(x); free(all); if (why && wn) snprintf(why, wn, "out of memory"); return -1; }
+    x3d_read(x);
+    snprintf(arg, sizeof arg, "ccd%d", ccd);
+    /* offered only on a two-CCD AMD chip (x3d_run_parse); then that CCD's online CPUs */
+    n = ccd >= 0 && !x3d_run_parse(arg, x, &got) && got == ccd ? x3d_run_cpus(x, ccd, all, X3D_RUN_CPUS_MAX) : 0;
+    if (n <= 0) {
+        if (why && wn) snprintf(why, wn, "CCD %d is not on this CPU - running on one CCD is only for AMD CPUs with two CCDs "
+                                "(the setting may come from another PC). Run it on the whole CPU.", ccd);
+        free(x); free(all);
+        return -1;
+    }
+    /* only the CPUs this process may use (taskset, a cgroup): a worker never asks for a CPU it cannot have */
+    if (sched_getaffinity(0, sizeof mine, &mine)) CPU_ZERO(&mine);
+    for (i = 0; i < n && k < max; i++) if (all[i] < CPU_SETSIZE && CPU_ISSET(all[i], &mine)) cpus[k++] = all[i];
+    if (!k) {
+        if (why && wn) snprintf(why, wn, "SRS may not use the CPUs of CCD %d (taskset or a cgroup keeps it off them). "
+                                "Run it on the whole CPU.", ccd);
+        free(x); free(all);
+        return -1;
+    }
+    if (label && ln) x3d_run_label(x, ccd, label, ln);
+    free(x); free(all);
+    return k;
+}
 
 /* 4.2.2: the Benchmark History result of a CPU Benchmark run: totals, then the slowest and the fastest CPU.
    CPUs are ranked by Dhrystone (by Whetstone when no Dhrystone was measured); a kind that was not measured is left
@@ -473,14 +802,22 @@ static void cpu_hist_text(char *b, size_t bn, const brow *r, int n, int partial)
     }
 }
 
-int bench_run(bench_mode m, double secs, srs_out *o)
+int bench_run(bench_mode m, double secs, srs_out *o) { return bench_run_cfg(m, secs, NULL, o); }
+
+int bench_run_cfg(bench_mode m, double secs, const bench_cpu_cfg *cfg, srs_out *o)
 {
     int ncpu = burn_ncpu(), i, n = 0;
     brow r[BURN_MAXCPU];
     job js[BURN_MAXCPU];
     bctx c;
-    unsigned char is_e[BURN_MAXCPU];
-    int ne, stop_rows;
+    unsigned char is_e[BURN_MAXCPU], on[BURN_MAXCPU];   /* on: a CPU of the chosen CCD (Run on) */
+    int ne, stop_rows, ccd = bench_test_ccd(cfg ? cfg->ccd : X3D_RUN_ALL), ccpu[BURN_MAXCPU], nc;
+    char ran_on[48], why[256];
+    /* 4.3 Run on one CCD: a CCD this CPU does not have is refused before anything starts; else only its CPUs run */
+    nc = bench_ccd_cpus(ccd, ccpu, BURN_MAXCPU, ran_on, sizeof ran_on, why, sizeof why);
+    if (nc < 0) { if (o) so_err(o, why); return -1; }
+    memset(on, nc == 0, sizeof on);   /* whole CPU: every CPU, as before */
+    for (i = 0; i < nc; i++) if (ccpu[i] < BURN_MAXCPU) on[ccpu[i]] = 1;
     bench_no_page_merge();
     if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
     ne = bench_ecores(is_e, ncpu);
@@ -493,6 +830,8 @@ int bench_run(bench_mode m, double secs, srs_out *o)
         stop_rows = t && !strcmp(t, "1") && v ? atoi(v) : 0;
         g_test_stop = 0;
     }
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (every path below renders a result) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     calibrate(secs);
     memset(r, 0, sizeof r);
     memset(js, 0, sizeof js);
@@ -500,6 +839,7 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     case BM_AC: case BM_PC: case BM_LC: case BM_EC:
         for (i = 0; i < ncpu; i++) {
             int sib = sibling_of(i), primary = sib < 0 || i < sib;
+            if (!on[i]) continue;   /* Run on: not a CPU of the chosen CCD */
             if ((m == BM_PC && (!primary || is_e[i])) || (m == BM_LC && primary)) continue;
             if (m == BM_EC && !is_e[i]) continue;
             js[n].cpu = i; js[n].kind = 'D'; n++;
@@ -514,6 +854,7 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     case BM_AS: case BM_PP: case BM_LP: case BM_EP:
         for (i = 0; i < ncpu; i++) {
             int sib = sibling_of(i), primary = sib < 0 || i < sib;
+            if (!on[i]) continue;
             if ((m == BM_PP && (!primary || is_e[i])) || (m == BM_LP && primary)) continue;
             if (m == BM_EP && !is_e[i]) continue;
             if (bench_cancelled()) break;
@@ -527,6 +868,8 @@ int bench_run(bench_mode m, double secs, srs_out *o)
     case BM_DD: case BM_DW:
         for (i = 0; i < ncpu; i++) {
             int sib = sibling_of(i);
+            if (!on[i]) continue;
+            if (nc > 0 && sib >= 0 && (sib >= BURN_MAXCPU || !on[sib])) sib = -1;   /* (a sibling is always on the same CCD) */
             if (sib >= 0 && sib < i) continue;
             if (bench_cancelled()) break;
             js[0].cpu = i; js[1].cpu = sib < 0 ? i : sib;
@@ -546,13 +889,25 @@ int bench_run(bench_mode m, double secs, srs_out *o)
         break;
     default: break;
     }
+    memset(&c, 0, sizeof c);
     c.m = m; c.r = r; c.n = n; c.secs = secs;
+    snprintf(c.ran_on, sizeof c.ran_on, "%s", ran_on);   /* "" = whole CPU (no line) */
     c.note = bench_cancelled() ? "Stopped before the end - the CPUs not listed (and empty cells) were not measured" : NULL;
-    bench_save_render(mode_ids[m], bench_fn, &c, o);
     {   /* 4.2.2: one Benchmark History line per run, like the other benchmarks; a run Stopped before any CPU was measured is no result (as for IPI Delay) */
         char params[96], res[400];
+        double td = 0, tw = 0;
         snprintf(params, sizeof params, "mode=%s seconds=%g cpus=%d", mode_ids[m], secs, n);
+        bench_params_ccd(params, sizeof params, ccd);   /* " ccd=1" last, only on one CCD (96 bytes: always room) */
         cpu_hist_text(res, sizeof res, r, n, bench_cancelled());
+        /* 4.3: the totals (D-19's rows "total DMIPS" / "total MWIPS"). A Stopped run's totals are partial sums: no rows at
+           all (never saved - they would be a "last" far below the PC - and no comparison that reads like a slow PC) */
+        for (i = 0; i < n; i++) { td += r[i].d; tw += r[i].w; }
+        if (!bench_cancelled()) {
+            bench_cmp_add(&c.cmp, "total DMIPS", "Total, Dhrystone", td, BENCH_HIGHER, "%.0f DMIPS", td);   /* a mode without */
+            bench_cmp_add(&c.cmp, "total MWIPS", "Total, Whetstone", tw, BENCH_HIGHER, "%.0f MWIPS", tw);   /* it: 0, left out */
+        }
+        bench_cmp_run(&c.cmp, mode_ids[m], params, !bench_cancelled());   /* (a Stopped run added no rows) */
+        bench_save_render(mode_ids[m], bench_fn, &c, o);
         if (n > 0) bench_history_add(mode_ids[m], params, res);
     }
     {
@@ -735,7 +1090,7 @@ static double pingpong(int a, int b, int rounds)
     return p.ns;
 }
 
-typedef struct { int n; double *m; int rounds; } ictx;
+typedef struct { int n; double *m; int rounds; bench_cmp cmp; } ictx;
 static double *g_ipi_m;
 static int g_ipi_n;
 const double *bench_ipi_last(int *n) { *n = g_ipi_n; return g_ipi_m; }
@@ -745,6 +1100,7 @@ static void ipi_fn(srs_out *o, void *c)
     int i, j, tabs[64], nt = x->n < 63 ? x->n : 63;
     for (i = 0; i < nt; i++) tabs[i] = 60 + i * 50;
     so_siv_header(o, "CPU IPI Delay (core-to-core cache-line round trip / 2, ns)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_kvf(o, "Rounds per pair", C_GRAY, "%d", x->rounds);
     so_par(o);
     so_tabs(o, tabs, nt);
@@ -761,6 +1117,7 @@ static void ipi_fn(srs_out *o, void *c)
         }
         so_par(o);
     }
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -803,16 +1160,27 @@ int bench_ipi(int max_cpus, int rounds, srs_out *o)
     c.n = n; c.rounds = rounds;
     c.m = calloc((size_t)(n * n), sizeof(double));
     if (!c.m) return -1;
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     sched_getaffinity(0, sizeof saved, &saved);
     for (i = 0; i < n && !bench_cancelled(); i++)
         for (j = i + 1; j < n && !bench_cancelled(); j++) c.m[i * n + j] = c.m[j * n + i] = pingpong(i, j, rounds);
     sched_setaffinity(0, sizeof saved, &saved);
-    if (bench_cancelled()) { free(c.m); return -2; }   /* a half matrix is not a result: the last one stays */
-    bench_save_render("ipi-delay", ipi_fn, &c, o);
+    if (bench_cancelled()) { busy_end(NULL); free(c.m); return -2; }   /* a half matrix is not a result: the last one stays */
     {   /* 4.2.2: one Benchmark History line per finished run (a Stopped or one-CPU run wrote none above) */
         char params[64], res[260];
+        double sum[2] = { 0, 0 };
+        int cnt[2] = { 0, 0 }, k;
         snprintf(params, sizeof params, "cpus=%d rounds=%d", n, rounds);
         ipi_hist_text(res, sizeof res, c.m, n, sibling_of);
+        /* 4.3: the averages of the history line (ns, lower is better): pairs that share a core, pairs on different cores */
+        memset(&c.cmp, 0, sizeof c.cmp);
+        for (i = 0; i < n; i++)
+            for (j = i + 1; j < n; j++) { k = sibling_of(i) == j ? 0 : 1; sum[k] += c.m[i * n + j]; cnt[k]++; }
+        if (cnt[0]) bench_cmp_add(&c.cmp, "sibling avg", "Average, two threads of one core", sum[0] / cnt[0], BENCH_LOWER, "%.0f ns", sum[0] / cnt[0]);
+        if (cnt[1]) bench_cmp_add(&c.cmp, "cross-core avg", "Average, two different cores", sum[1] / cnt[1], BENCH_LOWER, "%.0f ns", sum[1] / cnt[1]);
+        bench_cmp_run(&c.cmp, "ipi-delay", params, !bench_cancelled());   /* (a Stopped run returned above) */
+        bench_save_render("ipi-delay", ipi_fn, &c, o);
         bench_history_add("ipi-delay", params, res);
     }
     free(g_ipi_m);
@@ -891,6 +1259,7 @@ typedef struct {
     int huge;                  /* LH_*: the 2 MiB pass ran, or why not */
     long huge_kb, buf_kb;      /* AnonHugePages of the 2 MiB pass's buffer (-1 = not readable); the buffer's size */
     thp_ctx thp;               /* the huge-page settings and free 2 MiB blocks, read just before the 2 MiB pass */
+    bench_cmp cmp;   /* 4.3: vs last / vs best per block size and page size */
 } lctx;
 static lctx g_lat;
 int bench_latency_last(const long **sizes, const double **ns) { *sizes = g_lat.size; *ns = g_lat.ns; return g_lat.n; }
@@ -954,6 +1323,7 @@ static void lat_fn(srs_out *o, void *c)
     long csz[4];
     cache_sizes(csz);
     so_siv_header(o, "Memory Latency (random dependent loads, 64-byte lines)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     if (x->stopped == 1) { so_err(o, "Stopped before the end - the larger blocks were not measured"); so_par(o); }
     if (x->stopped == 2) { so_err(o, "Stopped before the end - the larger blocks were not measured on 2 MiB pages"); so_par(o); }
     so_tabs(o, tabs, 3);
@@ -982,6 +1352,7 @@ static void lat_fn(srs_out *o, void *c)
                  csz[1] ? a : "-", csz[2] ? b2 : "-", csz[3] ? c3 : "-");
         so_note(o, line);
     }
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
 }
 
 /* the walk's buffer: len bytes that start on a 2 MiB boundary, inside a mapping of len + 4 MiB (raw / rawlen, for munmap).
@@ -1075,8 +1446,11 @@ int bench_latency(long max_bytes, srs_out *o)
     for (i = 0; i < 40; i++) c.ns2m[i] = -1;
     c.huge_kb = -1;
     c.buf_kb = (long)(len / 1024);
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (also the test hook's made-up run: it renders) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     if (fake) {   /* made-up numbers (tests): no memory is mapped or walked; a file without rows fails, it never walks */
         if (lat_fake(fake, &c) <= 0) {
+            busy_end(NULL);
             if (o) so_err(o, "Test hook SRS_TEST_LAT_FAKE: no \"bytes ns4k ns2m\" line could be read; nothing was measured");
             return -1;
         }
@@ -1084,7 +1458,7 @@ int bench_latency(long max_bytes, srs_out *o)
         if ((c.huge = lat_huge_state(&c.thp)) != LH_RAN) for (i = 0; i < 40; i++) c.ns2m[i] = -1;
     } else {
         /* pass 1: 4 KiB pages only */
-        if (!(buf = lat_map(len, 0, &raw, &rawlen))) return -1;
+        if (!(buf = lat_map(len, 0, &raw, &rawlen))) { busy_end(NULL); return -1; }
         /* Spin ~200 ms first so the core is at full clock before the small blocks
          * (which only take a few ms each) are timed. */
         { double t = now_s(); while (now_s() - t < 0.2) g_lat_sink++; }
@@ -1116,22 +1490,209 @@ int bench_latency(long max_bytes, srs_out *o)
     }
     if (c.huge == LH_RAN && (pct = thp_test_num("SRS_TEST_LAT_HUGE_PCT")) >= 0)   /* test hook: the huge-page share */
         c.huge_kb = (long)((double)c.buf_kb * pct / 100 + 0.5);
+    {   /* 4.3: every block size on both page sizes (ns, lower is better); Memory Latency writes no Benchmark History line,
+           so its rows start with 4.3 (no older run). "largest=", not "max=": the options key drops max= */
+        char params[48];
+        snprintf(params, sizeof params, "largest=%ld", max_bytes);
+        for (i = 0; i < c.n; i++) {   /* the label: the table's Block and column ("64 KiB block, 4 KiB pages") */
+            char nm[48], sz[32], lb[96];
+            fmt_bytes((double)c.size[i], sz, sizeof sz);
+            snprintf(nm, sizeof nm, "%ld KiB 4K pages", c.size[i] / 1024);
+            snprintf(lb, sizeof lb, "%s block, 4 KiB pages", sz);
+            bench_cmp_add(&c.cmp, nm, lb, c.ns[i], BENCH_LOWER, "%.2f ns", c.ns[i]);
+        }
+        for (i = 0; i < c.n; i++) {   /* (not run on 2 MiB pages: -1, left out) */
+            char nm[48], sz[32], lb[96];
+            fmt_bytes((double)c.size[i], sz, sizeof sz);
+            snprintf(nm, sizeof nm, "%ld KiB 2M pages", c.size[i] / 1024);
+            snprintf(lb, sizeof lb, "%s block, 2 MiB pages", sz);
+            bench_cmp_add(&c.cmp, nm, lb, c.ns2m[i], BENCH_LOWER, "%.2f ns", c.ns2m[i]);
+        }
+        bench_cmp_run(&c.cmp, "latency", params, !c.stopped);   /* a Stopped run is compared, never saved */
+    }
     bench_save_render("latency", lat_fn, &c, o);
     g_lat = c;
     return c.stopped ? 1 : 0;
 }
 
+/* bench_history_mem: the next line's mem_mts and mb_bytes ("" = "-"); thread-local like g_busy_line, so a benchmark
+   that ends on another thread at the same moment never takes them */
+static _Thread_local char g_hist_mts[32], g_hist_mb[32];
+
+void bench_history_mem(const char *mem_mts, const char *mb_bytes)
+{
+    snprintf(g_hist_mts, sizeof g_hist_mts, "%s", mem_mts ? mem_mts : "");
+    snprintf(g_hist_mb, sizeof g_hist_mb, "%s", mb_bytes ? mb_bytes : "");
+}
+
+void bench_history_path(char *out, size_t n) { snprintf(out, n, "%s/bench-history.tsv", cache_dir()); }
+
+/* a whole history field as a number: "6000" yes; "-", "", "6000x" no */
+static int hist_int(const char *s, long *v)
+{
+    char *e;
+    if (!s || !*s) return 0;
+    *v = strtol(s, &e, 10);
+    return e != s && *e == 0;
+}
+
+/* the value of one "key=value" word of a settings field ("" when the word is not there) */
+static void set_word(const char *s, const char *key, char *out, size_t n)
+{
+    size_t kl = strlen(key);
+    const char *p;
+    out[0] = 0;
+    for (p = s; p && *p; p = strchr(p, ' ')) {
+        while (*p == ' ') p++;
+        if (!strncmp(p, key, kl)) { snprintf(out, n, "%.*s", (int)strcspn(p + kl, " "), p + kl); return; }
+    }
+}
+
+/* two Cache & Memory settings fields measured alike: the same threads, vector code, RAM write method and RAM block
+   size (mw= / mem= only appear when not the default) and (4.3 Run on) the same CCD (ccd= only on one CCD: a CCD run never
+   counts for a whole-CPU run's usual, nor the other way round); the run length (seconds=) does not change the bandwidth */
+static int same_bw_settings(const char *a, const char *b)
+{
+    static const char *const keys[] = { "threads=", "code=", "mw=", "mem=", "ccd=" };
+    char va[64], vb[64];
+    size_t i;
+    for (i = 0; i < sizeof keys / sizeof *keys; i++) {
+        set_word(a, keys[i], va, sizeof va);
+        set_word(b, keys[i], vb, sizeof vb);
+        if (strcmp(va, vb)) return 0;
+    }
+    return 1;
+}
+
+static int dbl_cmp(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+static double median_of(double *v, int n)   /* sorts v; n odd: the middle one, n even: the mean of the middle two */
+{
+    qsort(v, (size_t)n, sizeof *v, dbl_cmp);
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
+int bench_mem_usual(const char *hist_path, const char *settings, int mts, int mb_unit, double *write_gbs, double *copy_gbs)
+{
+    double w[5], c[5];
+    int n = 0;
+    char *l = NULL;
+    size_t cap = 0;
+    FILE *f;
+    if (!hist_path || !settings || mts <= 0 || (mb_unit != 1000000 && mb_unit != 1048576) || !(f = fopen(hist_path, "r"))) return 0;
+    while (getline(&l, &cap, f) > 0) {
+        /* time test settings result build other_cpu_pct busiest busiest_core_pct mem_mts mb_bytes: split on the tabs
+           (bench_history_add never writes an empty field; strtok would hide one in a broken line) */
+        char *col[10], *t = l;
+        int k = 0;
+        long v;
+        double r, wv, cv;
+        l[strcspn(l, "\r\n")] = 0;
+        col[0] = l;
+        while (k < 9 && (t = strchr(t, '\t'))) { *t++ = 0; col[++k] = t; }
+        if (k < 9) continue;   /* a line before 4.3 (5 columns), the header's old form, or a broken line */
+        col[9][strcspn(col[9], "\t")] = 0;   /* a later version's extra columns */
+        if (strcmp(col[1], "cachemem") || strstr(col[2], "partial") || strstr(col[3], "STOPPED") || strstr(col[3], "NOT-VALID")) continue;
+        if (!same_bw_settings(col[2], settings)) continue;
+        if (!hist_int(col[8], &v) || v != mts || !hist_int(col[9], &v) || v != mb_unit) continue;
+        /* busy (ruling R4: the result line's own rule, busy.h); "-" = not measured = not busy */
+        if (strcmp(col[5], "-") && atof(col[5]) >= BUSY_TOTAL_WARN_PCT) continue;
+        if (strcmp(col[7], "-") && atof(col[7]) >= BUSY_CORE_WARN_PCT) continue;
+        /* the RAM part of the result: "mem <read> <write> <copy> <latency>ns | L1 ...", in MB/s of mb_bytes; 0 = not measured */
+        if (strncmp(col[3], "mem ", 4) || sscanf(col[3] + 4, "%lf %lf %lf", &r, &wv, &cv) != 3) continue;
+        /* measured, and a real number: a damaged line ("inf", "nan", 1e300) never makes "your usual inf GB/s" */
+        if (!(wv > 0) || !(cv > 0) || !isfinite(wv) || !isfinite(cv) || wv * mb_unit / 1e9 >= 1e7 || cv * mb_unit / 1e9 >= 1e7)
+            continue;
+        if (n == 5) { memmove(w, w + 1, 4 * sizeof *w); memmove(c, c + 1, 4 * sizeof *c); n = 4; }   /* the newest 5 */
+        w[n] = wv; c[n] = cv; n++;
+    }
+    free(l);
+    fclose(f);
+    if (n < 3) return 0;
+    *write_gbs = median_of(w, n) * mb_unit / 1e9;
+    *copy_gbs = median_of(c, n) * mb_unit / 1e9;
+    return 1;
+}
+
+int bench_mem_low(int busy_now, int not_valid, int mts, double usual_w, double usual_c, double now_w, double now_c,
+                  char out[2][BENCH_MEM_LOW_LEN])
+{
+    const char *what[2] = { "write speed", "copy speed" };
+    double u[2] = { usual_w, usual_c }, v[2] = { now_w, now_c };
+    int i, n = 0;
+    /* a busy run is slow for another reason, a "not valid" one is no measurement; without the speed there is no "usual" */
+    if (busy_now || not_valid || mts <= 0) return 0;
+    for (i = 0; i < 2; i++)
+        /* more than 30 % lower: v < 0.7 u, written as 10 v < 7 u so exactly 30 % is never a line by rounding */
+        if (u[i] > 0 && v[i] > 0 && v[i] * 10 < u[i] * 7)
+            snprintf(out[n++], BENCH_MEM_LOW_LEN, "RAM %s is much lower than your usual %.0f GB/s - check memory interleaving "
+                     "and channels in the BIOS", what[i], u[i]);
+    return n;
+}
+
+/* a whole number for the history: rounded DOWN, so a stored value at or above the warning rule (warn) always means the
+   result line warned; the 1e-6 only absorbs floating-point noise (58 % can come out as 57.99999999999999), never lifts a
+   value that was below warn to warn */
+static double hist_whole(double v, double warn)
+{
+    double w = floor(v + 1e-6);
+    if (v < warn && w >= warn) w = warn - 1;
+    return w > 0 ? w : 0;   /* a quiet run is "0", never "-0" */
+}
+
+/* one TSV field: never empty (sec_tools.c splits with strtok_r, which skips empty fields: an empty result would move the
+   busy columns), no tab, newline or control byte */
+static void put_field(FILE *f, const char *s, int last)
+{
+    if (!s || !*s) fputc('-', f);
+    else for (; *s; s++) fputc((unsigned char)*s < 0x20 || *s == 0x7f ? '?' : *s, f);
+    fputc(last ? '\n' : '\t', f);
+}
+
 void bench_history_add(const char *test, const char *params, const char *result)
 {
-    char path[1100], t[32];
+    char path[1100], t[32], pct[16] = "-", core[16] = "-", cond[320] = "-";
+    const char *busiest = "-";
+    busy_result br;
+    rc_info rc;
     FILE *f;
     time_t now = time(NULL);
-    snprintf(path, sizeof path, "%s/bench-history.tsv", cache_dir());
-    if (!(f = fopen(path, "a"))) return;
-    if (ftell(f) == 0) fputs("time\ttest\tsettings\tresult\tbuild\n", f);
-    strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(f, "%s\t%s\t%s\t%s\t%s\n", t, test, params, result, bench_build_tag());
-    fclose(f);
+    /* 4.3: the busy figures (an engine that writes its line before it renders still gets them: this ends the run) */
+    if (bench_busy(&br)) {
+        snprintf(pct, sizeof pct, "%.0f", hist_whole(br.total_pct, BUSY_TOTAL_WARN_PCT));
+        if (br.prog[0]) {
+            busiest = br.prog;
+            snprintf(core, sizeof core, "%.0f", hist_whole(br.prog_core_pct, BUSY_CORE_WARN_PCT));
+        }
+    }
+    /* 4.3 Task 36: the run conditions taken at the run's start (busy_begin); not known = "-" (rc_encode gives "-" too for a
+       token that does not fit whole, never a cut one; it has no tab or space) */
+    if (rc_last(&rc)) rc_encode(&rc, cond, sizeof cond);
+    bench_history_path(path, sizeof path);
+    if ((f = fopen(path, "a"))) {
+        /* a new file gets the 11-name header; a file written before 4.3 (5 names) or before Task 36 (10) keeps its own (it
+           is never rewritten) */
+        if (ftell(f) == 0)
+            fputs("time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\tconditions\n", f);
+        strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", localtime(&now));
+        put_field(f, t, 0);
+        put_field(f, test, 0);
+        put_field(f, params, 0);
+        put_field(f, result, 0);
+        put_field(f, bench_build_tag(), 0);
+        put_field(f, pct, 0);
+        put_field(f, busiest, 0);
+        put_field(f, core, 0);
+        put_field(f, g_hist_mts, 0);
+        put_field(f, g_hist_mb, 0);
+        put_field(f, cond, 1);
+        fclose(f);
+    }
+    g_hist_mts[0] = g_hist_mb[0] = 0;   /* used once: a later run never inherits them */
 }
 
 /* which code the compiler was allowed to use: the same CPU gives different scores from a generic

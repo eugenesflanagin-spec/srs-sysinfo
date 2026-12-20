@@ -16,10 +16,12 @@
 #include "cpu_checks.h"
 #include "cpu_loads.h"
 #include "run_record.h"
+#include "runcond.h"   /* 4.3 Task 36 fix round 1: Efficiency's own run conditions */
 #include "sec.h"
 #include "tjson.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
@@ -546,6 +548,114 @@ static void t_cpk_live_session(void)
     unsetenv("SRS_TEST_CPUSEE_OTHER_PCT");
     setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
     unhold(h);
+}
+
+/* 4.3 Task 17: one other program kept a core busy while the total stayed under CPK_OTHER_WARN_PCT. The busy figures come from
+   tests/busy_fixtures/run (SRS_TEST_BUSY_PROC, see its README: amiberry 58 % of one core over a made-up 10 s, 3.625 % of 16 CPUs),
+   one /proc scan at the check's start and one at its end - never more. The CPU checks' own total stays the hook's figure */
+extern int busy_test_scans;
+static char g_busyfix[PATH_MAX];   /* the absolute path of tests/busy_fixtures (main) */
+static void busy_hook(const char *sub)
+{
+    char p[PATH_MAX + 32];
+    snprintf(p, sizeof p, "%s/%s", g_busyfix, sub);
+    setenv("SRS_TEST_BUSY_PROC", p, 1);
+}
+#define ONE_CORE_WORDS "another program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower"
+static void t_cpk_one_core_busy(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    char why[200] = "", *rep;
+    int rc, s0;
+    busy_hook("run");
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);   /* the total: 3 %, under the 10 % warning */
+    cfg_boost(&c);
+    c.ncores = 1; c.cores[0] = 0;
+    s0 = busy_test_scans;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10) && !st.stopped && !st.wrong, "t_cpk_one_core_busy: ends cleanly (a warning never stops a check)");
+        CHECK(strstr(st.warn, ONE_CORE_WORDS) != NULL, "t_cpk_one_core_busy: warn has the one-program sentence (busy_warning's warn 2 words)");
+        if (!strstr(st.warn, ONE_CORE_WORDS)) printf("        warn: \"%s\"\n", st.warn);
+        CHECK(!strstr(st.warn, "another program is using"), "t_cpk_one_core_busy: no total warning (3 % is under 10 %)");
+        CHECK(busy_test_scans - s0 == 2, "t_cpk_one_core_busy: exactly two /proc scans, one at the start and one at the end");
+        CHECK(!strcmp(st.busy_prog, "amiberry") && fabs(st.busy_core_pct - 58.0) < 0.01, "t_cpk_one_core_busy: the status names amiberry, 58 % of one core (the GUI's words)");
+        rep = cpk_report_text(&st);
+        CHECK(rep && strstr(rep, "Warning: " ONE_CORE_WORDS "\n"), "t_cpk_one_core_busy: the report text says it whole, on the Warning line");
+        free(rep);
+    }
+    /* the total fires (12 %): only the total's words, never a second sentence about one program */
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "12", 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: total 12 %: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: total 12 %: ends");
+        CHECK(strstr(st.warn, "another program is using 12 % CPU: results will be lower") != NULL, "t_cpk_one_core_busy: total 12 %: the pinned total words");
+        CHECK(!strstr(st.warn, "was busy during this run"), "t_cpk_one_core_busy: total 12 %: no one-program sentence besides it");
+        CHECK(!st.busy_prog[0], "t_cpk_one_core_busy: total 12 %: no busy program in the status");
+    }
+    /* with the machine-check words too: every part whole, "; " between them (warn was 160 bytes before 4.3) */
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);
+    setenv("SRS_TEST_CPUSEE_KMSG_EPERM", "1", 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: log not readable: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: log not readable: ends");
+        CHECK(!strncmp(st.warn, "machine checks are not watched: ", 32) && strstr(st.warn, "; " ONE_CORE_WORDS)
+              && !strcmp(st.warn + strlen(st.warn) - strlen(ONE_CORE_WORDS), ONE_CORE_WORDS),
+              "t_cpk_one_core_busy: log not readable: the machine-check words, \"; \", then the one-program sentence whole at the end");
+        if (!strstr(st.warn, ONE_CORE_WORDS)) printf("        warn: \"%s\"\n", st.warn);
+    }
+    unsetenv("SRS_TEST_CPUSEE_KMSG_EPERM");
+    /* fix round 1 (m1): a window under 1 s (busy_fixtures/short: the same trees, wall_s 0.5) is no result: no line, although
+       its ticks would read as 1160 % of a core */
+    busy_hook("short");
+    s0 = busy_test_scans;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: a 0.5 s window: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: a 0.5 s window: ends");
+        CHECK(!strstr(st.warn, "another program") && !st.busy_prog[0], "t_cpk_one_core_busy: a 0.5 s window: no one-program line (under BUSY_WIN_MIN_S)");
+        CHECK(busy_test_scans - s0 == 2, "t_cpk_one_core_busy: a 0.5 s window: still its two scans");
+    }
+    /* fix round 1 (I2): SRS_TESTING=1 without the hook: no window, nothing read (no scan at all), no line */
+    unsetenv("SRS_TEST_BUSY_PROC");
+    s0 = busy_test_scans;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: no hook: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: no hook: ends");
+        CHECK(busy_test_scans == s0, "t_cpk_one_core_busy: no hook under SRS_TESTING=1: no /proc scan at all (the real /proc is never read)");
+        CHECK(!strstr(st.warn, "another program") && !st.busy_prog[0], "t_cpk_one_core_busy: no hook: no line");
+    }
+    /* a quiet PC: no warning at all */
+    busy_hook("quiet");
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "3", 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_one_core_busy: quiet: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_one_core_busy: quiet: ends");
+        CHECK(!strstr(st.warn, "another program"), "t_cpk_one_core_busy: quiet: no warning about another program");
+    }
+    setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
+}
+
+/* fix round 1 (m4): a program named "not watched" inside the one-program sentence never makes cpk_result say machine checks
+   were not watched; the machine-check words themselves still do */
+static void t_cpk_result_name_not_watched(void)
+{
+    cpk_status st;
+    char msg[2000];
+    memset(&st, 0, sizeof st);
+    st.kind = CPK_EFF; st.eff_rc = 0; st.eff.per_joule = 1;   /* a clean score: nothing else is "not complete" */
+    snprintf(st.warn, sizeof st.warn, "another program was busy during this run: not watched used 58 %% of one core (4 %% of the whole CPU): results will be lower");
+    CHECK(cpk_result(&st, msg, sizeof msg, "\n", NULL) == 0, "t_cpk_result_name_not_watched: a program named \"not watched\": not \"not complete\" (0)");
+    snprintf(st.warn, sizeof st.warn, "machine checks are not watched: x; another program was busy during this run: not watched used 58 %% of one core (4 %% of the whole CPU): results will be lower");
+    CHECK(cpk_result(&st, msg, sizeof msg, "\n", NULL) == 3, "t_cpk_result_name_not_watched: the machine-check words still make it not complete (3)");
+    snprintf(st.warn, sizeof st.warn, "another program was busy during this run: amiberry used 58 %% of one core (4 %% of the whole CPU): results will be lower; machine checks may be not watched");
+    CHECK(cpk_result(&st, msg, sizeof msg, "\n", NULL) == 3, "t_cpk_result_name_not_watched: \"not watched\" after the sentence still counts (3)");
 }
 
 static void t_cpk_mce(void)
@@ -1475,6 +1585,160 @@ static void t_stretch_clk_req_c1(void)
     }
 }
 
+/* ---- 4.3 Task 29: the interrupt note under a core's line ---- */
+extern int cpk_test_irq_reads;   /* cpu_checks.c: /proc/interrupts snapshots taken */
+
+/* a made-up /proc/interrupts of the 2 x 2 tree (CPUs 0-3), shaped like the kernel's (tests/irq_fixtures/make-fixtures.sh):
+   the timer, an NVMe drive with queues nvme0q1 .. nvme0q4 on CPUs 0 .. 3 (counts q[]), the local timer line */
+static void irq_file(const char *path, const unsigned long q[4])
+{
+    FILE *f = fopen(path, "w");
+    int i, j;
+    if (!f) return;
+    fputs("    ", f);
+    for (i = 0; i < 4; i++) fprintf(f, " %10s", i == 0 ? "CPU0" : i == 1 ? "CPU1" : i == 2 ? "CPU2" : "CPU3");
+    fprintf(f, "\n%4d: %10d %10d %10d %10d  %-24s %-10s %s\n", 0, 50, 0, 0, 0, "IR-IO-APIC", "2-edge", "timer");
+    for (i = 0; i < 4; i++) {
+        char t[16], nm[16];
+        fprintf(f, "%4d:", 31 + i);
+        for (j = 0; j < 4; j++) fprintf(f, " %10lu", j == i ? q[i] : 0UL);
+        snprintf(t, sizeof t, "%d-edge", i + 1);
+        snprintf(nm, sizeof nm, "nvme0q%d", i + 1);
+        fprintf(f, "  %-24s %-10s %s\n", "IR-PCI-MSIX-0000:01:00.0", t, nm);
+    }
+    fprintf(f, "LOC: %10d %10d %10d %10d   Local timer interrupts\n", 9000, 9000, 9000, 9000);
+    fclose(f);
+}
+
+/* one Clock stretch check of Core 1 alone (its first thread, CPU 1) - or V/F (vf = 1), whose steps then all load Core 1
+   alone - with a made-up /proc/interrupts (SRS_TEST_PROC_ROOT): the stand-in step renames the "after" file over the
+   "before" one once step <at> is under way (cpk_status.step = at: its "before" snapshot is taken), so that step's
+   snapshots are that pair (the other steps read one file twice: nothing changed). 1 = it ran and ended */
+static int irq_check(int vf, int at, const unsigned long after[4], cpk_status *st, int *swapped, int *reads)
+{
+    static const unsigned long before[4] = { 100, 100, 100, 100 };
+    cpk_cfg c;
+    char d[300], p[400], q[400], why[300] = "";
+    int r0, ok;
+    double t0;
+    snprintf(d, sizeof d, "%s/irq", base);
+    mkdir(d, 0755);
+    snprintf(p, sizeof p, "%s/proc", d);
+    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/proc/interrupts", d);
+    snprintf(q, sizeof q, "%s/proc/interrupts.after", d);
+    irq_file(p, before);
+    irq_file(q, after);
+    setenv("SRS_TEST_PROC_ROOT", d, 1);
+    memset(&c, 0, sizeof c);
+    c.kind = vf ? CPK_VF : CPK_STRETCH;
+    c.ncores = 1;
+    c.cores[0] = 1;
+    *swapped = 0;
+    r0 = cpk_test_irq_reads;
+    if (cpk_start(&c, why, sizeof why)) { printf("        not started: %s\n", why); unsetenv("SRS_TEST_PROC_ROOT"); return 0; }
+    t0 = mono();
+    while (cpk_tick(st) && mono() - t0 < 30) {
+        if (!*swapped && st->step == at) *swapped = !rename(q, p);
+        nap(0.01);
+    }
+    ok = !st->running;
+    unsetenv("SRS_TEST_PROC_ROOT");
+    *reads = cpk_test_irq_reads - r0;
+    return ok;
+}
+
+/* the "Interrupts: " line in Core <core>'s block of a report (from its "Core <core>" line to the next "Core " line or
+   blank line): the text after "Interrupts: " ("" = none; static buffer) */
+static const char *irq_under(const char *rep, int core)
+{
+    static char line[600];
+    char start[24];
+    const char *p, *end, *n, *e;
+    size_t l;
+    line[0] = 0;
+    snprintf(start, sizeof start, "\nCore %d", core);   /* "Core 1:" (Clock stretch) or "Core 1 (observed ..." (V/F) */
+    for (p = rep; p && (p = strstr(p, start)); p++) if (p[strlen(start)] == ':' || p[strlen(start)] == ' ') break;
+    if (!p) return line;
+    p++;
+    end = p + strlen(p);
+    for (e = strchr(p, '\n'); e; e = strchr(e + 1, '\n'))   /* the block ends at the next core or a blank line */
+        if (!strncmp(e + 1, "Core ", 5) || e[1] == '\n') { end = e; break; }
+    if (!(n = strstr(p, "Interrupts: ")) || n > end) return line;
+    n += strlen("Interrupts: ");
+    l = strcspn(n, "\n");
+    if (l >= sizeof line) l = sizeof line - 1;
+    memcpy(line, n, l);
+    line[l] = 0;
+    return line;
+}
+
+static void t_cpk_irq_note(void)
+{
+    static const unsigned long hot[4] = { 200, 41100, 200, 200 }, spread[4] = { 10350, 10350, 10350, 10350 };
+    cpk_status st;
+    cpk_stretch_row r[4];
+    char res_hot[2000] = "", res_quiet[2000] = "", *rep, *rep2;
+    const char *u;
+    int sw = 0, reads = 0, rc_hot = -9, rc_quiet = -8, n, v_hot = -1, s0;
+    /* the fixture pair: CPU 1 (Core 1's first thread, the one Clock stretch loads) took 41,000 of the drive's 41,300 */
+    CHECK(irq_check(0, 1, hot, &st, &sw, &reads), "t_cpk_irq_note: the Clock stretch check of Core 1 ends");
+    CHECK(sw, "t_cpk_irq_note: the stand-in step swapped /proc/interrupts during Core 1's step");
+    CHECK(reads == 2, "t_cpk_irq_note: one /proc/interrupts read before the step and one after (none during it)");
+    n = cpk_stretch_rows(st.pts, st.npts, r, 4);
+    if (n == 1) v_hot = r[0].verdict;
+    CHECK(n == 1 && r[0].core == 1 && !r[0].wrong && !r[0].did_not_run && !st.wrong && !st.stopped, "t_cpk_irq_note: Core 1's row ran cleanly");
+    rep = cpk_report_text(&st);
+    u = irq_under(rep, 1);
+    CHECK(strstr(u, "core 1 also handled most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower"),
+          "t_cpk_irq_note: the note is a line under Core 1's line in the report (the CLI prints it, the saved file has it)");
+    if (!strstr(u, "core 1 also")) printf("%s\n", rep ? rep : "(no report)");
+    CHECK(!strstr(st.warn, "interrupt") && !strstr(st.status, "interrupt"), "t_cpk_irq_note: never in the warning or the status line");
+    rc_hot = cpk_result(&st, res_hot, sizeof res_hot, "\n", NULL);
+    CHECK(!strstr(res_hot, "interrupt"), "t_cpk_irq_note: never in the result words");
+    CHECK(!strcmp(cpk_irq_note(&st, 1), u) && !cpk_irq_note(&st, 0)[0],
+          "t_cpk_irq_note: cpk_irq_note gives Core 1's note (the GUI's Details), none for Core 0");
+    free(rep);
+    /* the quiet pair: the same drive's interrupts spread evenly over the 4 CPUs (Core 1 had a quarter): no note */
+    CHECK(irq_check(0, 1, spread, &st, &sw, &reads) && sw && reads == 2, "t_cpk_irq_note: quiet pair: ended, swapped during the step, two reads");
+    n = cpk_stretch_rows(st.pts, st.npts, r, 4);
+    CHECK(n == 1 && r[0].core == 1 && r[0].verdict == v_hot && !st.wrong && !st.stopped, "t_cpk_irq_note: quiet pair: Core 1's verdict is the same as with the note");
+    rep2 = cpk_report_text(&st);
+    CHECK(rep2 && !strstr(rep2, "interrupts during this test") && !cpk_irq_note(&st, 1)[0], "t_cpk_irq_note: quiet pair: no note");
+    rc_quiet = cpk_result(&st, res_quiet, sizeof res_quiet, "\n", NULL);
+    CHECK(rc_hot == rc_quiet && !strcmp(res_hot, res_quiet), "t_cpk_irq_note: the result (its code and words) is the same with and without the note");
+    free(rep2);
+    /* V/F: every step loads Core 1 alone; the swap in step 2 (one core, Integer) gives the note under Core 1's line */
+    CHECK(irq_check(1, 2, hot, &st, &sw, &reads) && sw && reads == 2 * st.nsteps, "t_cpk_irq_note: V/F: ended, swapped during step 2, two reads per step");
+    rep = cpk_report_text(&st);
+    CHECK(strstr(irq_under(rep, 1), "core 1 also handled most of the NVMe interrupts during this test (41,000)"), "t_cpk_irq_note: V/F: the note under Core 1's line");
+    if (!strstr(irq_under(rep, 1), "core 1 also")) printf("%s\n", rep ? rep : "(no report)");
+    free(rep);
+    /* Boost loads several cores at once: no snapshot at all */
+    {
+        cpk_cfg c;
+        char why[300];
+        char d[300];
+        snprintf(d, sizeof d, "%s/irq", base);
+        setenv("SRS_TEST_PROC_ROOT", d, 1);
+        cfg_boost(&c);
+        s0 = cpk_test_irq_reads;
+        CHECK(cpk_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15) && cpk_test_irq_reads == s0 && !cpk_irq_note(&st, 1)[0],
+              "t_cpk_irq_note: Boost (several cores per step): no snapshot, no note");
+        unsetenv("SRS_TEST_PROC_ROOT");
+    }
+    /* SRS_TESTING=1 without SRS_TEST_PROC_ROOT: no snapshot at all (the real /proc/interrupts is never read) */
+    {
+        cpk_cfg c;
+        char why[300];
+        memset(&c, 0, sizeof c);
+        c.kind = CPK_STRETCH; c.ncores = 1; c.cores[0] = 1;
+        s0 = cpk_test_irq_reads;
+        CHECK(cpk_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15) && cpk_test_irq_reads == s0,
+              "t_cpk_irq_note: no hook under SRS_TESTING=1: no /proc/interrupts read");
+    }
+}
+
 static void t_stretch_stop(void)
 {
     cpk_cfg c;
@@ -1859,7 +2123,7 @@ static void t_eff_run(void)
     cpk_cfg c;
     cpk_status st;
     cpk_eff_run h[4];
-    char why[300] = "", *rep, *rec, rp[600];
+    char why[300] = "", *rep, *rec, rp[600], rc_a[PATH_MAX], tok_b[400];
     int rc, i, nbusy_ok = 1, nh;
     setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
     memset(&c, 0, sizeof c);
@@ -1867,6 +2131,20 @@ static void t_eff_run(void)
     snprintf(c.co_line, sizeof c.co_line, "CO -10 all cores");
     rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
     rr_write_synced(rp, "{\"other\": 1}\n");
+    /* 4.3 Task 36 fix round 1: a benchmark ran first in this process (the window) and took its run conditions on another tree
+       (A: tests/runcond_fixtures/normal); Efficiency must save its OWN (B: this test's root), never the benchmark's copy */
+    {
+        rc_info cb;
+        if (realpath("tests/runcond_fixtures/normal", rc_a)) {
+            setenv("SRS_TEST_SYSFS_ROOT", rc_a, 1);
+            busy_begin(BUSY_CPU_RUN);
+            busy_end(NULL);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+        } else rc_a[0] = 0;
+        CHECK(rc_a[0] && rc_last(&cb) && cb.tuned[0], "t_eff_run: a benchmark's capture on tree A is there before Efficiency starts");
+        rc_read(&cb, NULL);
+        rc_encode(&cb, tok_b, sizeof tok_b);   /* what Efficiency's run reads on tree B */
+    }
     rc = cpk_start(&c, why, sizeof why);
     CHECK(rc == 0, "t_eff_run: CPK_EFF starts with the confirmation hook");
     if (rc) { printf("        why: %s\n", why); unsetenv("SRS_TEST_CPUSEE_CONFIRMED"); return; }
@@ -1885,7 +2163,31 @@ static void t_eff_run(void)
     free(rec);
     rep = cpk_report_text(&st);
     CHECK(rep && strstr(rep, "Efficiency") && strstr(rep, "passes per joule") && strstr(rep, "PPT"), "t_eff_run: the text says passes per joule and the PPT");
+    /* 4.3 Task 20: the work-per-joule row with vs last / vs best instead of "Compared with the run before", and the row in
+       the scratch HOME's bench-rows.tsv (test efficiency, options seconds= threads=2, higher is better) */
+    CHECK(rep && strstr(rep, "Work per joule") && strstr(rep, "vs last") && strstr(rep, "vs best") && !strstr(rep, "Compared with the run before"),
+          "t_eff_run: the text has the Work per joule row with vs last and vs best");
     free(rep);
+    {
+        char rows[600], *t;
+        snprintf(rows, sizeof rows, "%s/.cache/srs/bench-rows.tsv", getenv("HOME"));
+        t = slurp(rows);
+        CHECK(t && strstr(t, "\tefficiency\tseconds=") && strstr(t, " threads=2\t") && strstr(t, "\twork per joule\t") && strstr(t, "\t1\t"),   /* dir 1, then (Task 35) the cond column */
+              "t_eff_run: its work-per-joule row is saved for later comparisons (efficiency, threads=2, higher is better)");
+        if (t && !strstr(t, "\tefficiency\t")) printf("        rows: %.300s\n", t);
+        {   /* 4.3 Task 36 fix round 1: the row's cond (10th column) is tree B's, not the earlier capture on tree A */
+            char *l = t ? strstr(t, "\tefficiency\t") : NULL, *e, *c10 = NULL, *nx;
+            int col = 0;
+            while (l && (nx = strstr(l + 1, "\tefficiency\t"))) l = nx;   /* the newest efficiency row */
+            while (l && l > t && l[-1] != '\n') l--;
+            for (e = l; e && *e && *e != '\n'; e++) if (*e == '\t' && ++col == 9) c10 = e + 1;
+            if (c10) c10[strcspn(c10, "\t\n")] = 0;
+            CHECK(c10 && !strcmp(c10, tok_b) && !strstr(c10, "tuned=cachyos-gaming"),
+                  "t_eff_run: its row's run conditions are its own run's (tree B), not a benchmark's earlier copy (tree A)");
+            if (!c10 || strcmp(c10, tok_b)) printf("        cond '%s', want '%s'\n", c10 ? c10 : "(none)", tok_b);
+        }
+        free(t);
+    }
     CHECK(lock_free(), "t_eff_run: the lock is let go");
     CHECK(no_blocked(), "t_eff_run: no BLOCKED");
     unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
@@ -2406,6 +2708,10 @@ int main(void)
     setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);   /* steps under 1 s need fresh readings; the real 1 s: t_pm_hammer, t_pm_check_reads */
     setenv("SRS_TEST_BENCH_LOCK", benchlock, 1);
     setenv("FAKE_SYSFS_LOG", fakelog, 1);
+    /* 4.3: the busy-PC figures of every check come from a made-up quiet PC (tests/busy_fixtures/quiet), never the real /proc;
+       t_cpk_one_core_busy switches to the busy one */
+    if (!realpath("tests/busy_fixtures", g_busyfix)) { printf("cpu-checks-unit: run from the source tree (tests/busy_fixtures missing)\n"); return 1; }
+    busy_hook("quiet");
     mktree();
     mkpm();
     snprintf(hdir, sizeof hdir, "%s/rsmu-watched", d);
@@ -2447,6 +2753,8 @@ int main(void)
     t_cpk_ask();
     t_cpk_race();
     t_cpk_live_session();
+    t_cpk_one_core_busy();
+    t_cpk_result_name_not_watched();
     t_cpk_mce();
     t_cpk_mce_lost();
     t_cpk_did_not_run();
@@ -2469,6 +2777,7 @@ int main(void)
     t_cfield_by_key();
     t_spin_sane();
     t_stretch_clk_req_c1();
+    t_cpk_irq_note();
     t_stretch_stop();
     t_stretch_pm_reads();
     t_vf_fit();

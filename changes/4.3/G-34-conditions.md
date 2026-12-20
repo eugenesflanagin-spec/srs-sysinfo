@@ -27,16 +27,20 @@ with stream D (Task 35).
     - The governor is shown unless an EPP is in use and the governor is "performance": that governor holds the EPP at
       performance, so the EPP part already says it.
     - The scheduler is named as OS Latency names it: sched_ext's `root/ops` "lavd_1.1.4_..." becomes "scx_lavd".
-  - `rc_warning`: one plain line, never a refusal. When several apply, only the first in this order is shown:
+  - `rc_warning`: one plain line, never a refusal, and only for a condition that can lower a result. When several
+    apply, only the first in this order is shown:
     1. "Boost was off during this run - results are lower than this CPU can do."
     2. "The CPU governor was powersave during this run - results are lower than this CPU can do." This one appears only
        when no EPP is in use. With amd-pstate active or intel_pstate, powersave is the stock governor and the EPP
        decides.
     3. "The highest CPU clock was capped at 3000 of 5053 MHz during this run - results are lower than this CPU can do."
-    4. "The lowest CPU clock was locked to the highest during this run - results can differ from this CPU's usual
-       setting." This one does not appear on a CPU whose own range is one clock.
+       This one appears when `scaling_max_freq` is more than 1 % below `cpuinfo_max_freq`, so a driver's rounding
+       (5053000 against 5053377 kHz) is never "capped". A clock pinned low (lowest = highest = 3000 MHz) gets this
+       sentence too.
 
-    Clock comparisons have a 1 % margin, so a driver's rounding (5053000 against 5053377 kHz) is never "capped".
+    A clock pinned at full speed (the lowest raised to the highest, as tuned's cachyos-gaming profile does) is never a
+    warning: it does not lower a result. It stays in the line ("CPU clock range 5053-5053 MHz"), the token and the
+    then / now difference.
   - `rc_encode` / `rc_decode`: one token with no spaces, for the history row:
     `gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-`.
     - Clocks are in MHz. "-" means not known.
@@ -56,10 +60,12 @@ with stream D (Task 35).
 
 ### Tests
 
-- `tests/runcond_unit.c` (`make test-x3d`, 192 checks):
+- `tests/runcond_unit.c` (`make test-x3d`, 214 checks):
   - `t_rc_normal` (the exact line);
   - `t_rc_none_normal` (no warning);
-  - `t_rc_warning_boost_off`, `t_rc_warning_min_locked` (not on a one-clock CPU),
+  - `t_rc_warning_boost_off`, `t_rc_warning_pinned` (pinned at full speed 5053000 / 5053377: no warning, but in the
+    line, the token and the difference; pinned low: the cap sentence; capped low: the cap sentence; boost off while
+    pinned: the boost sentence; a one-clock CPU: nothing),
     `t_rc_warning_max_capped` (a rounding within 1 % is not capped, a cap just past 1 % is), `t_rc_warning_powersave`
     (amd-pstate passive; no warning with an EPP);
   - `t_rc_no_tuned_no_scx` (an empty `active_profile`; a profile without `tuned.pid` -> left out, encoded "-"; an Intel PC with intel_pstate, EPP on 6 of 8 CPUs and sched_ext
@@ -73,7 +79,7 @@ with stream D (Task 35).
   - `t_rc_capture_last`;
   - `t_rc_no_root` (with a test root and no THP hook, nothing of this PC is read).
 - New made-up trees (written by `tests/runcond_fixtures/make-fixtures.sh`, committed): `normal`, `boost-off`,
-  `min-locked`, `max-capped`, `powersave`, `no-tuned`, `tuned-stopped`, `no-scx`, `storage`.
+  `min-locked` (pinned at full speed), `pinned-low`, `max-capped`, `powersave`, `no-tuned`, `tuned-stopped`, `no-scx`, `storage`.
 - The link probe (`tests/x3d_probe.c`) now also calls all eight `rc_*` functions, linked from `$(T43LIB)` alone.
   `runcond.c`, `cpu_pstate.c` and `thp_info.c` joined `T43LIB`.
 
@@ -82,8 +88,8 @@ with stream D (Task 35).
 - **CHANGELOG.md**, `## 4.3.0 - 2026-12-XX`, Added:
   "Run conditions: every benchmark result records the software settings it ran under: CPU governor, EPP, boost, the CPU
   clock range, the tuned profile, the sched_ext scheduler, THP and, for storage tests, the drive's I/O scheduler. A
-  plain warning appears when boost was off, the governor was powersave, the highest clock was capped or the lowest
-  clock was locked to the highest. Read-only. (Idea from archmode.)"
+  plain warning appears when a setting can lower results: boost off, the governor powersave, or the highest clock
+  capped below the CPU's top. Read-only. (Idea from archmode.)"
 - **docs/USER-GUIDE.md**, Benchmarks (chapter 9, next to 9.10 Benchmark History), a new "Run conditions" part:
   "Every benchmark result has one Run conditions line. It shows the software settings the run used, for example: Run
   conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range 426-5053 MHz, tuned
@@ -91,7 +97,8 @@ with stream D (Task 35).
   have (no tuned, no sched_ext scheduler) is left out. Programs such as tuned, gamemode, power-profiles-daemon or
   SRS's own CPU Tuning change these settings, and they stay changed until something sets them back. When a setting
   makes results lower than the CPU can do, one warning line appears under the result (boost off, governor powersave,
-  highest clock capped). SRS also warns when the lowest clock is locked to the highest. It is a warning only; the
+  highest clock capped below the CPU's top). A clock pinned at full speed is shown in the line but is not a warning,
+  because it does not lower results. It is a warning only; the
   benchmark still runs. SRS only reads these settings; it never changes them. Benchmark History keeps the conditions
   with each run, and vs last / vs best says which ones differed."
 - **docs/GLOSSARY.md**: EPP, Governor (CPU), THP, Boost, sched_ext and I/O scheduler are already there. Add:

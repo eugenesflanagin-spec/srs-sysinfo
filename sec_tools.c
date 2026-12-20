@@ -15,6 +15,8 @@
 #include "memtest.h"
 
 #include <dirent.h>
+#include <locale.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -190,13 +192,203 @@ static void s_prime(srs_out *o)
     not_run(o, "Benchmarks & Stress > Prime Sieve, then Run", "srs-gui prime [--limit 1e10] [--threads N]");
 }
 
+/* ---- 4.3 (Task 20): the newest run of each test in ~/.cache/srs/bench-rows.tsv (bench_cmp.c's file), compared like the
+   result did (bcmp_compare excludes the run itself from the file alone, so this fresh process gets the same answer). Only rows
+   of this build's flavour: a run of another build is compared with that build's runs, which this one cannot do. This file
+   cannot include bench_cmp.h (its bootcheck.h clashes with burner_card.h through gpu_tune.h): bench.c's bench_cmp_row_now
+   does the comparing. ---- */
+#define NR_ROWS BENCH_CMP_MAX   /* a whole newest Memory Latency run (80 rows) */
+typedef struct { bench_cmp_row r; char note[120], cnote[200]; } nr_row;   /* the settings note; (Task 36) the conditions note */
+typedef struct { char test[48], options[512], time[24], cond[320]; int busy, n; nr_row r[NR_ROWS]; } nr_run;   /* cond: "" = not known */
+
+/* the newest group (one time stamp) of each test; malloc'd array, *nrun runs; NULL = no file or no row */
+static nr_run *newest_runs(int *nrun)
+{
+    char path[1100], *txt, *save = NULL, *l, **ln = NULL;
+    const char *h = getenv("HOME"), *flav = bench_cmp_flavour();
+    nr_run *runs = NULL;
+    int nl = 0, cap = 0, nr = 0, i, j;
+    locale_t c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0), old = c ? uselocale(c) : (locale_t)0;
+    *nrun = 0;
+    snprintf(path, sizeof path, "%s/.cache/srs/bench-rows.tsv", h ? h : "/tmp");
+    if (rd_all(path, &txt) < 0) goto out0;
+    for (l = strtok_r(txt, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        if (!strncmp(l, "time\t", 5)) continue;
+        if (nl == cap) { char **p = realloc(ln, (size_t)(cap = cap ? cap * 2 : 256) * sizeof *p); if (!p) break; ln = p; }
+        ln[nl++] = l;
+    }
+    /* newest first: a test's newest group is the first one met going back from the end */
+    for (i = nl - 1; i >= 0; i--) {
+        char *f[10], *p = ln[i], *t;
+        int k = 0;
+        nr_run *x = NULL;
+        double v;
+        char *end;
+        while (k < 10 && (t = strsep(&p, "\t"))) f[k++] = t;
+        if (p) continue;   /* more than 10 columns: not a line of this version */
+        /* 9 columns, or (4.3 Task 35) 10 with the run conditions (cond) last: bench_cmp.c reads both */
+        if ((k != 9 && k != 10) || strcmp(f[3], flav) || strlen(f[0]) >= sizeof runs->time) continue;
+        v = strtod(f[7], &end);
+        if (end == f[7] || *end || !isfinite(v) || v <= 0) continue;
+        for (j = 0; j < nr; j++) if (!strcmp(runs[j].test, f[1])) { x = &runs[j]; break; }
+        if (x && strcmp(x->time, f[0])) continue;   /* an older run of a test already seen */
+        if (!x) {
+            nr_run *q = realloc(runs, (size_t)(nr + 1) * sizeof *q);
+            if (!q) break;
+            runs = q;
+            x = &runs[nr++];
+            memset(x, 0, sizeof *x);
+            snprintf(x->test, sizeof x->test, "%s", f[1]);
+            snprintf(x->options, sizeof x->options, "%s", strcmp(f[2], "-") ? f[2] : "");
+            snprintf(x->time, sizeof x->time, "%s", f[0]);
+            x->busy = !strcmp(f[5], "1");
+            if (k == 10 && strcmp(f[9], "-") && strlen(f[9]) < sizeof x->cond) snprintf(x->cond, sizeof x->cond, "%s", f[9]);
+        }
+        if (x->n < NR_ROWS) {   /* going back: put the row first, so the rows keep the run's own order */
+            memmove(&x->r[1], &x->r[0], (size_t)x->n * sizeof x->r[0]);
+            memset(&x->r[0], 0, sizeof x->r[0]);
+            snprintf(x->r[0].r.name, sizeof x->r[0].r.name, "%s", f[6]);
+            x->r[0].r.v = v;
+            x->r[0].r.dir = atoi(f[8]);
+            x->n++;
+        }
+    }
+    free(ln);
+    free(txt);
+out0:
+    if (c) { uselocale(old); freelocale(c); }
+    for (i = 0; i < nr; i++)
+        for (j = 0; j < runs[i].n; j++) {
+            nr_row *r = &runs[i].r[j];
+            char name[48];
+            snprintf(name, sizeof name, "%s", r->r.name);
+            bench_cmp_row_now(runs[i].test, runs[i].options, name, r->r.v, r->r.dir, &r->r, r->note, sizeof r->note, r->cnote, sizeof r->cnote);
+        }
+    *nrun = nr;
+    return runs;
+}
+
+static void json_pct(FILE *f, const char *key, int have, double v)
+{
+    if (have && isfinite(v)) fprintf(f, ",\"%s\":%.4g", key, v);
+    else fprintf(f, ",\"%s\":null", key);
+}
+
+/* [bench-history:json]: one JSON object, {"newest_runs": [{"test", "options" (the options key the comparison uses), "time",
+   "busy", "conditions" (4.3 Task 36: the run conditions' token, rc_encode's "gov=...;...;io=-"; null = not known), "rows":
+   [{"row", "value", "dir", "vs_last_pct", "vs_best_pct" (null = nothing to compare with), "noise_pct", "in_noise_last",
+   "in_noise_best", "last_busy", "older_run", "settings_note", "cond_note" (Task 36: "conditions differed: ..." or "")}]}]}
+   - numbers always with a '.' */
+static void bench_history_json(srs_out *o)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    int n = 0, i, j;
+    nr_run *runs = newest_runs(&n);
+    locale_t c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0), old = c ? uselocale(c) : (locale_t)0;
+    if (f) {
+        fputs("{\"newest_runs\":[", f);
+        for (i = 0; i < n; i++) {
+            fputs(i ? ",{\"test\":" : "{\"test\":", f);
+            srs_json_str(f, runs[i].test);
+            fputs(",\"options\":", f);
+            srs_json_str(f, runs[i].options);
+            fputs(",\"time\":", f);
+            srs_json_str(f, runs[i].time);
+            fprintf(f, ",\"busy\":%s,\"conditions\":", runs[i].busy ? "true" : "false");
+            if (runs[i].cond[0]) srs_json_str(f, runs[i].cond);
+            else fputs("null", f);
+            fputs(",\"rows\":[", f);
+            for (j = 0; j < runs[i].n; j++) {
+                const bench_cmp_row *r = &runs[i].r[j].r;
+                fputs(j ? ",{\"row\":" : "{\"row\":", f);
+                srs_json_str(f, r->name);
+                fprintf(f, ",\"value\":%.17g,\"dir\":%d", r->v, r->dir);
+                json_pct(f, "vs_last_pct", r->have_last, r->vs_last_pct);
+                json_pct(f, "vs_best_pct", r->have_best, r->vs_best_pct);
+                fprintf(f, ",\"noise_pct\":%.4g,\"in_noise_last\":%s,\"in_noise_best\":%s,\"last_busy\":%s,\"older_run\":%s,\"settings_note\":",
+                        r->noise_pct, r->in_noise_last ? "true" : "false", r->in_noise_best ? "true" : "false",
+                        r->last_busy ? "true" : "false", r->legacy ? "true" : "false");
+                srs_json_str(f, runs[i].r[j].note);
+                fputs(",\"cond_note\":", f);   /* Task 36: next to the settings note */
+                srs_json_str(f, runs[i].r[j].cnote);
+                fputc('}', f);
+            }
+            fputs("]}", f);
+        }
+        fputs("]}", f);
+        fclose(f);
+    }
+    if (c) { uselocale(old); freelocale(c); }
+    if (buf) { so_m(o, C_VALUE, buf); so_par(o); }
+    free(buf);
+    free(runs);
+}
+
+/* the text view's part: the newest run of each test with its options key and the two cells of every row */
+static void bench_history_newest(srs_out *o)
+{
+    static const int tabs[] = { 150, 520, 700, 840, 980 };
+    int n = 0, i, j;
+    nr_run *runs = newest_runs(&n);
+    char b[200];
+    int legacy = 0, busy = 0;
+    const char *setnote = NULL;
+    if (!n) { free(runs); return; }
+    so_par(o);
+    so_b(o, C_TEAL, "Newest run of each test, compared with earlier runs (vs last / vs best)");
+    so_par(o);
+    so_tabs(o, tabs, 5);
+    so_row(o, 6, (const char *const[]){ "Test", "Options", "Row", "Value", "vs last", "vs best" },
+           (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+    for (i = 0; i < n; i++)
+        for (j = 0; j < runs[i].n; j++) {
+            const bench_cmp_row *r = &runs[i].r[j].r;
+            char v[40];
+            snprintf(v, sizeof v, "%.4g", r->v);
+            if (r->have) { legacy |= r->legacy; busy |= r->last_busy; }
+            if (!setnote && runs[i].r[j].note[0]) setnote = runs[i].r[j].note;
+            so_row(o, 6, (const char *const[]){ j ? "" : runs[i].test, j ? "" : runs[i].options[0] ? runs[i].options : "-", r->name, v, r->last, r->best },
+                   (const int[]){ C_PURPLE, C_VALUE, C_VALUE, C_BLACK, r->clast, r->cbest });
+        }
+    so_par(o);
+    if (busy) { so_t(o, C_ORANGE, "(busy) vs last: that run was marked busy (other programs were using the CPU), so its result was likely lower than this PC can do."); so_par(o); }
+    if (legacy) so_note(o, "older run: compared with the Benchmark History from before SRS 4.3 (no newer run with the same options and build yet).");
+    if (setnote) { snprintf(b, sizeof b, "%.150s - see Boot Check", setnote); so_t(o, C_ORANGE, b); so_par(o); }
+    /* 4.3 Task 36: the conditions note like the settings note - a plain line, never a cell's colour; one per test that has one
+       (each test's newest run is compared with its own earlier run), named */
+    for (i = 0; i < n; i++)
+        for (j = 0; j < runs[i].n; j++)
+            if (runs[i].r[j].cnote[0]) {
+                char cb[280];
+                snprintf(cb, sizeof cb, "%.47s: %s", runs[i].test, runs[i].r[j].cnote);
+                so_t(o, C_ORANGE, cb);
+                so_par(o);
+                break;
+            }
+    so_note(o, "Options: the run's settings as the comparison matches them (without full= and max=, which change from run to run on "
+               "their own). Every result shows the same two columns under \"Compared with earlier runs\"; ~/.cache/srs/bench-rows.tsv "
+               "keeps the rows. In JSON: sysreport-search '-save=[bench-history:json]'.");
+    free(runs);
+}
+
+/* 4.3 Task 36: a history line's 11th field, conditions (not split yet: the line keeps its tabs); "-" when the line has none */
+static void hist_cond_of(const char *l, char *out, size_t n)
+{
+    int k;
+    for (k = 0; k < 10 && l; k++) if ((l = strchr(l, '\t'))) l++;
+    snprintf(out, n, "%.*s", l ? (int)strcspn(l, "\t") : 1, l ? l : "-");
+}
+
 /* [bench-history] - the run history of the CPU Benchmark, IPI Delay, SRS Pi, Crypto, Prime sieve and the other benchmarks, newest first */
 static void s_bench_history(srs_out *o)
 {
-    static const int tabs[] = { 150, 220, 520, 980 };
+    static const int tabs[] = { 150, 220, 520, 980, 1290 };
     char path[1100], *txt, *lines[400];
     const char *h = getenv("HOME");
     int n = 0, i;
+    if (o->arg && !strcmp(o->arg, "json")) { bench_history_json(o); return; }   /* 4.3 Task 20: [bench-history:json] */
     so_siv_header(o, "Benchmark history (newest first)");
     snprintf(path, sizeof path, "%s/.cache/srs/bench-history.tsv", h ? h : "");
     if (rd_all(path, &txt) < 0) {
@@ -212,18 +404,53 @@ static void s_bench_history(srs_out *o)
             lines[n++] = l;
         }
     }
-    so_tabs(o, tabs, 4);
-    so_row(o, 5, (const char *const[]){ "When", "Test", "Settings", "Result", "Build" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+    so_tabs(o, tabs, 5);
+    so_row(o, 6, (const char *const[]){ "When", "Test", "Settings", "Result", "Build", "Other programs" },
+           (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = n - 1; i >= 0; i--) {
-        char *c[5] = { "", "", "", "", "" }, *save = NULL, *f;
-        int k = 0;
-        for (f = strtok_r(lines[i], "\t", &save); f && k < 5; f = strtok_r(NULL, "\t", &save)) c[k++] = f;
-        so_row(o, 5, (const char *const *)c, (const int[]){ C_GRAY, C_PURPLE, C_VALUE, strstr(c[3], "WRONG") ? C_RED : C_BLACK, C_GRAY });
+        /* 4.3: time, test, settings, result, build, other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes and (Task 36)
+           conditions; a line written before 4.3 has only the first five, one before Task 36 the first ten: the rest are "-" */
+        char *c[11] = { "", "", "", "", "", "-", "-", "-", "-", "-", "-" }, *save = NULL, *f, other[128];
+        int k = 0, busy = 0;
+        rc_info rc;
+        for (f = strtok_r(lines[i], "\t", &save); f && k < 11; f = strtok_r(NULL, "\t", &save)) c[k++] = f;
+        if (strcmp(c[5], "-")) {   /* measured: the other programs' share of the whole CPU, and the busiest one */
+            double tot = atof(c[5]), core = strcmp(c[7], "-") ? atof(c[7]) : 0;
+            busy = tot >= BUSY_TOTAL_WARN_PCT || core >= BUSY_CORE_WARN_PCT;   /* the result line's own rule (busy.h) */
+            if (strcmp(c[6], "-")) snprintf(other, sizeof other, "%s%s %% of the CPU, %.15s %s %% of one core", busy ? "BUSY: " : "", c[5], c[6], c[7]);
+            else snprintf(other, sizeof other, "%s%s %% of the CPU", busy ? "BUSY: " : "", c[5]);
+        } else snprintf(other, sizeof other, "-");
+        c[5] = other;
+        so_row(o, 6, (const char *const *)c,
+               (const int[]){ C_GRAY, C_PURPLE, C_VALUE, strstr(c[3], "WRONG") ? C_RED : C_BLACK, C_GRAY, busy ? C_ORANGE : C_GRAY });
+        /* 4.3 Task 36: the run conditions on a line of their own under the run (a column would make the table too wide) - only
+           where they change: under the newest run, and under a run whose conditions differ from the next older one shown (or
+           that has none older); the warning under the run whenever one lowers its results. Nothing when not known ("-") */
+        if (strcmp(c[10], "-") && rc_decode(c[10], &rc) == 0) {
+            char cl[640], w[300], ln[660], older[400];
+            if (i > 0) hist_cond_of(lines[i - 1], older, sizeof older);
+            if (i == n - 1 || i == 0 || strcmp(older, c[10])) {
+                rc_line(&rc, cl, sizeof cl);
+                if (cl[0]) { snprintf(ln, sizeof ln, "    %s", cl); so_t(o, C_GRAY, ln); so_par(o); }
+            }
+            if (rc_warning(&rc, w, sizeof w)) { snprintf(ln, sizeof ln, "    Warning: %s", w); so_t(o, C_ORANGE, ln); so_par(o); }
+        }
     }
     so_par(o);
     so_note(o, "Compare results only between runs with the same settings and the same Build: a package built for any x86-64 CPU "
                "scores lower than one built for this CPU (-march=native).");
+    so_note(o, "Other programs: how much of the whole CPU other programs used during the run, and the busiest of them (its share "
+               "of one core); \"-\" = not measured (runs before SRS 4.3). BUSY: another program used 10 % or more of the whole "
+               "CPU, or one program 50 % or more of one core - that run's result is likely lower than this PC can do; run it "
+               "again with the other program closed before you compare it.");
+    so_note(o, "Run conditions: the software settings a run ran under - the CPU driver and governor, EPP, boost, the CPU clock "
+               "range, the tuned profile, the sched_ext scheduler, THP and, for a storage run, the drive's I/O scheduler; none for "
+               "runs before SRS 4.3. They are shown where they change: in a line under the newest run and under each run whose "
+               "conditions differ from the run before it. A run without its own line ran under the conditions of the nearest "
+               "line below it. A warning under a run: a setting that lowered its results (boost off, the powersave governor "
+               "without EPP, the highest CPU clock capped).");
     free(txt);
+    bench_history_newest(o);   /* 4.3 Task 20 */
 }
 
 /* [lookup] - SIV's Lookup panel: the name-database files and program files */

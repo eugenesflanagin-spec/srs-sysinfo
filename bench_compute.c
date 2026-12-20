@@ -1074,7 +1074,7 @@ static double cp_measure(const cp_ref *r, int isa, int nthreads, double secs, vo
     return sum;
 }
 
-typedef struct { cp_result r; double secs_total; } cpctx;
+typedef struct { cp_result r; double secs_total; bench_cmp cmp; } cpctx;
 static cp_result g_last;
 static int g_have_last;
 const cp_result *cp_last(void) { return g_have_last ? &g_last : NULL; }
@@ -1087,6 +1087,7 @@ static void cp_render(srs_out *o, void *c)
     char h2[32];
     int t;
     so_siv_header(o, "CPU compute benchmark (floating-point work, GFLOPS and Mpixels/s)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 3);
     snprintf(h2, sizeof h2, "%d threads", r->threads);
     so_row(o, 4, (const char *const[]){ "Test", "1 thread", r->single_only ? "" : h2, "Code" },
@@ -1126,6 +1127,7 @@ static void cp_render(srs_out *o, void *c)
                "two reflections. Mpixels/s = million pixels per second.");
     so_note(o, "Every result is checked; each thread works on its own copy. \"Code\" is the instruction set used: the "
                "best one this CPU has is picked when the test runs.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -1170,6 +1172,8 @@ int bench_compute(const cp_cfg *cfg, srs_out *o, volatile int *cancel)
     r->seconds = c.seconds;
     r->run_mask = c.run_mask;
     strftime(r->when, sizeof r->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run (before the self-test: a failed one renders too) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     g_stage = "Self-test";
     r->self_ok = cp_selftest(r->self, sizeof r->self);
     for (t = 0; t < CP_NTEST && r->self_ok; t++) {
@@ -1194,9 +1198,21 @@ int bench_compute(const cp_cfg *cfg, srs_out *o, volatile int *cancel)
     }
     g_stage = "";
     x.secs_total = now_s() - t_all;
-    bench_save_render("compute", cp_render, &x, o);
     snprintf(params, sizeof params, "threads=%d seconds=%.1f code=%s%s", c.threads, c.seconds, cp_isa_id(c.isa),
              c.single_only ? " single" : c.multi_only ? " all-threads-only" : "");
+    /* 4.3: D-19's rows "<id> 1 thread" / "<id> all threads" (GFLOPS; mandelbrot, raytrace Mpixels/s) of the tests that ran
+       and were right, like the history line; a WRONG test or a cell a Stop cut short is left out */
+    for (t = 0; t < CP_NTEST; t++)
+        for (k = 0; k < 2; k++) {
+            const cp_cell *e = &r->t[t];
+            char nm[48], lb[96];
+            if (e->state != CP_ST_OK || !(e->v[k] > 0)) continue;
+            snprintf(nm, sizeof nm, "%s %s", cp_test_id[t], k ? "all threads" : "1 thread");
+            snprintf(lb, sizeof lb, "%s, %s", cp_test_name[t], k ? "all threads" : "1 thread");
+            bench_cmp_add(&x.cmp, nm, lb, e->v[k], BENCH_HIGHER, "%.1f %s", e->v[k], cp_unit[t]);
+        }
+    bench_cmp_run(&x.cmp, "compute", params, r->self_ok && !r->cancelled);   /* a Stopped run is compared, never saved */
+    bench_save_render("compute", cp_render, &x, o);
     len = 0;
     res[0] = 0;
     for (t = 0; t < CP_NTEST && len < (int)sizeof res - 64; t++) {

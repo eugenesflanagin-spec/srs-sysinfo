@@ -105,14 +105,47 @@ static void t_rc_warning_boost_off(void)
     CHECK_STR(w, "Boost was off during this run - results are lower than this CPU can do.");
 }
 
-static void t_rc_warning_min_locked(void)
+/* top ruling: the lowest clock raised to the highest is a performance setup, never a warning; it stays in the line, the
+ * token and the difference. Only a cap below the CPU's top (or boost off) warns */
+static void t_rc_warning_pinned(void)
 {
-    rc_info c;
-    char w[300];
+    rc_info c, d;
+    char w[300] = "x", line[400], tok[400];
+    /* pinned at full speed, the author's shape: scaling_min 5053000, scaling_max 5053377, cpuinfo_max 5053377 */
     read_fixture("min-locked", &c, NULL);
+    CHECK_INT(c.min_khz, 5053000);
+    CHECK_INT(c.max_khz, 5053377);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 0);
+    CHECK_STR(w, "");
+    rc_line(&c, line, sizeof line);
+    CHECK_STR(line, "Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range 5053-5053 MHz, "
+                    "tuned cachyos-gaming, scheduler scx_lavd, THP always");
+    rc_encode(&c, tok, sizeof tok);
+    CHECK_STR(tok, "gov=performance;epp=performance;boost=1;min=5053;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-");
+    read_fixture("normal", &d, NULL);   /* still a condition that differed */
+    CHECK_INT(rc_diff(&d, &c, line, sizeof line), 1);
+    CHECK_STR(line, "lowest CPU clock 426 → 5053 MHz");
+
+    /* pinned and capped low: the cap sentence */
+    read_fixture("pinned-low", &c, NULL);
+    CHECK_INT(c.min_khz, 3000000);
+    CHECK_INT(c.max_khz, 3000000);
     CHECK_INT(rc_warning(&c, w, sizeof w), 1);
-    CHECK_STR(w, "The lowest CPU clock was locked to the highest during this run - results can differ from this CPU's usual setting.");
-    /* a CPU whose own range is one clock (some virtual machines) is not "locked" */
+    CHECK_STR(w, "The highest CPU clock was capped at 3000 of 5053 MHz during this run - results are lower than this CPU can do.");
+
+    /* the highest clock capped low (lowest normal): the cap sentence */
+    read_fixture("max-capped", &c, NULL);
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "The highest CPU clock was capped at 3000 of 5053 MHz during this run - results are lower than this CPU can do.");
+
+    /* boost off with the clock pinned: the boost sentence */
+    read_fixture("min-locked", &c, NULL);
+    c.boost = 0;
+    CHECK_INT(rc_warning(&c, w, sizeof w), 1);
+    CHECK_STR(w, "Boost was off during this run - results are lower than this CPU can do.");
+
+    /* a CPU whose own range is one clock (some virtual machines): nothing */
+    c.boost = 1;
     c.hw_min_khz = c.hw_max_khz = c.min_khz = c.max_khz = 3000000;
     CHECK_INT(rc_warning(&c, w, sizeof w), 0);
 }
@@ -407,7 +440,7 @@ int main(void)
     t_rc_normal();
     t_rc_none_normal();
     t_rc_warning_boost_off();
-    t_rc_warning_min_locked();
+    t_rc_warning_pinned();
     t_rc_warning_max_capped();
     t_rc_warning_powersave();
     t_rc_no_tuned_no_scx();

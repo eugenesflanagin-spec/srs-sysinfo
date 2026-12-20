@@ -1,0 +1,14 @@
+# made-up test data for tests/bench_cmp_unit.c - SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+time	test	options	flavour	boot_id	busy	row	value	dir	cond
+2026-12-15 10:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	100	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-
+2026-12-15 10:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-c all threads	3000	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-
+2026-12-15 11:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	110	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=throughput-performance;sched=scx_lavd;thp=always;io=-
+2026-12-15 12:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	104	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-
+2026-12-15 12:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	sha-hw all threads	200	1	gov=;garbage
+2026-12-15 12:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	sha-c all threads	300	1	-
+2026-12-15 12:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw 1 thread	50	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-
+2026-12-15 13:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw all threads	105	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=throughput-performance;sched=scx_lavd;thp=always;io=-
+2026-12-15 13:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-c all threads	3100	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=powersave;sched=scx_lavd;thp=always;io=-
+2026-12-15 13:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	sha-hw all threads	210	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=throughput-performance;sched=scx_lavd;thp=always;io=-
+2026-12-15 13:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	sha-c all threads	310	1	gov=powersave;epp=balance_performance;boost=1;min=426;max=5053;hwmax=5053;tuned=throughput-performance;sched=scx_lavd;thp=always;io=-
+2026-12-15 13:00:00.000	crypto	threads=8 seconds=10	@FLAVOUR@	11111111111111111111111111111111	0	aes-hw 1 thread	55	1	-

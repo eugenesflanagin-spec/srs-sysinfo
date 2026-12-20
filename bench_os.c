@@ -945,7 +945,7 @@ out_nodir:
 /* ======================================================================
  * rendering
  * ====================================================================== */
-typedef struct { const os_cfg *c; os_result *r; octx *x; char when[32]; } orctx;
+typedef struct { const os_cfg *c; os_result *r; octx *x; char when[32]; bench_cmp cmp; } orctx;
 
 static const os_row *find_key(const octx *x, const char *k);
 
@@ -997,6 +997,7 @@ static void os_render(srs_out *o, void *cv)
     int i, g = -1;
     char sl[32];
     so_siv_header(o, "OS Latency (system calls, context switches, process start, wake-ups, timers, page faults, file metadata)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 7);
     so_row(o, 8, (const char *const[]){ "Test", "Median", "95%", "99%", "Worst", "Best", "Samples", "How" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
@@ -1045,6 +1046,7 @@ static void os_render(srs_out *o, void *cv)
                "samples were this fast or faster; Worst = the single slowest. 1 µs = 1,000 ns, 1 ms = 1,000 µs. A pipe round trip is two hand-overs, "
                "so the figure shown is half of it. The tick and sleep rows show how late a sleeping program is woken: lower and steadier "
                "is a more responsive desktop. Core-to-core latency is the IPI test, memory latency the Latency test.");
+    bench_cmp_show(o, &c->cmp);   /* 4.3: vs last / vs best of each median (the 1 ms tick: its 99%) */
     so_board_footer(o);
 }
 
@@ -1095,6 +1097,8 @@ int bench_os(const os_cfg *cfg, os_result *res, srs_out *o, volatile int *cancel
     if (x.cap < (long)(c.jitter_secs * 1000) + 16) x.cap = (long)(c.jitter_secs * 1000) + 16;
     if (!(x.s = malloc((size_t)x.cap * sizeof *x.s))) { if (!res) free(r); return -1; }
     pthread_getaffinity_np(pthread_self(), sizeof x.saved, &x.saved);
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     set_stage("Starting", "reading the scheduler and timer settings");
     rm_stale(cache_dir());   /* test folders of a run that was killed, whatever groups run now */
     sys_info(r);
@@ -1115,9 +1119,9 @@ int bench_os(const os_cfg *cfg, os_result *res, srs_out *o, volatile int *cancel
     stopped(&x);
     r->seconds = (double)(now_ns() - t0) / 1e9;
     g_os_stage = "";
+    memset(&rc, 0, sizeof rc);
     rc.c = &c; rc.r = r; rc.x = &x;
     strftime(rc.when, sizeof rc.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("os-latency", os_render, &rc, o);
     {
         char groups[96] = "";
         size_t l;
@@ -1126,6 +1130,19 @@ int bench_os(const os_cfg *cfg, os_result *res, srs_out *o, volatile int *cancel
             if (c.run_mask & (1u << g)) { l = strlen(groups); snprintf(groups + l, sizeof groups - l, "%s%s", l ? "," : "", grp_id[g]); }
         snprintf(params, sizeof params, "samples=%ld tick=%.1fs groups=%s sched=%s", c.samples, c.jitter_secs, groups, r->sched);
     }
+    /* 4.3: every measured row by its key (D-19: ns, the median; "tick1ms p99": the 1 ms tick's 99th percentile, as the history
+       line has it). A Stopped run's rows are whole measurements: a test it never reached is skipped, never 0 */
+    for (g = 0; g < r->nrows; g++) {
+        const os_row *w = &r->row[g];
+        char v[24], lb[96];
+        int tick = !strcmp(x.key[g], "tick1ms");
+        if (w->skipped) continue;
+        os_fmt_ns(v, sizeof v, tick ? w->p99 : w->med);
+        snprintf(lb, sizeof lb, tick ? "%s (99th percentile)" : "%s", w->name);   /* the table's row name */
+        bench_cmp_add(&rc.cmp, tick ? "tick1ms p99" : x.key[g], lb, tick ? w->p99 : w->med, BENCH_LOWER, "%s", v);
+    }
+    bench_cmp_run(&rc.cmp, "os-latency", params, !r->cancelled);   /* a Stopped run is compared, never saved */
+    bench_save_render("os-latency", os_render, &rc, o);
     hist[0] = 0;
     hist_part(hist, sizeof hist, &x, "getpid", "getpid", 0);
     hist_part(hist, sizeof hist, &x, "sw-thr-same", "switch same-CPU", 0);

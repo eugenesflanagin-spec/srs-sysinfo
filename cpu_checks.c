@@ -6,6 +6,13 @@
  * array allocated once at the start (it never moves), and are never changed after they are published, so cpk_tick hands
  * the array itself to the caller. The runner lets go of cpu-check.lock itself when the check ends; cpk_tick joins it.
  *
+ * 4.3 Task 29: the interrupt note. A step that loads one core alone (every Clock stretch step, V/F's one-core steps) reads
+ * /proc/interrupts for that core's loaded CPU once just before the step starts and once just after its load ends and
+ * "load = -1" is set (irq_snap_take; never during the step, never for Boost or Efficiency, whose steps load several cores); irq_core_note's
+ * sentence is kept per core (cpk_irq_note) and printed under the core's line. Informational only: never in warn, the
+ * status, cpk_result, a verdict or the record. Under SRS_TESTING=1 a snapshot needs irq_map.c's made-up root
+ * (SRS_TEST_PROC_ROOT): without it none is taken, so a test never reads the real /proc/interrupts.
+ *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "cpu_checks.h"
@@ -16,6 +23,8 @@
 #include "run_record.h"
 #include "tjson.h"
 #include "live_note.h"   /* 4.0 chain D: srs_live_note() */
+#include "bench_cmp.h"   /* 4.3 Task 20: Efficiency's vs last / vs best (bench_cmp.c is in T43LIB: link-clean) */
+#include "irq_map.h"     /* 4.3 Task 29: irq_snap_take, irq_core_note (irq_map.c is in T43LIB: link-clean) */
 
 #include <dirent.h>
 #include <errno.h>
@@ -577,7 +586,8 @@ static struct {
     int quit;                   /* __atomic: the sampler ends */
     int step, load;             /* the step loading now (load -1 = between steps) */
     double step_t0, step_left;
-    char status[200], warn[160], end_why[200], mce_warn[200], other_warn[100];
+    char status[200], warn[CPK_WARN_LEN], end_why[200], mce_warn[240], other_warn[300];   /* mce_warn: 32 + mcm's why[200] */
+    char busy_warn[200], busy_prog[16]; double busy_core_pct;   /* 4.3 Task 17: one program kept a core busy (set when the check ends) */
     char live_note[600];        /* 4.0 chain D: see live_sample */
     int stopped, wrong, mce_total;
     cpk_point *pts; int npts, cap;
@@ -589,18 +599,28 @@ static struct {
     mcm *mc; int mce_watched, mce_lost, lost0, pend_mce, pend_boundary;
     char sysroot[200];
     double tgt[CT_MAX_CORES];   /* the boost target of sel_core[k] (real MHz, -1 = not known) */
-    char kind_warn[100];        /* a note of the check's own (a skipped load; Clock stretch's "stretching seen") */
+    char kind_warn[200];        /* a note of the check's own (a skipped load; Clock stretch's "stretching seen" with up to ~45 of core list) */
     /* the steps: busy cores = sel_*[st_lo .. st_hi) running st_load (a CL_* id, or CPK_LOAD_SPIN) */
     int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
     double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
+    char eff_cmp[900];          /* 4.3 Task 20: see cpk_status */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
     cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
+    int nirq; cpk_irq irq[CPK_IRQ_NOTES];   /* 4.3 Task 29: the cores' interrupt notes (under mu) */
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
+/* warn = the parts that are set, "; " between them; CPK_WARN_LEN holds them all whole (each part at its longest, three
+   separators and the end's 0) */
+_Static_assert(sizeof g.warn >= (sizeof g.kind_warn - 1) + (sizeof g.mce_warn - 1) + (sizeof g.busy_warn - 1) + (sizeof g.other_warn - 1)
+               + 3 * 2 + 1, "warn holds every part and the separators whole");
 static void set_warn_locked(void)
 {
-    snprintf(g.warn, sizeof g.warn, "%s%s%s%s%s", g.kind_warn, g.kind_warn[0] && (g.mce_warn[0] || g.other_warn[0]) ? "; " : "",
-             g.mce_warn, g.mce_warn[0] && g.other_warn[0] ? "; " : "", g.other_warn);
+    const char *part[4] = { g.kind_warn, g.mce_warn, g.busy_warn, g.other_warn };
+    size_t l = 0;
+    int i;
+    g.warn[0] = 0;
+    for (i = 0; i < 4; i++)
+        if (part[i][0] && l < sizeof g.warn) l += (size_t)snprintf(g.warn + l, sizeof g.warn - l, "%s%s", l ? "; " : "", part[i]);
 }
 
 /* ---------------------------------------------------------------- another program's CPU use */
@@ -1359,6 +1379,7 @@ static char *stretch_report_text(const cpk_status *st)
         fprintf(f, "Core %d: %s\n          effective %s, requested %s, timed chain %s; machine checks %s%s%s%s\n", r[i].core, w, eff, req, wk, mc,
                 r[i].mce_boundary ? " (some around the step boundary)" : "", r[i].wrong ? "; WRONG RESULT or not responding" : "",
                 r[i].stopped_early ? "; stopped early (a partial step)" : "");
+        if (cpk_irq_note(st, r[i].core)[0]) fprintf(f, "          Interrupts: %s\n", cpk_irq_note(st, r[i].core));   /* 4.3 Task 29 */
     }
     if (!nr) fputs("(no rows)\n", f);
     mce_line_file(f, st);
@@ -1389,6 +1410,7 @@ static char *vf_report_text(const cpk_status *st)
     for (i = 0; i < nv; i++) {
         cpk_vf_words(&v[i], w, sizeof w);
         fprintf(f, "%s\n", w);
+        if (cpk_irq_note(st, v[i].core)[0]) fprintf(f, "          Interrupts: %s\n", cpk_irq_note(st, v[i].core));   /* 4.3 Task 29 */
     }
     mce_line_file(f, st);
     fputs("Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
@@ -1398,13 +1420,69 @@ static char *vf_report_text(const cpk_status *st)
     return buf;
 }
 
+/* 4.3 Task 20: Efficiency's "work per joule" row with vs last / vs best, once when a check with a score ends (the runner, beside
+   cpk_eff_save; never in eff_report_text, which runs again for every view: a second save would make the run its own "last").
+   Test "efficiency", options "seconds=S threads=N" (the run's length and its threads, one per core), row "work per joule"
+   (passes per joule, higher is better). A check during which another program was busy (its own window: other programs'
+   total or one program on a core) saves no row: it is never a last or a best; it is still compared. bcmp_save takes its
+   busy mark from busy_last(), which a CPU check does not set (it has its own window): see the report of Task 20. */
+static void eff_compare(void)
+{
+    char opts[64], last[40], best[40], *b, note[600] = "";
+    size_t n, l = 0;
+    bcmp_row row;
+    bcmp_cmp k;
+    int busy, have;
+    pthread_mutex_lock(&g.mu);
+    snprintf(opts, sizeof opts, "seconds=%.0f threads=%d", g.secs, g.nsel);
+    memset(&row, 0, sizeof row);
+    snprintf(row.row, sizeof row.row, "work per joule");
+    row.v = g.eff.per_joule;
+    row.dir = BCMP_HIGHER_BETTER;
+    busy = g.other_max >= CPK_OTHER_WARN_PCT || g.busy_warn[0];
+    pthread_mutex_unlock(&g.mu);
+    if (!busy) bcmp_save("efficiency", opts, &row, 1);
+    have = bcmp_compare("efficiency", opts, &row, &k) == 1;
+    if (have) {
+        bcmp_cells(&k, last, sizeof last, best, sizeof best);
+        if (k.have_last && k.in_noise_last) strncat(last, " ~", sizeof last - strlen(last) - 1);
+        if (k.have_best && k.in_noise_best) strncat(best, " ~", sizeof best - strlen(best) - 1);
+        if (k.have_last && k.last_busy) strncat(last, " (busy)", sizeof last - strlen(last) - 1);
+    } else { snprintf(last, sizeof last, "-"); snprintf(best, sizeof best, "-"); }
+    pthread_mutex_lock(&g.mu);
+    b = g.eff_cmp;
+    n = sizeof g.eff_cmp;
+    {
+        char v[40];
+        snprintf(v, sizeof v, "%.4g passes per joule", g.eff.per_joule);
+        l += (size_t)snprintf(b + l, n - l, "%-16s %-28s %-18s %s\n", "", "This run", "vs last", "vs best");
+        if (l < n) l += (size_t)snprintf(b + l, n - l, "%-16s %-28s %-18s %s\n", "Work per joule", v, last, best);
+    }
+    if (!have) snprintf(note, sizeof note, "Nothing to compare with yet: vs last and vs best start with the next Efficiency run of the same length with the same number of threads.\n");
+    else {
+        size_t m = 0;
+        m += (size_t)snprintf(note + m, sizeof note - m, "vs last = the newest earlier Efficiency run of the same length with the same number of threads, vs best = the best "
+                              "one while no other program was busy; + = more work per joule (better).\n");
+        if (m < sizeof note && ((k.have_last && k.in_noise_last) || (k.have_best && k.in_noise_best)))
+            m += (size_t)snprintf(note + m, sizeof note - m, "~ = within normal variation (+/- %.1f %%).\n", k.noise_pct);
+        if (m < sizeof note && k.have_last && k.last_busy)
+            m += (size_t)snprintf(note + m, sizeof note - m, "(busy) vs last: that run was marked busy, so its result was likely lower.\n");
+        if (m < sizeof note && k.settings_note[0]) m += (size_t)snprintf(note + m, sizeof note - m, "%s - see Boot Check.\n", k.settings_note);
+        if (m < sizeof note && k.cond_note[0]) snprintf(note + m, sizeof note - m, "%s\n", k.cond_note);   /* 4.3 Task 36: like the settings note */
+    }
+    if (l < n) snprintf(b + l, n - l, "%s", note);
+    if (busy && l < n) {
+        l = strlen(b);
+        snprintf(b + l, n - l, "This run is not kept for later comparisons: another program was busy during it.\n");
+    }
+    pthread_mutex_unlock(&g.mu);
+}
+
 static char *eff_report_text(const cpk_status *st)
 {
     char *buf = NULL, w[700];
     size_t len = 0;
     FILE *f;
-    cpk_eff_run *h;
-    int nh;
     if (!(f = open_memstream(&buf, &len))) return NULL;
     fprintf(f, "%s\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
@@ -1415,14 +1493,7 @@ static char *eff_report_text(const cpk_status *st)
         fprintf(f, "%s\n", w);
         if (st->eff.co_line[0]) fprintf(f, "Curve Optimizer when the run started: %s\n", st->eff.co_line);
         if (st->eff.lim_ppt > 0) fprintf(f, "PPT limit %.0f W.\n", st->eff.lim_ppt);
-            if ((h = calloc(CPK_HISTORY, sizeof *h))) {
-            nh = cpk_eff_history(h, CPK_HISTORY);
-            if (nh >= 2 && llabs(h[0].when - st->eff.when) <= 5) {   /* h[0] is this run (the runner saved it); h[1] is the one before */
-                double ch = cpk_eff_change_pct(&st->eff, &h[1]);
-                if (!isnan(ch)) fprintf(f, "Compared with the run before: %+.1f %% work per joule.\n", ch);
-            }
-            free(h);
-        }
+        if (st->eff_cmp[0]) fprintf(f, "\n%s", st->eff_cmp);   /* 4.3 Task 20: the work-per-joule row with vs last / vs best */
     } else fprintf(f, "No score: %s.\n", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     mce_line_file(f, st);
     fputs("Machine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
@@ -1506,6 +1577,55 @@ int cpk_save(const cpk_status *st, char *path, size_t pn)
 
 /* ---------------------------------------------------------------- the runner */
 
+/* ---- 4.3 Task 29: the interrupt note (see the top of the file) ---- */
+extern int cpk_test_irq_reads;
+int cpk_test_irq_reads;   /* tests: /proc/interrupts snapshots taken */
+
+/* may a snapshot read /proc/interrupts? Always, except under SRS_TESTING=1 without irq_map.c's made-up root (its own rule:
+   SRS_TEST_PROC_ROOT absolute, under 200 characters): a test never reads the real file */
+static int irq_ok(void)
+{
+    const char *r = getenv("SRS_TEST_PROC_ROOT");
+    return !testing() || (r && r[0] == '/' && strlen(r) < 200);
+}
+
+static void irq_take(int cpu, irq_snap *s)
+{
+    irq_snap_take(cpu, s);
+    __atomic_add_fetch(&cpk_test_irq_reads, 1, __ATOMIC_RELAXED);
+}
+
+/* the note over a step, worded for the core: irq_core_note names the CPU ("core 9 ..."); when that is not the core's number,
+   "core 4 (CPU 9) ...". 1 = a note */
+static int irq_note(const irq_snap *a, const irq_snap *b, int cpu, int core, char *out, size_t on)
+{
+    char t[CPK_IRQ_NOTE_LEN], pre[24];
+    size_t l;
+    if (!irq_core_note(a, b, cpu, t, sizeof t)) return 0;
+    l = (size_t)snprintf(pre, sizeof pre, "core %d ", cpu);
+    if (cpu != core && !strncmp(t, pre, l)) snprintf(out, on, "core %d (CPU %d) %s", core, cpu, t + l);
+    else snprintf(out, on, "%s", t);
+    return 1;
+}
+
+/* g.mu held: a core's first note is kept (V/F loads a core alone in more than one step) */
+static void irq_keep_locked(int core, const char *text)
+{
+    int i;
+    for (i = 0; i < g.nirq; i++) if (g.irq[i].core == core) return;
+    if (g.nirq >= CPK_IRQ_NOTES) return;
+    g.irq[g.nirq].core = core;
+    snprintf(g.irq[g.nirq].text, sizeof g.irq[g.nirq].text, "%s", text);
+    g.nirq++;
+}
+
+const char *cpk_irq_note(const cpk_status *st, int core)
+{
+    int i;
+    for (i = 0; st && i < st->nirq && i < CPK_IRQ_NOTES; i++) if (st->irq[i].core == core) return st->irq[i].text;
+    return "";
+}
+
 static int step_tick(void *arg, double elapsed_s, double left_s)
 {
     (void)arg; (void)elapsed_s;
@@ -1562,8 +1682,12 @@ static void *runner(void *arg)
     cpk_stretch_row srows[CT_MAX_CORES];
     int k, nr, nsr = 0, last_step = 0, sampler_ok;
     double last_t0 = 0;
+    busy_win *bw;
+    busy_result br;
     (void)arg;
     live_sample(0);
+    if (g.kind == CPK_EFF) busy_cond_capture();   /* 4.3 Task 36: Efficiency saves a row (bcmp_save): its own run conditions */
+    bw = busy_win_begin();   /* 4.3 Task 17: one /proc scan before the first load, one after the last (busy_win_end) */
     sampler_ok = !pthread_create(&g.sth, NULL, sampler, NULL);
     for (k = 1; k <= g.nsteps; k++) {
         ctest_req rq;
@@ -1571,8 +1695,11 @@ static void *runner(void *arg)
         char cw[200];
         int wrong = 0, dnr = 0, early = 0, stretch = g.kind == CPK_STRETCH, eff = g.kind == CPK_EFF, lo = g.st_lo[k - 1], hi = g.st_hi[k - 1];
         double t0s, spin = -1;
-        char wk_why[160] = "";
+        char wk_why[160] = "", inote[CPK_IRQ_NOTE_LEN] = "";
+        irq_snap *irq = NULL;   /* 4.3 Task 29: [0] before the step, [1] after its load (about 70 KB each) */
         if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&g.mu); g.stopped = 1; pthread_mutex_unlock(&g.mu); break; }
+        if ((stretch || g.kind == CPK_VF) && hi - lo == 1 && irq_ok() && (irq = malloc(2 * sizeof *irq)))
+            irq_take(g.sel_cpu[lo], &irq[0]);   /* one core alone: its loaded CPU, before the step is shown as started */
         pthread_mutex_lock(&g.mu);
         g.step = k; g.load = g.st_load[k - 1]; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
         if (stretch) snprintf(g.status, sizeof g.status, "%s: core %d of %d (Core %d), one thread", kind_name(g.kind), k, g.nsteps, g.sel_core[k - 1]);
@@ -1645,6 +1772,18 @@ static void *runner(void *arg)
         }
         pthread_mutex_unlock(&g.mu);
         pthread_mutex_unlock(&g.mcmu);
+        if (irq) {   /* the load ran (a pass, a wrong result, a hang, Stop): read again - after "load = -1", so the sampler never takes
+                        a "loaded" reading while the file is read - and keep the note if there is one */
+            if (out.verdict == CTEST_PASS || out.verdict == CTEST_STOP || out.verdict == CTEST_WRONG || out.verdict == CTEST_HANG) {
+                irq_take(g.sel_cpu[lo], &irq[1]);
+                if (irq_note(&irq[0], &irq[1], g.sel_cpu[lo], g.sel_core[lo], inote, sizeof inote)) {
+                    pthread_mutex_lock(&g.mu);
+                    irq_keep_locked(g.sel_core[lo], inote);
+                    pthread_mutex_unlock(&g.mu);
+                }
+            }
+            free(irq);
+        }
         end_marker(k, t0s, wrong, dnr, early, 0, spin);   /* every step closes its row with a forced recount */
         if (out.verdict != CTEST_PASS) break;
         if (k == 1 && g.kind == CPK_VF && g.nsteps > 1) {   /* no PM reading at all in the first step: the other steps would load the CPU for nothing */
@@ -1658,6 +1797,7 @@ static void *runner(void *arg)
     }
     __atomic_store_n(&g.quit, 1, __ATOMIC_SEQ_CST);
     if (sampler_ok) pthread_join(g.sth, NULL);
+    busy_win_end(bw, &br);   /* the window is the loads' time: before the machine-check wait below (an idle wait would thin it) */
     /* machine checks the kernel logs a little after the last load: wait the boundary width (not after Stop), then one forced
        recount; whatever it finds is the last step's, "around the step boundary" */
     if (g.mc && last_step) {
@@ -1681,6 +1821,13 @@ static void *runner(void *arg)
     if (g.mce_lost || !g.mc) {
         size_t l = strlen(g.status);
         snprintf(g.status + l, sizeof g.status - l, " Machine checks were not fully watched (see the warning).");
+    }
+    /* 4.3 Task 17: the total warning did not fire, but one other program kept a core busy over the whole check: busy_warning's
+       words (warn 2), the same sentence a benchmark gives */
+    if (g.other_max < CPK_OTHER_WARN_PCT && br.valid && br.warn == 2 && busy_warning(&br, g.busy_warn, sizeof g.busy_warn)) {
+        snprintf(g.busy_prog, sizeof g.busy_prog, "%s", br.prog);
+        g.busy_core_pct = br.prog_core_pct;
+        set_warn_locked();
     }
     g.step_left = 0;
     nr = g.kind == CPK_BOOST ? cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES) : 0;
@@ -1714,6 +1861,7 @@ static void *runner(void *arg)
         free(vf);
     } else if (g.kind == CPK_EFF) {
         if (g.eff_rc == 0 && cpk_eff_save(&g.eff) == -1) note_save_failed();   /* the history: a finished, clean run only */
+        if (g.eff_rc == 0) eff_compare();   /* 4.3 Task 20 */
         write_eff_record();
     } else write_record(rows, nr, srows, nsr);
     pthread_mutex_lock(&g.mcmu);
@@ -1886,12 +2034,14 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.kind = c->kind; g.nsel = nsel; g.nsteps = nsteps; g.secs = secs;
     memcpy(g.st_load, sl, nsteps * sizeof sl[0]); memcpy(g.st_lo, slo, nsteps * sizeof slo[0]); memcpy(g.st_hi, shi, nsteps * sizeof shi[0]);
     g.live_note[0] = 0;   /* 4.0 chain D: a new check, a new note */
-    g.passes = 0; g.eff_rc = -3; memset(&g.eff, 0, sizeof g.eff); g.eff.per_joule = -1;
+    g.passes = 0; g.eff_rc = -3; memset(&g.eff, 0, sizeof g.eff); g.eff.per_joule = -1; g.eff_cmp[0] = 0;
     snprintf(g.co_line, sizeof g.co_line, "%s", c->co_line);
     g.lock_fd = fd;
     g.stop = 0; g.quit = 0; g.step = 0; g.load = -1; g.step_left = 0;
     g.stopped = g.wrong = g.mce_total = 0;
     g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.kind_warn[0] = 0;
+    g.busy_warn[0] = g.busy_prog[0] = 0; g.busy_core_pct = 0;
+    g.nirq = 0;   /* 4.3 Task 29: no interrupt note yet */
     snprintf(g.kind_warn, sizeof g.kind_warn, "%s", knote);
     g.have_cpu0 = 0; g.other_max = 0;
     g.nsrs = 0; g.srs_scan = 0; memset(&g.other_win, 0, sizeof g.other_win);
@@ -1930,8 +2080,12 @@ int cpk_tick(cpk_status *st)
     snprintf(st->end_why, sizeof st->end_why, "%s", g.end_why);
     st->stopped = g.stopped; st->wrong = g.wrong;
     st->passes = g.passes; st->eff_rc = g.eff_rc; st->eff = g.eff;
+    snprintf(st->eff_cmp, sizeof st->eff_cmp, "%s", g.eff_cmp);
     snprintf(st->live_note, sizeof st->live_note, "%s", g.live_note);
+    snprintf(st->busy_prog, sizeof st->busy_prog, "%s", g.busy_prog); st->busy_core_pct = g.busy_core_pct;
     st->npts = g.npts; st->pts = g.pts;
+    st->nirq = g.nirq;
+    memcpy(st->irq, g.irq, (size_t)g.nirq * sizeof g.irq[0]);
     pthread_mutex_unlock(&g.mu);
     return st->running;
 }
@@ -2137,12 +2291,25 @@ double cpk_spin_mhz(volatile int *run, double secs)
 
 
 /* ---- the one result rule (see cpu_checks.h) ---- */
+/* warn says machine checks were not watched - outside the one-program sentence (4.3 Task 17): a program's name (up to 15
+   characters of the kernel's comm, any bytes) could be "not watched" itself. That sentence is busy_warning's: it starts
+   BUSY_LEAD and ends at the first BUSY_TAIL (both longer than any name, so a name holds neither) */
+#define BUSY_LEAD "another program was busy during this run: "
+#define BUSY_TAIL ": results will be lower"
+static int warn_unwatched(const char *w)
+{
+    const char *b = strstr(w, BUSY_LEAD), *e = b ? strstr(b + sizeof BUSY_LEAD - 1, BUSY_TAIL) : NULL, *p;
+    for (p = strstr(w, "not watched"); p; p = strstr(p + 1, "not watched"))
+        if (!b || !e || p < b || p >= e) return 1;
+    return 0;
+}
+
 int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void (*adjust)(cpk_stretch_row *, int))
 {
     int found = 0, notposs = 0, i, n;
     size_t room = mn;
     char *m = msg;
-    char tmp[400];
+    char tmp[CPK_WARN_LEN + 200];   /* the longest reason is the whole warn */
     if (!sep) sep = "\n";
 #define ADD(kind, ...) do { if (m && room) { size_t _l = strlen(m); snprintf(tmp, sizeof tmp, __VA_ARGS__); if (_l + 1 < room) snprintf(m + _l, room - _l, "%s%s", tmp, sep); } (kind) = 1; } while (0)
     if (m && room) m[0] = 0;
@@ -2194,7 +2361,7 @@ int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void
             if (st->eff.basis_open) ADD(notposs, "the clock shown is on a basis not confirmed for this PM table (and the eCLK is not 100 MHz)");
         } else if (!st->stopped && !st->wrong) ADD(notposs, "no score: %s", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     }
-    if (st->warn[0] && strstr(st->warn, "not watched") && !notposs && !st->stopped) ADD(notposs, "%s", st->warn);
+    if (st->warn[0] && warn_unwatched(st->warn) && !notposs && !st->stopped) ADD(notposs, "%s", st->warn);
 #undef ADD
     if (found) return 1;
     if (st->stopped) return 130;

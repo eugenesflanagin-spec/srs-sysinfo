@@ -1,0 +1,3 @@
+time	test	settings	result	build	other_cpu_pct	busiest	busiest_core_pct	mem_mts	mb_bytes
+2026-12-01 10:00:00	cachemem	threads=16 seconds=1.0 code=AVX2	mem 70000 61000 81000 75.0ns | L1 900000 450000 900000 0.8ns | L2 500000 250000 500000 2.5ns | L3 300000 150000 300000 9.0ns	gcc 15.2, x86-64-v3 (AVX2), optimised	0	-	-	6000	1000000
+2026-12-02 10:00:00	cachemem	threads=16 seconds=1.0 code=AVX2	mem 70000 58000 84000 75.0ns | L1 900000 450000 900000 0.8ns | L2 500000 250000 500000 2.5ns | L3 300000 150000 300000 9.0ns	gcc 15.2, x86-64-v3 (AVX2), optimised	0	-	-	6000	1000000

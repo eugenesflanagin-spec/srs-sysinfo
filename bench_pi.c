@@ -698,7 +698,7 @@ static double now_s(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-typedef struct { size_t digits; int threads, algo, check; double secs; char how[160], last[24], when[32]; } pictx;
+typedef struct { size_t digits; int threads, algo, check; double secs; char how[160], last[24], when[32]; bench_cmp cmp; } pictx;
 
 static void pi_render(srs_out *o, void *c)
 {
@@ -706,6 +706,7 @@ static void pi_render(srs_out *o, void *c)
     pictx *x = c;
     char t[64];
     so_siv_header(o, "SRS Pi (pi to many decimal places, every digit checked)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 1);
     if (x->digits >= 16384 && !(x->digits & (x->digits - 1)))
         snprintf(t, sizeof t, "%zu decimal places (SuperPi size %zu%s)", x->digits,
@@ -720,6 +721,7 @@ static void pi_render(srs_out *o, void *c)
     so_kvf(o, "Last 20 digits", C_VALUE, "...%s", x->last);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -738,14 +740,16 @@ int bench_pi(size_t digits, int threads, int algo, srs_out *o, volatile int *can
     if (!d) return -1;
     g_cancel = cancel;
     g_oom = 0;
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     t0 = now_s();
     ok = algo == PI_AGM ? pi_agm(digits, d) : pi_chudnovsky(digits, threads, d);
     memset(&c, 0, sizeof c);
     c.secs = now_s() - t0;
     g_stage = "";
-    if (cancel && *cancel) { free(d); g_cancel = NULL; return -2; }
+    if (cancel && *cancel) { busy_end(NULL); free(d); g_cancel = NULL; return -2; }
     g_cancel = NULL;
-    if (g_oom) { free(d); return -3; }
+    if (g_oom) { busy_end(NULL); free(d); return -3; }
     c.digits = digits;
     c.threads = algo == PI_AGM ? 1 : threads;
     c.algo = algo;
@@ -754,8 +758,11 @@ int bench_pi(size_t digits, int threads, int algo, srs_out *o, volatile int *can
     snprintf(c.last, sizeof c.last, "%s", ok ? d + digits - 20 : "-");
     strftime(c.when, sizeof c.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     snprintf(name, sizeof name, "pi");
-    bench_save_render(name, pi_render, &c, o);
     snprintf(params, sizeof params, "digits=%zu method=%s threads=%d", digits, algo == PI_AGM ? "agm" : "chudnovsky", c.threads);
+    /* 4.3: D-19's row "time" (s, lower is better); a WRONG result is no result: not saved, not compared */
+    bench_cmp_add(&c.cmp, "time", "Time", c.check ? c.secs : 0, BENCH_LOWER, "%.3f s", c.secs);
+    bench_cmp_run(&c.cmp, "pi", params, !(cancel && *cancel));   /* (a Stopped run returned above) */
+    bench_save_render(name, pi_render, &c, o);
     snprintf(res, sizeof res, "%.3f s %s", c.secs, c.check > 0 ? "checked-ok" : c.check < 0 ? "partly-checked" : "WRONG");
     bench_history_add("pi", params, res);
     if (digits_out) *digits_out = d; else free(d);

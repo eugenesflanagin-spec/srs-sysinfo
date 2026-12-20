@@ -26,8 +26,9 @@ int  rc_last(rc_info *c);                         /* that copy if captured in th
 void rc_line(const rc_info *c, char *out, size_t n);     /* "Run conditions: amd-pstate active, EPP performance on 16 of 16
                                                             CPUs, boost on, CPU clock range 426-5053 MHz, tuned cachyos-gaming,
                                                             scheduler scx_lavd, THP always" (+ ", I/O scheduler adios") */
-int  rc_warning(const rc_info *c, char *out, size_t n);  /* 1 = a line: boost off / lowest clock locked to the highest /
-                                                            highest capped below the CPU's range / governor powersave */
+int  rc_warning(const rc_info *c, char *out, size_t n);  /* 1 = a line, only for what can lower a result: boost off /
+                                                            governor powersave (no EPP in use) / highest capped more than
+                                                            1 % below the CPU's top; a clock pinned at full speed: none */
 void rc_encode(const rc_info *c, char *out, size_t n);   /* one token, no spaces or tabs: "gov=performance;epp=performance;
                                                             boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=
                                                             scx_lavd;thp=always;io=-" ("-" = not known). Give it at least

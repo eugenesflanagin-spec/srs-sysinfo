@@ -22,6 +22,8 @@ typedef struct {
     unsigned run_mask;    /* bit (level * CM_NTEST + test); 0 = everything */
     double mb;            /* bytes per "MB" in results (default 1e6) */
     int mem_write;        /* CM_MW_AUTO: CLZERO on AMD CPUs that have it, else streaming stores */
+    int ccd;              /* 4.3 Run on (bench.h, bench_run_cfg): X3D_RUN_ALL (-1) = whole CPU (cm_cfg_default); 0 / 1 = that
+                             CCD only: its CPUs, threads at most its CPU count, cache sizes of its first CPU */
 } cm_cfg;
 
 typedef struct {
@@ -55,7 +57,8 @@ extern const char *const cm_level_name[CM_NLEVEL], *const cm_test_name[CM_NTEST]
 int  cm_available(void);                 /* 1 on x86-64 (the engine uses x86-64 vector code) */
 const char *cm_stage(void);              /* "L2 cache Copy" while a run is going on */
 /* run, render into o (may be NULL) and ~/.cache/srs/bench-cachemem.txt, add a history line.
-   0 ok, 1 cancelled, -1 could not allocate / not available */
+   0 ok, 1 cancelled, -1 could not allocate / not available, 2 not started: c->ccd is a CCD this CPU does not have (Run on;
+   the sentence is in o, bench_ccd_cpus gives it too; nothing measured or saved) */
 int  bench_cachemem(const cm_cfg *c, srs_out *o, volatile int *cancel);
 
 #endif
