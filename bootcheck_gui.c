@@ -16,8 +16,10 @@
  * as in the command's output (srs_redact_text); boot IDs are never shown.
  *
  * Tests (SRS_TESTING=1 only): SRS_TEST_BOOTCHECK_DUMP=FILE writes the page's rows and labels as text once its reading (and
- * the click below) is done, then srs-gui ends; SRS_TEST_BOOTCHECK_CLICK=accept | keep:KEY | older | clean | software
- * presses that button or checkbox first; SRS_TEST_BOOTCHECK_BOOTROOT=0|1 stands in for "Refresh root data at boot";
+ * the click below) is done, then srs-gui ends (with a last line for Options > Check each boot and tell me what changed);
+ * SRS_TEST_BOOTCHECK_CLICK=accept | keep:KEY | older | clean | software | opt:on | opt:off presses that button, checkbox or
+ * Options entry first; SRS_TEST_BOOTCHECK_BOOTROOT=0|1 stands in for "Refresh root data at boot" (here and for the Options
+ * switch's default in gui_gtk.c);
  * SRS_TEST_BOOTCHECK_ROOT_LATE=1 makes the page's reading miss srs-root's data (as if it came later; the buttons find it).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -41,6 +43,7 @@ int bcg_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_di
 #include <time.h>
 
 int (*bootcheck_bootroot_on)(void);
+void (*bootcheck_option_test)(int click, char *out, size_t n);
 
 #define BCG_BOOTROOT_OFF "Refresh root data at boot is off: BIOS, memory timings and the last start-up's ending need it"
 #define BCG_AGAIN "Press \"These are my good settings\" again"
@@ -577,6 +580,11 @@ static void dump_write(page *p)
     const char *fn = getenv("SRS_TEST_BOOTCHECK_DUMP");
     FILE *f;
     if (!fn || !(f = fopen(fn, "w"))) exit(3);
+    if (bootcheck_option_test) {   /* the Options switch as it is now (a menu built afresh) */
+        char o[1024];
+        bootcheck_option_test(-1, o, sizeof o);
+        g_string_append_printf(p->dump, "%s\n", o);
+    }
     fputs(p->dump->str, f);
     fclose(f);
     exit(0);
@@ -647,6 +655,7 @@ static void test_click(page *p)
     if (!strcmp(p->click, "accept")) on_accept(NULL, p);
     else if (!strncmp(p->click, "keep:", 5)) job_start(p, J_KEEP, p->click + 5);
     else if (!strcmp(p->click, "older")) on_older(NULL, p);
+    else if (!strncmp(p->click, "opt:", 4) && bootcheck_option_test) bootcheck_option_test(!strcmp(p->click + 4, "on"), NULL, 0);
     else if (!strcmp(p->click, "clean") || !strcmp(p->click, "software")) {
         GtkToggleButton *t = GTK_TOGGLE_BUTTON(p->ck[p->click[0] == 's']);
         gtk_toggle_button_set_active(t, !gtk_toggle_button_get_active(t));

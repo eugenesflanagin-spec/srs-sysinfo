@@ -294,7 +294,7 @@ What the sandbox lets SRS reach, and why:
 |---|---|
 | **Run as root (srs-root)**: SMART drive health, memory SPD, DMI serial numbers, MSRs, ACPI table copies and the kernel log cannot be *collected* | A sandbox has no administrator prompt (`pkexec`). If a normal install of SRS (package or AppImage) collected them before, the Flatpak shows that copy from `~/.cache/srs/root`, as old as it is |
 | **The Big Top and the Performance tab** show only SRS's own processes | The sandbox cannot see the PC's other programs |
-| **Refresh root data at boot**, **Start with the desktop**, the **tray icon** | Cannot be set up from inside a sandbox (the two options are greyed out) |
+| **Refresh root data at boot**, **Start with the desktop**, **Check each boot and tell me what changed** (4.3), the **tray icon** | Cannot be set up from inside a sandbox (the three options are greyed out; the Boot Check one says "needs a session with root data") |
 | The Overview's **Free disk space** line, and **Drive health** unless an older copy of the root data exists | They need the real system disk and root data |
 | **Devices**, **Device properties** and similar lists | They come from the `udevadm` program, which is not in the sandbox. The PCI, USB, sensor, drive and graphics pages are complete |
 | Rows that call the system's helper programs (`sensors`, `smartctl`, `dmidecode`, `lsusb`, `iw`, `nmcli`, `vulkaninfo`, `clinfo`, `inxi`), and the full system report | Those programs are not in the sandbox |
@@ -471,6 +471,8 @@ ran sudo (or collects one first if there is none). You do not need to do this no
 - Unticking it disables the unit (one password prompt). If you cancel the prompt, the tick stays
   as it was.
 - By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `disable`).
+- (4.3) Turning it on also turns on **Check each boot and tell me what changed** if you have never set that option
+  ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)).
 - The option is greyed out if the unit file is not installed (`/usr/lib/systemd/system/srs-root@.service`
   or `/etc/systemd/system/srs-root@.service`). That is always the case with the AppImage: use the
   package for your distribution if you want this.
@@ -1846,8 +1848,8 @@ counts as not sandboxed.
 
 **What is limited in a sandbox:** see [3.7 Flatpak](#37-any-distribution---flatpak) and
 [3.8 Snap](#38-ubuntu-and-others---snap). Inside one, **Run as root** explains why it cannot work,
-the badge reads **Limited (sandbox)**, and **Refresh root data at boot** and **Start with the
-desktop** are greyed out. **SRS Burner changes nothing** inside a sandbox: its tab shows the card's
+the badge reads **Limited (sandbox)**, and **Refresh root data at boot**, **Start with the
+desktop** and **Check each boot and tell me what changed** are greyed out. **SRS Burner changes nothing** inside a sandbox: its tab shows the card's
 values and the line *GPU service: out of reach inside the Flatpak sandbox*; Try a setting and Find a
 safe undervolt say *Nothing can be changed now: SRS runs inside the Flatpak sandbox ...* and their
 buttons stay greyed. If you have not accepted the GPU tuning agreement (a Flatpak keeps its own
@@ -2060,6 +2062,20 @@ terminal: `sysreport-search boot-check` ([CLI reference](CLI-REFERENCE.md#boot-c
 3. From then on, the page (or `sysreport-search boot-check`) lists what changed. With the Options switch *Check each
    boot and tell me what changed* on, the check runs at each login and shows one desktop notification when something
    changed.
+
+**The login check (Options -> Check each boot and tell me what changed).** Ticked, SRS writes
+`~/.config/autostart/srs-boot-check.desktop`. When you log in, your desktop runs `sysreport-search boot-check --notify`
+from it (in the AppImage: the AppImage file with `sysreport-search boot-check --notify`). GNOME waits about 20 seconds
+first; KDE Plasma starts it at once. Either way the check waits until the session has settled. The entry is hidden from
+the application menus. Untick the option to remove the file. When it is on:
+
+- While you have never set the option (a new install, or the first start of SRS 4.3 after an update), SRS turns it on by
+  itself the first time it starts with **Refresh root data at boot** on, or when you turn that on. Without the boot unit it
+  stays off until you tick it.
+- Once it is on or off, your choice is kept (`Boot Check At Login` in `~/.config/srs/SRSDEF.ini`). SRS never turns it on
+  again by itself, even if you delete the file by hand.
+- Inside a Flatpak or Snap sandbox it is greyed out with "(needs a session with root data)": SRS cannot collect srs-root's
+  data from there.
 
 <!-- Task 23: a screenshot of the Boot Check page goes here (docs/images/bootcheck-page.png, made-up start-ups, OCR-checked
      for the host name before it is committed). -->
@@ -7758,6 +7774,7 @@ saved in `~/.config/srs/SRSDEF.ini` and apply at once to every open window.
 | **Start hidden in tray** | Start with no window, just the tray icon. | off |
 | **Start with the desktop (autostart)** | Writes `~/.config/autostart/srs-gui.desktop`, which runs `srs-gui --gui-tray` at login. Untick to remove it. | off |
 | **Refresh root data at boot** | See [5.3](#53-refresh-root-data-at-boot). | off |
+| **Check each boot and tell me what changed** (4.3) | Boot Check's login check: writes `~/.config/autostart/srs-boot-check.desktop`, which runs `sysreport-search boot-check --notify` at login and shows at most one notification when something changed since your good settings or the last start-up did not end normally. Untick to remove it. Greyed out inside a Flatpak or Snap sandbox ("needs a session with root data"). Stored as `Boot Check At Login`. See [6.19](#619-boot-check-what-changed-since-my-good-settings-43). | on once **Refresh root data at boot** is on (until you set it yourself); otherwise off |
 | **Redact identifiers in saved reports and copied text** | Save Report / Save All Items, the **Copy** button and right-click **Copy** / Ctrl+C mask serial numbers, UUIDs, MAC addresses (vendor half kept), boot / machine IDs and the host name - see [17](#17-privacy-before-you-share-a-report). The panels still show everything. On by default since 3.0 (also when an older SRS saved your settings with it off); untick it to save or copy everything. | on |
 | **Start in classic view** | Start SRS in the SIV-style main window instead of the window with the sidebar ([6.6](#66-classic-view-the-siv-style-windows)). | off |
 | **Sortable tables in the main window** | Click a column heading to sort a table ([6.8](#68-sortable-tables)). Off: tables are plain text as in 2.0. | on |
@@ -8030,6 +8047,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 |---|---|
 | `~/.config/srs/SRSDEF.ini` | Settings (SRS's version of SIV's SIVDEF file). See below. |
 | `~/.config/autostart/srs-gui.desktop` | Only if "Start with the desktop" is on. |
+| `~/.config/autostart/srs-boot-check.desktop` | Only if "Check each boot and tell me what changed" is on (4.3): runs Boot Check's login check ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)). |
 | `~/.config/autostart/*.desktop` with `X-SRS-Added` / `X-SRS-Override` | Startup entries you added in Startup Apps (or with the old Startup manager), and your per-user copies that turn a system entry off (same name as the system file) ([6.14.4](#6144-startup-apps)). |
 | `~/.config/srs/startup-backup/` | Only if you used SRS 2.2-2.4: what the old Startup manager moved out of the way or changed (`NAME.desktop.YYYYMMDD-HHMMSS`, `NAME.desktop.orig`). Startup Apps' **Restore Removed...** lists these and brings them back as copies; nothing there is deleted. |
 | `~/.local/share/srs/autostart-removed/` | Entries removed in **Startup Apps** ([6.14.4](#6144-startup-apps)); **Restore Removed...** brings them back. Up to 2.7 they were in `~/.config/autostart/.srs-trash/`; SRS 3.0 moves them here the first time Startup Apps lists or changes them, and removes the old folder when it is empty. |

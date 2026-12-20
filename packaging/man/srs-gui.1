@@ -437,7 +437,7 @@ the user guide (PDF and HTML), with its Markdown sources in the same folder.
 .I ~/.config/srs/SRSDEF.ini
 settings (theme, update interval, tray, "Classic View=1" for Start in classic view,
 "Ask CUDA Toolkit=0" after Don't ask again, "Stress CPU Limit", "Accepted High Temperature Limits",
-"Read DIMM PMIC", "Read EC", "Accepted ACPI Evaluation", ...); group [Task Manager] (Update Speed,
+"Read DIMM PMIC", "Read EC", "Accepted ACPI Evaluation", "Boot Check At Login", ...); group [Task Manager] (Update Speed,
 Start Page, Per Core Units, Telemetry Icons (0 = off, the default), Telemetry Meters, Disk Space
 Mount, Summon Shortcut, Tray Position) and [GPU Top] Update ms (The Big Top's update speed).
 .TP
@@ -499,6 +499,15 @@ the files Save for LACT... wrote: a LACT profile each, for you to add to LACT yo
 the sample sets kept with Keep these samples as... in the SRS Burner tab's live strip (3.0): one NAME.csv each, new
 files only (never written over), drawn beside the live samples by Compare with. A CSV made with Export CSV... goes
 where you choose, also as a new file only.
+.TP
+.I ~/.config/autostart/srs\-boot\-check.desktop
+only while Options > Check each boot and tell me what changed is on (4.3): at login (GNOME waits about 20 s first) it runs
+\fBsysreport-search boot-check \-\-notify\fR (in the AppImage: the AppImage with those arguments), Boot Check's login
+check, which shows at most one notification. Unticking the option removes it. While the option has never been set (a new
+install, or the first start of 4.3 after an update) SRS turns it on the first time it starts with Refresh root data at
+boot on, or when that is turned on; after that the choice is kept
+("Boot Check At Login" in SRSDEF.ini) and a file removed by hand is not written back. Never written inside a Flatpak or
+Snap sandbox.
 .TP
 .I ~/.config/autostart/srs\-burner\-startup.desktop
 only while a start\-up profile is chosen: about 30 s after login it asks SRS's GPU service to apply it, once per start

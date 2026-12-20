@@ -20,6 +20,10 @@ GtkWidget *bootcheck_page_new(void);
 #endif
 /* gui_gtk.c sets it: "Refresh root data at boot" is on (srs-root@USER.service enabled); called in the page's worker */
 extern int (*bootcheck_bootroot_on)(void);
+/* gui_gtk.c sets it, with SRS_TESTING=1 only: Options > Check each boot and tell me what changed, for the page's test dump
+   (SRS_TEST_BOOTCHECK_CLICK=opt:on|off): click 1 / 0 sets the Options entry as a click does, -1 only looks; out (may be
+   NULL) = "opt-bootcheck ACTIVE SENSITIVE|LABEL|TOOLTIP". Main thread only */
+extern void (*bootcheck_option_test)(int click, char *out, size_t n);
 /* the Overview's health-check row, from what is stored only (never a reading, never a folder): text, and the level
    -2 = nothing stored for this start-up (row hidden), -1 unknown, 0 OK, 1 worth a look, 2 a problem */
 int bootcheck_overview_row(char *text, size_t n);

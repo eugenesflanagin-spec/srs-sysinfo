@@ -26,6 +26,7 @@
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
+REAL_HOME=$HOME   # before any scratch HOME: only to check that the real ~/.config/autostart is never touched
 . "$(dirname "$0")/private-bus.sh"
 GUI=${2:-}
 [ -x "$GUI" ] || { echo "usage: $0 SYSREPORT-SEARCH SRS-GUI"; exit 2; }
@@ -43,9 +44,14 @@ nok=0 nbad=0
 ok()  { printf '  ok    %s\n' "$*"; nok=$((nok + 1)); }
 bad() { printf '  FAIL  %s\n' "$*"; nbad=$((nbad + 1)); }
 HOSTN=$(cat /proc/sys/kernel/hostname 2>/dev/null)   # kept in the scratch folder only, never printed
+nohost() { if [ ${#HOSTN} -ge 3 ]; then grep -viF -- "$HOSTN"; else cat; fi; }   # a FAIL message never prints a line with it
+# the real ~/.config/autostart: names, times and sizes before the cases (compared at the end; never printed)
+autostart_list() { find "$REAL_HOME/.config/autostart" -mindepth 1 -maxdepth 1 -printf '%f %T@ %s\n' 2>/dev/null | LC_ALL=C sort | md5sum; }
+AS_BEFORE=$(autostart_list)
 
 export LC_ALL=C.UTF-8 TZ=UTC SRS_TESTING=1 SRS_TEST_BOOTEND_NOW=1797670800 GTK_USE_PORTAL=0 GIO_USE_VFS=local
-unset WAYLAND_DISPLAY DISPLAY SRS_TEST_RESETS_JOURNALCTL SRS_TEST_BOOTCHECK_BOOTROOT
+unset WAYLAND_DISPLAY DISPLAY SRS_TEST_RESETS_JOURNALCTL SRS_TEST_BOOTCHECK_BOOTROOT SRS_TEST_BOOTCHECK_ROOT_LATE SRS_TEST_BOOTCHECK_CLICK \
+      SRS_TEST_RUNENV_ROOT APPIMAGE APPDIR
 export SRS_BURNERD_SOCKET=/nonexistent/srs-test-no-srs-burnerd.sock
 export SRS_TEST_BOOTCHECK_PROC=$FIX/proc-amd SRS_TEST_SYSFS_ROOT=$TMP/sys SRS_RSMU_DIR=$TMP/rsmu SRS_SPD_DIR=$TMP/no-spd
 export SRS_BASE_CLOCK_MHZ=104 SRS_TEST_PM_LIMIT_DIR=$TMP/pm-limit
@@ -222,8 +228,8 @@ fresh tail; stored "$END_LOST"; good
 gui tail
 NT=3; [ ${#HOSTN} -ge 3 ] || NT=2
 has "tail $NT" && ok "tail: $NT lines" || bad "tail count: $(grep '^tail ' "$DUMP")"
-has 'tail-line kernel: md/raid1: disk uuid XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX failed' && ok "the made-up UUID is masked in the shown text" || bad "uuid line: $(grep '^tail-line' "$DUMP")"
-grep -q '^tail-line kernel: r8169 eth0: link down on 0a:1b:2c:XX:XX:XX$' "$DUMP" && ok "the made-up MAC is masked" || bad "mac line: $(grep '^tail-line' "$DUMP")"
+has 'tail-line kernel: md/raid1: disk uuid XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX failed' && ok "the made-up UUID is masked in the shown text" || bad "uuid line: $(grep '^tail-line' "$DUMP" | nohost)"
+grep -q '^tail-line kernel: r8169 eth0: link down on 0a:1b:2c:XX:XX:XX$' "$DUMP" && ok "the made-up MAC is masked" || bad "mac line: $(grep '^tail-line' "$DUMP" | nohost)"
 if [ ${#HOSTN} -ge 3 ]; then
     grep -q '^tail-line .*systemd-journald: host .* lost its watchdog$' "$DUMP" && ! grep -qiF -- "$HOSTN" "$DUMP" \
         && ok "the host name is masked in the shown text (both places)" || bad "host line not masked (line kept in the scratch dump only)"
@@ -234,6 +240,89 @@ fresh classic; stored; good
 printf '[SRSDEF]\nTheme=Light\nClassic View=1\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 GUI_NEW= gui classic
 has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && ok "srs-gui --gui-open=bootcheck from the classic view opens the page" || bad "classic: $(head -3 "$DUMP")"
+
+echo "== Options: Check each boot and tell me what changed (the login autostart entry)"
+# the default, the switch (a click on the real Options entry: SRS_TEST_BOOTCHECK_CLICK=opt:on|off), the Exec line (packaged
+# and AppImage, its quoting pinned by a space and a $), the sandbox (greyed, never written) and the key in SRSDEF.ini.
+# All in the scratch XDG_CONFIG_HOME; the real ~/.config/autostart is compared before / after at the end.
+LABEL='Check each boot and tell me what changed'
+af() { AF=$XDG_CONFIG_HOME/autostart/srs-boot-check.desktop; }
+optst() { grep '^opt-bootcheck ' "$DUMP" | cut -d'|' -f1-2; }   # "opt-bootcheck ACTIVE SENSITIVE|LABEL" (then |TOOLTIP)
+key() { sed -n 's/^Boot Check At Login=//p' "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+entry_ok() {   # entry_ok TAG EXEC-LINE TRYEXEC-LINE: the file and its keys, exactly
+    local t=$1 ex=$2 te=$3
+    [ -f "$AF" ] || { bad "$t: no $AF"; return; }
+    grep -qxF -- "$ex" "$AF" && grep -qxF -- "$te" "$AF" && grep -qx 'Type=Application' "$AF" && grep -qx 'NoDisplay=true' "$AF" \
+        && grep -qx 'X-GNOME-Autostart-Delay=20' "$AF" && grep -qx '\[Desktop Entry\]' "$AF" && [ "$(grep -c '^Exec=' "$AF")" = 1 ] \
+        && ok "$t: the entry: $ex, $te, NoDisplay=true, X-GNOME-Autostart-Delay=20" || bad "$t: the entry: $(cat "$AF")"
+}
+fresh optdef; af
+gui optdef SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "key absent, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ok "the default stored once: Boot Check At Login=1" || bad "key: '$(key)'"
+[ "$(optst)" = "opt-bootcheck 1 1|$LABEL" ] && ok "the switch: on, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+[ "$(stat -c %a "$AF")" = 644 ] || [ "$(stat -c %a "$AF")" = 664 ] && ok "the entry is a plain file ($(stat -c %a "$AF"))" || bad "mode $(stat -c %a "$AF")"
+gui optoff SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:off
+[ ! -e "$AF" ] && ok "switched off: the entry is removed" || bad "switched off: $AF still there"
+[ "$(key)" = 0 ] && ok "switched off: Boot Check At Login=0 saved" || bad "key after off: '$(key)'"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch shows off" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+gui optrestart SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && [ "$(key)" = 0 ] && ok "a new start with the key off (boot unit on): no entry written" || bad "restart: $(ls "$AF" 2>&1) key '$(key)'"
+gui opton SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:on
+entry_ok "switched on again" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ok "switched on: Boot Check At Login=1 saved" || bad "key after on: '$(key)'"
+rm -f "$AF"
+gui opthand SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && ok "the entry removed by hand (key on): not written back at the next start" || bad "hand-removed entry written back"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch shows what is there (off)" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+
+fresh optai; af
+gui optai SRS_TEST_BOOTCHECK_BOOTROOT=1 APPIMAGE=/x/SRS.AppImage
+entry_ok "AppImage" 'Exec="/x/SRS.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/SRS.AppImage'
+fresh optai2; af
+gui optai2 SRS_TEST_BOOTCHECK_BOOTROOT=1 'APPIMAGE=/x/My Apps/$SRS.AppImage'
+# the Desktop Entry spec: " ` $ \ get a backslash inside the quotes, then the key file's string escapes double every
+# backslash (GLib refuses the whole Exec value with a single \$)
+entry_ok "AppImage, a space and a \$ in its path" 'Exec="/x/My Apps/\\$SRS.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/My Apps/$SRS.AppImage'
+if python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; then
+    A0=$(python3 - "$AF" <<'PY'
+import sys
+from gi.repository import GLib
+k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
+ok, argv = GLib.shell_parse_argv(k.get_string("Desktop Entry", "Exec"))
+print("|".join(argv))
+PY
+)
+    [ "$A0" = '/x/My Apps/$SRS.AppImage|sysreport-search|boot-check|--notify' ] && ok "GLib reads the Exec line back as the AppImage path and three arguments" || bad "GLib reads: '$A0'"
+else
+    echo "  skip  GLib check of the Exec line (no python3-gobject)"
+fi
+
+RE=$TMP/runenv-flatpak; rm -rf "$RE"; mkdir -p "$RE"
+printf '[Application]\nname=io.github.eugenesflanagin_spec.srs_sysinfo\n' >"$RE/.flatpak-info"; : >"$RE/environ"
+fresh optsb; af
+gui optsb SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_RUNENV_ROOT="$RE" SRS_TEST_BOOTCHECK_CLICK=opt:on   # a click on the greyed entry
+[ ! -e "$AF" ] && [ ! -e "$XDG_CONFIG_HOME/autostart" ] && ok "inside a sandbox: no entry, even with the boot unit on and a click" || bad "sandbox: $(ls -A "$XDG_CONFIG_HOME/autostart" 2>&1)"
+[ "$(optst)" = "opt-bootcheck 0 0|$LABEL (needs a session with root data)" ] && grep -q '^opt-bootcheck 0 0|.*|.' "$DUMP" \
+    && ok "inside a sandbox: greyed out, needs a session with root data" || bad "sandbox switch: $(grep '^opt-bootcheck' "$DUMP")"
+[ -z "$(key)" ] && ok "inside a sandbox: no key stored" || bad "sandbox key: '$(key)'"
+
+fresh optnounit; af
+gui optnounit SRS_TEST_BOOTCHECK_BOOTROOT=0
+[ ! -e "$AF" ] && [ -z "$(key)" ] && ok "key absent, boot unit off: default off, no entry, the key still absent" || bad "no unit: $(ls "$AF" 2>&1) key '$(key)'"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch: off, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+gui optnounit2 SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "key still absent, the boot unit on by the next start" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ok "then stored: Boot Check At Login=1" || bad "key: '$(key)'"
+
+fresh optnoini; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install: no SRSDEF.ini at all
+gui optnoini SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "no SRSDEF.ini yet, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && grep -qx 'Theme=System' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "the default saves SRSDEF.ini after the theme is decided (Theme=System: the new window still follows the desktop)" \
+    || bad "new install: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+
+[ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 
 srs_rt_check && nok=$((nok + 1)) || { bad "the real runtime folder changed"; }
 echo "bootcheck-gui-test: $nok ok, $nbad FAIL"
