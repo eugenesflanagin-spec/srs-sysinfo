@@ -399,6 +399,21 @@ run --accept; clean_err "no root data --accept"
     && ok "no root data, no login step: the desktop settings marked, and it says only those" || bad "no-root --accept: exit $rc: $out $(grep '^parts' "$DATA/good.snap" 2>/dev/null)"
 has "The login step is still reading" && bad "no-root --accept: the login-step note without a login step" || ok "no login-step note when none runs"
 
+echo "== a shutdown that waited on a service and did not finish (end to end, after the merge): exit 1, the title, the sentence names the service"
+fresh unfinished85; export SRS_TEST_BOOTCHECK_BOOT_ID=$UNF
+root $UNF; cp -r "$BEFIX/unfinished_85s/boot-check/." "$R/boot-check/"; cp "$BEFIX/unfinished_85s/dmesg.txt" "$R/"
+run; clean_err "unfinished 85 s"
+[ $rc = 1 ] && has "did not finish: the last thing it was waiting for was bootvine-kmscon.service" \
+    && ok "exit 1, the sentence names the waited service (bootvine-kmscon.service)" || bad "unfinished 85 s: exit $rc: $(printf '%s\n' "$out" | grep -A1 'How the last')"
+G0=$(gui_calls)
+run --notify
+PF=$GUI_DIR/pending-$(gui_calls).txt
+[ $rc = 0 ] && [ "$(gui_calls)" = $((G0 + 1)) ] && grep -qx "title The last start-up did not end normally" "$PF" && grep -qx "end 1" "$PF" \
+    && ok "--notify: \"The last start-up did not end normally\", end 1" || bad "unfinished 85 s --notify: exit $rc: $(cat "$PF" 2>/dev/null)"
+grep -q "^body .*did not finish: the last thing it was waiting for was bootvine-kmscon.service" "$PF" \
+    && ok "its body names the waited service" || bad "unfinished 85 s body: $(grep '^body' "$PF" 2>/dev/null)"
+wait_late "unfinished 85 s"
+
 echo "== no service, Intel CPU: not readable here, never a change"
 fresh intel; export SRS_TEST_BOOTCHECK_BOOT_ID=$ID1 SRS_TEST_BOOTCHECK_PROC=$FIX/proc-intel; root $ID1
 run; clean_err "intel"

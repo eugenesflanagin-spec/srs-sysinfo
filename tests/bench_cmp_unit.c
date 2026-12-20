@@ -1206,6 +1206,63 @@ static void t_cond_mixed_file(void)
     CHECK(c.have_last && NEAR(c.vs_last_pct, (3100.0 - 3000) / 3000 * 100, 1e-9) && c.cond_note[0] == 0);
 }
 
+/* ------------------------------------------------------------------ after the merge (Task 23 step 1b) */
+/* the settings note through the real Boot Check functions (hooks left NULL): bc_boot_id from SRS_TEST_BOOTCHECK_BOOT_ID,
+   bc_snap_for_boot reading two snapshots stored in the scratch XDG folders (written with bc_snap_write where bc_update
+   keeps them), bc_setting_changes naming what changed */
+static void t_settings_note_real_hooks(void)
+{
+    char cache[1024], data[1024], boots[1100], path[1300], xdg[900];
+    bc_snap *then = calloc(1, sizeof *then), *now = calloc(1, sizeof *now);
+    bcmp_row r = mkrow("aes-hw all threads", 100, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    const char *od = getenv("XDG_DATA_HOME");
+    char *old_data = od ? strdup(od) : NULL;
+    fresh("settings_note_real_hooks");
+    bcmp_set_hooks(NULL);
+    snprintf(xdg, sizeof xdg, "%s/.local/share", g_home);
+    setenv("XDG_DATA_HOME", xdg, 1);
+    CHECK(then && now);
+    if (!then || !now) { free(then); free(now); free(old_data); return; }
+    CHECK(bc_dirs(cache, sizeof cache, data, sizeof data) == 0);
+    snprintf(boots, sizeof boots, "%s/boots", cache);
+    mkdir(boots, 0700);
+    then->format = now->format = BC_FORMAT;
+    CHECK(bc_snap_set(then, "mem.fclk", BC_PART_ROOT, 1, "2000") == 0);
+    CHECK(bc_snap_set(then, "mem.uclk", BC_PART_ROOT, 1, "3000") == 0);
+    CHECK(bc_snap_set(now, "mem.fclk", BC_PART_ROOT, 1, "2100") == 0);   /* FCLK changed, UCLK the same */
+    CHECK(bc_snap_set(now, "mem.uclk", BC_PART_ROOT, 1, "3000") == 0);
+    then->parts = now->parts = BC_PART_ROOT;
+    snprintf(then->boot_id, sizeof then->boot_id, "%s", B1);
+    snprintf(now->boot_id, sizeof now->boot_id, "%s", BNOW);
+    snprintf(path, sizeof path, "%s/000001-%s.snap", boots, B1);
+    CHECK(bc_snap_write(path, then) == 0);
+    snprintf(path, sizeof path, "%s/000002-%s.snap", boots, BNOW);
+    CHECK(bc_snap_write(path, now) == 0);
+    /* the last run in boot B1, this run in the boot now: the real boot ID goes into the boot_id column */
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", B1, 1);
+    bcmp_save("crypto", OPT, &r, 1);
+    nap_ms(5);
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", BNOW, 1);
+    r.v = 104;
+    bcmp_save("crypto", OPT, &r, 1);
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, 4.0, 1e-9));
+    CHECK(STREQ(c.settings_note, "settings changed since that run: FCLK"));
+    /* a later run in the same boot: nothing changed, no note */
+    nap_ms(5);
+    r.v = 103;
+    bcmp_save("crypto", OPT, &r, 1);
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.have_last && c.settings_note[0] == 0);
+    unsetenv("SRS_TEST_BOOTCHECK_BOOT_ID");
+    if (old_data) setenv("XDG_DATA_HOME", old_data, 1);
+    else unsetenv("XDG_DATA_HOME");
+    free(old_data);
+    free(then);
+    free(now);
+}
+
 /* ------------------------------------------------------------------ 4.3 Task 23 follow-ups */
 /* a result marked "NOT-VALID" (Cache & Memory's " RAM-NOT-VALID", before or without " STOPPED") is no whole result: no
    legacy rows, so an old line like that is never a last or a best */
@@ -1331,6 +1388,7 @@ int main(void)
     t_cond_does_not_split_matches();
     t_cond_save_roundtrip();
     t_cond_mixed_file();
+    t_settings_note_real_hooks();
     t_legacy_not_valid();
     t_long_options_key();
     t_unsaved_equal_to_last();
