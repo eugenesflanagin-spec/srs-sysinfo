@@ -29,6 +29,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -313,7 +314,11 @@ static void svc_find_program(gtune_svc *s)
 
 static void svc_read(gtune_status *st, int wake, const char *wake_pci)
 {
-    static long long quiet_until;   /* after an answer that did not come: leave the service alone for a while */
+    /* after an answer that did not come: leave the service alone for a while. gtune_read also runs on the Boot Check
+       worker thread (4.3) while the GPU tabs call it on the main thread: read and written as one value (relaxed atomics;
+       a race only means one extra or one skipped question) */
+    static long long quiet_until;
+    long long quiet;
     gtune_svc *sv = &st->svc;
     /* another socket only for SRS's tests (SRS_TESTING=1), like srs-burnerd's own test switches */
     const char *testing = getenv("SRS_TESTING"), *env = testing && !strcmp(testing, "1") ? getenv("SRS_BURNERD_SOCKET") : NULL;
@@ -337,7 +342,8 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
         return;
     }
     snprintf(sv->socket, sizeof sv->socket, "%s", env && *env ? env : BD_SOCKET);
-    if (quiet_until && now_ms() < quiet_until) {
+    quiet = __atomic_load_n(&quiet_until, __ATOMIC_RELAXED);
+    if (quiet && now_ms() < quiet) {
         sv->state = GSD_BAD;
         snprintf(sv->msg, sizeof sv->msg, "SRS's GPU service did not answer a moment ago; SRS asks again in half a minute");
         return;
@@ -347,7 +353,7 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
     if (rc == -2) { sv->state = GSD_DOWN; return; }
     if (rc) {
         sv->state = GSD_BAD;
-        quiet_until = now_ms() + 30000;
+        __atomic_store_n(&quiet_until, now_ms() + 30000, __ATOMIC_RELAXED);
         snprintf(sv->msg, sizeof sv->msg, "SRS's GPU service did not answer within %.1f s", BD_WAIT_MS / 1000.0);
         return;
     }
@@ -471,7 +477,10 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
     sv->state = GSD_RUNNING;
     /* the service's view of each card, matched to SRS's cards by PCI address. The service itself leaves a sleeping
        card alone unless asked to wake it (--wake), so one question covers every card */
-    if (bd_ask_pci(sv->socket, BDQ_CAPABILITIES, wake, wake_pci, &line)) { quiet_until = now_ms() + 30000; return; }
+    if (bd_ask_pci(sv->socket, BDQ_CAPABILITIES, wake, wake_pci, &line)) {
+        __atomic_store_n(&quiet_until, now_ms() + 30000, __ATOMIC_RELAXED);
+        return;
+    }
     if (!js_true(js_key(line, "ok"))) { free(line); return; }
     res = js_key(line, "result");
     js_num(js_key(res, "gpu_count"), &sv->gpu_count);
@@ -553,6 +562,13 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
 
 /* ------------------------------------------------------------------ the card (sysfs, through burner_card.c) */
 /* the card's name: libdrm's amdgpu.ids ("7550,\tC0,\tAMD Radeon RX 9070 XT"), else pci.ids, else the IDs */
+/* pci.ids for card_name, loaded once per process (4.3: gtune_read also runs on the Boot Check worker thread while the GPU
+   tabs call it on the main thread, so the load must not run twice at once); after the load it is only read */
+static srs_db g_pciids;
+static int g_pciids_loaded;   /* 1 = loaded, -1 = could not be */
+static pthread_once_t g_pciids_once = PTHREAD_ONCE_INIT;
+static void pciids_load(void) { g_pciids_loaded = srs_db_load(&g_pciids, BUS_PCI) ? -1 : 1; }
+
 static void card_name(gtune_gpu *g)
 {
     static const char *const vn[] = { "AMD", "NVIDIA", "Intel", "Graphics card" };
@@ -578,13 +594,11 @@ static void card_name(gtune_gpu *g)
         free(t);
     }
     if (!t_root()[0]) {   /* pci.ids, the same list the rest of SRS uses (not in tests: the names there are made up) */
-        static srs_db db;
-        static int loaded;
         srs_result r;
         char id[16], err[80];
-        if (!loaded) loaded = srs_db_load(&db, BUS_PCI) ? -1 : 1;
+        pthread_once(&g_pciids_once, pciids_load);   /* once per process, whichever thread asks first (Boot Check's worker too) */
         snprintf(id, sizeof id, "%04x:%04x", g->vendor_id, g->device_id);
-        if (loaded == 1 && !srs_resolve(&db, id, MODE_TREE, &r, err, sizeof err) && r.matched >= 0 && r.resolved[0]) snprintf(g->name, sizeof g->name, "%.127s", r.resolved);
+        if (g_pciids_loaded == 1 && !srs_resolve(&g_pciids, id, MODE_TREE, &r, err, sizeof err) && r.matched >= 0 && r.resolved[0]) snprintf(g->name, sizeof g->name, "%.127s", r.resolved);
     }
 }
 
