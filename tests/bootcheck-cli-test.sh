@@ -45,7 +45,7 @@ ok()  { printf '  ok    %s\n' "$*"; nok=$((nok + 1)); }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; nbad=$((nbad + 1)); }
 
 export LC_ALL=C.UTF-8 TZ=UTC SRS_TESTING=1 SRS_TEST_BOOTEND_NOW=1797670800
-unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SRS_TEST_RESETS_JOURNALCTL SRS_SPD_DIR
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SRS_TEST_RESETS_JOURNALCTL SRS_SPD_DIR APPDIR APPIMAGE ARGV0
 export SRS_BURNERD_SOCKET=/nonexistent/srs-test-no-srs-burnerd.sock
 export SRS_BASE_CLOCK_MHZ=104 SRS_TEST_PM_LIMIT_DIR=$TMP/pm-limit SRS_SPD_DIR=$TMP/no-spd
 export SRS_TEST_BOOTCHECK_PROC=$FIX/proc-amd SRS_TEST_SYSFS_ROOT=$TMP/sys SRS_RSMU_DIR=$TMP/rsmu
@@ -414,6 +414,44 @@ run; [ $rc = 0 ] && has "Nothing changed since your good settings." && has "not 
     && ok "no service: exit 0, CO not readable here, nothing changed" || bad "no service: exit $rc: $out"
 run --notify; [ $rc = 0 ] && ok "no service: --notify exit 0" || bad "no service --notify: exit $rc"
 wait_late "no service"
+
+echo "== inside the AppImage: the hand-over goes to \$APPDIR/usr/bin/srs-gui, else to \$APPIMAGE, else to PATH's"
+# AppRun runs the command line as $APPDIR/usr/bin/sysreport-search and leaves PATH alone, so PATH has no srs-gui here
+# (an empty folder: never the real one). The stand-ins record which file ran, then do what the PATH stand-in does.
+export SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_SETTLE_STEP_S=0.2 SRS_TEST_BOOTCHECK_LATE_S=2 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.3
+AD=$TMP/appdir AD0=$TMP/appdir-nogui AI=$TMP/ai/SRS.AppImage
+mkdir -p "$AD/usr/bin" "$AD0/usr/bin" "$TMP/ai"
+for f in "$AD/usr/bin/srs-gui" "$AI"; do
+    printf '#!/bin/sh\nPATH=/usr/bin:/bin; export PATH\nprintf "%%s\\n" "$0" >>"$GUI_DIR/ran"\nexec /bin/sh %s "$@"\n' "$TMP/bin/srs-gui" >"$f"
+    chmod 755 "$f"
+done
+# appcase NAME VAR=VALUE...: good settings at BIOS 1817, then a start-up with BIOS 1818; --notify with only VAR=VALUE set
+appcase() {
+    local n=$1; shift
+    fresh "$n"; export GUI_DIR=$TMP/gui-$n; mkdir -p "$GUI_DIR"
+    export SRS_TEST_BOOTCHECK_BOOT_ID=$ID1; root $ID1; run --accept
+    export SRS_TEST_BOOTCHECK_BOOT_ID=$ID2; root $ID2 1818 12/20/2026
+    env "$@" PATH="$TMP/nogui" "$TIMEOUT" 60 "$SRS" boot-check --notify >"$TMP/out" 2>"$TMP/err"; rc=$?; out=$(cat "$TMP/out")
+    clean_err "$n"
+    wait_late "$n"
+}
+ran() { cat "$GUI_DIR/ran" 2>/dev/null | head -1; }
+handed() { [ "$(head -1 "$GUI_DIR/argv" 2>/dev/null)" = "--boot-check-notify $C/notify-pending.txt" ] && grep -qx "due bios.version" "$GUI_DIR/pending-1.txt" 2>/dev/null; }
+appcase appdir APPDIR="$AD" APPIMAGE="$AI"
+[ $rc = 0 ] && [ "$(ran)" = "$AD/usr/bin/srs-gui" ] && handed && ok "APPDIR and APPIMAGE: \$APPDIR/usr/bin/srs-gui --boot-check-notify <cache>/notify-pending.txt (exit 0)" \
+    || bad "APPDIR: exit $rc, ran '$(ran)', argv '$(head -1 "$GUI_DIR/argv" 2>/dev/null)': $(cat "$TMP/err")"
+[ "$(cat "$DATA/notified.txt" 2>/dev/null | grep -c '^v bios.version 1818')" = 1 ] && ok "APPDIR: the change marked as told by that srs-gui" || bad "APPDIR: notified.txt: $(cat "$DATA/notified.txt" 2>/dev/null)"
+appcase appimage APPIMAGE="$AI"
+[ $rc = 0 ] && [ "$(ran)" = "$AI" ] && handed && ok "APPIMAGE only: \$APPIMAGE --boot-check-notify <cache>/notify-pending.txt (exit 0)" \
+    || bad "APPIMAGE: exit $rc, ran '$(ran)', argv '$(head -1 "$GUI_DIR/argv" 2>/dev/null)': $(cat "$TMP/err")"
+appcase appdir0 APPDIR="$AD0" APPIMAGE="$AI"
+[ $rc = 0 ] && [ "$(ran)" = "$AI" ] && handed && ok "APPDIR without srs-gui: the AppImage file instead" || bad "APPDIR without srs-gui: exit $rc, ran '$(ran)'"
+cp "$AD/usr/bin/srs-gui" "$AD0/usr/bin/srs-gui"; chmod 644 "$AD0/usr/bin/srs-gui"
+appcase appdirnx APPDIR="$AD0" APPIMAGE=relative/SRS.AppImage
+[ $rc = 3 ] && [ -z "$(ran)" ] && has "BIOS version 1818 (was 1817)" && [ ! -e "$C/notify-pending.txt" ] \
+    && ok "APPDIR's srs-gui not executable, APPIMAGE not absolute, none on PATH: exit 3, the text printed, no pending file" \
+    || bad "no usable srs-gui: exit $rc, ran '$(ran)', pending $(ls "$C/notify-pending.txt" 2>&1): $out"
+export GUI_DIR=$TMP/gui
 
 srs_rt_check || fail=1
 echo "bootcheck-cli-test: $nok ok, $nbad FAIL"

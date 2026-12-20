@@ -9079,8 +9079,19 @@ static int bcl_pending(const char *path, const bc_snap *now, const bc_diffs *due
     return 0;
 }
 
+/* an absolute path to an executable regular file */
+static int bcl_exe_ok(const char *path)
+{
+    struct stat st;
+    return path && path[0] == '/' && stat(path, &st) == 0 && S_ISREG(st.st_mode) && access(path, X_OK) == 0;
+}
+
 /* hand what is due to srs-gui (it shows it and marks it as told); srs-gui missing: the text here, exit 3, nothing marked,
-   so the next login tries again. Returns only when srs-gui could not be started */
+   so the next login tries again. Returns only when srs-gui could not be started.
+   Which srs-gui, first that starts: inside the AppImage (its runtime sets APPDIR and APPIMAGE; AppRun runs this program as
+   $APPDIR/usr/bin/sysreport-search and leaves PATH as it was) its own $APPDIR/usr/bin/srs-gui; then the AppImage file
+   itself, whose AppRun hands --boot-check-notify FILE to its srs-gui (a new mount: also when the first one is gone, as for
+   the late watch after the login step ended); then srs-gui on PATH (a package). Tests set PATH, APPDIR and APPIMAGE */
 static int bcl_hand(const char *cache, const char *name, const bc_snap *now, const bc_diffs *due, int end)
 {
     char title[256], body[2048], p[4200];
@@ -9095,6 +9106,13 @@ static int bcl_hand(const char *cache, const char *name, const bc_snap *now, con
     }
     fflush(stdout);
     fflush(stderr);
+    {
+        const char *ad = getenv("APPDIR"), *ai = getenv("APPIMAGE");
+        char g[4200];
+        if (ad && *ad && snprintf(g, sizeof g, "%s/usr/bin/srs-gui", ad) < (int)sizeof g && bcl_exe_ok(g))
+            execl(g, "srs-gui", "--boot-check-notify", p, (char *)NULL);
+        if (bcl_exe_ok(ai)) execl(ai, ai, "--boot-check-notify", p, (char *)NULL);
+    }
     execlp("srs-gui", "srs-gui", "--boot-check-notify", p, (char *)NULL);
     {
         int er = errno;

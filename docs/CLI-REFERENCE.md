@@ -3498,7 +3498,8 @@ start-up did not end normally (and after a normal shutdown only when you turn th
 
 **The login step (`--notify`).** It runs once per login: `~/.local/share/srs/boot-check/login.lock` keeps a second copy
 out (it then exits 0 at once). It waits until the desktop has settled (at most 2 minutes), reads and stores this
-start-up, and when something is due writes `notify-pending.txt` and hands it to `srs-gui --boot-check-notify`. When
+start-up, and when something is due writes `notify-pending.txt` and hands it to `srs-gui --boot-check-notify` (in the
+AppImage: the AppImage's own srs-gui, else the AppImage file itself; never an srs-gui on PATH first). When
 srs-root's boot data is not there yet (the boot unit is still running), a small helper stays behind at idle priority: it
 looks every 30 seconds for up to 15 minutes, and when the data arrives it stores it and tells only what that adds (the BIOS
 and memory items, and the ending). It runs in the background and prints nothing (its errors are dropped). `sysreport-search boot-check --accept` while the login step runs marks only the
