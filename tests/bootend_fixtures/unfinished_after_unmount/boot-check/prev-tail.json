@@ -1,0 +1,3 @@
+{"__REALTIME_TIMESTAMP":"1797607220000000","__MONOTONIC_TIMESTAMP":"24000000","_BOOT_ID":"6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10","MESSAGE":"kwin_wayland_drm: Atomic modeset test failed! Permission denied","SYSLOG_IDENTIFIER":"kwin_wayland","PRIORITY":"4"}
+{"__REALTIME_TIMESTAMP":"1797664478000000","__MONOTONIC_TIMESTAMP":"57282000000","_BOOT_ID":"6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10","MESSAGE":"spa.alsa: hw:1: snd_pcm_avail after recover: Broken pipe","SYSLOG_IDENTIFIER":"pipewire","PRIORITY":"4"}
+{"__REALTIME_TIMESTAMP":"1797669435000000","__MONOTONIC_TIMESTAMP":"62243000000","_BOOT_ID":"6d1f0a9e3b2c4d5e8f7a6b5c4d3e2f10","MESSAGE":"umount: /home: target is busy.","SYSLOG_IDENTIFIER":"umount","PRIORITY":"3"}

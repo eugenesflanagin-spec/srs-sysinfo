@@ -1,0 +1,8 @@
+list.txt ok
+prev-markers.json failed 1
+prev-kernel.json failed 1
+prev-tail.json failed 1
+prev-logind.json failed 1
+prev-ras.json failed 1
+pstore.txt ok
+habit.txt ok

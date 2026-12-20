@@ -28,6 +28,8 @@
 #define ID_UNIT_STARTED    "39f53479d3a045ac8e11786248231fbf"   /* systemd: "Reached target ..." (with UNIT=) */
 #define ID_JOURNAL_STOP    "d93fb3c9c24d451a97cea615ce59c00b"   /* systemd-journald: "Journal stopped" */
 #define ID_JOURNAL_START   "f77379a8490b408bbe5f6940505a777b"   /* systemd-journald: "Journal started" */
+#define ID_UNIT_STOPPED    "9d1aaa27d60140bd96365438aad20286"   /* systemd: a unit stopped ("Unmounted /home.", "Failed unmounting /home.") */
+#define ID_UNIT_RESULT     "d9b373ed55a64feb8242e02dbe79a49c"   /* systemd: "X: Failed with result 'timeout'." (with UNIT_RESULT=) */
 
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
 
@@ -168,9 +170,26 @@ static int kind_of_unit(const char *u)
     return 0;
 }
 
+/* (4.3) a target whose "Reached target" line means the shutdown got that far: a completion line */
+static int done_target(const char *u)
+{
+    static const char *const t[] = { "umount.target", "final.target", "shutdown.target", "reboot.target", "poweroff.target",
+                                      "halt.target", "kexec.target" };
+    size_t i;
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) if (!strcmp(u, t[i])) return 1;
+    return 0;
+}
+
+static int ends_with(const char *s, const char *tail)
+{
+    size_t a = strlen(s), b = strlen(tail);
+    return a > b && !strcmp(s + a - b, tail);
+}
+
 void rh_marker(rh_report *r, const char *json)
 {
-    char id[64] = "", mid[64] = "", unit[64] = "", msg[200] = "", ts[32] = "";
+    /* (unit: room for a long escaped mount unit name, so its ".mount" end is still read) */
+    char id[64] = "", mid[64] = "", unit[512] = "", msg[200] = "", ts[32] = "", jtype[32] = "", uresult[32] = "";
     const char *v;
     rh_boot *b;
     long long t;
@@ -181,12 +200,33 @@ void rh_marker(rh_report *r, const char *json)
     if ((v = tj_key(json, "UNIT"))) tj_text(v, unit, sizeof unit);
     if ((v = tj_key(json, "MESSAGE"))) tj_text(v, msg, sizeof msg);
     if ((v = tj_key(json, "__REALTIME_TIMESTAMP"))) tj_text(v, ts, sizeof ts);
+    if ((v = tj_key(json, "JOB_TYPE"))) tj_text(v, jtype, sizeof jtype);
+    if ((v = tj_key(json, "UNIT_RESULT"))) tj_text(v, uresult, sizeof uresult);
     if (!(b = find_boot(r, id))) return;
     t = strtoll(ts, NULL, 10);   /* (saturates on an absurd value instead of overflowing) */
     if (!strcmp(mid, ID_JOURNAL_STOP)) { if (t > b->jstop_us) b->jstop_us = t; return; }
     if (!strcmp(mid, ID_JOURNAL_START)) { if (t > b->jstart_us) b->jstart_us = t; return; }
+    /* (4.3) completion and hang lines: the newest of each, whatever their time; rh_classify keeps only those at or after the
+       shutdown line (a USB stick unmounted during the session, a service that timed out at start: no shutdown). The fields
+       are checked here, not only in the query: srs-root's dump (Task 12) comes unfiltered */
+    if (!strcmp(mid, ID_UNIT_STOPPED)) {   /* an unmount or swapoff stop job, whatever its JOB_RESULT ("Failed unmounting" too) */
+        if (!strcmp(jtype, "stop") && (ends_with(unit, ".mount") || ends_with(unit, ".swap")) && t > b->done_us) b->done_us = t;
+        return;
+    }
+    if (!strcmp(mid, ID_UNIT_RESULT)) {   /* a unit that failed because it timed out (a stop job that hung) */
+        /* only the system manager's (UNIT=): a user manager's unit (USER_UNIT=, no UNIT) timing out while the session ends
+           does not hold the shutdown up (the author's PC: a libpod scope after the unmounts, then a clean restart) */
+        if (!strcmp(uresult, "timeout") && unit[0] && t > 0 && t >= b->hang_us) {
+            b->hang_us = t;
+            snprintf(b->hang_unit, sizeof b->hang_unit, "%s", unit);
+        }
+        return;
+    }
     if (!strcmp(mid, ID_LOGIND_SHUTDOWN)) kind = kind_of_message(msg);
-    else if (!strcmp(mid, ID_UNIT_STARTED)) kind = kind_of_unit(unit);
+    else if (!strcmp(mid, ID_UNIT_STARTED)) {
+        if (done_target(unit) && t > b->done_us) b->done_us = t;   /* (also the shutdown line when it names a kind: see below) */
+        kind = kind_of_unit(unit);
+    }
     if (!kind) return;
     if (!b->shut_us || (t > 0 && t < b->shut_us)) b->shut_us = t;
     if (!b->shut_kind || (b->shut_kind == RH_CLEAN && kind != RH_CLEAN)) b->shut_kind = kind;   /* a named kind beats plain "shutdown" */
@@ -308,8 +348,26 @@ const char *rh_end_words(int end)
     case RH_CLEAN:    return "Clean shutdown";
     case RH_BEGAN:    return "Shutdown began, log ran on";
     case RH_ABRUPT:   return "Ended abruptly";
+    case RH_UNFINISHED: return "Shutdown started but did not finish";
     default:          return "Not known";
     }
+}
+
+/* journald stops when the initrd hands over and when it is restarted; each time a "Journal started" follows. Only a stop with
+   no start after it, near the log's end, is the end of the start-up */
+static int journal_stop_ends(const rh_boot *b)
+{
+    return b->jstop_us > 0 && b->jstop_us >= b->jstart_us && b->last_us > 0
+           && b->last_us - b->jstop_us <= (long long)RH_BEGAN_SECS * 1000000LL;
+}
+
+/* (4.3) the last completion line that counts: at or after the shutdown line ("Reached target reboot.target" is both), or a
+   "Journal stopped" that ends the start-up; 0 = none. A start-up with no shutdown line has only the journal's stop */
+static long long completion_us(const rh_boot *b)
+{
+    long long d = b->shut_kind && b->done_us > 0 && b->done_us >= b->shut_us ? b->done_us : 0;
+    if (journal_stop_ends(b) && (b->shut_kind ? b->jstop_us >= b->shut_us : 1) && b->jstop_us > d) d = b->jstop_us;
+    return d;
 }
 
 void rh_classify(rh_report *r)
@@ -321,15 +379,23 @@ void rh_classify(rh_report *r)
     }
     for (i = 0; i < r->nboot; i++) {
         rh_boot *b = &r->boot[i];
-        /* journald stops when the initrd hands over and when it is restarted; each time a "Journal started" follows. Only a stop
-           with no start after it, near the log's end, is the end of the start-up */
-        b->journal_stopped = b->jstop_us > 0 && b->jstop_us >= b->jstart_us && b->last_us > 0
-                             && b->last_us - b->jstop_us <= (long long)RH_BEGAN_SECS * 1000000LL;
+        b->journal_stopped = journal_stop_ends(b);
+        /* (4.3) only completion and hang lines at or after the shutdown line are kept (none without one, but the journal's stop) */
+        b->done_us = completion_us(b);
+        if (!b->shut_kind || b->hang_us < b->shut_us) { b->hang_us = 0; b->hang_unit[0] = 0; }
+        b->certain = 0;
         if (b->index == 0) b->end = RH_RUNNING;
         else if (!r->markers_read) b->end = RH_UNKNOWN;
         else if (b->shut_kind && b->last_us > 0 && b->shut_us > 0 && b->last_us - b->shut_us > (long long)RH_BEGAN_SECS * 1000000LL) b->end = RH_BEGAN;
+        /* (4.3) a shutdown line: certain only when it finished - a completion at or after the last stop-job timeout (the
+           author's 12-19 power off: a timeout, then /home's unmount). Without one, this PC's habit decides: if its earlier
+           shutdowns logged completion lines, it did not finish (a timeout named the unit; with none PID 1 froze and wrote
+           nothing more); if they never did (notice level: a timeout is logged, a good unmount is not), it is clean, less
+           certain, and a timeout is kept to show */
+        else if (b->shut_kind && b->done_us > 0 && b->done_us >= b->hang_us) { b->end = b->shut_kind; b->certain = 1; }
+        else if (b->shut_kind && r->habit_completion) b->end = RH_UNFINISHED;
         else if (b->shut_kind) b->end = b->shut_kind;
-        else if (b->journal_stopped) b->end = RH_CLEAN;
+        else if (b->journal_stopped) { b->end = RH_CLEAN; b->certain = 1; }
         else if (b->kernel_lines > 0) b->end = RH_ABRUPT;
         else b->end = RH_UNKNOWN;
         b->pstore = 0;
@@ -491,6 +557,31 @@ static void gather(void *ctx, char *line)
 static void marker_line(void *ctx, char *line) { rh_marker(ctx, line); }
 static void kernel_line(void *ctx, char *line) { k_line(ctx, line); }
 
+/* (4.3) rh_journal_lines: the first whole lines that fit in out */
+typedef struct { char *out; size_t n, used; int lines, full; } jlbuf;
+static void jl_line(void *ctx, char *line)
+{
+    jlbuf *j = ctx;
+    size_t l = strlen(line);
+    if (j->full) return;
+    if (j->used + l + 2 > j->n) { j->full = 1; return; }   /* (a line that does not fit ends what is kept: no gaps) */
+    memcpy(j->out + j->used, line, l);
+    j->used += l;
+    j->out[j->used++] = '\n';
+    j->out[j->used] = 0;
+    j->lines++;
+}
+
+int rh_journal_lines(const char *const *argv, char *out, size_t n)
+{
+    char why[300];
+    jlbuf j = { out, n, 0, 0, 0 };
+    if (!argv || !argv[0] || !out || !n) return -1;
+    out[0] = 0;
+    if (run_journal(argv, jl_line, &j, RH_JOURNAL_SECS, why, sizeof why) != 1) { out[0] = 0; return -1; }
+    return j.lines;
+}
+
 /* ---- pstore folders ---- */
 
 static int list_pstore(rh_report *r, const char *dir, int var, int depth, const char *rel)
@@ -555,11 +646,11 @@ void rh_collect(rh_report *r, int nboots)
     /* 2. the shutdown lines of every start-up, in one query (fields matched by journalctl itself: no pattern search) */
     {
         char since[48];
-        const char *argv[24];
+        const char *argv[40];
         int a = 0;
         long long oldest = r->boot[0].first_us;
         argv[a++] = "journalctl"; argv[a++] = "-o"; argv[a++] = "json"; argv[a++] = "--no-pager"; argv[a++] = "-q";
-        argv[a++] = "--output-fields=MESSAGE,MESSAGE_ID,UNIT";
+        argv[a++] = "--output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT";
         if (oldest > 0) { snprintf(since, sizeof since, "--since=@%lld", oldest / 1000000 - 1); argv[a++] = since; }
         argv[a++] = "MESSAGE_ID=" ID_LOGIND_SHUTDOWN; argv[a++] = "+";
         argv[a++] = "MESSAGE_ID=" ID_JOURNAL_STOP; argv[a++] = "+";
@@ -567,10 +658,21 @@ void rh_collect(rh_report *r, int nboots)
         argv[a++] = "MESSAGE_ID=" ID_UNIT_STARTED;
         argv[a++] = "UNIT=shutdown.target"; argv[a++] = "UNIT=reboot.target"; argv[a++] = "UNIT=poweroff.target";
         argv[a++] = "UNIT=halt.target"; argv[a++] = "UNIT=kexec.target"; argv[a++] = "UNIT=final.target";
+        argv[a++] = "UNIT=umount.target";
+        /* (4.3) the completion and hang lines, narrowed by journalctl (different fields in one group: both must match); rh_marker
+           checks the same fields again */
+        argv[a++] = "+"; argv[a++] = "MESSAGE_ID=" ID_UNIT_STOPPED; argv[a++] = "JOB_TYPE=stop";
+        argv[a++] = "+"; argv[a++] = "MESSAGE_ID=" ID_UNIT_RESULT; argv[a++] = "UNIT_RESULT=timeout";
         argv[a] = NULL;
         rc = run_journal(argv, marker_line, r, RH_JOURNAL_SECS, why, sizeof why);
         if (rc == 1) {
             r->markers_read = 1;
+            /* (4.3) this PC's habit: did its earlier shutdowns (start-ups -2 .. -6; -1 is the one a Boot Check judges) log a
+               completion line? Then a request with nothing after it is a shutdown that did not finish */
+            for (i = 0; i < r->nboot; i++) {
+                const rh_boot *b = &r->boot[i];
+                if (b->index <= -2 && b->index >= -6 && b->shut_kind && completion_us(b) > 0) r->habit_completion = 1;
+            }
             if (why[0]) {
                 char b[300];
                 snprintf(b, sizeof b, "The shutdown lines may be incomplete (%s), so a start-up may show \"Ended abruptly\" "
@@ -657,7 +759,7 @@ static int end_color(int end)
 {
     switch (end) {
     case RH_RESTART: case RH_POWEROFF: case RH_HALT: case RH_KEXEC: case RH_CLEAN: return C_GREEN;
-    case RH_BEGAN: case RH_ABRUPT: return C_ORANGE;
+    case RH_BEGAN: case RH_ABRUPT: case RH_UNFINISHED: return C_ORANGE;
     case RH_RUNNING: return C_VALUE;
     default: return C_GRAY;
     }
@@ -668,7 +770,7 @@ void rh_render(srs_out *o, const rh_report *r)
     static const int tabs[] = { 130, 260, 460, 560, 760 };
     static const char *const head[] = { "Started", "Ended", "How it ended", "Reset reason", "Machine checks", "pstore" };
     char b[700];
-    int i, clean = 0, abrupt = 0, unknown = 0, began = 0, faults = 0, reasons = 0, mce_boots = 0, kernel_any = 0;
+    int i, clean = 0, abrupt = 0, unknown = 0, began = 0, unfinished = 0, faults = 0, reasons = 0, mce_boots = 0, kernel_any = 0;
     so_head(o, "Reset history - why did my PC restart?");
     if (!r->ok) {
         snprintf(b, sizeof b, "Not read: %s", r->why[0] ? r->why : "the systemd journal could not be read");
@@ -682,6 +784,7 @@ void rh_render(srs_out *o, const rh_report *r)
         case RH_RESTART: case RH_POWEROFF: case RH_HALT: case RH_KEXEC: case RH_CLEAN: clean++; break;
         case RH_ABRUPT: abrupt++; break;
         case RH_BEGAN: began++; break;
+        case RH_UNFINISHED: unfinished++; break;
         case RH_UNKNOWN: unknown++; break;
         default: break;
         }
@@ -694,8 +797,9 @@ void rh_render(srs_out *o, const rh_report *r)
     so_kv(o, "Start-ups shown", C_VALUE, b);
     snprintf(b, sizeof b, "%d clean, %d ended abruptly", clean, abrupt);
     if (began) snprintf(b + strlen(b), sizeof b - strlen(b), ", %d where the log ran on after a shutdown began", began);
+    if (unfinished) snprintf(b + strlen(b), sizeof b - strlen(b), ", %d where a shutdown did not finish", unfinished);
     if (unknown) snprintf(b + strlen(b), sizeof b - strlen(b), ", %d not known", unknown);
-    so_kv(o, "How they ended", abrupt || began ? C_ORANGE : C_VALUE, b);
+    so_kv(o, "How they ended", abrupt || began || unfinished ? C_ORANGE : C_VALUE, b);
     if (!kernel_any) so_kv(o, "Reset reasons", C_GRAY, "not known (no kernel lines could be read)");
     else if (!reasons) so_kv(o, "Reset reasons", C_GRAY, "none logged (only AMD Ryzen PCs log one, with Linux 6.16 or newer)");
     else if (!faults) so_kv(o, "Reset reasons", C_GREEN, "none of the logged ones points at a fault");
@@ -718,7 +822,7 @@ void rh_render(srs_out *o, const rh_report *r)
     so_row(o, 6, head, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = 0; i < r->nboot; i++) {
         const rh_boot *x = &r->boot[i], *nx = i > 0 ? &r->boot[i - 1] : NULL;   /* the start-up after this one logged its reset reason */
-        char st[32], en[32], rs[40], mc[80], ps[40];
+        char st[32], en[32], rs[40], mc[80], ps[40], how[200];
         const char *cells[6];
         int rcol = C_GRAY;
         when(x->first_us, st, sizeof st);
@@ -731,7 +835,15 @@ void rh_render(srs_out *o, const rh_report *r)
         mce_cell(x, mc, sizeof mc);
         if (x->pstore) snprintf(ps, sizeof ps, "%d record%s", x->pstore, x->pstore == 1 ? "" : "s");
         else snprintf(ps, sizeof ps, "%s", r->pstore_sys == -1 ? "needs root" : "none");
-        cells[0] = st; cells[1] = en; cells[2] = rh_end_words(x->end); cells[3] = rs; cells[4] = mc; cells[5] = ps;
+        /* (4.3) the unit a shutdown that did not finish waited for; a clean end with no completion line is less certain */
+        if (x->end == RH_UNFINISHED && x->hang_unit[0])
+            snprintf(how, sizeof how, "%s (waiting for %s)", rh_end_words(x->end), x->hang_unit);
+        else if (x->end >= RH_RESTART && x->end <= RH_CLEAN && !x->certain && x->hang_unit[0])
+            snprintf(how, sizeof how, "%s (no 'finished' line logged; a stop job timed out: %s)", rh_end_words(x->end), x->hang_unit);
+        else if (x->end >= RH_RESTART && x->end <= RH_CLEAN && !x->certain)
+            snprintf(how, sizeof how, "%s (no 'finished' line logged)", rh_end_words(x->end));
+        else snprintf(how, sizeof how, "%s", rh_end_words(x->end));
+        cells[0] = st; cells[1] = en; cells[2] = how; cells[3] = rs; cells[4] = mc; cells[5] = ps;
         so_row(o, 6, cells, (const int[]){ C_VALUE, C_VALUE, end_color(x->end), rcol,
                                            x->mce_other ? C_RED : x->mce_corr ? C_ORANGE : C_VALUE, x->pstore ? C_ORANGE : C_GRAY });
         if (nx && nx->fch_have) {
@@ -767,7 +879,15 @@ void rh_render(srs_out *o, const rh_report *r)
     so_b(o, C_LABEL, "How to read this");
     so_par(o);
     so_note(o, "Clean restart, power off or shutdown: the PC logged that it was shutting down (systemd-logind's \"System is rebooting.\" or "
-               "\"System is powering down.\", systemd's shutdown targets, or the journal's own \"Journal stopped\").");
+               "\"System is powering down.\", systemd's shutdown targets, or the journal's own \"Journal stopped\"), and then that it "
+               "finished: a disk unmounted or swap turned off after it, a final shutdown target reached, or the journal stopped. "
+               "\"(no 'finished' line logged)\" means the shutdown was logged but nothing after it: many PCs log at a level that leaves "
+               "those lines out, so it is still counted as clean. On such a PC a service whose stop timed out is shown too (\"a stop job "
+               "timed out\"): its timeout is logged, but a good unmount after it may not be.");
+    so_note(o, "Shutdown started but did not finish: on a PC whose earlier shutdowns logged those finishing lines, this one logged "
+               "that it was shutting down and then none: a service it was stopping timed out (\"waiting for\" names it), or nothing "
+               "at all came after the request (the system froze while shutting down). What ended it after that is not in the log "
+               "(often the power button or the reset button).");
     so_note(o, "Ended abruptly: the log just stops - nothing logged a shutdown. With no reset reason, or one that names no fault, this usually "
                "means the power was cut (a tripped breaker, a power supply problem) or a hard hang that the reset button or a watchdog ended. "
                "SRS cannot tell these apart.");

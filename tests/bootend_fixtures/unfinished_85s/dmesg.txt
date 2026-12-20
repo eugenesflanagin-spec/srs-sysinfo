@@ -1,0 +1,4 @@
+[    0.000000] Linux version 7.4.0-made-up (builder@MYPC) #1 SMP PREEMPT_DYNAMIC
+[    0.091234] x86/amd: Previous system reset reason [0x01100800]: software wrote 0xE to reset control register 0xCF9
+[    0.091234] x86/amd: Previous system reset reason [0x01100800]: system failed to boot before failed boot timer expired
+[    0.250000] pci 0000:03:00.0: [1002:7550] type 00 class 0x030000 PCIe Legacy Endpoint
