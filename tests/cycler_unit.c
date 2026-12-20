@@ -1312,6 +1312,21 @@ static void t_cycler_irq_note(void)
         CHECK(cc_resume(why_buf, sizeof why_buf) == 0 && run_to_end(&rs, 20), "Resume of that record runs to the end");
         CHECK(!strcmp(rs.row[0].irq_note, want), "after Resume the row still has its note");
         CHECK(cc_record_get(&rs, NULL, NULL) == 1 && !strcmp(rs.row[0].irq_note, want), "  ... and so has the record Resume wrote");
+        {   /* a redacted report (the [core-cycler] item with redaction on): a device named after its MAC keeps the maker's half */
+            int was = srs_redact;
+            snprintf(rs.row[0].irq_note, sizeof rs.row[0].irq_note, "core 3 also handled most of the enx001122334455 interrupts "
+                     "during this test (41,000) - results on this core can be a little lower");
+            srs_redact = 1;
+            rrep = render(&rs, &c);
+            CHECK(rrep && strstr(under_row(rrep, 3), "most of the enx001122XXXXXX interrupts") && !strstr(rrep, "334455"),
+                  "redaction on: the note's enx<MAC> device shows only the maker's half");
+            free(rrep);
+            srs_redact = 0;
+            rrep = render(&rs, &c);
+            CHECK(rrep && strstr(under_row(rrep, 3), "most of the enx001122334455 interrupts"), "redaction off: the device's full name");
+            free(rrep);
+            srs_redact = was;
+        }
         /* a record from before 4.3: the key renamed away */
         free(t);
         t = slurp(path);

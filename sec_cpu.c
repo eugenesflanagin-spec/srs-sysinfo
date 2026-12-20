@@ -266,26 +266,13 @@ static void s_x3d(srs_out *o)
    between the pairs, so it would pass "enx001122334455" as it is (4.3 Task 23) */
 typedef struct { srs_out out; srs_out *to; } irqmap_red;
 
-static void irqmap_mask_mac_names(char *s)
-{
-    size_t i, k, l = strlen(s);
-    for (i = 0; i + 15 <= l; i++) {
-        if (strncmp(s + i, "enx", 3) && strncmp(s + i, "wlx", 3)) continue;
-        if (i && isalnum((unsigned char)s[i - 1])) continue;
-        for (k = 3; k < 15 && isxdigit((unsigned char)s[i + k]); k++) {}
-        if (k < 15 || (i + 15 < l && isalnum((unsigned char)s[i + 15]))) continue;
-        memset(s + i + 9, 'X', 6);
-        i += 14;
-    }
-}
-
 static void irqmap_text(srs_out *o, int c, int b, int m, const char *s)
 {
     srs_out *to = ((irqmap_red *)o->ctx)->to;
     char *own;
     if (!srs_redact || !s || !*s) { to->text(to, c, b, m, s ? s : ""); return; }
     if (!(own = strdup(s))) { to->text(to, c, b, m, "[hidden: out of memory while hiding identifiers]"); return; }
-    irqmap_mask_mac_names(own);
+    irq_mask_mac_names(own);
     if (b) so_b(to, c, own);          /* so_*: the redaction, and never the unchecked text when it runs out of memory */
     else if (m) so_m(to, c, own);
     else so_t(to, c, own);

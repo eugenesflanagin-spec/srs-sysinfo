@@ -1441,8 +1441,11 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         so_row(o, 8, (const char *const[]){ cc[0], cc[1], cc[2], cc[3], cc[4], cc[5], cc[6], cc[7] },
                (const int[]){ C_VALUE, C_GRAY, C_GRAY, col, col == C_RED ? C_RED : C_GRAY, r->mce ? C_RED : C_BLACK, C_TEAL, C_BLACK });
         if (r->irq_note[0]) {   /* 4.3 Task 29: the row's interrupt note (this run or its record) */
+            char note[sizeof r->irq_note];
+            snprintf(note, sizeof note, "%s", r->irq_note);
+            if (srs_redact) irq_mask_mac_names(note);   /* a device named after its MAC (so_t's own rule wants ':' or '-') */
             so_t(o, C_GRAY, "        Interrupts: ");
-            so_t(o, C_GRAY, r->irq_note);
+            so_t(o, C_GRAY, note);
             so_par(o);
         }
     }
