@@ -1693,6 +1693,15 @@ static void t_cpk_irq_note(void)
     CHECK(strstr(u, "core 1 also handled most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower"),
           "t_cpk_irq_note: the note is a line under Core 1's line in the report (the CLI prints it, the saved file has it)");
     if (!strstr(u, "core 1 also")) printf("%s\n", rep ? rep : "(no report)");
+    {   /* a network device named after its MAC address keeps only the maker's half in the printed / saved result */
+        cpk_status m = st;
+        char *mr;
+        if (m.nirq > 0) snprintf(m.irq[0].text, sizeof m.irq[0].text, "core 1 also handled most of the enx001122334455 interrupts during this test (41,000)");
+        mr = cpk_report_text(&m);
+        CHECK(m.nirq > 0 && mr && strstr(mr, "most of the enx001122XXXXXX interrupts") && !strstr(mr, "334455"),
+              "t_cpk_irq_note: a MAC-named network device is masked in the report text (enx001122XXXXXX)");
+        free(mr);
+    }
     CHECK(!strstr(st.warn, "interrupt") && !strstr(st.status, "interrupt"), "t_cpk_irq_note: never in the warning or the status line");
     rc_hot = cpk_result(&st, res_hot, sizeof res_hot, "\n", NULL);
     CHECK(!strstr(res_hot, "interrupt"), "t_cpk_irq_note: never in the result words");

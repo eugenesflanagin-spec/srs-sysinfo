@@ -743,12 +743,12 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
         double o;
         if (w && sscanf(w, "another program is using %lf", &o) == 1)
             addf(out, n, "\nAnother program used %.0f %% of the CPU during this check, so these numbers are lower than they should be. Run it again when the PC is idle.", o);
-        else if (st->busy_prog[0] && st->busy_core_pct > 100.5)   /* a program with several busy threads: cores, not "one core 180 %" */
+        else if (st->busy_prog[0] && st->busy_core_pct >= 106)   /* a program with several busy threads: cores, not "one core 180 %" (106 % and up prints 1.1 or more) */
             addf(out, n, "\n%.15s kept %.1f cores busy during this check, so these numbers are lower than they should be. Run it again when the PC is idle.",
                  st->busy_prog, st->busy_core_pct / 100.0);
         else if (st->busy_prog[0] && st->busy_core_pct >= BUSY_CORE_WARN_PCT)
             addf(out, n, "\n%.15s kept one core %.0f %% busy during this check, so these numbers are lower than they should be. Run it again when the PC is idle.",
-                 st->busy_prog, st->busy_core_pct);
+                 st->busy_prog, st->busy_core_pct > 100 ? 100.0 : st->busy_core_pct);
     }
 }
 

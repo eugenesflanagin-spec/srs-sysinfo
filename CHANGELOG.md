@@ -160,7 +160,7 @@ here" on every PC. If you see something wrong, please report it on GitHub (issue
   the core's **Details** in the Checks tab. In the Core Cycler it stays with its core in the saved run, so Resume,
   another SRS window and the Core Cycler report item show it too, and in the tab it is the row's tooltip. With
   identifiers hidden, a network device named after its MAC address (`enx...`, `wlx...`) keeps only the maker's half, here
-  and in Where Interrupts Land.
+  and in Where Interrupts Land; the CPU checks' printed, copied and saved result always masks it.
 - **X3D V-Cache** (item `[x3d]`, a new tab of the Processor page after Processors): how many CCDs the CPU has, the cores
   and the L3 of each, which CCD has the stacked 3D V-Cache, and the kernel's cache preference switch (`amd_x3d_mode`)
   with what it means - including that it has no effect on a one-CCD chip, and the BIOS hint ("set CPPC Dynamic Preferred

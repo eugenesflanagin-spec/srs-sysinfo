@@ -843,6 +843,20 @@ grep -qF "amiberry kept one core 58 % busy during this check, so these numbers a
 grep -qF "another program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower" "$TMP/s4" \
     && ok "  ... and the warning line has busy_warning's words" || bad "the warning line: $(grep '^checks warn' "$TMP/s4")"
 grep -q "Another program used" "$TMP/s4" && bad "  ... the total's sentence too (3 % is under 10 %)" || ok "  ... and no total sentence (3 % is under 10 %)"
+rm -f "$REC"
+gui ckmulti "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_OTHER_PCT=3 SRS_TEST_BUSY_PROC="$HERE/busy_fixtures/multi"
+sect "$TMP/gui-ckmulti.log" 1 >"$TMP/s5"
+grep -qF "amiberry kept 1.8 cores busy during this check, so these numbers are lower than they should be. Run it again when the PC is idle." "$TMP/s5" \
+    && ok "(4.3) a program with several busy threads reads in cores: amiberry kept 1.8 cores busy (181 % of one core)" || bad "the several-cores sentence: $(grep '^checks \(result\|warn\)' "$TMP/s5")"
+grep -q "kept one core" "$TMP/s5" && bad "  ... 'one core 181 %' is shown too" || ok "  ... and never 'kept one core 181 % busy'"
 
 echo "== (release, owner 2026-12-10) Checks on a made-up 8-core CPU: all 8 result rows show; a taller window gives a taller table"
 R8=$TMP/sysfs8

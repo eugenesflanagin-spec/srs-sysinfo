@@ -1336,6 +1336,18 @@ const char *cpk_mce_line(const cpk_status *st)
 }
 
 /* (n5) the run's machine-check line, then the start of the closing notes: "\n<line>\n" or "\n" */
+/* the interrupt note under a core's line of the printed, copied and saved result. That text has no "hide identifiers"
+   switch of its own (the command prints it as it is), so a network device named after its MAC address (enx..., wlx...)
+   always keeps only the maker's half here */
+static void irq_note_line(FILE *f, const char *note)
+{
+    char b[CPK_IRQ_NOTE_LEN + 8];
+    if (!note || !note[0]) return;
+    snprintf(b, sizeof b, "%s", note);
+    irq_mask_mac_names(b);
+    fprintf(f, "          Interrupts: %s\n", b);
+}
+
 static void mce_line_file(FILE *f, const cpk_status *st)
 {
     const char *l = cpk_mce_line(st);
@@ -1379,7 +1391,7 @@ static char *stretch_report_text(const cpk_status *st)
         fprintf(f, "Core %d: %s\n          effective %s, requested %s, timed chain %s; machine checks %s%s%s%s\n", r[i].core, w, eff, req, wk, mc,
                 r[i].mce_boundary ? " (some around the step boundary)" : "", r[i].wrong ? "; WRONG RESULT or not responding" : "",
                 r[i].stopped_early ? "; stopped early (a partial step)" : "");
-        if (cpk_irq_note(st, r[i].core)[0]) fprintf(f, "          Interrupts: %s\n", cpk_irq_note(st, r[i].core));   /* 4.3 Task 29 */
+        irq_note_line(f, cpk_irq_note(st, r[i].core));   /* 4.3 Task 29 */
     }
     if (!nr) fputs("(no rows)\n", f);
     mce_line_file(f, st);
@@ -1410,7 +1422,7 @@ static char *vf_report_text(const cpk_status *st)
     for (i = 0; i < nv; i++) {
         cpk_vf_words(&v[i], w, sizeof w);
         fprintf(f, "%s\n", w);
-        if (cpk_irq_note(st, v[i].core)[0]) fprintf(f, "          Interrupts: %s\n", cpk_irq_note(st, v[i].core));   /* 4.3 Task 29 */
+        irq_note_line(f, cpk_irq_note(st, v[i].core));   /* 4.3 Task 29 */
     }
     mce_line_file(f, st);
     fputs("Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
