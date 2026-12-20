@@ -8,7 +8,8 @@
  *      the user and starts again with asked = 1, which skips this step. Ask is never turned into a refusal.
  * The lock is held for the whole check and let go by the runner itself when the check ends (done, Stop, a wrong result,
  * a load that stopped responding). A live CPU setting session (chain D, cpu-write.lock) does not block a check. Another
- * program loading the CPU is only a warning in the status.
+ * program loading the CPU is only a warning in the status: other programs' total use (CPK_OTHER_WARN_PCT), or else one program
+ * that kept a core busy over the whole check (BUSY_CORE_WARN_PCT, 4.3).
  *
  * Boost by core count: cores are loaded in CPPC preferred order (amd_pstate rank, ties by core number), 1 .. N busy cores,
  * one pinned thread per core (its first thread), the checked Integer load (CL_INT) through A's ctest_run, secs per step
@@ -31,7 +32,8 @@
  * are kept as they are; "eff_history" holds the last CPK_HISTORY Efficiency runs, newest first) and, on Save, ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt.
  *
  * Test hooks (SRS_TESTING=1 only): SRS_TEST_CPUSEE_SECS=k (k seconds per step, a decimal), SRS_TEST_CPUSEE_OTHER_PCT=n
- * (another program's CPU use, instead of /proc/stat), and A's ctest hooks (SRS_TEST_CYCLER_FAULT=int, ...). The topology
+ * (another program's CPU use, instead of /proc/stat), SRS_TEST_BUSY_PROC=<abs dir> (busy.c's made-up /proc for the one busy
+ * program, 4.3; with SRS_TESTING=1 and no such hook busy.c reads nothing and a check has no busy window), and A's ctest hooks (SRS_TEST_CYCLER_FAULT=int, ...). The topology
  * comes from SRS_TEST_SYSFS_ROOT (as cpu_topo.c), the PM table from SRS_RSMU_DIR (cpm_report_dir), the kernel log from
  * SRS_TEST_CPUSEE_KMSG (mce_monitor.c).
  *
@@ -39,6 +41,7 @@
 #ifndef SRS_CPU_CHECKS_H
 #define SRS_CPU_CHECKS_H
 
+#include "busy.h"
 #include "cpu_mon.h"
 #include "cpu_topo.h"
 
@@ -111,15 +114,33 @@ typedef struct {
 typedef struct { double secs, passes, joules, per_joule, avg_w, avg_mhz; long long when; char co_line[300];
                  double lim_ppt, lim_tdc, lim_edc, lim_thm; int mce, nsamp, clk_src, basis_open; double covered_s; char why[200]; } cpk_eff_run;
 
+/* warn joins the check's own note (200), the machine-check words (240), one busy program's words (200) and another program's
+   total use (300: with "the result could not be saved (...)" twice) with "; " between them: never cut (4.3 Task 17) */
+#define CPK_WARN_LEN (200 + 240 + 200 + 300 + 8)
+#define CPK_IRQ_NOTES 32            /* 4.3 Task 29: cores with an interrupt note kept per check */
+#define CPK_IRQ_NOTE_LEN 240        /* one note: irq_core_note's sentence (about 150 characters) and "(CPU N)" */
+typedef struct { int core; char text[CPK_IRQ_NOTE_LEN]; } cpk_irq;   /* 4.3 Task 29: one core's interrupt note */
 typedef struct {
     int running, kind, step, nsteps; double step_left_s;
-    char status[200], warn[160]; int stopped, wrong; char end_why[200];
+    char status[200], warn[CPK_WARN_LEN]; int stopped, wrong; char end_why[200];
     int npts; const cpk_point *pts;           /* valid until the next cpk_tick (and kept after the check ends, until the
                                                  next cpk_start) */
     /* task 8: Efficiency. passes: whole passes of the fixed workload (all threads); eff_rc / eff: cpk_eff's answer, set when the
        check ends (0 = a score; -1 = no power; -2 = the run was not complete: stopped, wrong result, did not run; -3 = not run) */
     double passes; int eff_rc; cpk_eff_run eff;
     char live_note[600];   /* 4.0 chain D: the live CPU settings the check had (live_note.h), sampled on the runner thread at its start and end; "" = none */
+    /* 4.3 Task 17: when the total warning did not fire, the one other program that kept at least BUSY_CORE_WARN_PCT of a core busy
+       over the whole check (its name as the kernel keeps it, up to 15 characters; "" = none) and that %; set when the check ends,
+       with its sentence in warn */
+    char busy_prog[16]; double busy_core_pct;
+    /* 4.3 Task 20: Efficiency's "work per joule" row with its vs last / vs best (bench_cmp.h), worked out once when the check
+       ends: a small text table and its note lines, as the report shows them ("" = no score, or not an Efficiency check) */
+    char eff_cmp[900];
+    /* 4.3 Task 29: the interrupt note of a core (irq_map.h's irq_core_note over the step that loaded that core alone: Clock
+       stretch, V/F's one-core steps), at most CPK_IRQ_NOTES cores; the first note a core gets is kept. Informational only:
+       never in warn, status, cpk_result, a verdict or the record. Read it with cpk_irq_note */
+    int nirq;
+    cpk_irq irq[CPK_IRQ_NOTES];
 } cpk_status;
 
 #define CPK_ASK (-2)
@@ -219,6 +240,10 @@ char *cpk_report_text(const cpk_status *st);
    or there are no readings */
 const char *cpk_mce_line(const cpk_status *st);
 int   cpk_save(const cpk_status *st, char *path, size_t pn);
+/* 4.3 Task 29: Core <core>'s interrupt note ("core 3 also handled most of the NVMe interrupts during this test (41,000) - results on
+   this core can be a little lower"), "" = none. The report prints it as "Interrupts: ..." under the core's line; the Checks tab
+   adds it to the core's Details */
+const char *cpk_irq_note(const cpk_status *st, int core);
 
 /* review M-9: memory of one check's points. A point is ~11 KB, so one check keeps at most CPK_MAX_POINTS of them: past that, each step keeps
    every stride-th sample and FOLDS the others into the kept one before it (cpk_fold_point: machine-check counts add up, a wrong result,
@@ -254,6 +279,18 @@ double cpk_other_share(double d_busy, double d_total, double d_self, double d_sr
 typedef struct { double v[CPK_OTHER_WINDOW]; int n, i; } cpk_other_win;
 double cpk_other_push(cpk_other_win *w, double pct);   /* adds a reading (< 0 = none, not added); the median of the last CPK_OTHER_WINDOW
                                                           once there are that many, else -1 */
+/* 4.3 Task 17: ONE busy program over the whole check (busy.c; not busy_begin / busy_end, the benchmarks' one run at a time, so a
+   check and a benchmark never end each other's measurement). busy_win_begin: one /proc scan now (NULL = out of memory);
+   busy_win_end: one scan, the busiest other program and its one-core % over the window into r (valid; warn 2 when one program
+   kept at least BUSY_CORE_WARN_PCT of a core; total_pct 0: the check has its own total; not valid under 1 s), frees w (NULL is
+   fine), r->valid.
+   The test hook is busy.c's (SRS_TESTING=1 and an absolute SRS_TEST_BUSY_PROC: begin/ + end/, wall_s) */
+typedef struct busy_win busy_win;
+busy_win *busy_win_begin(void);
+int busy_win_end(busy_win *w, busy_result *r);
+/* 4.3 Task 36 fix round 1 (busy.c): Efficiency's own run conditions, taken at its start (rc_capture(NULL); under SRS_TESTING=1
+   only from a made-up SRS_TEST_SYSFS_ROOT), so its saved row never carries a benchmark's earlier copy */
+void busy_cond_capture(void);
 
 /* C's own pinned worker (only for what ctest_run cannot do: the timed chain, the pass count) */
 enum { CPK_WORK_INT, CPK_WORK_SPIN };

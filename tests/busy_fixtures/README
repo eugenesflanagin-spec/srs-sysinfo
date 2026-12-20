@@ -1,0 +1,43 @@
+Made-up /proc trees for tests/busy_unit.c (the busy-PC sampler, busy.c). Nothing here comes from a real PC.
+
+proc-a  the start of a run: 16 CPUs in stat, uptime 1000 s (run start = 100000 ticks at 100 ticks a second).
+proc-b  the end of the same run, 10 s later. Between them:
+        amiberry (pid 700) gains 580 ticks = 58 % of one core over 10 s (3.625 % of the 16 CPUs);
+        late-start (740) started during the run (start 100500 > 100000) and has 100 ticks = 10 % of one core;
+        missed-begin (750) is older than the run but was not in proc-a, so it counts 0 (its lifetime ticks are not this
+        run's); gone-soon (730) has ended;
+        a kernel thread (kworker, 15) gains 300 ticks: never named as a program, but kernel time is in a CPU run's
+        /proc/stat share (the CPU checks' method);
+        this process's family gains 1190: self (pid 500 "sysreport-searc") 800, its cutime/cstime 200 (a child it
+        reaped during the run), its child 501 40, and 503, a child started during the run (listed in
+        self/task/505/children: started by another thread) 150; srs-gui (600) gains 100;
+        stat's busy time grows by all of these, 2270 ticks of 16000, so the others' share from stat is
+        (2270 - 1190 - 100) / 16000 = 6.125 % (amiberry + late-start + the kworker).
+        Every pid 2 / ppid 2 / PF_KTHREAD process, self, its descendants (501, 502, 503) and the SRS programs
+        (srs-gui, srs-burnerd, srs-root, srs-memtest*, another sysreport-search) are never "another program";
+        srs-guix (720) only looks like one and does count. 710's name "a) b (c" tests the last-")" rule, 711's
+        name holds a newline.
+proc-c  only the family, after proc-b: 503 ended and was reaped (its 150 + 20 more ticks are now in self's
+        cutime/cstime), so the family's ticks grow by 20, not 170 (a reaped child is never counted twice).
+run     the SRS_TEST_BUSY_PROC test hook layout: begin -> proc-a, end -> proc-b, wall_s = 10 (seconds). Any run under it:
+        valid, warn 2, amiberry 58 % of one core (3.625 % of the whole CPU); total 6.125 % (CPU run) or 4.25 % (IO run).
+short   the same trees as run, but wall_s = 0.5: a CPU check's busy window (busy_win, tests/cpu_checks_unit.c) under 1 s
+        is no result, so no warning, although amiberry's 580 ticks would read as 1160 % of one core.
+quiet   a run on a quiet PC, in the same begin/ + end/ + wall_s (10 s) layout (tests/busy-bench-test.sh): 4 CPUs; only
+        this process (pid 500, 500 ticks) and systemd (pid 1, no ticks) run, and stat's busy time grows by exactly this
+        process's 500 ticks of 4000. Any run under it: valid, warn 0, total 0 %, no busiest other program ("").
+history made-up Benchmark History files (bench-history.tsv, ten tab columns) for bench_mem_usual (Task 18, Cache &
+        Memory "much lower than your usual"). mixed.tsv: six good Cache & Memory lines at 6000 MT/s, MB unit 1000000 -
+        the oldest (write and copy 99000 MB/s) is outside the newest 5, whose medians are write 60000, copy 82000 MB/s
+        (60 and 82 GB/s); one of the 5 is just under both busy rules (9 % of the CPU, 49 % of one core). Between them,
+        lines that must never count, each with write and copy 1000 so a wrong one moves the median: busy (10 % of the
+        CPU; 50 % of one core), STOPPED, partial, write not measured (0), memory speed "-" and "6000x", another test
+        (latency), a result with no RAM part, a broken 3-column line and a 5-column line from before 4.3. Also three
+        4800 MT/s lines (medians 41000 / 51000) and three MiB lines (mb_bytes 1048576, medians 57220 / 78200 MiB/s).
+        two.tsv: only two good lines (too few for a usual).
+        settings.tsv (fix round 1): four 6000 MT/s lines with the default bandwidth settings (one only longer:
+        seconds=2.0), write 60000-63000 and copy 80000-83000 MB/s, so the even-count median is 61.5 / 81.5 GB/s; three
+        mw=stream lines (medians 31 / 41); and lines that must never count, each moving the median if counted: threads=8,
+        code=SSE2, mem=4096MiB, RAM-NOT-VALID, and damaged values inf, nan and 1e300.
+
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

@@ -620,6 +620,7 @@ typedef struct {
     char pcis[GPUBURN_MAXDEV * 17];   /* every device of the run (F16) */
     char rocm[600];                   /* 4.0: ROCm (HIP and OpenCL) on RDNA4: the user's choice, as the report says it ("" = not that pair) */
     int rc;
+    bench_cmp cmp;                    /* 4.3 Task 20: vs last / vs best (a PASS only) */
 } bx;
 
 static void fmt_temp(char *b, size_t n, double t) { if (t < 0) snprintf(b, n, "not available"); else snprintf(b, n, "%.0f °C", t); }
@@ -640,6 +641,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
     static const int tabs[] = { 200, 330, 450, 580 }, tabs2[] = { 210 };
     int i;
     so_siv_header(o, "GPU Burnin - VRAM pattern (video memory filled with patterns, read back and compared)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 4);
     so_row(o, 5, (const char *const[]){ "GPU", "Result", "Wrong values", "Parts checked", "Bandwidth" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
@@ -708,6 +710,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
     so_note(o, "Graphics memory checks its data on the wire and re-sends what arrived wrong, without an error. Memory clocked too "
                "fast can therefore pass with 0 wrong values and only get slower: compare the bandwidth between memory clocks, on the "
                "same SRS build and GPU driver.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -718,6 +721,7 @@ static void gburn_render(srs_out *o, void *ctx)
     int i;
     if (x->c.load == GPUBURN_LOAD_VRAM) { gburn_render_vram(o, x); return; }
     so_siv_header(o, "GPU Burnin (matrix multiplication stress test with a compute-error count)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 4);
     so_row(o, 5, (const char *const[]){ "GPU", "Result", "Errors found", "Multiplications", "Average speed" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
@@ -779,6 +783,7 @@ static void gburn_render(srs_out *o, void *ctx)
                "temperature, a weak power supply or a faulty card or memory.");
     so_note(o, "GFLOPS = billions of floating-point operations per second. Compare speeds only between alike SRS builds and the same "
                "GPU driver version.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -936,6 +941,8 @@ again:
     if (!w || !run || !x) { free(w); free(run); free(x); if (why) snprintf(why, wn, "out of memory"); gpu_release(); return -1; }
     pthread_mutex_init(&run->mu, NULL);
     run->c = c;
+    busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     run->t0 = now_s();
     run->deadline = run->t0 + c.seconds;
     for (i = 0; i < nw; i++) {
@@ -1130,7 +1137,6 @@ again:
         }
         if (v != 1) x->outside[0] = 0;
     }
-    bench_save_render("gpuburn", gburn_render, x, o);
     {
         char params[400], res[500];
         long errs = 0, its = 0;
@@ -1150,6 +1156,16 @@ again:
         snprintf(res, sizeof res, "%s %ld errors, %ld multiplications, %.0f GFLOPS%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" : rc == 1 ? "STOPPED" : x->noverdict[0] ? "NO VERDICT" : "ENDED EARLY",
                  errs, its, gf, x->abort_msg[0] ? "; " : "", x->abort_msg);
         }
+        /* 4.3: D-20's rows, a PASS only (a stress test: a run with errors, stopped, ended early or without a verdict is no
+           speed result): "GFLOPS" (the compute load, all its devices together) or "VRAM bandwidth" (GB/s, the probe's
+           median; "not measured" = no row), higher is better */
+        if (rc == 0 && !x->outside[0] && !x->noverdict[0]) {
+            if (c.load == GPUBURN_LOAD_VRAM)   /* (no probe: bw -1, "not measured" - not in the table) */
+                bench_cmp_add(&x->cmp, "VRAM bandwidth", "Video memory bandwidth (copy probe, median)", x->s.dev[0].bw, BENCH_HIGHER, "%.1f GB/s", x->s.dev[0].bw);
+            else bench_cmp_add(&x->cmp, "GFLOPS", nw > 1 ? "Compute speed, all GPUs together" : "Compute speed", gf, BENCH_HIGHER, "%.0f GFLOPS", gf);
+        }
+        bench_cmp_run(&x->cmp, "gpuburn", params, rc == 0 && !x->outside[0] && !x->noverdict[0]);   /* a PASS only */
+        bench_save_render("gpuburn", gburn_render, x, o);
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }
         if (nostartmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", nostartmsg); }
         if (rocmmsg[0]) {   /* (fix round 6, m-1) a short fixed text: the long report line (it names the card) is in the saved report, never cut here */

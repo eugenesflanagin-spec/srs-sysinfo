@@ -1191,6 +1191,151 @@ static void t_cc_live_note_run(void)
     }
 }
 
+/* ---- 4.3 Task 29: the interrupt note under a core's result ---- */
+extern int cc_test_irq_reads;   /* cycler.c: /proc/interrupts snapshots taken */
+
+static int copy_file(const char *from, const char *to)
+{
+    char *t = slurp(from);
+    FILE *f;
+    int ok;
+    if (!t) return -1;
+    f = fopen(to, "w");
+    ok = f && fputs(t, f) >= 0;
+    if (f && fclose(f)) ok = 0;
+    free(t);
+    return ok ? 0 : -1;
+}
+
+/* the line under the table row of Core <core> ("" = none; static buffer) */
+static const char *under_row(const char *rep, int core)
+{
+    static char line[600];
+    char start[16];
+    const char *p = rep, *e;
+    size_t l = (size_t)snprintf(start, sizeof start, "%d ", core);
+    line[0] = 0;
+    while (p && *p) {
+        e = strchr(p, '\n');
+        if (!e) break;
+        if (!strncmp(p, start, l) && strstr(p, "Pass") && strstr(p, "Pass") < e) {
+            const char *n = e + 1, *ne = strchr(n, '\n');
+            size_t k = ne ? (size_t)(ne - n) : strlen(n);
+            if (k >= sizeof line) k = sizeof line - 1;
+            memcpy(line, n, k);
+            line[k] = 0;
+            return line;
+        }
+        p = e + 1;
+    }
+    return line;
+}
+
+/* one run of one core, one load, one thread step: exactly one step. nosmt: a 4-core tree without SMT (Core N = CPU N),
+   else cc_tree's 2 x 2 (core 1 = CPUs 1,3). Its made-up /proc/interrupts (SRS_TEST_PROC_ROOT) is F's note/before; the
+   stand-in step: once the load runs (step_left_s under the step's 1 s, so the "before" snapshot is taken), the "after"
+   file is renamed over it (atomic), so the step's snapshots are exactly that pair. *swapped: the swap happened during
+   the step; *reads: snapshots taken */
+static char *irq_run(const char *after, int nosmt, int core, int threads, cc_status *st, cc_cfg *c, int *swapped, int *reads)
+{
+    char d[300], p[400], q[400], why[200] = "";
+    int i, r0;
+    double t0;
+    cc_tree(0);
+    for (i = 0; nosmt && i < 4; i++) {   /* every CPU its own core */
+        char b[8];
+        snprintf(b, sizeof b, "%d", i);
+        put(b, "/sys/devices/system/cpu/cpu%d/topology/core_id", i);
+        put(b, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", i);
+    }
+    snprintf(d, sizeof d, "%s/irq", root);
+    mkdir(d, 0755);
+    snprintf(p, sizeof p, "%s/proc", d);
+    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/proc/interrupts", d);
+    snprintf(q, sizeof q, "%s/proc/interrupts.after", d);
+    *swapped = 0;
+    if (copy_file("tests/irq_fixtures/note/before", p) || copy_file(after, q)) { printf("  (fixtures missing: run from the source tree)\n"); return NULL; }
+    setenv("SRS_TEST_PROC_ROOT", d, 1);
+    cfg_of(c, L(CL_INT), threads, 1, core, 0);
+    r0 = cc_test_irq_reads;
+    if (cc_start(c, why, sizeof why)) { printf("  (not started: %s)\n", why); unsetenv("SRS_TEST_PROC_ROOT"); return NULL; }
+    t0 = mono();
+    while (cc_tick(st) && mono() - t0 < 20) {
+        if (!*swapped && st->phase == 0 && st->cur_core == core && st->cur_load >= 0 && st->step_left_s < 0.9 && st->step_left_s > 0.2)
+            *swapped = !rename(q, p);
+        nap(0.01);
+    }
+    unsetenv("SRS_TEST_PROC_ROOT");
+    *reads = cc_test_irq_reads - r0;
+    return render(st, c);
+}
+
+static void t_cycler_irq_note(void)
+{
+    static cc_status st;
+    cc_cfg c;
+    char *rep, *quiet;
+    const char *u;
+    int sw = 0, reads = 0;
+    puts("== t_cycler_irq_note");
+    /* the fixture pair: Core 3 (CPU 3) handled 41,000 of the drive's 41,700 interrupts during its step */
+    rep = irq_run("tests/irq_fixtures/note/after-41000", 1, 3, CC_T_ONE, &st, &c, &sw, &reads);
+    CHECK(sw, "the stand-in step swapped /proc/interrupts while the load ran");
+    CHECK(reads == 2, "one /proc/interrupts read before the step and one after (no reads during it)");
+    CHECK(st.nrows == 1 && st.row[0].core == 3 && st.row[0].state == CC_PASS, "the step's result: Core 3 Pass");
+    u = under_row(rep, 3);
+    CHECK(strstr(u, "core 3 also handled most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower"),
+          "the note is the line under Core 3's result");
+    if (rep && !strstr(u, "core 3 also")) printf("%s\n", rep);
+    CHECK(rep && strstr(verdict_of(rep), "every tested core passed") && !strstr(verdict_of(rep), "interrupt"), "the verdict is unchanged (never mentions it)");
+    {   /* the record on the disk (Boot Check and Resume read it) carries no note */
+        cc_status rs;
+        char *rrep;
+        CHECK(cc_record_get(&rs, NULL, NULL) == 1 && rs.row[0].state == CC_PASS, "the record: Core 3 Pass");
+        rrep = render(&rs, &c);
+        CHECK(rrep && !strstr(rrep, "interrupts during this test"), "a record read from the disk draws no note (only this process's own run)");
+        free(rrep);
+    }
+    /* the quiet pair: the same 41,000 spread evenly over 8 queues on 8 CPUs (Core 3 had an eighth): no note */
+    quiet = irq_run("tests/irq_fixtures/note/after-spread8", 1, 3, CC_T_ONE, &st, &c, &sw, &reads);
+    CHECK(sw && reads == 2, "quiet pair: swapped during the step, two reads");
+    CHECK(st.nrows == 1 && st.row[0].state == CC_PASS, "quiet pair: Core 3 Pass");
+    CHECK(quiet && !strstr(quiet, "interrupts during this test") && !under_row(quiet, 3)[0], "quiet pair: no note, nothing under Core 3's row");
+    if (rep && quiet) {   /* the note is the only difference: the rest of the report is byte for byte the same */
+        char *cut = strdup(rep), *n = cut ? strstr(cut, "interrupts during this test") : NULL;
+        if (n) {
+            char *b = n, *e = strchr(n, '\n');
+            while (b > cut && b[-1] != '\n') b--;
+            if (e) memmove(b, e + 1, strlen(e + 1) + 1);
+        }
+        CHECK(cut && n && !strcmp(cut, quiet), "with the note line taken out the report is the quiet one, byte for byte");
+        free(cut);
+    }
+    free(rep);
+    free(quiet);
+    /* a core of two CPUs (cc_tree: core 1 = CPUs 1,3), both threads in one step: each loaded CPU is read before and after;
+       CPU 3 took the drive's interrupts, the note names the row's core (and the CPU) */
+    rep = irq_run("tests/irq_fixtures/note/after-41000", 0, 1, CC_T_BOTH, &st, &c, &sw, &reads);
+    CHECK(sw && reads == 4, "both threads: swapped during the step; one read per loaded CPU before and after (4)");
+    CHECK(st.nrows == 1 && st.row[0].core == 1 && st.row[0].state == CC_PASS, "both threads: Core 1 Pass");
+    CHECK(strstr(under_row(rep, 1), "core 1 (CPU 3) also handled most of the NVMe interrupts during this test (41,000)"),
+          "both threads: the note under Core 1 names the core and its CPU 3");
+    free(rep);
+    /* SRS_TESTING=1 without SRS_TEST_PROC_ROOT: no snapshot at all (the real /proc/interrupts is never read) */
+    {
+        char why[200] = "";
+        int r0;
+        cc_tree(0);
+        cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+        r0 = cc_test_irq_reads;
+        CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 20) && st.row[0].state == CC_PASS, "no hook: the run passes");
+        CHECK(cc_test_irq_reads == r0, "no hook under SRS_TESTING=1: no /proc/interrupts read");
+    }
+    cc_record_clear();
+    cc_untree();
+}
+
 static void t_cc_verdict_color(void)
 {
     static cc_status st;
@@ -2278,6 +2423,7 @@ int main(void)
     t_cc_verdict_color();
     t_cc_live_note();
     t_cc_live_note_run();
+    t_cycler_irq_note();
     t_cc_untied_crash();
     t_cc_unsure_no_core();
     t_cc_co_line_long();

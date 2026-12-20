@@ -878,6 +878,7 @@ typedef struct {
     net_result *r;
     int cancelled, ran_local, ran_net;
     char err[200], when[32];
+    bench_cmp cmp;   /* 4.3 Task 20: vs last / vs best */
 } netctx;
 
 static void fmt_mbit(char *b, size_t n, const net_xfer *x, int peak)
@@ -930,6 +931,7 @@ static void net_render(srs_out *o, void *c)
     so_t(o, C_VALUE, t);
     so_par(o);
     so_par(o);
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     if (x->ran_local) {
         so_b(o, C_TEAL, "On this computer (loopback: nothing leaves the computer)");
         so_par(o);
@@ -1005,6 +1007,7 @@ static void net_render(srs_out *o, void *c)
     so_note(o, "1 Mbit/s = 1,000,000 bits per second; 1 MB = 1,000,000 bytes; 1 ms = 1,000 µs (microseconds). Average counts from the first byte that arrived; "
                "peak = the best half second. Loopback measures the operating system and CPU, not the network card. "
                "Internet results depend on the line, the Wi-Fi, other traffic and the server, so they vary from run to run.");
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -1039,6 +1042,8 @@ int bench_net(const net_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
     }
     memset(r, 0, sizeof *r);
     x->r = r;
+    busy_begin(BUSY_IO_RUN);   /* 4.3: other programs busy during the run (a storage, network or GPU run) */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     rtt = x->c.secs < 1 ? x->c.secs : 1;
     if (cfg->local) {
         x->ran_local = 1;
@@ -1092,9 +1097,37 @@ int bench_net(const net_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
     x->cancelled = stopped(cancel);
     g_net_stage = "";
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("net", net_render, x, o);
     snprintf(params, sizeof params, "%s%s streams=%d seconds=%.1f%s%s%s", x->ran_local ? "loopback" : "", x->ran_net ? (x->ran_local ? "+internet" : "internet") : "",
              x->c.streams, x->c.secs, x->c.ipv ? (x->c.ipv == 4 ? " ipv4" : " ipv6") : "", x->ran_net ? " server=" : "", x->ran_net ? host_label(x->w.server_host, 0, hl, sizeof hl) : "");
+    /* 4.3: D-20's rows - the history line's numbers: speeds in Mbit/s (higher is better), round trips, connect and DNS in
+       ms (lower is better). Labels: the table's words. A test that did not run (done 0, 0 or a -1 "not measured") is not
+       in the table */
+#define NX(nm, lb, t) do { if ((t).done) bench_cmp_add(&x->cmp, nm, lb, (t).avg, BENCH_HIGHER, "%.0f Mbit/s", (t).avg); } while (0)
+#define NL(nm, lb, t, f) do { if ((t).done) bench_cmp_add(&x->cmp, nm, lb, (t).med, BENCH_LOWER, f, (t).med); } while (0)
+    if (x->ran_local) {
+        char lb[64];
+        NX("loopback TCP 1 stream", "Loopback TCP, 1 stream", r->tcp1);
+        snprintf(lb, sizeof lb, "Loopback TCP, %d streams", x->c.streams);
+        NX("loopback TCP streams", lb, r->tcpn);
+        NX("loopback UDP", "Loopback UDP, 1472-byte packets", r->udp);
+        NL("loopback TCP round trip", "Loopback TCP round trip (median)", r->tcp_rtt, "%.3f ms");
+        NL("loopback UDP round trip", "Loopback UDP round trip (median)", r->udp_rtt, "%.3f ms");
+    }
+    if (x->ran_net) {
+        char lb[64];
+        NX("download 1 stream", "Download, 1 stream", r->down1);
+        snprintf(lb, sizeof lb, "Download, %d streams", x->c.streams);
+        NX("download streams", lb, r->downn);
+        NX("upload 1 stream", "Upload, 1 stream", r->up1);
+        snprintf(lb, sizeof lb, "Upload, %d streams", x->c.streams);
+        NX("upload streams", lb, r->upn);
+        NL("connect", "Connect time (TCP), speed test server (median)", r->conn[0], "%.1f ms");
+        bench_cmp_add(&x->cmp, "DNS first lookup", "DNS lookup, first", r->dns_first, BENCH_LOWER, "%.1f ms", r->dns_first);   /* < 0: not measured */
+    }
+#undef NX
+#undef NL
+    bench_cmp_run(&x->cmp, "net", params, !x->cancelled);   /* a Stopped run is compared, never saved */
+    bench_save_render("net", net_render, x, o);
     res[0] = 0;
     if (x->ran_local)
         snprintf(res, sizeof res, "loopback TCP %.0f/%.0f Mbit/s (1/%d streams), UDP %.0f Mbit/s, RTT TCP %.3f UDP %.3f ms",

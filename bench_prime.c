@@ -75,13 +75,14 @@ static double now_s(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-typedef struct { uint64_t n, count, want; int threads; double secs; char when[32]; } prctx;
+typedef struct { uint64_t n, count, want; int threads; double secs; char when[32]; bench_cmp cmp; } prctx;
 
 static void prime_render(srs_out *o, void *c)
 {
     static const int tabs[] = { 200 };
     prctx *x = c;
     so_siv_header(o, "Prime sieve (count the prime numbers up to a limit)");
+    bench_busy_note(o);   /* 4.3: another program was busy - under the title */
     so_tabs(o, tabs, 1);
     so_kvf(o, "Limit", C_VALUE, "%llu", (unsigned long long)x->n);
     so_kvf(o, "Threads", C_VALUE, "%d", x->threads);
@@ -94,6 +95,7 @@ static void prime_render(srs_out *o, void *c)
     so_kv(o, "Method", C_TEAL, "segmented sieve of Eratosthenes, odd numbers only, 128 KB segments");
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
+    bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
 
@@ -114,11 +116,13 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     if (n < 100 || n > 100000000000ull) return -1;
     if (threads < 1 || threads > burn_ncpu()) threads = burn_ncpu();
     memset(&c, 0, sizeof c);
+    busy_begin(BUSY_CPU_RUN);   /* 4.3: other programs busy during the run */
+    busy_cond_begin(o, NULL);   /* 4.3 Task 36: the run conditions; a command-line run warns on stderr now */
     t0 = now_s();
     /* base primes up to sqrt(n): plain sieve */
     small = calloc((size_t)r + 1, 1);
     bp = malloc(((size_t)r / 2 + 1) * sizeof *bp);
-    if (!small || !bp) { free(small); free(bp); return -1; }
+    if (!small || !bp) { busy_end(NULL); free(small); free(bp); return -1; }
     for (i = 3; i <= r; i += 2) {
         if (small[i]) continue;
         if (i * i <= n) bp[nbp++] = (uint32_t)i;
@@ -135,15 +139,18 @@ int bench_prime(uint64_t n, int threads, srs_out *o, volatile int *cancel)
     for (k = 0; k < nj; k++) { pthread_join(js[k].t, NULL); c.count += js[k].count; }
     sched_setaffinity(0, sizeof saved, &saved);
     free(bp);
-    if (cancel && *cancel) return -2;
+    if (cancel && *cancel) { busy_end(NULL); return -2; }
     c.count += n >= 2;                                /* the even prime 2 */
     c.secs = now_s() - t0;
     c.n = n;
     c.threads = nj;
     for (k = 0; k < (int)(sizeof known / sizeof *known); k++) if (known[k].n == n) c.want = known[k].count;
     strftime(c.when, sizeof c.when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    bench_save_render("prime", prime_render, &c, o);
     snprintf(params, sizeof params, "limit=%llu threads=%d", (unsigned long long)n, nj);
+    /* 4.3: the run's time (s, lower is better; a WRONG count is no result: not saved, not compared) */
+    bench_cmp_add(&c.cmp, "time", "Time", c.want && c.want != c.count ? 0 : c.secs, BENCH_LOWER, "%.3f s", c.secs);
+    bench_cmp_run(&c.cmp, "prime", params, !(cancel && *cancel));   /* (a Stopped run returned above) */
+    bench_save_render("prime", prime_render, &c, o);
     snprintf(res, sizeof res, "%.3f s count=%llu %s", c.secs, (unsigned long long)c.count,
              !c.want ? "unchecked" : c.want == c.count ? "checked-ok" : "WRONG");
     bench_history_add("prime", params, res);
