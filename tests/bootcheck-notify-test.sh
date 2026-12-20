@@ -38,6 +38,12 @@ EOF
 chmod 755 "$TMP/bin/srs-gui"
 cp "$TMP/bin/srs-gui" "$TMP/bin/SRS-test.AppImage"
 export PATH=$TMP/bin:$PATH SPAWN_LOG=$TMP/spawned.txt
+# 4.3 final review X4: "Open Boot Check" starts the srs-gui beside the running program's own file before PATH's. In the build
+# folder that is the real srs-gui (it would open the real window), so this test runs a COPY under another name in a scratch
+# folder: nothing named srs-gui is beside it (PATH's stand-in is found as before) until the X4 case puts a stand-in there
+mkdir -p "$TMP/prog"
+cp "$GUI" "$TMP/prog/srs-gui-under-test" && chmod 755 "$TMP/prog/srs-gui-under-test" || { echo "FAIL: could not copy $GUI into the scratch folder"; exit 1; }
+GUI=$TMP/prog/srs-gui-under-test
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -161,6 +167,17 @@ for _ in $(seq 40); do [ -s "$SPAWN_LOG" ] && break; sleep 0.05; done
 [ "$(cat "$SPAWN_LOG")" = "$TMP/bin/srs-gui --gui-open=bootcheck" ] && ok "srs-gui --gui-open=bootcheck started (from PATH)" \
     || bad "started: '$(cat "$SPAWN_LOG")'"
 grep -q 'cpu.co.3 +5' "$D/good.snap" && bad "Open changed the good settings" || ok "Open leaves the good settings"
+stop_daemon
+
+echo "== X4: Open Boot Check starts the srs-gui beside the program's own file, not PATH's"
+fresh x4open; daemon open
+cp "$TMP/bin/srs-gui" "$TMP/prog/srs-gui"
+run 20
+[ $rc -eq 0 ] && ok "exit 0" || bad "exit $rc; stderr: $(head -3 "$TMP/err")"
+for _ in $(seq 40); do [ -s "$SPAWN_LOG" ] && break; sleep 0.05; done
+[ "$(cat "$SPAWN_LOG")" = "$TMP/prog/srs-gui --gui-open=bootcheck" ] && ok "X4: the srs-gui beside it is started with --gui-open=bootcheck (PATH has another one)" \
+    || bad "X4 started: '$(cat "$SPAWN_LOG")'"
+rm -f "$TMP/prog/srs-gui"
 stop_daemon
 
 echo "== Open Boot Check from the AppImage (\$APPIMAGE)"

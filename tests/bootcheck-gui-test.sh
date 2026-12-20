@@ -17,6 +17,11 @@
 # run time only); the classic view without --gui-new (what the notification starts); identifiers hidden (the command
 # line's UUID), never a boot ID. (The benchmark colours have their own target:
 # make test-bench-colour, tests/bench-colour-gui-test.sh.)
+# 4.3 final review: the login option's default (new installs only; an install from before 4.3 stays off and gets the
+# page's one-time line "Check at login is off." with its button and close button), the login entry's program (the
+# sysreport-search beside srs-gui by its path; the AppImage's entry follows a moved AppImage; the tooltip without the boot
+# unit) and Options > Start with the desktop (the tray entry's three Exec forms, a replaced program file, a failed write).
+# Those cases run COPIES of srs-gui in the scratch folder, so the entries name scratch paths.
 #
 # SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
 # folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
@@ -272,67 +277,200 @@ entry_ok() {   # entry_ok TAG EXEC-LINE TRYEXEC-LINE: the file and its keys, exa
         && grep -qx 'X-GNOME-Autostart-Delay=20' "$AF" && grep -qx '\[Desktop Entry\]' "$AF" && [ "$(grep -c '^Exec=' "$AF")" = 1 ] \
         && ok "$t: the entry: $ex, $te, NoDisplay=true, X-GNOME-Autostart-Delay=20" || bad "$t: the entry: $(cat "$AF")"
 }
+# 4.3 final review X4: outside an AppImage the entry names the sysreport-search BESIDE srs-gui by its absolute path. The
+# cases run a COPY of srs-gui in a scratch folder with a stand-in sysreport-search beside it (a file that only has to be
+# there and executable: nothing in this script starts it), so the expected lines do not depend on the build folder
+GUI0=$GUI
+TMPR=$(cd "$TMP" && pwd -P)   # as /proc/self/exe names it (no symbolic link in the way)
+PROG=$TMPR/prog; mkdir -p "$PROG"
+cp "$GUI0" "$PROG/srs-gui" && chmod 755 "$PROG/srs-gui" || bad "could not copy srs-gui into the scratch folder"
+printf '#!/bin/sh\nexit 0\n' >"$PROG/sysreport-search"; chmod 755 "$PROG/sysreport-search"
+GUI=$PROG/srs-gui
+SSB=$PROG/sysreport-search
+case $PROG in *[!A-Za-z0-9/._+-]*) EXW="\"$PROG/sysreport-search\"" EXG="\"$PROG/srs-gui\"";; *) EXW=$SSB EXG=$PROG/srs-gui;; esac   # (quoted when TMPDIR needs it; no " ` $ \ % expected there)
+HINT='login-hint Check at login is off.|Turn it on'
+hkey() { sed -n 's/^Boot Check Login Hint=//p' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>/dev/null; }
+havegi() { python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; }
+readback() {   # readback FILE: "ARG0|ARG1|...#TRYEXEC" as GLib reads the entry (%% -> % as a launcher does)
+    python3 - "$1" <<'PY'
+import sys
+from gi.repository import GLib
+k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
+ok, argv = GLib.shell_parse_argv(k.get_string("Desktop Entry", "Exec").replace("%%", "%"))
+try: te = k.get_string("Desktop Entry", "TryExec")
+except GLib.Error: te = ""
+print("|".join(argv) + "#" + te)
+PY
+}
+
+echo "== A4: an install from before 4.3 (an SRSDEF.ini without the key): off, decided, told once on the page"
 fresh optdef; af
 gui optdef SRS_TEST_BOOTCHECK_BOOTROOT=1
-entry_ok "key absent, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
-[ "$(key)" = 1 ] && ok "the default stored once: Boot Check At Login=1" || bad "key: '$(key)'"
-[ "$(optst)" = "opt-bootcheck 1 1|$LABEL" ] && ok "the switch: on, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+# expectation reversed by A4 (4.3 final review): was "the entry written, Boot Check At Login=1, the switch on"
+[ ! -e "$AF" ] && ok "existing SRSDEF.ini without the key, boot unit on: NO entry is written (new installs only)" || bad "A4: an entry was written for an existing install: $(cat "$AF")"
+[ "$(key)" = 0 ] && ok "decided and stored: Boot Check At Login=0" || bad "key: '$(key)'"
+[ "$(hkey)" = 1 ] && has "$HINT" && ok "the page says it once: \"Check at login is off.\" with the button \"Turn it on\"" || bad "hint: key '$(hkey)', $(grep '^login-hint' "$DUMP")"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch: off, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+grep -q '^Theme=Light$' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && grep -q '^Lineup=Expert$' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "the rest of SRSDEF.ini is kept" || bad "SRSDEF.ini: $(cat "$XDG_CONFIG_HOME/srs/SRSDEF.ini")"
+gui optdef2 SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && has "$HINT" && ok "the next start: still off, the line still there (not answered yet)" || bad "second start: $(ls "$AF" 2>&1) $(grep '^login-hint' "$DUMP")"
+gui opthinton SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=hint:on
+entry_ok "\"Turn it on\"" "Exec=$EXW boot-check --notify" "TryExec=$SSB"
+[ "$(key)" = 1 ] && [ "$(hkey)" = 0 ] && ! grep -q '^login-hint' "$DUMP" && ! grep -q '^message' "$DUMP" \
+    && ok "\"Turn it on\": Boot Check At Login=1, the line gone and answered for good (Boot Check Login Hint=0)" || bad "hint on: key '$(key)' hint '$(hkey)' $(grep -E '^(login-hint|message)' "$DUMP")"
+[ "$(optst)" = "opt-bootcheck 1 1|$LABEL" ] && ok "the Options switch shows on" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
 [ "$(stat -c %a "$AF")" = 644 ] || [ "$(stat -c %a "$AF")" = 664 ] && ok "the entry is a plain file ($(stat -c %a "$AF"))" || bad "mode $(stat -c %a "$AF")"
 gui optoff SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:off
 [ ! -e "$AF" ] && ok "switched off: the entry is removed" || bad "switched off: $AF still there"
 [ "$(key)" = 0 ] && ok "switched off: Boot Check At Login=0 saved" || bad "key after off: '$(key)'"
 [ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch shows off" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+! grep -q '^login-hint' "$DUMP" && [ "$(hkey)" = 0 ] && ok "switched off by the user: the line does not come back" || bad "the line came back: $(grep '^login-hint' "$DUMP")"
 gui optrestart SRS_TEST_BOOTCHECK_BOOTROOT=1
-[ ! -e "$AF" ] && [ "$(key)" = 0 ] && ok "a new start with the key off (boot unit on): no entry written" || bad "restart: $(ls "$AF" 2>&1) key '$(key)'"
+[ ! -e "$AF" ] && [ "$(key)" = 0 ] && ! grep -q '^login-hint' "$DUMP" && ok "a new start with the key off (boot unit on): no entry written, no line" || bad "restart: $(ls "$AF" 2>&1) key '$(key)'"
 gui opton SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:on
-entry_ok "switched on again" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+entry_ok "switched on again" "Exec=$EXW boot-check --notify" "TryExec=$SSB"
 [ "$(key)" = 1 ] && ok "switched on: Boot Check At Login=1 saved" || bad "key after on: '$(key)'"
 rm -f "$AF"
 gui opthand SRS_TEST_BOOTCHECK_BOOTROOT=1
 [ ! -e "$AF" ] && ok "the entry removed by hand (key on): not written back at the next start" || bad "hand-removed entry written back"
 [ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch shows what is there (off)" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
 
-fresh optai; af
+fresh opthintclose; af
+gui opthintclose SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=hint:close
+[ ! -e "$AF" ] && [ "$(key)" = 0 ] && [ "$(hkey)" = 0 ] && ! grep -q '^login-hint' "$DUMP" \
+    && ok "the line's close button: nothing written, still off, the line gone (Boot Check Login Hint=0)" || bad "hint close: $(ls "$AF" 2>&1) key '$(key)' hint '$(hkey)' $(grep '^login-hint' "$DUMP")"
+gui opthintclose2 SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && ! grep -q '^login-hint' "$DUMP" && [ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "closed is for good: the next start shows no line, and the switch is still in Options" || bad "after close: $(grep -E '^(login-hint|opt-bootcheck)' "$DUMP")"
+
+fresh opthintopt; af
+gui opthintopt SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:on   # ticked in Options instead of the line's button
+entry_ok "ticked in Options while the line was shown" "Exec=$EXW boot-check --notify" "TryExec=$SSB"
+[ "$(key)" = 1 ] && [ "$(hkey)" = 0 ] && ok "ticking the option answers the line too (Boot Check Login Hint=0)" || bad "opt on: key '$(key)' hint '$(hkey)'"
+gui opthintopt2 SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:off
+! grep -q '^login-hint' "$DUMP" && ok "a user who ticked the option never sees the line, also after unticking it" || bad "the line: $(grep '^login-hint' "$DUMP")"
+
+fresh opthintfail; af
+: >"$XDG_CONFIG_HOME/autostart"   # a file where the folder should be: the entry cannot be written
+gui opthintfail SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=hint:on
+has "$HINT" && [ "$(hkey)" = 1 ] && [ "$(key)" = 0 ] && grep -q '^message The login entry could not be written' "$DUMP" \
+    && ok "\"Turn it on\" when the entry cannot be written: the line stays, the page says why, still off" || bad "hint fail: key '$(key)' hint '$(hkey)' $(grep -E '^(login-hint|message)' "$DUMP")"
+rm -f "$XDG_CONFIG_HOME/autostart"
+
+fresh optoldnounit; af   # an install from before 4.3 with the boot unit off: decided off as well
+gui optoldnounit SRS_TEST_BOOTCHECK_BOOTROOT=0
+# expectation reversed by A4: was "the key still absent" (and the entry written once the boot unit was on at a later start)
+[ ! -e "$AF" ] && [ "$(key)" = 0 ] && has "$HINT" && ok "existing SRSDEF.ini, boot unit off: off, decided (key 0), the line shown" || bad "old, no unit: $(ls "$AF" 2>&1) key '$(key)'"
+gui optoldnounit2 SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && [ "$(key)" = 0 ] && ok "the boot unit on by the next start: an existing install is never switched on silently" || bad "old, unit on later: $(cat "$AF" 2>&1) key '$(key)'"
+
+echo "== a new install (no SRSDEF.ini before this start): on where the boot unit is on, never the line"
+fresh optnoini; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install: no SRSDEF.ini at all
+gui optnoini SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "no SRSDEF.ini yet, boot unit on" "Exec=$EXW boot-check --notify" "TryExec=$SSB"
+[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "the default writes only its own key (no Theme: the window still follows the desktop)" \
+    || bad "new install: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+[ -z "$(hkey)" ] && ! grep -q '^login-hint' "$DUMP" && ok "a new install never shows the line (no Boot Check Login Hint key)" || bad "new install: hint '$(hkey)' $(grep '^login-hint' "$DUMP")"
+# the default writes SRSDEF.ini before the tabs are read: that file (Boot Check's keys only) must not make a new user a "returning" one
+grep -qx 'SRS-TEST: lineup at start: new or chosen' "$TMP/gui-optnoini.out" && ok "the first start is still a new user's for the tabs (Welcome, the default lineup)" || bad "lineup at the first start: $(grep '^SRS-TEST: lineup' "$TMP/gui-optnoini.out")"
+[ "$(optst)" = "opt-bootcheck 1 1|$LABEL" ] && ok "the switch: on, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+if havegi; then
+    [ "$(readback "$AF")" = "$SSB|boot-check|--notify#$SSB" ] && ok "X4: GLib reads the Exec line back as the absolute path beside srs-gui and two arguments; TryExec the same path" || bad "X4 GLib reads: '$(readback "$AF")'"
+else
+    echo "  skip  GLib check of the Exec line (no python3-gobject)"
+fi
+gui optnoini2 SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=hint:on   # (a click with no line there does nothing)
+! grep -q '^login-hint' "$DUMP" && [ -z "$(hkey)" ] && ok "the next start of a new install: no line either" || bad "new install, second start: hint '$(hkey)'"
+grep -qx 'SRS-TEST: lineup at start: new or chosen' "$TMP/gui-optnoini2.out" && ok "... and with only Boot Check's key in SRSDEF.ini the user is still new for the tabs" || bad "lineup at the second start: $(grep '^SRS-TEST: lineup' "$TMP/gui-optnoini2.out")"
+fresh optold20; af; printf '[SRSDEF]\nTheme=Light\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # SRS 2.0's file: settings, no lineup
+gui optold20 SRS_TEST_BOOTCHECK_BOOTROOT=1
+grep -qx "SRS-TEST: lineup at start: returning (SRS 2.0's tabs)" "$TMP/gui-optold20.out" && ok "an SRSDEF.ini with settings and no lineup is still a returning user's (SRS 2.0's tabs kept)" || bad "lineup, 2.0 file: $(grep '^SRS-TEST: lineup' "$TMP/gui-optold20.out")"
+
+fresh optclassic; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install's first start from the Classic desktop action
+GUI_NEW=--gui-classic gui optclassic SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "first start --gui-classic, boot unit on" "Exec=$EXW boot-check --notify" "TryExec=$SSB"
+[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "--gui-classic first start: no Theme key stored (the classic window's Light is not saved as a choice)" \
+    || bad "--gui-classic: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+
+fresh optnounit; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install whose boot unit is still off
+gui optnounit SRS_TEST_BOOTCHECK_BOOTROOT=0
+# expectation reversed by A4: was "the key still absent"; a new install that has not decided is now remembered as -1, so a
+# later start (SRSDEF.ini is there by then) is not taken for an install from before 4.3
+[ ! -e "$AF" ] && [ "$(key)" = -1 ] && ! grep -q '^login-hint' "$DUMP" && ok "new install, boot unit off: no entry, not decided yet (Boot Check At Login=-1), no line" || bad "no unit: $(ls "$AF" 2>&1) key '$(key)'"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch: off, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+# any change of an option saves the whole SRSDEF.ini (here: the settings read and saved, no window): the -1 must survive it
+SRS_TEST_SETTINGS_REDACT=1 timeout 60 "$GUI" >"$TMP/save-noini.out" 2>&1 || bad "settings save: $(tail -2 "$TMP/save-noini.out")"
+[ "$(key)" = -1 ] && grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "after the settings were saved (the whole file is there now): still Boot Check At Login=-1" || bad "after a save: key '$(key)'"
+gui optnounit2 SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "new install, the boot unit on by a later start" "Exec=$EXW boot-check --notify" "TryExec=$SSB"
+[ "$(key)" = 1 ] && [ -z "$(hkey)" ] && ! grep -q '^login-hint' "$DUMP" && ok "then stored: Boot Check At Login=1, and no line" || bad "key: '$(key)' hint '$(hkey)'"
+
+echo "== X4: the entry's program outside an AppImage (beside srs-gui; needing quotes; not there: by name)"
+PQ="$TMPR/pro g\$x"; mkdir -p "$PQ"; cp "$PROG/srs-gui" "$PROG/sysreport-search" "$PQ/"
+fresh optquote; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+GUI="$PQ/srs-gui" gui optquote SRS_TEST_BOOTCHECK_BOOTROOT=1
+grep -qxF "Exec=\"$TMPR/pro g\\\\\$x/sysreport-search\" boot-check --notify" "$AF" && grep -qxF "TryExec=$PQ/sysreport-search" "$AF" \
+    && ok "a folder with a space and a \$: Exec quoted as the Desktop Entry spec says, TryExec the plain path" || bad "quoted: $(grep -E '^(Try)?Exec=' "$AF" 2>&1)"
+if havegi; then
+    [ "$(readback "$AF")" = "$PQ/sysreport-search|boot-check|--notify#$PQ/sysreport-search" ] && ok "GLib reads that path back exactly (Exec argv and TryExec)" || bad "GLib reads: '$(readback "$AF")'"
+else
+    echo "  skip  GLib check of the quoted path (no python3-gobject)"
+fi
+PA=$TMPR/prog-alone; mkdir -p "$PA"; cp "$PROG/srs-gui" "$PA/"
+fresh optalone; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+GUI="$PA/srs-gui" gui optalone SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "no sysreport-search beside srs-gui: the command by name (the fallback)" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+
+echo "== the AppImage's entry, X10 (it follows an AppImage that moved) and X14 (no boot unit: the tooltip says what is missing)"
+fresh optai; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 gui optai SRS_TEST_BOOTCHECK_BOOTROOT=1 APPIMAGE=/x/SRS.AppImage
 entry_ok "AppImage" 'Exec="/x/SRS.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/SRS.AppImage'
-fresh optai2; af
+gui optai-moved SRS_TEST_BOOTCHECK_BOOTROOT=1 APPIMAGE=/x/SRS-4.3.1.AppImage
+entry_ok "X10: started from another AppImage file (an update): the entry follows" 'Exec="/x/SRS-4.3.1.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/SRS-4.3.1.AppImage'
+T0=$(stat -c %Y.%i "$AF")
+gui optai-same SRS_TEST_BOOTCHECK_BOOTROOT=1 APPIMAGE=/x/SRS-4.3.1.AppImage
+[ "$(stat -c %Y.%i "$AF")" = "$T0" ] && ok "X10: the same AppImage again: the entry is not written again" || bad "X10: rewritten without a change"
+gui optai-pkg SRS_TEST_BOOTCHECK_BOOTROOT=1
+grep -qx 'TryExec=/x/SRS-4.3.1.AppImage' "$AF" && ok "X10: started outside an AppImage: the entry is left as it is (only an AppImage moves it)" || bad "X10: rewritten by a start outside an AppImage: $(grep '^TryExec' "$AF")"
+rm -f "$AF"
+gui optai-gone SRS_TEST_BOOTCHECK_BOOTROOT=1 APPIMAGE=/x/SRS-4.3.2.AppImage
+[ ! -e "$AF" ] && ok "X10: no entry (switched off): a moved AppImage writes none" || bad "X10: an entry was written with the switch off"
+fresh optai2; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 gui optai2 SRS_TEST_BOOTCHECK_BOOTROOT=1 'APPIMAGE=/x/My Apps/$SRS.AppImage'
 # the Desktop Entry spec: " ` $ \ get a backslash inside the quotes, then the key file's string escapes double every
 # backslash (GLib refuses the whole Exec value with a single \$)
 entry_ok "AppImage, a space and a \$ in its path" 'Exec="/x/My Apps/\\$SRS.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/My Apps/$SRS.AppImage'
-if python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; then
-    A0=$(python3 - "$AF" <<'PY'
-import sys
-from gi.repository import GLib
-k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
-ok, argv = GLib.shell_parse_argv(k.get_string("Desktop Entry", "Exec"))
-print("|".join(argv))
-PY
-)
-    [ "$A0" = '/x/My Apps/$SRS.AppImage|sysreport-search|boot-check|--notify' ] && ok "GLib reads the Exec line back as the AppImage path and three arguments" || bad "GLib reads: '$A0'"
+if havegi; then
+    [ "$(readback "$AF")" = '/x/My Apps/$SRS.AppImage|sysreport-search|boot-check|--notify#/x/My Apps/$SRS.AppImage' ] && ok "GLib reads the Exec line back as the AppImage path and three arguments" || bad "GLib reads: '$(readback "$AF")'"
 else
     echo "  skip  GLib check of the Exec line (no python3-gobject)"
 fi
+gui optai2same SRS_TEST_BOOTCHECK_BOOTROOT=1 'APPIMAGE=/x/My Apps/$SRS.AppImage'
+T0=$(stat -c %Y.%i "$AF"); gui optai2same2 SRS_TEST_BOOTCHECK_BOOTROOT=1 'APPIMAGE=/x/My Apps/$SRS.AppImage'
+[ "$(stat -c %Y.%i "$AF")" = "$T0" ] && ok "X10: a path with a \$ compares equal to its own entry (not rewritten at every start)" || bad "X10: the \$ path is rewritten every start"
 
-fresh optai3; af   # " ` \ % in the path: each escaped as the Desktop Entry spec says, read back by GLib
+fresh optai3; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # " ` \ % in the path: each escaped as the Desktop Entry spec says, read back by GLib
 AI3='/x/a"b`c\d%e.AppImage'
 gui optai3 SRS_TEST_BOOTCHECK_BOOTROOT=1 "APPIMAGE=$AI3"
 grep -qxF 'Exec="/x/a\\"b\\`c\\\\d%%e.AppImage" sysreport-search boot-check --notify' "$AF" && grep -qxF 'TryExec=/x/a"b`c\\d%e.AppImage' "$AF" \
     && ok "AppImage path with \" \` \\ %: the Exec and TryExec lines (%%, backslashes doubled)" || bad "quoting: $(grep -E '^(Try)?Exec=' "$AF" 2>&1)"
-if python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; then
-    A0=$(python3 - "$AF" <<'PY'
-import sys
-from gi.repository import GLib
-k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
-ex = k.get_string("Desktop Entry", "Exec")
-ok, argv = GLib.shell_parse_argv(ex.replace("%%", "%"))
-print("|".join(argv) + "#" + k.get_string("Desktop Entry", "TryExec"))
-PY
-)
-    [ "$A0" = "$AI3|sysreport-search|boot-check|--notify#$AI3" ] && ok "GLib reads the path back exactly (Exec argv and TryExec)" || bad "GLib reads: '$A0'"
+if havegi; then
+    [ "$(readback "$AF")" = "$AI3|sysreport-search|boot-check|--notify#$AI3" ] && ok "GLib reads the path back exactly (Exec argv and TryExec)" || bad "GLib reads: '$(readback "$AF")'"
 else
     echo "  skip  GLib check of the quoted path (no python3-gobject)"
 fi
+T0=$(stat -c %Y.%i "$AF"); gui optai3same SRS_TEST_BOOTCHECK_BOOTROOT=1 "APPIMAGE=$AI3"
+[ "$(stat -c %Y.%i "$AF")" = "$T0" ] && ok "X10: a path with a backslash compares equal to its own entry" || bad "X10: the backslash path is rewritten every start"
+
+TIP_MISSING='The boot-time service (Refresh root data at boot) is not installed here, so the BIOS and memory rows are read only when you use Run as root in the menu, once after each start-up.'
+fresh opttip; af
+gui opttip0 SRS_TEST_BOOTCHECK_BOOTROOT=0 SRS_TEST_BOOTCHECK_UNIT=0
+grep '^opt-bootcheck ' "$DUMP" | grep -qF "untick to remove it. $TIP_MISSING" && ok "X14: no boot unit installed (the AppImage): the tooltip says the BIOS and memory rows need Run as root after each start-up" \
+    || bad "X14 tooltip: $(grep '^opt-bootcheck' "$DUMP")"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "X14: the switch itself can still be changed" || bad "X14 switch: $(grep '^opt-bootcheck' "$DUMP")"
+gui opttip1 SRS_TEST_BOOTCHECK_BOOTROOT=0 SRS_TEST_BOOTCHECK_UNIT=1
+grep '^opt-bootcheck ' "$DUMP" | grep -q 'untick to remove it\.$' && ! grep -qF 'is not installed here' "$DUMP" && ok "X14: the boot unit installed: the tooltip without that sentence" || bad "X14 tooltip (unit there): $(grep '^opt-bootcheck' "$DUMP")"
 
 RE=$TMP/runenv-flatpak; rm -rf "$RE"; mkdir -p "$RE"
 printf '[Application]\nname=io.github.eugenesflanagin_spec.srs_sysinfo\n' >"$RE/.flatpak-info"; : >"$RE/environ"
@@ -341,28 +479,65 @@ gui optsb SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_RUNENV_ROOT="$RE" SRS_TEST_BOOT
 [ ! -e "$AF" ] && [ ! -e "$XDG_CONFIG_HOME/autostart" ] && ok "inside a sandbox: no entry, even with the boot unit on and a click" || bad "sandbox: $(ls -A "$XDG_CONFIG_HOME/autostart" 2>&1)"
 [ "$(optst)" = "opt-bootcheck 0 0|$LABEL (needs a session with root data)" ] && grep -q '^opt-bootcheck 0 0|.*|.' "$DUMP" \
     && ok "inside a sandbox: greyed out, needs a session with root data" || bad "sandbox switch: $(grep '^opt-bootcheck' "$DUMP")"
-[ -z "$(key)" ] && ok "inside a sandbox: no key stored" || bad "sandbox key: '$(key)'"
+[ -z "$(key)" ] && ! grep -q '^login-hint' "$DUMP" && ok "inside a sandbox: no key stored, no line" || bad "sandbox key: '$(key)'"
 
-fresh optnounit; af
-gui optnounit SRS_TEST_BOOTCHECK_BOOTROOT=0
-[ ! -e "$AF" ] && [ -z "$(key)" ] && ok "key absent, boot unit off: default off, no entry, the key still absent" || bad "no unit: $(ls "$AF" 2>&1) key '$(key)'"
-[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch: off, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
-gui optnounit2 SRS_TEST_BOOTCHECK_BOOTROOT=1
-entry_ok "key still absent, the boot unit on by the next start" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
-[ "$(key)" = 1 ] && ok "then stored: Boot Check At Login=1" || bad "key: '$(key)'"
+echo "== Options: Start with the desktop (the tray entry): M4 its three Exec forms, M2 a replaced program file, M3 a failed write"
+tf() { TF=$XDG_CONFIG_HOME/autostart/srs-gui.desktop; }
+trayst() { grep '^opt-autostart ' "$DUMP" | cut -d'|' -f1; }
+fresh trayplain; tf
+gui trayplain SRS_TEST_BOOTCHECK_CLICK=tray:on
+grep -qxF "Exec=$EXG --gui-tray" "$TF" 2>/dev/null && [ "$(grep -c '^Exec=' "$TF")" = 1 ] && grep -qx 'Type=Application' "$TF" \
+    && ok "M4: a plain path: Exec=<this srs-gui> --gui-tray, not quoted" || bad "M4 plain: $(cat "$TF" 2>&1)"
+[ "$(trayst)" = "opt-autostart 1 1" ] && ok "the switch shows on" || bad "tray switch: $(grep '^opt-autostart' "$DUMP")"
+! grep -q '^SRS-TEST: Start with the desktop' "$TMP/gui-trayplain.out" && ok "nothing is said when it worked" || bad "said: $(grep '^SRS-TEST: Start' "$TMP/gui-trayplain.out")"
+gui trayoff SRS_TEST_BOOTCHECK_CLICK=tray:off
+[ ! -e "$TF" ] && [ "$(trayst)" = "opt-autostart 0 1" ] && ok "unticked: the entry is removed" || bad "tray off: $(ls "$TF" 2>&1)"
+fresh trayquote; tf
+GUI="$PQ/srs-gui" gui trayquote SRS_TEST_BOOTCHECK_CLICK=tray:on
+grep -qxF "Exec=\"$TMPR/pro g\\\\\$x/srs-gui\" --gui-tray" "$TF" 2>/dev/null && ok "M4: a path with a space and a \$: quoted as the Desktop Entry spec says" || bad "M4 quoted: $(grep '^Exec' "$TF" 2>&1)"
+fresh trayai; tf
+AIT='/tmp/a b/$x%.AppImage'
+gui trayai SRS_TEST_BOOTCHECK_CLICK=tray:on "APPIMAGE=$AIT"
+grep -qxF 'Exec="/tmp/a b/\\$x%%.AppImage" --gui-tray' "$TF" 2>/dev/null && ok "M4: from an AppImage: the AppImage file, quoted (\$ escaped, % doubled)" || bad "M4 AppImage: $(grep '^Exec' "$TF" 2>&1)"
+if havegi; then
+    [ "$(readback "$TF")" = "$AIT|--gui-tray#" ] && ok "M4: GLib reads the AppImage entry back as that path and --gui-tray" || bad "M4 GLib (AppImage): '$(readback "$TF")'"
+    fresh trayquote2; tf; GUI="$PQ/srs-gui" gui trayquote2 SRS_TEST_BOOTCHECK_CLICK=tray:on
+    [ "$(readback "$TF")" = "$PQ/srs-gui|--gui-tray#" ] && ok "M4: GLib reads the quoted program path back exactly" || bad "M4 GLib (quoted): '$(readback "$TF")'"
+    fresh trayplain2; tf; gui trayplain2 SRS_TEST_BOOTCHECK_CLICK=tray:on
+    [ "$(readback "$TF")" = "$PROG/srs-gui|--gui-tray#" ] && ok "M4: GLib reads the plain entry back as this srs-gui and --gui-tray" || bad "M4 GLib (plain): '$(readback "$TF")'"
+else
+    echo "  skip  GLib check of the tray entry (no python3-gobject)"
+fi
 
-fresh optnoini; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install: no SRSDEF.ini at all
-gui optnoini SRS_TEST_BOOTCHECK_BOOTROOT=1
-entry_ok "no SRSDEF.ini yet, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
-[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
-    && ok "the default writes only its own key (no Theme: the window still follows the desktop)" \
-    || bad "new install: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
-fresh optclassic; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install's first start from the Classic desktop action
-GUI_NEW=--gui-classic gui optclassic SRS_TEST_BOOTCHECK_BOOTROOT=1
-entry_ok "first start --gui-classic, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
-[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
-    && ok "--gui-classic first start: no Theme key stored (the classic window's Light is not saved as a choice)" \
-    || bad "--gui-classic: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+fresh trayfail; tf
+: >"$XDG_CONFIG_HOME/autostart"   # a file where the folder should be: the entry cannot be written
+gui trayfail SRS_TEST_BOOTCHECK_CLICK=tray:on
+[ ! -e "$TF" ] && [ "$(trayst)" = "opt-autostart 0 1" ] && ok "M3: the entry could not be written: the tick goes back to off (what is on disk)" || bad "M3: $(grep '^opt-autostart' "$DUMP")"
+grep -q '^SRS-TEST: Start with the desktop: The start-up entry could not be written, so SRS will not start with the desktop (' "$TMP/gui-trayfail.out" \
+    && ok "M3: and one plain sentence says so" || bad "M3 sentence: $(grep '^SRS-TEST' "$TMP/gui-trayfail.out")"
+rm -f "$XDG_CONFIG_HOME/autostart"
+
+# M2: the program file replaced while SRS runs (a package upgrade): /proc/self/exe then ends in " (deleted)". Made here by
+# starting srs-gui through an open descriptor of a copy that is removed first (and, for the upgrade, put back at the path)
+PD=$TMPR/prog-del; mkdir -p "$PD"
+delrun() {   # delrun TAG PUT-BACK(0|1) [VAR=VALUE...]: srs-gui started from $PD/srs-gui, which is gone (or replaced) by then
+    local tag=$1 back=$2; shift 2
+    cp "$PROG/srs-gui" "$PD/srs-gui"
+    exec 9<"$PD/srs-gui"; rm -f "$PD/srs-gui"
+    [ "$back" = 1 ] && cp "$PROG/srs-gui" "$PD/srs-gui"
+    GUI=/proc/self/fd/9 gui "$tag" "$@"
+    exec 9<&-
+}
+fresh traydel; tf
+delrun traydel 1 SRS_TEST_BOOTCHECK_CLICK=tray:on
+grep -qxF "Exec=$PD/srs-gui --gui-tray" "$TF" 2>/dev/null && ! grep -q 'deleted' "$TF" && [ "$(trayst)" = "opt-autostart 1 1" ] \
+    && ok "M2: the running file was replaced: the entry names the new file at the same path, without \" (deleted)\"" || bad "M2 replaced: $(grep '^Exec' "$TF" 2>&1) $(grep '^opt-autostart' "$DUMP")"
+fresh traygone; tf
+delrun traygone 0 SRS_TEST_BOOTCHECK_CLICK=tray:on
+[ ! -e "$TF" ] && [ "$(trayst)" = "opt-autostart 0 1" ] && ok "M2: the running file is gone and nothing is at its path: no entry, the tick goes back" || bad "M2 gone: $(cat "$TF" 2>&1) $(grep '^opt-autostart' "$DUMP")"
+grep -q "^SRS-TEST: Start with the desktop: SRS's own program file is no longer where it was started from" "$TMP/gui-traygone.out" \
+    && ok "M2: and the window says why" || bad "M2 sentence: $(grep '^SRS-TEST' "$TMP/gui-traygone.out")"
+GUI=$GUI0
 
 # ---- 4.3 Task 28: stream F shown in SRS. The [cpu] item's amd-pstate extras, [x3d] and [irqmap] through the command line
 # ($1); the Processor page's tabs (Enthusiast lineup) and Show all; the CPU Tuning window's AOD line. Made-up trees only

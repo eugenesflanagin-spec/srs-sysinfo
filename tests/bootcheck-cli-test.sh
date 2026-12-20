@@ -43,6 +43,12 @@ trap cleanup EXIT
 fail=0 nok=0 nbad=0
 ok()  { printf '  ok    %s\n' "$*"; nok=$((nok + 1)); }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; nbad=$((nbad + 1)); }
+# 4.3 final review X4: the login step hands over to the srs-gui BESIDE its own file before PATH's. The build folder has the
+# real srs-gui beside sysreport-search, so every case runs a COPY of the command line in a scratch folder that has no
+# srs-gui (the stand-in on PATH is found as before); the X4 cases put a stand-in beside the copy
+mkdir -p "$TMP/prog"
+cp "$SRS" "$TMP/prog/sysreport-search" && chmod 755 "$TMP/prog/sysreport-search" || { echo "FAIL: could not copy $SRS into the scratch folder"; exit 1; }
+SRS=$TMP/prog/sysreport-search
 
 export LC_ALL=C.UTF-8 TZ=UTC SRS_TESTING=1 SRS_TEST_BOOTEND_NOW=1797670800
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SRS_TEST_RESETS_JOURNALCTL SRS_SPD_DIR APPDIR APPIMAGE ARGV0
@@ -547,6 +553,31 @@ appcase appdirnx APPDIR="$AD0" APPIMAGE=relative/SRS.AppImage
 [ $rc = 3 ] && [ -z "$(ran)" ] && has "BIOS version 1818 (was 1817)" && [ ! -e "$C/notify-pending.txt" ] \
     && ok "APPDIR's srs-gui not executable, APPIMAGE not absolute, none on PATH: exit 3, the text printed, no pending file" \
     || bad "no usable srs-gui: exit $rc, ran '$(ran)', pending $(ls "$C/notify-pending.txt" 2>&1): $out"
+export GUI_DIR=$TMP/gui
+
+echo "== X4: the srs-gui beside the command line's own file comes before PATH's (an install outside PATH, two versions)"
+# the stand-in beside the copy records that it ran, then does what PATH's does; PATH's must not be the one started
+mkdir -p "$TMP/bin2"
+printf '#!/bin/sh\nPATH=/usr/bin:/bin; export PATH\nprintf "%%s\\n" "$0" >>"$GUI_DIR/ran"\nexec /bin/sh %s "$@"\n' "$TMP/bin/srs-gui" >"$TMP/prog/srs-gui"
+printf '#!/bin/sh\nPATH=/usr/bin:/bin; export PATH\nprintf "PATH %%s\\n" "$0" >>"$GUI_DIR/ran"\nexec /bin/sh %s "$@"\n' "$TMP/bin/srs-gui" >"$TMP/bin2/srs-gui"
+chmod 755 "$TMP/prog/srs-gui" "$TMP/bin2/srs-gui"
+x4case() {   # x4case NAME PATH: good settings at BIOS 1817, then a start-up with BIOS 1818; --notify with that PATH
+    local n=$1
+    fresh "$n"; export GUI_DIR=$TMP/gui-$n; mkdir -p "$GUI_DIR"
+    export SRS_TEST_BOOTCHECK_BOOT_ID=$ID1; root $ID1; run --accept
+    export SRS_TEST_BOOTCHECK_BOOT_ID=$ID2; root $ID2 1818 12/20/2026
+    PATH=$2 "$TIMEOUT" 60 "$SRS" boot-check --notify >"$TMP/out" 2>"$TMP/err"; rc=$?; out=$(cat "$TMP/out")
+    clean_err "$n"
+    wait_late "$n"
+}
+x4case x4beside "$TMP/bin2:/usr/bin:/bin"
+[ $rc = 0 ] && [ "$(cat "$GUI_DIR/ran" 2>/dev/null)" = "$TMP/prog/srs-gui" ] && handed     && ok "X4: another srs-gui on PATH: the one beside sysreport-search is started (exit 0, the pending file handed over)"     || bad "X4 beside: exit $rc, ran '$(cat "$GUI_DIR/ran" 2>/dev/null)': $(cat "$TMP/err")"
+x4case x4nopath "$TMP/nogui"
+[ $rc = 0 ] && [ "$(cat "$GUI_DIR/ran" 2>/dev/null)" = "$TMP/prog/srs-gui" ] && handed     && ok "X4: no srs-gui on PATH at all (an install outside the session's PATH): the one beside is started"     || bad "X4 no PATH: exit $rc, ran '$(cat "$GUI_DIR/ran" 2>/dev/null)': $out"
+chmod 644 "$TMP/prog/srs-gui"
+x4case x4notexec "$TMP/bin2:/usr/bin:/bin"
+[ $rc = 0 ] && [ "$(cat "$GUI_DIR/ran" 2>/dev/null)" = "PATH $TMP/bin2/srs-gui" ] && handed     && ok "X4: the file beside is not a program: PATH's srs-gui as before" || bad "X4 not executable: exit $rc, ran '$(cat "$GUI_DIR/ran" 2>/dev/null)'"
+rm -f "$TMP/prog/srs-gui"
 export GUI_DIR=$TMP/gui
 
 echo "== the [power-policy] report item: the PCIe power-saving line (4.3 Task 38)"

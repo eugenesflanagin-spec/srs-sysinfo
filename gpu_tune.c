@@ -345,6 +345,7 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
     quiet = __atomic_load_n(&quiet_until, __ATOMIC_RELAXED);
     if (quiet && now_ms() < quiet) {
         sv->state = GSD_BAD;
+        sv->silent = 1;
         snprintf(sv->msg, sizeof sv->msg, "SRS's GPU service did not answer a moment ago; SRS asks again in half a minute");
         return;
     }
@@ -353,6 +354,7 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
     if (rc == -2) { sv->state = GSD_DOWN; return; }
     if (rc) {
         sv->state = GSD_BAD;
+        sv->silent = 1;
         __atomic_store_n(&quiet_until, now_ms() + 30000, __ATOMIC_RELAXED);
         snprintf(sv->msg, sizeof sv->msg, "SRS's GPU service did not answer within %.1f s", BD_WAIT_MS / 1000.0);
         return;

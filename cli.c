@@ -9155,7 +9155,9 @@ static int bcl_exe_ok(const char *path)
    Which srs-gui, first that starts: inside the AppImage (its runtime sets APPDIR and APPIMAGE; AppRun runs this program as
    $APPDIR/usr/bin/sysreport-search and leaves PATH as it was) its own $APPDIR/usr/bin/srs-gui; then the AppImage file
    itself, whose AppRun hands --boot-check-notify FILE to its srs-gui (a new mount: also when the first one is gone, as for
-   the late watch after the login step ended); then srs-gui on PATH (a package). Tests set PATH, APPDIR and APPIMAGE */
+   the late watch after the login step ended); then the srs-gui beside this program's own file (srs_exe_beside: the same
+   install also where it is not on the session's PATH, or another version is; 4.3 final review X4); then srs-gui on PATH.
+   Tests set PATH, APPDIR and APPIMAGE and run a copy of this program, with or without a stand-in srs-gui beside it */
 static int bcl_hand(const char *cache, const char *name, const bc_snap *now, const bc_diffs *due, int end)
 {
     char title[256], body[2048], p[4200];
@@ -9179,6 +9181,7 @@ static int bcl_hand(const char *cache, const char *name, const bc_snap *now, con
         if (ad && *ad && snprintf(g, sizeof g, "%s/usr/bin/srs-gui", ad) < (int)sizeof g && bcl_exe_ok(g))
             execl(g, "srs-gui", "--boot-check-notify", p, (char *)NULL);
         if (bcl_exe_ok(ai)) execl(ai, ai, "--boot-check-notify", p, (char *)NULL);
+        if (srs_exe_beside("srs-gui", g, sizeof g)) execl(g, "srs-gui", "--boot-check-notify", p, (char *)NULL);
     }
     execlp("srs-gui", "srs-gui", "--boot-check-notify", p, (char *)NULL);
     {

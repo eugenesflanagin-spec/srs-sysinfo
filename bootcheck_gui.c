@@ -17,8 +17,9 @@
  *
  * Tests (SRS_TESTING=1 only): SRS_TEST_BOOTCHECK_DUMP=FILE writes the page's rows and labels as text once its reading (and
  * the click below) is done, then srs-gui ends (with a last line for Options > Check each boot and tell me what changed);
- * SRS_TEST_BOOTCHECK_CLICK=accept | keep:KEY | older | clean | software | opt:on | opt:off presses that button, checkbox or
- * Options entry first; SRS_TEST_BOOTCHECK_BOOTROOT=0|1 stands in for "Refresh root data at boot" (here and for the Options
+ * SRS_TEST_BOOTCHECK_CLICK=accept | keep:KEY | older | clean | software | opt:on | opt:off | tray:on | tray:off | hint:on |
+ * hint:close presses that button, checkbox or Options entry first (opt: Check each boot and tell me what changed; tray:
+ * Start with the desktop; hint: the line "Check at login is off."); SRS_TEST_BOOTCHECK_BOOTROOT=0|1 stands in for "Refresh root data at boot" (here and for the Options
  * switch's default in gui_gtk.c);
  * SRS_TEST_BOOTCHECK_ROOT_LATE=1 makes the page's reading miss srs-root's data (as if it came later; the buttons find it).
  *
@@ -38,10 +39,14 @@
 #include <time.h>
 
 int (*bootcheck_bootroot_on)(void);
-void (*bootcheck_option_test)(int click, char *out, size_t n);
+int (*bootcheck_login_hint)(int what);
+void (*bootcheck_option_test)(int which, int click, char *out, size_t n);
 
 #define BCG_BOOTROOT_OFF "Refresh root data at boot is off: BIOS, memory timings and the last start-up's ending need it"
 #define BCG_AGAIN "Press \"These are my good settings\" again"
+/* the one-time line for an install from before 4.3 (the login check is on by default on new installs only) */
+#define BCG_HINT "Check at login is off."
+#define BCG_HINT_FAILED "The login entry could not be written (~/.config/autostart/srs-boot-check.desktop), so the check at login stays off."
 
 /* the page's labels; it sits under the tab's own button row (Re_fresh, _Copy, _Guide, Open in _window), so its letters
    are checked with that row's */
@@ -50,6 +55,7 @@ static const char *const LBL_ACCEPT[2] = { "_Mark as my good settings?", "_These
 static const char *const LBL_OLDER = "Show _older boots...";
 static const char *const LBL_AGAIN = "_Read again";
 static const char *const LBL_CHECK[2] = { "Also tell me after a normal _shutdown", "Also tell me about _kernel and boot-option changes" };
+static const char *const LBL_HINT_ON = "Tur_n it on";
 /* MNEMONIC-END */
 
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
@@ -58,7 +64,7 @@ enum { J_READ, J_ACCEPT, J_KEEP, J_OLDER };
 
 typedef struct {
     int refs, alive, busy;
-    GtkWidget *root, *status, *busy_lbl, *st[3], *ending, *end_src, *tail_exp, *tail_lbl, *changes, *prev_box, *items_exp,
+    GtkWidget *root, *status, *hint, *busy_lbl, *st[3], *ending, *end_src, *tail_exp, *tail_lbl, *changes, *prev_box, *items_exp,
               *items_box, *accept, *older, *again, *ck[2], *msg;
     gulong ck_h[2];
     bc_snap *read;    /* this start-up as read (the readers' parts bits): what the buttons store */
@@ -420,6 +426,11 @@ static void show_all(page *p)
     /* the boot unit */
     gtk_widget_set_visible(p->status, p->bootroot == 0);
     if (p->bootroot == 0) dumpf(p, "status %s", BCG_BOOTROOT_OFF);
+    {   /* the one-time line about the login check (asked each time: the Options switch may have answered it) */
+        int hint = bootcheck_login_hint && bootcheck_login_hint(0);
+        gtk_widget_set_visible(p->hint, hint);
+        if (hint) { plain(LBL_HINT_ON, b, sizeof b); dumpf(p, "login-hint %s|%s", BCG_HINT, b); }
+    }
     /* what is stored */
     for (int i = 0; i < 3; i++) {
         int stored = bc_state_words(p->view, p->have_good ? p->good : NULL, i, b, sizeof b);
@@ -585,9 +596,11 @@ static void dump_write(page *p)
     const char *fn = getenv("SRS_TEST_BOOTCHECK_DUMP");
     FILE *f;
     if (!fn || !(f = fopen(fn, "w"))) exit(3);
-    if (bootcheck_option_test) {   /* the Options switch as it is now (a menu built afresh) */
+    if (bootcheck_option_test) {   /* the two Options switches as they are now (a menu built afresh) */
         char o[1024];
-        bootcheck_option_test(-1, o, sizeof o);
+        bootcheck_option_test(0, -1, o, sizeof o);
+        g_string_append_printf(p->dump, "%s\n", o);
+        bootcheck_option_test(1, -1, o, sizeof o);
         g_string_append_printf(p->dump, "%s\n", o);
     }
     fputs(p->dump->str, f);
@@ -654,13 +667,34 @@ static void on_check(GtkToggleButton *t, gpointer d)
     show_all(p);   /* (the software note follows the option) */
 }
 
+/* the line "Check at login is off.": its button writes the login entry as the Options switch does; its close button only
+   puts the line away. Either way it is never shown again (gui_gtk.c keeps that in SRSDEF.ini) */
+static void on_hint_on(GtkButton *b, gpointer d)
+{
+    page *p = d;
+    (void)b;
+    g_strlcpy(p->message, bootcheck_login_hint && bootcheck_login_hint(1) ? "" : BCG_HINT_FAILED, sizeof p->message);
+    show_all(p);
+}
+
+static void on_hint_close(GtkButton *b, gpointer d)
+{
+    page *p = d;
+    (void)b;
+    if (bootcheck_login_hint) bootcheck_login_hint(2);
+    show_all(p);
+}
+
 static void test_click(page *p)
 {
     p->clicked = 1;
     if (!strcmp(p->click, "accept")) on_accept(NULL, p);
     else if (!strncmp(p->click, "keep:", 5)) job_start(p, J_KEEP, p->click + 5);
     else if (!strcmp(p->click, "older")) on_older(NULL, p);
-    else if (!strncmp(p->click, "opt:", 4) && bootcheck_option_test) bootcheck_option_test(!strcmp(p->click + 4, "on"), NULL, 0);
+    else if (!strncmp(p->click, "opt:", 4) && bootcheck_option_test) bootcheck_option_test(0, !strcmp(p->click + 4, "on"), NULL, 0);
+    else if (!strncmp(p->click, "tray:", 5) && bootcheck_option_test) bootcheck_option_test(1, !strcmp(p->click + 5, "on"), NULL, 0);
+    else if (!strcmp(p->click, "hint:on")) { if (gtk_widget_get_visible(p->hint)) on_hint_on(NULL, p); }
+    else if (!strcmp(p->click, "hint:close")) { if (gtk_widget_get_visible(p->hint)) on_hint_close(NULL, p); }
     else if (!strcmp(p->click, "clean") || !strcmp(p->click, "software")) {
         GtkToggleButton *t = GTK_TOGGLE_BUTTON(p->ck[p->click[0] == 's']);
         gtk_toggle_button_set_active(t, !gtk_toggle_button_get_active(t));
@@ -693,9 +727,10 @@ GtkWidget *bootcheck_page_new(void)
     char err[300];
     char gb[64];
     ex_builtin(err, sizeof err);   /* explain's list, loaded here on the main thread before the worker's journal reading */
-    /* the worker's desktop reading (bc_collect_user -> gtune_read) loads gpu_tune.c's card-name list once, unlocked, as the
-       GPU tabs do on the main thread: load it here first, on the main thread, so the two never load it at the same time.
-       This reads the cards' own files and LACT's file only: no GPU service, no card woken (the PCI address is none) */
+    /* the worker's desktop reading (bc_collect_user -> gtune_read) uses gpu_tune.c's card-name list, which is loaded once
+       (under pthread_once, so the worker and the GPU tabs cannot load it at the same time): loading it here first only
+       keeps that file read out of the worker's first reading. This reads the cards' own files and LACT's file only: no
+       GPU service, no card woken (the PCI address is none) */
     gtune_badge_pci("0000:00:00.0", gb, sizeof gb);
     p->refs = 1;
     p->alive = 1;
@@ -726,6 +761,24 @@ GtkWidget *bootcheck_page_new(void)
                                            "reads these only when you use Run as root.");
     gtk_widget_set_no_show_all(p->status, TRUE);
     gtk_box_pack_start(GTK_BOX(v), p->status, FALSE, FALSE, 0);
+    {   /* "Check at login is off." [Turn it on] [x]: shown once, to an install from before 4.3 (show_all asks gui_gtk.c) */
+        GtkWidget *on = gtk_button_new_with_mnemonic(LBL_HINT_ON), *x = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
+        p->hint = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_box_pack_start(GTK_BOX(p->hint), lbl(BCG_HINT, "dim-label"), FALSE, FALSE, 0);
+        gtk_widget_set_tooltip_text(on, "Options > Check each boot and tell me what changed: at each login, compare this start-up with your good "
+                                        "settings and show one notification when something changed. You can turn it off again in Options.");
+        g_signal_connect(on, "clicked", G_CALLBACK(on_hint_on), p);
+        gtk_box_pack_start(GTK_BOX(p->hint), on, FALSE, FALSE, 0);
+        gtk_button_set_relief(GTK_BUTTON(x), GTK_RELIEF_NONE);
+        gtk_widget_set_tooltip_text(x, "Leave it off and do not show this line again (the switch stays in Options)");
+        atk_object_set_name(gtk_widget_get_accessible(x), "Close: leave the check at login off");
+        g_signal_connect(x, "clicked", G_CALLBACK(on_hint_close), p);
+        gtk_box_pack_start(GTK_BOX(p->hint), x, FALSE, FALSE, 0);
+        gtk_widget_show_all(p->hint);
+        gtk_widget_hide(p->hint);
+        gtk_widget_set_no_show_all(p->hint, TRUE);
+        gtk_box_pack_start(GTK_BOX(v), p->hint, FALSE, FALSE, 0);
+    }
     p->busy_lbl = lbl("", "dim-label");
     gtk_widget_set_no_show_all(p->busy_lbl, TRUE);
     gtk_box_pack_start(GTK_BOX(v), p->busy_lbl, FALSE, FALSE, 0);

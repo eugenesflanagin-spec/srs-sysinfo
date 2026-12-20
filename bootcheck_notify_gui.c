@@ -33,6 +33,7 @@
 #include "bootcheck.h"
 #include "bootcheck_gui.h"
 #include "srs_notify.h"
+#include "runenv.h"   /* srs_exe_beside */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -135,13 +136,17 @@ static int read_pending(const char *path, bcn_pending *p)
 
 static void got_action(const char *key, void *ud) { g_strlcpy(ud, key, 16); }
 
-/* "Open Boot Check": SRS on the Boot Check page, detached (GLib's spawn reaps through an intermediate child) */
+/* "Open Boot Check": SRS on the Boot Check page, detached (GLib's spawn reaps through an intermediate child). Which SRS:
+   the AppImage file when there is one; else the srs-gui beside this program's own file (the same install also where it is
+   not on PATH or another version is; 4.3 final review X4); else srs-gui on PATH */
 static void open_page(void)
 {
     const char *ai = g_getenv("APPIMAGE");
     char *argv[3] = { (char *)"srs-gui", (char *)"--gui-open=bootcheck", NULL };
+    char beside[4200];
     GError *e = NULL;
     if (ai && ai[0] == '/' && g_file_test(ai, G_FILE_TEST_IS_EXECUTABLE)) argv[0] = (char *)ai;
+    else if (srs_exe_beside("srs-gui", beside, sizeof beside)) argv[0] = beside;
     gboolean ok;
 #if GLIB_CHECK_VERSION(2, 74, 0)
     ok = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDIN_FROM_DEV_NULL, NULL, NULL, NULL, &e);

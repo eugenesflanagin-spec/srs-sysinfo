@@ -43,4 +43,12 @@ const char *const *srs_runenv_sandbox_limits(void);
 /* 1 when the administrator prompt (pkexec) cannot work: a Flatpak or strict Snap sandbox */
 int srs_runenv_no_root(void);
 
+/* 4.3 final review X4 / M2: a program of this same install, by its place and not by PATH: the file NAME in the folder of
+   this program's own file (/proc/self/exe); NAME NULL = this program itself. When the running file was replaced (a package
+   upgrade while SRS runs) the kernel adds " (deleted)" to the link: that is cut off, so the answer is the new file at the
+   same path. 1 = out holds the absolute path of a regular file that may be run; 0 = there is none (out ""): the caller
+   falls back to the program's name on PATH, or says so. Used by the autostart entries (tray, Boot Check) and by Boot
+   Check's hand-over to srs-gui (the login step, the notification's "Open Boot Check") */
+int srs_exe_beside(const char *name, char *out, size_t n);
+
 #endif

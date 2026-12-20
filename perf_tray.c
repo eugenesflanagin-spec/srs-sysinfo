@@ -1501,7 +1501,23 @@ static void on_mount(GtkComboBox *c, gpointer d)
 }
 static void on_position(GtkComboBox *c, gpointer d) { (void)d; perf_prefs_set_tray_first(gtk_combo_box_get_active(c) == 1); }
 static void on_close_tray(GtkToggleButton *t, gpointer d) { (void)d; if (T.hk.set_close_to_tray) T.hk.set_close_to_tray(gtk_toggle_button_get_active(t)); }
-static void on_autostart(GtkToggleButton *t, gpointer d) { (void)d; if (T.hk.set_autostart) T.hk.set_autostart(gtk_toggle_button_get_active(t)); }
+static void on_autostart(GtkToggleButton *t, gpointer d)
+{
+    GtkToggleButton *alive = t;
+    (void)d;
+    if (!T.hk.set_autostart) return;
+    /* 4.3 final review M3: the entry may not get written (srs-gui says why in a box of its own, during which this dialog can
+       go away): the tick then goes back to what is on disk */
+    g_object_add_weak_pointer(G_OBJECT(t), (gpointer *)&alive);
+    T.hk.set_autostart(gtk_toggle_button_get_active(t));
+    if (!alive) return;
+    g_object_remove_weak_pointer(G_OBJECT(t), (gpointer *)&alive);
+    if (T.hk.get_autostart && gtk_toggle_button_get_active(t) != (T.hk.get_autostart() != 0)) {
+        g_signal_handlers_block_by_func(t, on_autostart, d);
+        gtk_toggle_button_set_active(t, T.hk.get_autostart() != 0);
+        g_signal_handlers_unblock_by_func(t, on_autostart, d);
+    }
+}
 
 static GtkWidget *note(const char *text)
 {

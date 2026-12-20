@@ -262,6 +262,20 @@ static int lineup_changed(void)
 }
 
 /* ---- current state in SRSDEF.ini [Tabs], and the options ---- */
+/* an SRSDEF.ini that holds nothing but Boot Check's own keys ("Boot Check At Login", "Boot Check Login Hint") was written by
+   4.3's default at a new install's first start (bootcheck_login_default in gui_gtk.c, which runs before this), not by SRS
+   2.0: such a user is new, not "returning" (4.3 final review A4) */
+static int ini_only_bootcheck(GKeyFile *kf)
+{
+    gsize ng = 0, nk = 0, i;
+    char **g = g_key_file_get_groups(kf, &ng), **k = g_key_file_get_keys(kf, "SRSDEF", &nk, NULL);
+    int only = ng == 1 && k && nk > 0;
+    for (i = 0; only && i < nk; i++) if (!g_str_has_prefix(k[i], "Boot Check ")) only = 0;
+    g_strfreev(g);
+    g_strfreev(k);
+    return only;
+}
+
 static void tabs_state_load(void)
 {
     GKeyFile *kf = g_key_file_new();
@@ -271,9 +285,11 @@ static void tabs_state_load(void)
     g_lu_returning = 0;
     if (used && g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_NONE, NULL)) {
         char *n = g_key_file_get_string(kf, "Tabs", "Lineup", NULL);
-        g_lu_returning = !(n && *n);   /* 2.0 had no lineups: the tabs they know are the Enthusiast ones */
+        g_lu_returning = !(n && *n) && !ini_only_bootcheck(kf);   /* 2.0 had no lineups: the tabs they know are the Enthusiast ones */
         g_free(n);
     }
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_BOOTCHECK_DUMP"))   /* 4.3 tests (the Boot Check page's) */
+        fprintf(stderr, "SRS-TEST: lineup at start: %s\n", g_lu_returning ? "returning (SRS 2.0's tabs)" : "new or chosen");
     lu_builtin(&base, g_lu_returning ? LU_ENTHUSIAST : LU_DEFAULT);
     snprintf(g_lineup, sizeof g_lineup, "%s", g_lu_builtin[g_lu_returning ? LU_ENTHUSIAST : LU_DEFAULT]);
     lu_copy(&g_cur, &base);

@@ -20,6 +20,10 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <pthread.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 static int g_fail, g_n;
 #define CHECK(cond, ...) do { g_n++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -780,6 +784,7 @@ static void t_collect_user_intel(void)
 }
 
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static void t_settle_service(void);
 static void t_settle_cap(void)
 {
     char home[400]; snprintf(home, sizeof home, "%s/home-empty", scratch()); mkp(home);
@@ -832,6 +837,139 @@ static void t_settle_stale_lact(void)
     double el = mono_s() - t0;
     CHECK(el < 3 && w <= 3 && !why[0], "stale LACT values: settled on three equal reads (returned %d, took %.2f s, why \"%s\")", w, el, why);
     char p[500]; snprintf(p, sizeof p, "%s/etc/lact/config.yaml", sysroot()); unlink(p);
+    unsetenv("SRS_TEST_BOOTCHECK_SETTLE_S"); unsetenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S");
+    setenv("HOME", scratch(), 1);
+}
+
+/* ---- 4.3 final review A1: the settle wait and SRS's GPU service ----
+ * A stand-in service on a Unix socket in the scratch folder (one request line in, one answer line out, as srs-burnerd; it
+ * touches nothing). fs_mode: 0 = it takes the connection and hangs up without an answer (a service that is still
+ * starting: SRS sees "no whole answer in time" at once); 1 = it answers: status with a start-up profile of this user that is
+ * on (applied in this start-up or not: fs_done), no card of its own, cpu_co_read with two cores. fs_done_after_ms /
+ * fs_answer_after_ms (0 = never): the moment, counted from fs_t0, when fs_done / fs_mode turn 1 by themselves */
+static int fs_fd = -1, fs_mode, fs_done, fs_stop;
+static double fs_t0, fs_done_after_ms, fs_answer_after_ms;
+static double mono_s(void);
+static void *fs_run(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&fs_stop, __ATOMIC_RELAXED)) {
+        struct pollfd pf = { fs_fd, POLLIN, 0 };
+        char req[4096], ans[1024];
+        ssize_t n;
+        int c;
+        if (poll(&pf, 1, 50) <= 0) continue;
+        if ((c = accept(fs_fd, NULL, NULL)) < 0) continue;
+        double ms = (mono_s() - fs_t0) * 1000;
+        if (fs_done_after_ms > 0 && ms >= fs_done_after_ms) __atomic_store_n(&fs_done, 1, __ATOMIC_RELAXED);
+        if (fs_answer_after_ms > 0 && ms >= fs_answer_after_ms) __atomic_store_n(&fs_mode, 1, __ATOMIC_RELAXED);
+        if (!__atomic_load_n(&fs_mode, __ATOMIC_RELAXED)) { close(c); continue; }
+        n = recv(c, req, sizeof req - 1, 0);
+        req[n > 0 ? n : 0] = 0;
+        if (strstr(req, "cpu_co_read"))
+            snprintf(ans, sizeof ans, "{\"ok\":true,\"result\":{\"state\":\"ok\",\"codename\":20,\"family\":\"Raphael\",\"layout_verified\":true,"
+                     "\"tries\":1,\"busy\":\"\",\"why\":\"\",\"cores\":[{\"core\":0,\"co\":-25},{\"core\":1,\"co\":-20}]}}\n");
+        else if (strstr(req, "\"status\""))
+            snprintf(ans, sizeof ans, "{\"ok\":true,\"result\":{\"service\":\"srs-burnerd\",\"version\":\"4.3.0\",\"mode\":\"tuning\","
+                     "\"protocol_major\":1,\"protocol_minor\":10,\"capabilities\":[\"gpu-capabilities-v1\"],"
+                     "\"boot_profile\":{\"name\":\"madeup\",\"pci\":\"0000:03:00.0\",\"state\":\"on\",\"yours\":true,"
+                     "\"done_this_boot\":%s,\"skipped_this_boot\":false}}}\n", __atomic_load_n(&fs_done, __ATOMIC_RELAXED) ? "true" : "false");
+        else snprintf(ans, sizeof ans, "{\"ok\":true,\"result\":{\"gpus\":[]}}\n");
+        if (send(c, ans, strlen(ans), MSG_NOSIGNAL) < 0) {}
+        close(c);
+    }
+    return NULL;
+}
+static double settle_s(int cap_s, char *why, size_t wn, int *w)   /* one bc_settle with the stand-in's clock started */
+{
+    char cap[16]; snprintf(cap, sizeof cap, "%d", cap_s);
+    setenv("SRS_TEST_BOOTCHECK_SETTLE_S", cap, 1);
+    setenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S", "0.2", 1);
+    snprintf(why, wn, "x");
+    double t0 = fs_t0 = mono_s();
+    *w = bc_settle(BC_SETTLE_MAX_S, why, wn);
+    return mono_s() - t0;
+}
+static void t_settle_service(void)
+{
+    char home[400], sock[300], as[600], why[160], *old = getenv("SRS_BURNERD_SOCKET") ? strdup(getenv("SRS_BURNERD_SOCKET")) : NULL;
+    struct sockaddr_un a;
+    pthread_t th;
+    double el;
+    int w;
+    env_amd("proc-amd");
+    snprintf(home, sizeof home, "%s/home-svc", scratch());
+    putf(home, ".cache/srs/root/boot-check/boot.txt", "boot_id=" FIX_BOOT_ID "\ncollected=1797670800\n");
+    setenv("HOME", home, 1);
+    snprintf(sock, sizeof sock, "%s/fake-burnerd.sock", scratch());
+    memset(&a, 0, sizeof a); a.sun_family = AF_UNIX; snprintf(a.sun_path, sizeof a.sun_path, "%s", sock);
+    unlink(sock);
+    fs_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fs_fd < 0 || bind(fs_fd, (struct sockaddr *)&a, sizeof a) || listen(fs_fd, 16) || pthread_create(&th, NULL, fs_run, NULL)) {
+        CHECK(0, "the stand-in service could not be started (%s)", strerror(errno));
+        free(old);
+        return;
+    }
+    setenv("SRS_BURNERD_SOCKET", sock, 1);
+    /* the start-up profile's autostart entry, in the scratch XDG_CONFIG_HOME (main set it: never the real ~/.config) */
+    snprintf(as, sizeof as, "%s/autostart/srs-burner-startup.desktop", getenv("XDG_CONFIG_HOME"));
+    CHECK(!strncmp(as, scratch(), strlen(scratch())), "the autostart entry of this test is in the scratch folder");
+    putf(getenv("XDG_CONFIG_HOME"), "autostart/srs-burner-startup.desktop", "[Desktop Entry]\nType=Application\n");
+
+    /* 1. the profile is on, this user's, not applied yet, and the entry that asks for it is there: the wait does not end on
+       equal reads (they are equal from the first one: 0.2 s apart, the cap 2 s) */
+    fs_mode = 1; fs_done = 0; fs_done_after_ms = fs_answer_after_ms = 0;
+    el = settle_s(2, why, sizeof why, &w);
+    CHECK(el >= 1.5 && el <= 3.5 && !strcmp(why, "SRS's start-up GPU profile was not applied yet"),
+          "profile not applied yet: waits for the cap (took %.2f s, returned %d, why \"%s\")", el, w, why);
+    /* 2. applied 1 s into the wait: it ends soon after, well before the cap of 8 s */
+    fs_done = 0; fs_done_after_ms = 1000;
+    el = settle_s(8, why, sizeof why, &w);
+    CHECK(el >= 0.9 && el < 4 && !why[0], "profile applied after 1 s: the wait ends then (took %.2f s, why \"%s\")", el, why);
+    /* 3. applied from the start: two equal reads end it */
+    fs_done = 1; fs_done_after_ms = 0;
+    el = settle_s(8, why, sizeof why, &w);
+    CHECK(el < 2 && !why[0], "profile already applied: two equal reads end it (took %.2f s, why \"%s\")", el, why);
+    /* 4. not applied, but no autostart entry: nobody will ask for it in this session, so no wait for it */
+    fs_done = 0;
+    unlink(as);
+    el = settle_s(8, why, sizeof why, &w);
+    CHECK(el < 2 && !why[0], "profile not applied, no autostart entry: ends as without a profile (took %.2f s, why \"%s\")", el, why);
+    /* 5. no socket at all (the service not set up), driver there, the profile's entry there: ends as today */
+    putf(getenv("XDG_CONFIG_HOME"), "autostart/srs-burner-startup.desktop", "[Desktop Entry]\nType=Application\n");
+    setenv("SRS_BURNERD_SOCKET", "/nonexistent/srs-test-no-srs-burnerd.sock", 1);
+    el = settle_s(8, why, sizeof why, &w);
+    CHECK(el < 3 && !why[0], "no socket (service not set up), driver and entry there: ends as today (took %.2f s, why \"%s\")", el, why);
+    setenv("SRS_BURNERD_SOCKET", sock, 1);
+    unlink(as);
+    /* 6. the socket is there but the service does not answer yet, and the ryzen_smu driver is there (sysroot): the Curve
+       Optimizer read must not be settled as "not readable". It answers 1 s in: the wait ends then, with CO read.
+       (Last of the service cases: after an answer that did not come, gpu_tune.c leaves the status question alone for half a
+       minute in this process; the CO read is asked every time) */
+    fs_mode = 0; fs_answer_after_ms = 1000;
+    el = settle_s(8, why, sizeof why, &w);
+    CHECK(el >= 0.9 && el < 5 && !why[0], "service silent for 1 s, driver there: not settled until it answers (took %.2f s, why \"%s\")", el, why);
+    { bc_snap *s = newsnap(); bc_collect_user(s);
+      const bc_item *c0 = bc_snap_get(s, "cpu.co.0");
+      CHECK(c0 && c0->ok && !strcmp(c0->val, "-25") && !bc_snap_get(s, "cpu.co"), "then Curve Optimizer is read (core 0 \"%s\")", c0 ? c0->val : "(absent)");
+      free(s); }
+    /* 7. it never answers: the cap ends the wait and says why */
+    fs_mode = 0; fs_answer_after_ms = 0;
+    el = settle_s(2, why, sizeof why, &w);
+    CHECK(el >= 1.5 && el <= 4.5 && !strcmp(why, "SRS's GPU service had not answered yet"),
+          "service never answers, driver there: the cap ends it (took %.2f s, why \"%s\")", el, why);
+    /* 8. the same silent service without the ryzen_smu driver (and no autostart entry): nothing to wait for */
+    { char nodrv[400]; snprintf(nodrv, sizeof nodrv, "%s/sys-nodrv", scratch()); mkp(nodrv);
+      setenv("SRS_TEST_SYSFS_ROOT", nodrv, 1);
+      el = settle_s(8, why, sizeof why, &w);
+      CHECK(el < 3 && !why[0], "service silent, no driver: ends as today (took %.2f s, why \"%s\")", el, why); }
+    env_amd("proc-amd");
+    __atomic_store_n(&fs_stop, 1, __ATOMIC_RELAXED);
+    pthread_join(th, NULL);
+    close(fs_fd); unlink(sock);
+    unlink(as);
+    if (old) setenv("SRS_BURNERD_SOCKET", old, 1); else unsetenv("SRS_BURNERD_SOCKET");
+    free(old);
     unsetenv("SRS_TEST_BOOTCHECK_SETTLE_S"); unsetenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S");
     setenv("HOME", scratch(), 1);
 }
@@ -1637,7 +1775,7 @@ static void t_notify_text_more(void)
     diff_add(d, "gpu2.vbios", BC_D_ADDED, "", "113-NEW");
     bc_notify_text(s, d, 0, title, sizeof title, body, sizeof body);
     CHECK(!strcmp(body, "Changed since your good settings: FCLK (fabric clock) 2000 (was 2033), EXPO/XMP profile off (was EXPO profile 1), "
-                        "base clock (eCLK) 100.00 MHz (was 104.00 MHz), GPU 1 power limit 304 W (was 374 W), GPU 1 voltage offset 0 mV (was -95 mV), "
+                        "base clock (eCLK) about 100 MHz (was about 104 MHz), GPU 1 power limit 304 W (was 374 W), GPU 1 voltage offset 0 mV (was -95 mV), "
                         "Curve Optimizer core 0 0 (was -25) and 3 more."),
           "six named, settings first, \"and 3 more\" (got \"%s\")", body);
     /* identity only: under the heading, BIOS version, a card gone and a card added */
@@ -1655,6 +1793,25 @@ static void t_notify_text_more(void)
     bc_notify_text(s, f, 0, title, sizeof title, body, sizeof body);
     CHECK(!strcmp(body, "Changed since your good settings: memory interleaving OFF (was ON). Software: kernel 7.4.0 (was 7.4-rc7)."),
           "software last (got \"%s\")", body);
+    /* 4.3 final review A3: the measured base clock is shown as "about N MHz" (the stored value keeps its two decimals);
+       two values more than the tolerance apart that round to the same number get one decimal; a reason is not touched */
+    {
+        bc_diffs *g = calloc(1, sizeof *g);
+        bc_item it;
+        char w[96];
+        diff_add(g, "cpu.eclk", BC_D_CHANGED, "103.60 MHz", "104.40 MHz");
+        bc_notify_text(s, g, 0, title, sizeof title, body, sizeof body);
+        CHECK(!strcmp(body, "Changed since your good settings: base clock (eCLK) about 104.4 MHz (was about 103.6 MHz)."),
+              "eCLK, both round to 104: one decimal (got \"%s\")", body);
+        memset(&it, 0, sizeof it);
+        snprintf(it.key, sizeof it.key, "cpu.eclk"); it.ok = 1; snprintf(it.val, sizeof it.val, "104.00 MHz");
+        bc_item_words(&it, w, sizeof w);
+        CHECK(!strcmp(w, "about 104 MHz"), "eCLK as shown: about 104 MHz (got \"%s\")", w);
+        it.ok = 0; snprintf(it.val, sizeof it.val, "not measurable on this PC");
+        bc_item_words(&it, w, sizeof w);
+        CHECK(strstr(w, "not measurable on this PC") && !strstr(w, "about"), "eCLK not measured: the reason, no \"about\" (got \"%s\")", w);
+        free(g);
+    }
     /* a small buffer: cut, still terminated */
     char small[40];
     bc_notify_text(s, d, 0, title, sizeof title, small, sizeof small);
@@ -2129,6 +2286,7 @@ int main(void)
     t_x3d_report_item();
     t_irqmap_report_item();
     setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
+    t_settle_service();   /* 4.3 final review A1; last: see its case 6 */
     { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", scratch()); if (system(cmd)) {} }
     printf("bootcheck-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);
     return g_fail != 0;

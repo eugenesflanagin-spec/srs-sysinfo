@@ -125,6 +125,8 @@ typedef struct {
     int installed;                  /* the service's program is on this system */
     char program[200];
     int state;                      /* GSD_* */
+    int silent;                     /* 4.3: the socket is there but no whole answer came in time, now or a moment ago (GSD_BAD;
+                                       asked again after half a minute): the service may still be starting */
     char socket[108], msg[400];     /* msg: the service's own words when it refused, or why it could not be asked */
     char code[32];                  /* its refusal code: not-set-up, not-allowed, bad-settings */
     char version[32], build[32], mode[24];   /* mode: "tuning" (changes allowed) or "read-only" (locked) */

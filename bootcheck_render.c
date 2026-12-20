@@ -44,10 +44,22 @@ static void label_in_text(const char *key, char *out, size_t n)
     if (isupper((unsigned char)out[0]) && islower((unsigned char)out[1])) out[0] = (char)tolower((unsigned char)out[0]);
 }
 
-/* a value as shown: on/off in capitals, a Curve Optimizer value with its sign, "(none)" for an empty one */
+/* a measured base clock as stored ("104.00 MHz": two decimals, for the comparison's tolerance): 1 and *mhz, else 0 */
+static int eclk_mhz(const char *key, const char *val, double *mhz)
+{
+    char *e;
+    if (strcmp(key, "cpu.eclk") || !val || !(*val >= '0' && *val <= '9')) return 0;
+    *mhz = strtod(val, &e);
+    return e != val && !strcmp(e, " MHz");
+}
+
+/* a value as shown: on/off in capitals, a Curve Optimizer value with its sign, "(none)" for an empty one; the base clock
+   (eCLK) is measured, so it is shown as "about 104 MHz", never with the stored decimals (4.3 final review A3) */
 static void shown(const char *key, const char *val, char *out, size_t n)
 {
+    double mhz;
     if (!val || !*val) { snprintf(out, n, "(none)"); return; }
+    if (eclk_mhz(key, val, &mhz)) { snprintf(out, n, "about %.0f MHz", mhz); return; }
     if (!strcmp(key, "mem.interleave") && (!strcmp(val, "on") || !strcmp(val, "off"))) {
         snprintf(out, n, "%s", val[1] == 'n' ? "ON" : "OFF");
         return;
@@ -58,6 +70,19 @@ static void shown(const char *key, const char *val, char *out, size_t n)
         if (e != val && !*e && v > 0 && val[0] != '+') { snprintf(out, n, "+%ld", v); return; }
     }
     snprintf(out, n, "%s", val);
+}
+
+/* both sides of one change as shown. Two base clocks more than the tolerance apart can round to the same whole number
+   (103.6 and 104.4): then one decimal each, so a change never reads "about 104 MHz (was about 104 MHz)" */
+static void shown_pair(const char *key, const char *was, char *wo, size_t wn, const char *now, char *no, size_t nn)
+{
+    double a, b;
+    shown(key, was, wo, wn);
+    shown(key, now, no, nn);
+    if (!strcmp(wo, no) && eclk_mhz(key, was, &a) && eclk_mhz(key, now, &b)) {
+        snprintf(wo, wn, "about %.1f MHz", a);
+        snprintf(no, nn, "about %.1f MHz", b);
+    }
 }
 
 static const char *kind_word(int kind)
@@ -89,8 +114,7 @@ static void phrase(const bc_snap *now, const bc_diffs *all, const bc_diff *d, ch
         return;
     }
     label_in_text(d->key, lab, sizeof lab);
-    shown(d->key, d->now, a, sizeof a);
-    shown(d->key, d->was, b, sizeof b);
+    shown_pair(d->key, d->was, b, sizeof b, d->now, a, sizeof a);
     if (d->state == BC_D_ADDED) snprintf(out, n, "%s %s (new)", lab, a);
     else if (d->state == BC_D_REMOVED) snprintf(out, n, "%s gone (was %s)", lab, b);
     else snprintf(out, n, "%s %s (was %s)", lab, a, b);
@@ -192,9 +216,8 @@ void bc_diff_words(const bc_diffs *all, const bc_diff *d, char *lab, size_t ln, 
                    char *note, size_t notn)
 {
     bc_item_label(d->key, lab, ln);
-    shown(d->key, d->was, was, wn);
+    shown_pair(d->key, d->was, was, wn, d->now, now, nn);
     if (d->state == BC_D_REMOVED) snprintf(now, nn, "gone");
-    else shown(d->key, d->now, now, nn);
     if (note && notn) {
         note[0] = 0;
         if (!strcmp(d->key, "bios.date") && d->state == BC_D_CHANGED && !(all && has_key(all, "bios.version")))

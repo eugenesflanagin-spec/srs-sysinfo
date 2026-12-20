@@ -129,9 +129,13 @@ static int g_classic_session;  /* this run started in the classic (SIV-style) ma
 
 #define TS_MAXBLK 16
 static int g_opt_sort = 1;     /* Options > Sortable tables (SRSDEF.ini "Sortable Tables") */
-/* 4.3: Options > Check each boot and tell me what changed (SRSDEF.ini "Boot Check At Login"): 1 / 0 as last set; -1 = the
-   key is absent, the default is not decided yet (bootcheck_login_default) and settings_save leaves the key out */
-static int g_opt_bootcheck = -1;
+/* 4.3: Options > Check each boot and tell me what changed (SRSDEF.ini "Boot Check At Login"): 1 / 0 as last set; -1 = not
+   decided yet (bootcheck_login_default). The default is for NEW installs only (4.3 final review A4): g_bc_fresh = this is
+   one, i.e. there was no SRSDEF.ini when SRS started, or it holds "Boot Check At Login=-1" (how a new install that has not
+   decided yet is remembered: settings_save and bootcheck_login_default write it). An SRSDEF.ini without the key is an
+   install from before 4.3: off, decided, and told once on the Boot Check page (g_opt_bc_hint, SRSDEF.ini "Boot Check Login
+   Hint": 1 = show "Check at login is off." with its button, 0 = answered or closed; -1 = absent, never shown) */
+static int g_opt_bootcheck = -1, g_bc_fresh, g_opt_bc_hint = -1;
 /* 4.3 Task 33: the Run on choice of the CPU Benchmark / Cache & Memory pages (SRSDEF.ini "Benchmark Run On" / "Cache Memory
    Run On": all / ccd0 / ccd1); "" = never chosen (the whole CPU), and settings_save leaves the key out */
 static char g_runon_bench[8], g_runon_cm[8];
@@ -946,6 +950,10 @@ static void settings_load(void)
     char *dir = g_build_filename(g_get_user_config_dir(), "srs", NULL);
     snprintf(g_ini, sizeof g_ini, "%s/SRSDEF.ini", dir);
     g_free(dir);
+    {   /* 4.3 final review A4: a new install = no SRSDEF.ini before this start (read here, before anything can save one) */
+        static int seen;
+        if (!seen) { seen = 1; g_bc_fresh = !g_file_test(g_ini, G_FILE_TEST_EXISTS); }
+    }
     if (g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL)) {
         char *c = g_key_file_get_string(kf, "SRSDEF", "Colour Find Text", NULL);
         char *gc = g_key_file_get_string(kf, "SRSDEF", "GPU Load Command", NULL);
@@ -1028,7 +1036,12 @@ static void settings_load(void)
         {   /* 4.3 */
             GError *eb = NULL;
             int v = g_key_file_get_integer(kf, "SRSDEF", "Boot Check At Login", &eb);
-            if (!eb) g_opt_bootcheck = v != 0; else g_error_free(eb);
+            if (eb) g_error_free(eb);
+            else if (v < 0) g_bc_fresh = 2;   /* a new install that has not decided yet (2: the file says so already) */
+            else g_opt_bootcheck = v != 0;
+            eb = NULL;
+            v = g_key_file_get_integer(kf, "SRSDEF", "Boot Check Login Hint", &eb);
+            if (!eb) g_opt_bc_hint = v != 0; else g_error_free(eb);
         }
         {   /* 4.3 Task 33: Run on, per page (all / ccd0 / ccd1; anything else: never chosen) */
             static const char *const rk[] = { "Benchmark Run On", "Cache Memory Run On" };
@@ -1093,7 +1106,9 @@ static void settings_save(void)
     g_key_file_set_string(kf, "SRSDEF", "Theme", g_theme == TH_DARK ? "Dark" : g_theme == TH_SYSTEM ? "System" : "Light");
     g_key_file_set_integer(kf, "SRSDEF", "Text Size", g_text_pct);
     g_key_file_set_integer(kf, "SRSDEF", "Update Interval", g_update_ms);
-    if (g_opt_bootcheck >= 0) g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", g_opt_bootcheck);   /* 4.3: absent until decided */
+    /* 4.3: absent until decided - but a new install that has not decided yet is remembered as -1 (see g_bc_fresh) */
+    if (g_opt_bootcheck >= 0 || g_bc_fresh) g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", g_opt_bootcheck >= 0 ? g_opt_bootcheck : -1);
+    if (g_opt_bc_hint >= 0) g_key_file_set_integer(kf, "SRSDEF", "Boot Check Login Hint", g_opt_bc_hint);
     if (g_runon_bench[0]) g_key_file_set_string(kf, "SRSDEF", "Benchmark Run On", g_runon_bench);   /* 4.3 Task 33: absent until chosen */
     if (g_runon_cm[0]) g_key_file_set_string(kf, "SRSDEF", "Cache Memory Run On", g_runon_cm);
     memtest_settings_save(kf);   /* 4.0: [Memory Test] */
@@ -6091,7 +6106,7 @@ static void tray_apply(void)
 /* a program path as ONE argument of a Desktop Entry Exec line: in double quotes, " ` $ \ escaped with a backslash (the Exec
    quoting), then every backslash doubled (the key file's string escapes come first when it is read: GLib refuses the whole
    Exec value with a single "\$"), and % as %% (field codes). NULL for a control character (a line break would end the line).
-   Shared by the tray entry (autostart_set) and the Boot Check entry (bootcheck_login_set) */
+   Shared by the tray entry (autostart_set) and the Boot Check entry (bootcheck_login_set), through desktop_exec_word */
 static char *desktop_exec_arg(const char *in)
 {
     GString *s = g_string_new("\"");
@@ -6106,36 +6121,84 @@ static char *desktop_exec_arg(const char *in)
     return g_string_free(s, FALSE);
 }
 
+/* a program path as the first word of a Desktop Entry Exec line: as it is when it needs no quoting (/usr/bin/srs-gui),
+   else quoted (desktop_exec_arg). NULL for a control character */
+static char *desktop_exec_word(const char *path)
+{
+    if (path[strspn(path, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+-")]) return desktop_exec_arg(path);
+    return g_strdup(path);
+}
+
+/* a path as a plain string value of a key file (TryExec): every backslash doubled */
+static char *desktop_plain_value(const char *path)
+{
+    GString *t = g_string_new(NULL);
+    for (; *path; path++) { if (*path == '\\') g_string_append(t, "\\\\"); else g_string_append_c(t, *path); }
+    return g_string_free(t, FALSE);
+}
+
 /* Start with the desktop: ~/.config/autostart/srs-gui.desktop launching straight into the tray */
 static char *autostart_path(void) { return g_build_filename(g_get_user_config_dir(), "autostart", "srs-gui.desktop", NULL); }
 static int autostart_on(void) { char *p = autostart_path(); int on = g_file_test(p, G_FILE_TEST_EXISTS); g_free(p); return on; }
-static void autostart_set(int on)
+/* on: the entry written, off: removed. 1 = done; 0 = not, and why (may be NULL) holds one plain sentence (4.3 final review
+   M2, M3): the caller puts the check mark back to what is on disk and shows the sentence (autostart_failed) */
+static int autostart_set(int on, char *why, size_t wn)
 {
     char *p = autostart_path();
+    int ok = 1;
+    if (why && wn) why[0] = 0;
     if (on) {
-        char exe[1024] = "/usr/bin/srs-gui", *dir, *txt, *ex;
+        char exe[4200], *dir, *txt, *ex;
         const char *ai = g_getenv("APPIMAGE");
-        ssize_t l = readlink("/proc/self/exe", exe, sizeof exe - 1);
-        if (l > 0) exe[l] = 0;
-        /* Exec quoting as the Boot Check entry's (desktop_exec_arg): the AppImage file, not its mount folder, which changes
-           every start; else this program, as it is when its path needs no quoting (/usr/bin/srs-gui) */
+        GError *e = NULL;
+        /* Exec quoting as the Boot Check entry's: the AppImage file, not its mount folder, which changes every start; else
+           this program's own file (srs_exe_beside: when it was replaced while SRS runs - an upgrade - the new file at the
+           same path, never a path ending in " (deleted)") */
         if (ai && *ai) ex = desktop_exec_arg(ai);
-        else if (exe[strspn(exe, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+-")]) ex = desktop_exec_arg(exe);
-        else ex = g_strdup(exe);
-        if (!ex) { g_free(p); return; }   /* a control character in the path: no entry that could start it */
+        else if (srs_exe_beside(NULL, exe, sizeof exe)) ex = desktop_exec_word(exe);
+        else {
+            if (why && wn) snprintf(why, wn, "SRS's own program file is no longer where it was started from (it was removed or moved while SRS "
+                                             "runs), so no start-up entry was written. Close SRS, start it again and tick the option once more.");
+            g_free(p);
+            return 0;
+        }
+        if (!ex) {   /* a control character in the path: no entry that could start it */
+            if (why && wn) snprintf(why, wn, "The path of SRS's program holds a character an autostart entry cannot carry, so no start-up entry was written.");
+            g_free(p);
+            return 0;
+        }
         dir = g_path_get_dirname(p);
         g_mkdir_with_parents(dir, 0755);
         txt = g_strdup_printf("[Desktop Entry]\nType=Application\nName=SRS System Information (tray)\n"
                               "Comment=Start SRS hidden in the system tray\nExec=%s --gui-tray\nIcon=srs\nTerminal=false\n"
                               "X-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n", ex);
-        g_file_set_contents(p, txt, -1, NULL);
+        if (!g_file_set_contents(p, txt, -1, &e)) {
+            ok = 0;
+            if (why && wn) snprintf(why, wn, "The start-up entry could not be written, so SRS will not start with the desktop (%s).", e ? e->message : "no reason given");
+        }
+        g_clear_error(&e);
         g_free(txt);
         g_free(ex);
         g_free(dir);
-    } else {
-        g_unlink(p);
+    } else if (g_unlink(p) && errno != ENOENT) {
+        ok = 0;
+        if (why && wn) snprintf(why, wn, "The start-up entry could not be removed, so SRS still starts with the desktop (%s).", g_strerror(errno));
     }
     g_free(p);
+    return ok;
+}
+
+/* the sentence of an autostart_set that did not work, where the window says such things: a warning box (tests: a line) */
+static void autostart_failed(const char *why)
+{
+    const char *ts = getenv("SRS_TESTING");
+    if (ts && !strcmp(ts, "1")) { fprintf(stderr, "SRS-TEST: Start with the desktop: %s\n", why); return; }
+    {
+        GtkWidget *m = gtk_message_dialog_new(g_main ? GTK_WINDOW(g_main->win) : NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", "Start with the desktop");
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
+        gtk_dialog_run(GTK_DIALOG(m));
+        gtk_widget_destroy(m);
+    }
 }
 
 /* what the Task Manager's tray meters (perf_tray.c) may do with SRS */
@@ -6146,7 +6209,13 @@ static int pt_get_close(void) { return g_opt_close_tray; }
 static void tray_apply(void);
 static void settings_save(void);
 static void pt_set_close(int on) { g_opt_close_tray = on; settings_save(); tray_apply(); }
-static void pt_set_autostart(int on) { autostart_set(on); settings_save(); tray_apply(); }
+static void pt_set_autostart(int on)
+{
+    char why[700];
+    if (!autostart_set(on, why, sizeof why)) autostart_failed(why);   /* (perf_tray.c's dialog then reads the state back: get_autostart) */
+    settings_save();
+    tray_apply();
+}
 
 static void on_tray_prefs(void *user) { (void)user; if (g_tray.ind) tray_apply(); }   /* Tray Position changed: the SRS icon follows */
 
@@ -6191,6 +6260,8 @@ static int bootroot_on(void)
 
 static int bootroot_available(void)
 {
+    const char *tu = getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") ? getenv("SRS_TEST_BOOTCHECK_UNIT") : NULL;
+    if (tu && *tu) return atoi(tu) != 0;   /* 4.3 tests only: is the boot unit's file installed (never this PC's /usr/lib/systemd) */
     return g_file_test("/usr/lib/systemd/system/srs-root@.service", G_FILE_TEST_EXISTS) ||
            g_file_test("/etc/systemd/system/srs-root@.service", G_FILE_TEST_EXISTS);
 }
@@ -6215,41 +6286,50 @@ static int bootroot_set(int on)
 }
 
 /* 4.3: Options > Check each boot and tell me what changed. On: ~/.config/autostart/srs-boot-check.desktop (hidden from the
-   menus, NoDisplay) runs Boot Check's login step, `sysreport-search boot-check --notify`, 20 s after login; in the AppImage
-   `"$APPIMAGE" sysreport-search boot-check --notify` (its AppRun hands a first argument "sysreport-search" to the command
-   line). Off: the file is removed. The switch shows whether the file is there; SRSDEF.ini "Boot Check At Login" keeps the
-   last choice. Never written inside a Flatpak / Snap sandbox (greyed there: the login step needs srs-root's data). */
+   menus, NoDisplay) runs Boot Check's login step, `/path/of/sysreport-search boot-check --notify` (the one beside this
+   program), 20 s after login; in the AppImage `"$APPIMAGE" sysreport-search boot-check --notify` (its AppRun hands a first
+   argument "sysreport-search" to the command line). Off: the file is removed. The switch shows whether the file is there;
+   SRSDEF.ini "Boot Check At Login" keeps the last choice. Never written inside a Flatpak / Snap sandbox (greyed there:
+   the login step needs srs-root's data). */
 #define BCL_LABEL "Check each boot and tell me what changed"
 #define BCL_NO_ROOT " (needs a session with root data)"
+#define BCL_TIP "At each login, compare this start-up with your good settings and show one notification when something changed or the " \
+                "last start-up did not end normally (Boot Check). Writes ~/.config/autostart/srs-boot-check.desktop; untick to remove it."
 static char *bootcheck_login_path(void) { return g_build_filename(g_get_user_config_dir(), "autostart", "srs-boot-check.desktop", NULL); }
 static int bootcheck_login_on(void) { char *p = bootcheck_login_path(); int on = g_file_test(p, G_FILE_TEST_EXISTS); g_free(p); return on; }
 
-/* on: the file written (atomically) or off: removed. 1 = done, 0 = not (inside a sandbox, an AppImage path that cannot be
+/* the program the entry starts: the AppImage file (not its mount folder, which changes every start); else the
+   sysreport-search beside this program's own file, by its absolute path (srs_exe_beside; 4.3 final review X4: an install
+   outside the session's PATH still runs, and never another version's that is on PATH); else, when no such file is there,
+   the command by name. Returns the path or name as it is (g_free); *appimage: it is the AppImage */
+static char *bootcheck_login_target(int *appimage)
+{
+    const char *ai = g_getenv("APPIMAGE");
+    char b[4200];
+    *appimage = ai && *ai;
+    if (*appimage) return g_strdup(ai);
+    return g_strdup(srs_exe_beside("sysreport-search", b, sizeof b) ? b : "sysreport-search");
+}
+
+/* on: the file written (atomically) or off: removed. 1 = done, 0 = not (inside a sandbox, a program path that cannot be
    written into the file, or the write failed) */
 static int bootcheck_login_set(int on)
 {
-    char *p = bootcheck_login_path(), *dir, *txt, *ex, *te;
-    const char *ai = g_getenv("APPIMAGE");
-    int ok;
+    char *p = bootcheck_login_path(), *dir, *txt, *ex, *te, *target, *q;
+    int ok, ai;
     if (!on) {
         ok = g_unlink(p) == 0 || errno == ENOENT;
         g_free(p);
         return ok;
     }
     if (srs_runenv_no_root()) { g_free(p); return 0; }
-    if (ai && *ai) {   /* the AppImage file, not its mount folder, which changes every start */
-        GString *t = g_string_new(NULL);
-        char *q = desktop_exec_arg(ai);
-        const char *c;
-        if (!q) { g_string_free(t, TRUE); g_free(p); return 0; }
-        ex = g_strconcat(q, " sysreport-search", NULL);
-        g_free(q);
-        for (c = ai; *c; c++) { if (*c == '\\') g_string_append(t, "\\\\"); else g_string_append_c(t, *c); }   /* TryExec: a plain string */
-        te = g_string_free(t, FALSE);
-    } else {   /* a package: the command line by name */
-        ex = g_strdup("sysreport-search");
-        te = g_strdup("sysreport-search");
-    }
+    target = bootcheck_login_target(&ai);
+    q = ai ? desktop_exec_arg(target) : desktop_exec_word(target);
+    if (!q) { g_free(target); g_free(p); return 0; }
+    ex = ai ? g_strconcat(q, " sysreport-search", NULL) : g_strdup(q);
+    g_free(q);
+    te = desktop_plain_value(target);   /* TryExec: a plain string, the path unquoted (Desktop Entry spec) */
+    g_free(target);
     dir = g_path_get_dirname(p);
     g_mkdir_with_parents(dir, 0755);
     txt = g_strdup_printf("[Desktop Entry]\nType=Application\nName=SRS Boot Check\n"
@@ -6261,29 +6341,81 @@ static int bootcheck_login_set(int on)
     return ok;
 }
 
-/* the default, while SRSDEF.ini has no "Boot Check At Login" (a new install, or the first start of 4.3): on where the boot unit (Refresh root data at
-   boot) is enabled. Run at each start of the window and after the boot unit is turned on in Options. It stores the key only
-   when it decides something (the entry is there, or it wrote it): a hand-removed entry is never written back, and with the
-   boot unit still off nothing is stored, so turning the boot unit on later still brings the default. Never in a sandbox */
+/* 4.3 final review X10: an AppImage that was updated or renamed has another path than the one the entry carries (its file
+   name holds the version), so login would run the old file or nothing. At each start of the window from an AppImage: the
+   entry is there and its TryExec is not this AppImage -> written again. Only from an AppImage: a package's entry is never
+   pointed at a build that was merely started once */
+static void bootcheck_login_refresh(void)
+{
+    const char *ai = g_getenv("APPIMAGE"), *t = getenv("SRS_TESTING");
+    char *p, *te;
+    GKeyFile *kf;
+    if (!ai || !*ai || srs_runenv_no_root() || !bootcheck_login_on()) return;
+    if (t && !strcmp(t, "1") && !getenv("SRS_TEST_BOOTCHECK_BOOTROOT")) return;   /* a test writes nothing without the stand-in (as the default) */
+    p = bootcheck_login_path();
+    kf = g_key_file_new();
+    te = g_key_file_load_from_file(kf, p, G_KEY_FILE_NONE, NULL) ? g_key_file_get_string(kf, "Desktop Entry", "TryExec", NULL) : NULL;
+    if (!te || strcmp(te, ai)) bootcheck_login_set(1);
+    g_free(te);
+    g_key_file_free(kf);
+    g_free(p);
+}
+
+/* only Boot Check's own keys are written: settings_save would also store choices nobody made yet (on a first start the
+   theme the window picked for itself, e.g. Light for --gui-classic, after which the new window would no longer follow the
+   desktop) */
+static void bootcheck_keys_write(void)
+{
+    GKeyFile *kf = g_key_file_new();
+    char *dir = g_path_get_dirname(g_ini);
+    g_mkdir_with_parents(dir, 0755);
+    g_free(dir);
+    g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", g_opt_bootcheck >= 0 ? g_opt_bootcheck : -1);
+    if (g_opt_bc_hint >= 0) g_key_file_set_integer(kf, "SRSDEF", "Boot Check Login Hint", g_opt_bc_hint);
+    g_key_file_save_to_file(kf, g_ini, NULL);
+    g_key_file_free(kf);
+}
+
+/* the default, while nothing is decided (g_opt_bootcheck -1). Run at each start of the window and after the boot unit is
+   turned on in Options. Never in a sandbox.
+   - The entry is there already: on, stored.
+   - An install from before 4.3 (an SRSDEF.ini without the key; 4.3 final review A4 / P19: the default is for new installs
+     only): off, stored as 0 so it stays decided, and the Boot Check page says so once with a button (g_opt_bc_hint).
+   - A new install (g_bc_fresh): on where the boot unit (Refresh root data at boot) is enabled, stored. With the boot unit
+     still off nothing is decided - it is remembered as -1, so turning the boot unit on later still brings the default -
+     and a hand-removed entry is never written back (the key is 1 by then) */
 static void bootcheck_login_default(void)
 {
     const char *t = getenv("SRS_TESTING");
     if (g_opt_bootcheck >= 0 || srs_runenv_no_root()) return;
     if (t && !strcmp(t, "1") && !getenv("SRS_TEST_BOOTCHECK_BOOTROOT")) return;   /* a test decides nothing without the stand-in */
-    if (bootcheck_login_on() || (bootroot_on() && bootcheck_login_set(1))) {
-        /* only this key is written: settings_save would also store choices nobody made yet (on a first start the theme
-           the window picked for itself, e.g. Light for --gui-classic, after which the new window would no longer follow
-           the desktop) */
-        GKeyFile *kf = g_key_file_new();
-        char *dir = g_path_get_dirname(g_ini);
+    if (bootcheck_login_on()) g_opt_bootcheck = 1;
+    else if (!g_bc_fresh) { g_opt_bootcheck = 0; g_opt_bc_hint = 1; }
+    else if (bootroot_on() && bootcheck_login_set(1)) g_opt_bootcheck = 1;
+    if (g_opt_bootcheck >= 0 || g_bc_fresh == 1) bootcheck_keys_write();   /* (decided now, or the -1 not in the file yet) */
+    if (g_opt_bootcheck < 0) g_bc_fresh = 2;
+}
+
+/* the Boot Check page's one-time line "Check at login is off." (bootcheck_gui.h: bootcheck_login_hint). what 0: is it to be
+   shown (an install from before 4.3 that the default left off, not answered yet, the entry not there)? 1: its button "Turn
+   it on" - the entry written as the Options switch does, 1 = done (the line is gone for good), 0 = it could not be
+   written (the line stays); 2: its close button - gone for good */
+static void tray_apply(void);
+static void settings_save(void);
+static int bootcheck_hint(int what)
+{
+    if (srs_runenv_no_root()) return 0;
+    if (what == 0) return g_opt_bc_hint == 1 && !bootcheck_login_on();
+    if (g_opt_bc_hint != 1) return 0;
+    if (what == 1) {
+        if (!bootcheck_login_set(1)) return 0;
         g_opt_bootcheck = 1;
-        g_mkdir_with_parents(dir, 0755);
-        g_free(dir);
-        g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL);
-        g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", 1);
-        g_key_file_save_to_file(kf, g_ini, NULL);
-        g_key_file_free(kf);
     }
+    g_opt_bc_hint = 0;
+    settings_save();
+    if (what == 1) tray_apply();   /* (the tray's menu shows the Options too) */
+    return 1;
 }
 
 static void on_option(GtkCheckMenuItem *mi, gpointer d)
@@ -6330,7 +6462,11 @@ static void on_option(GtkCheckMenuItem *mi, gpointer d)
             g_signal_handlers_unblock_by_func(mi, on_option, d);
         }
         now = bootcheck_login_on();
-        if (!srs_runenv_no_root()) { g_opt_bootcheck = now; settings_save(); }
+        if (!srs_runenv_no_root()) {
+            g_opt_bootcheck = now;
+            if (now && g_opt_bc_hint == 1) g_opt_bc_hint = 0;   /* ticked here: the Boot Check page's line is answered */
+            settings_save();
+        }
         tray_apply();   /* rebuilds the tray menu so its tick stays in step */
         return;
     }
@@ -6402,7 +6538,19 @@ static void on_option(GtkCheckMenuItem *mi, gpointer d)
     case OPT_CLOSE: g_opt_close_tray = on; break;
     case OPT_MIN: g_opt_min_tray = on; break;
     case OPT_START: g_opt_start_tray = on; break;
-    case OPT_AUTOSTART: autostart_set(on); break;
+    case OPT_AUTOSTART: {
+        char why[700];
+        if (!autostart_set(on, why, sizeof why)) {   /* 4.3 final review M2, M3: not done - the tick shows what is on disk, and why is said */
+            GtkCheckMenuItem *alive = mi;
+            g_signal_handlers_block_by_func(mi, on_option, d);
+            gtk_check_menu_item_set_active(mi, autostart_on());
+            g_signal_handlers_unblock_by_func(mi, on_option, d);
+            g_object_add_weak_pointer(G_OBJECT(mi), (gpointer *)&alive);
+            autostart_failed(why);   /* (a box with its own main loop: the menu may be gone afterwards) */
+            if (alive) g_object_remove_weak_pointer(G_OBJECT(mi), (gpointer *)&alive);
+        }
+        break;
+    }
     case OPT_REDACT: g_opt_redact = on; settings_save(); return;
     case OPT_CLASSIC: g_opt_classic = on; settings_save(); return;
     case OPT_SORT: {
@@ -6832,10 +6980,11 @@ static void build_options(GtkWidget *menu)
                 gtk_widget_set_sensitive(it, FALSE);
                 gtk_widget_set_tooltip_text(it, "Boot Check's login check needs srs-root's data from each start-up, which SRS cannot "
                                                 "collect inside the Flatpak / Snap sandbox. Use the SRS package for your distribution.");
+            } else if (!bootroot_available()) {   /* 4.3 final review X14: e.g. the AppImage, which cannot carry the boot unit */
+                gtk_widget_set_tooltip_text(it, BCL_TIP " The boot-time service (Refresh root data at boot) is not installed here, so the "
+                                                "BIOS and memory rows are read only when you use Run as root in the menu, once after each start-up.");
             } else {
-                gtk_widget_set_tooltip_text(it, "At each login, compare this start-up with your good settings and show one notification "
-                                                "when something changed or the last start-up did not end normally (Boot Check). Writes "
-                                                "~/.config/autostart/srs-boot-check.desktop; untick to remove it.");
+                gtk_widget_set_tooltip_text(it, BCL_TIP);
             }
         }
         g_signal_connect(it, "toggled", G_CALLBACK(on_option), GINT_TO_POINTER(opts[i].id));
@@ -6875,11 +7024,13 @@ static void build_options(GtkWidget *menu)
     /* MNEMONIC-END */
 }
 
-/* 4.3 tests (the Boot Check page's test dump, SRS_TESTING=1 only): Options > Check each boot and tell me what changed, from
-   an Options menu built as the real one is; click 1 / 0 sets its tick as a click does (on_option runs, also on a greyed
-   entry, which a user cannot click), -1 only looks. out (may be NULL): "opt-bootcheck ACTIVE SENSITIVE|LABEL|TOOLTIP" */
-static void bootcheck_option_probe(int click, char *out, size_t n)
+/* 4.3 tests (the Boot Check page's test dump, SRS_TESTING=1 only): Options > Check each boot and tell me what changed (which
+   0) or Options > Start with the desktop (which 1: the tray entry; 4.3 final review M4), from an Options menu built as the
+   real one is; click 1 / 0 sets its tick as a click does (on_option runs, also on a greyed entry, which a user cannot
+   click), -1 only looks. out (may be NULL): "opt-bootcheck ACTIVE SENSITIVE|LABEL|TOOLTIP" ("opt-autostart ..." for 1) */
+static void bootcheck_option_probe(int which, int click, char *out, size_t n)
 {
+    const char *want = which ? "Start with the _desktop" : BCL_LABEL, *tag = which ? "opt-autostart" : "opt-bootcheck";
     GtkWidget *menu = gtk_menu_new(), *found = NULL;
     GList *l, *kids;
     g_object_ref_sink(menu);
@@ -6887,17 +7038,17 @@ static void bootcheck_option_probe(int click, char *out, size_t n)
     kids = gtk_container_get_children(GTK_CONTAINER(menu));
     for (l = kids; l; l = l->next) {
         const char *lab = GTK_IS_CHECK_MENU_ITEM(l->data) ? gtk_menu_item_get_label(l->data) : NULL;
-        if (lab && g_str_has_prefix(lab, BCL_LABEL)) found = l->data;
+        if (lab && g_str_has_prefix(lab, want)) found = l->data;
     }
     g_list_free(kids);
     if (found && click >= 0) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(found), click);
     if (out && found) {
         char *tip = gtk_widget_get_tooltip_text(found);
-        snprintf(out, n, "opt-bootcheck %d %d|%s|%s", gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(found)),
+        snprintf(out, n, "%s %d %d|%s|%s", tag, gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(found)),
                  gtk_widget_get_sensitive(found), gtk_menu_item_get_label(GTK_MENU_ITEM(found)), tip ? tip : "");
         g_free(tip);
     } else if (out) {
-        snprintf(out, n, "opt-bootcheck missing");
+        snprintf(out, n, "%s missing", tag);
     }
     gtk_widget_destroy(menu);
     g_object_unref(menu);
@@ -10491,6 +10642,7 @@ int main(int argc, char **argv)
     srs_mce_async = mc_async;        /* 4.0.1: the Machine Checks item reads the journal in a worker thread */
     srs_resets_async = rh_async;     /* 4.2.1: the Reset history item reads the journal in a worker thread */
     bootcheck_bootroot_on = bootroot_on;   /* 4.3: the Boot Check page's status line (asked in its worker) */
+    bootcheck_login_hint = bootcheck_hint;   /* 4.3: its one-time line "Check at login is off." */
     if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) bootcheck_option_test = bootcheck_option_probe;   /* 4.3 tests */
     /* GTK_THEME (e.g. adw-gtk3-dark) would override the in-app theme choice: remember it for
        "Follow desktop", then let the Theme option drive Adwaita light / dark for this process */
@@ -10518,8 +10670,9 @@ int main(int argc, char **argv)
         }
     }
     if (!g_theme_set) g_theme = g_classic_session ? TH_LIGHT : TH_SYSTEM;   /* no Theme= yet: classic stays light, new follows the desktop */
-    bootcheck_login_default();   /* 4.3: Check each boot and tell me what changed, never set yet: on where the boot unit is on
-                                    (it writes its own SRSDEF.ini key only) */
+    bootcheck_login_default();   /* 4.3: Check each boot and tell me what changed, never set yet: on where the boot unit is on,
+                                    on a new install (it writes its own SRSDEF.ini keys only) */
+    bootcheck_login_refresh();   /* (an AppImage that moved: the entry follows it) */
     theme_apply();
     text_size_apply(0);   /* at start: nothing is shown yet, the reports' tab stops are made at this size */
     gdk_event_handler_set(text_size_events, NULL, NULL);   /* Ctrl + mouse wheel */

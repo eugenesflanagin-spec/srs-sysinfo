@@ -15,7 +15,8 @@ void bc_root_cache(char *out, size_t n);
 /* another process holds <data>/login.lock (a login step settling or watching for late data). Read only (/proc/locks,
    matched by the inode); never takes the lock and never makes a folder. Not readable: 0 */
 int  bc_login_running(void);
-/* this start-up as it can be read now: srs-root's part (always: bc_update never replaces a stored part), the user's part
+/* this start-up as it can be read now: srs-root's part (always: bc_update never replaces a stored part - but for one case, X6: the ending read as the user gives way to
+   srs-root's, see bootcheck_state.c's header), the user's part
    unless it is stored, the ending unless it is stored (srs-root's boot data; when that is not there and live_end, the
    journal as the user, which can take about a minute). Not stored, no folder made. The parts bits are the readers'.
    One reading at a time in a process (the readers keep state of their own): wait 0 = return -1 at once when another

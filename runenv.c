@@ -30,6 +30,7 @@
 #include <strings.h>
 #include <ctype.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <pthread.h>
 #include "runenv.h"
 
@@ -392,3 +393,27 @@ const char *const *srs_runenv_sandbox_limits(void)
 }
 
 int srs_runenv_no_root(void) { return srs_runenv_get()->sandbox != SRS_SB_NONE; }
+
+int srs_exe_beside(const char *name, char *out, size_t n)
+{
+    char exe[4096], *sl;
+    struct stat st;
+    ssize_t l;
+    if (!out || !n) return 0;
+    out[0] = 0;
+    l = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (l <= 0 || exe[0] != '/') return 0;
+    exe[l] = 0;
+    /* a replaced file: "/usr/bin/srs-gui (deleted)" (a file really named like that still exists, and is left alone) */
+    if (l > 10 && !strcmp(exe + l - 10, " (deleted)") && stat(exe, &st)) exe[l - 10] = 0;
+    if (name) {
+        size_t dl;
+        if (!*name || strchr(name, '/') || !(sl = strrchr(exe, '/'))) return 0;
+        dl = (size_t)(sl + 1 - exe);
+        if (dl + strlen(name) >= sizeof exe) return 0;
+        strcpy(sl + 1, name);
+    }
+    if (stat(exe, &st) || !S_ISREG(st.st_mode) || access(exe, X_OK) || strlen(exe) >= n) return 0;
+    strcpy(out, exe);
+    return 1;
+}

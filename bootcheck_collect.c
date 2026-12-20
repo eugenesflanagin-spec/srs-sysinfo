@@ -46,6 +46,7 @@
 #define _GNU_SOURCE
 #include "gpu_tune.h"
 #include "bootcheck.h"
+#include "burner_profile.h"   /* bpf_autostart_exists: the start-up profile's own autostart entry (bc_settle) */
 #include "cpu_clock.h"
 #include "cpu_pm.h"
 #include "cpu_pstate.h"
@@ -782,6 +783,9 @@ typedef struct {
     int ngpu;
     struct { int asleep, od, vo, sclk, mclk, cap, lact_have, lact_matches; } g[GTN_MAXGPU];
     int co_state, co_n, co[CT_MAX_CORES];
+    /* 4.3 final review A1: SRS's GPU service (srs-burnerd). boot_wait: it keeps a start-up profile of this user that is on and
+       neither applied nor skipped in this start-up; svc_silent: its socket is there but it has not answered yet */
+    int boot_wait, svc_silent;
 } tune_now;
 
 static void tune_read(tune_now *t)
@@ -793,6 +797,9 @@ static void tune_read(tune_now *t)
         gtune_status *st = calloc(1, sizeof *st);
         if (st) {
             gtune_read(st, 0);
+            t->svc_silent = st->svc.silent;
+            t->boot_wait = st->svc.state == GSD_RUNNING && st->svc.boot_have && st->svc.boot_on && st->svc.boot_yours &&
+                           !st->svc.boot_done && !st->svc.boot_skipped;
             int idx[GTN_MAXGPU], na = amd_cards(st, idx);
             for (int j = 0; j < na; j++) {
                 const gtune_gpu *g = &st->gpu[idx[j]];
@@ -820,6 +827,20 @@ static int lact_done(const tune_now *t)
     return 1;
 }
 
+/* 4.3 final review A1: what the session's start-up applies still owe, in words (NULL = nothing). The start-up profile SRS's
+   GPU service keeps is applied by the user's own autostart entry (srs-burner-startup.desktop: `burner startup run`, about half
+   a minute after login), so a reading before that holds the card's values from before it - wait for it, but only while that
+   entry is there (without it nobody asks for the profile in this session, and every login would wait for the cap). And
+   while the service's socket is there but it has not answered yet (socket activation still starting it): with the entry the
+   profile's state is not known yet, and a Curve Optimizer read that got no answer would be stored as "not readable" for
+   the whole start-up. No socket (the service not set up), no ryzen_smu driver, a service that refuses: nothing to wait for */
+static const char *still_coming(const tune_now *t)
+{
+    if (t->boot_wait && bpf_autostart_exists()) return "SRS's start-up GPU profile was not applied yet";
+    if (t->svc_silent && (t->co_state == COS_FAILED || bpf_autostart_exists())) return "SRS's GPU service had not answered yet";
+    return NULL;
+}
+
 static int boot_txt_here(const char *id)
 {
     const char *h = getenv("HOME");
@@ -842,6 +863,7 @@ int bc_settle(int max_s, char *why, size_t wn)
     const char *st = testing() ? getenv("SRS_TEST_BOOTCHECK_SETTLE_STEP_S") : NULL;
     double step = 5;
     int same = 1;   /* reads in a row with the same values */
+    const char *owed;   /* still_coming's words for the last read */
     tune_now *a, *b;
     if (st && *st) { step = atof(st); if (!(step >= 0.05)) step = 0.05; if (step > 5) step = 5; }
     if (why && wn) why[0] = 0;
@@ -863,21 +885,24 @@ int bc_settle(int max_s, char *why, size_t wn)
         nap(max_s - el < 1 ? max_s - el : 1);
     }
     /* 2. the card's and the CPU's tuning (5 s apart) until two reads agree and LACT has applied its values - or, when LACT's
-       values never arrive (a stale settings file, LACT not running), until three reads in a row agree */
+       values never arrive (a stale settings file, LACT not running), until three reads in a row agree. Never while SRS's own
+       start-up profile is still to be applied or its service has not answered yet (still_coming); the cap ends that too */
     a = calloc(1, sizeof *a);
     b = calloc(1, sizeof *b);
     if (!a || !b) { free(a); free(b); if (why && wn) snprintf(why, wn, "out of memory"); return (int)(now_s() - t0 + 0.5); }
     tune_read(a);
+    owed = still_coming(a);
     for (;;) {
         el = now_s() - t0;
         if (el >= max_s) {
-            if (why && wn) snprintf(why, wn, "the settings were still changing");
+            if (why && wn) snprintf(why, wn, "%s", owed ? owed : "the settings were still changing");
             break;
         }
         nap(max_s - el < step ? max_s - el : step);
         tune_read(b);
         same = memcmp(a, b, sizeof *a) ? 1 : same + 1;
-        if (same >= 2 && (lact_done(b) || same >= 3)) break;
+        owed = still_coming(b);
+        if (!owed && same >= 2 && (lact_done(b) || same >= 3)) break;
         memcpy(a, b, sizeof *a);
     }
     free(a);
