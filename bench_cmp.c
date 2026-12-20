@@ -1,7 +1,7 @@
 /* bench_cmp.c - "vs last" and "vs best" for every benchmark result (SRS 4.3). See bench_cmp.h.
  *
- * Contract for Task 20 (the engines and the Benchmark History report item call this; full table in
- * changes/4.3/D-19-compare.md, "### Contract for Task 20 (row names, call order)"):
+ * Contract for Task 20 (the engines and the Benchmark History report item call this; the row names are in the "Row names
+ * in bench-rows.tsv" table of docs/SECTIONS/tools.md):
  *  - Call order per run: busy_end() -> bcmp_save_at(test, raw params, rows, n, -1, stamp) -> render each row with
  *    bcmp_compare_at(..., stamp) + bcmp_cells() -> bench_history_add(). The save must come BEFORE bench_history_add: the
  *    legacy fallback only reads bench-history.tsv lines dated strictly before the first line of bench-rows.tsv, so a run's
@@ -23,10 +23,10 @@
  *    options bcmp_save gets must be the same params string the engine gives bench_history_add.
  *  - A run whose options hold a ccd= token (a whole token) is compared only with new-format lines of the same options:
  *    legacy lines are never candidates for it (CCD runs are new in 4.3).
- *  - Row names: one fixed name and unit per row of each test (the table in D-19-compare.md); legacy rows use the same names
+ *  - Row names: one fixed name and unit per row of each test (that table); legacy rows use the same names
  *    and units, so they only line up when the engines save rows exactly like that.
  *
- * Contract for Task 36 (run conditions, Task 35; also in changes/4.3/D-35-conditions.md, "### Contract for Task 36"):
+ * Contract for Task 36 (run conditions, Task 35; what the user sees is in docs/SECTIONS/tools.md, Benchmark History):
  *  - bcmp_save writes the cond column from rc_last(), so the engine's rc_capture(blockdev) (in busy_begin, at the run's
  *    start) must come BEFORE bcmp_save. Without a copy (none captured, or older than 6 h) it is rc_read(NULL) at the time
  *    of the save (no I/O scheduler); "-" when nothing can be read.

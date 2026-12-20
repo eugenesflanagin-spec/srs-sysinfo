@@ -92,15 +92,17 @@
         start-up ended. An Options switch runs it at login and shows at most one notification. Benchmarks now explain
         their numbers: each result is compared with your last and best earlier run of the same test, warns when another
         program was busy, names the run conditions (CPU driver, governor, EPP, boost, tuned profile and more), and Cache
-        and Memory says when RAM speed is much lower than your usual. On AMD CPUs with two CCDs the CPU Benchmark and
+        and Memory says when RAM speed is much lower than your usual. On AMD CPUs with two CCDs (Ryzen 5000 and newer) the CPU Benchmark and
         Cache and Memory can run on one CCD. The Processor page has two new tabs, X3D V-Cache and Where Interrupts Land,
         and the Core Cycler and CPU checks note a core that also handled most of one device's interrupts. Also new:
         amd-pstate's dynamic EPP and floor frequency, whether the board has AMD's overclocking interface, a PCIe
-        power-saving line and a laptop's battery charge limits. Reset history now tells a shutdown that did not finish
-        from one that ended abruptly. Changed: the GPU service denies nine more kernel calls it never uses.</p>
+        power-saving line and a laptop's battery charge limits. Reset history now tells a shutdown that finished from one
+        that started but did not finish. Changed: the GPU service denies nine more kernel calls it never uses.</p>
         <p>Tested with automated tests on made-up hardware and on one PC with a single-CCD Ryzen 7 7800X3D; CPUs with two
-        CCDs, laptops, newer amd-pstate kernels, boards with the AMD overclocking interface and NVIDIA cards were not
-        available. Untested hardware may have bugs - please report them.</p>
+        CCDs, laptops, Intel CPUs, newer amd-pstate kernels, boards with the AMD overclocking interface and NVIDIA cards
+        were not available, the login notification was tested with a stand-in notification service only, and the GPU
+        service's new deny line has not yet run in the installed service. Memory interleaving, the Mesa version and the
+        boost clock limit are not read in 4.3. Untested hardware may have bugs - please report them.</p>
       </description>
     </release>
     <release version="4.2.2" date="2026-12-18">

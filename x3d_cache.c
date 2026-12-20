@@ -4,7 +4,7 @@
  * shared_cpu_list; topology/core_id), the CPU's model name (/proc/cpuinfo), the amd_x3d_vcache driver's
  * amd_x3d_mode file and amd-pstate's prefcore. No module is loaded, no driver bound, nothing is changed.
  *
- * Facts from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): the L3 rule of
+ * Facts from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): the L3 rule of
  * scripts/framework/ccd.sh (the CCDs are the distinct L3 caches, the V-Cache CCD is the one with the larger L3, equal L3
  * of 64 MB or more on every CCD means V-Cache on all, the V-Cache CCD may be listed second) and the amd_x3d_mode paths of
  * src/sysfs.c and src/daemon/modes.c. Facts only: the code below is SRS's own, nothing was copied.

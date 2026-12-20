@@ -112,10 +112,14 @@ range. The CPU then picks the exact clock many times per second.
 cache), and how the kernel's cache preference switch is set. New in 4.3.
 
 **What you see.**
-- **3D V-Cache** - yes or no. Any CPU without it (Intel, Ryzen without X3D) shows only "This CPU has no 3D V-Cache.",
-  as a grey note. The item then has nothing to show, so once srs-gui's **Options -> Check now** (or **Check daily**)
-  has run, its tab is left out like other items with nothing to show on a PC; until then the tab shows that one line.
-- **CCDs** - how many L3 caches the online CPUs have; on X3D chips each one is a CCD.
+- **3D V-Cache** - yes or no. Any CPU without it (Intel, Ryzen without X3D, a CPU with no L3 cache at all) shows only
+  "This CPU has no 3D V-Cache.", as a grey note, on the command line and in a report. In srs-gui the tab is not shown on
+  such a CPU: **Tabs...** lists the item greyed with the reason "this CPU has no 3D V-Cache", and **Show hidden items**,
+  Find or `srs-gui --gui-open=x3d` still open it. ("The CPU's cache layout could not be read from /sys." appears only
+  when `/sys/devices/system/cpu` itself cannot be opened; such a CPU keeps the tab.)
+- **CCDs** - how many L3 caches the online CPUs have; on X3D chips each one is a CCD. Up to 64 are listed; with more,
+  "64 or more (SRS lists the first 64)". A CCD whose CPUs are all offline is not counted, so a two-CCD chip with one CCD
+  taken offline is described as a one-CCD chip.
 - **L3 per CCD** - e.g. "CCD 0: 96 MB, V-Cache; CCD 1: 32 MB". The CCD with the larger L3 has the V-Cache.
 - **Cores per CCD** - cores and threads of each CCD (threads as Linux lists them, e.g. 0-7,16-23).
 - **Cache preference switch (amd_x3d_mode)** - `cache`: the scheduler prefers the V-Cache CCD; `frequency`: it prefers
@@ -160,14 +164,22 @@ and whether irqbalance is running to spread them out. New in 4.3.
   inactive)." The process is looked for in /proc; the service state comes from systemd (at most 2 seconds).
 - **IRQ** - the interrupt number. A device with several queues (NVMe, most network cards) is one row; its number is
   the first queue's.
-- **Device** - the driver's name for it (amdgpu, nvme0, enp5s0, xhci_hcd ...).
-- **Type** - GPU, NVMe, USB, network, audio or other.
+- **Device** - the driver's name for it (amdgpu, nvme0, enp5s0, xhci_hcd ...). In a Hyper-V or Xen guest it is the
+  device, not part of the interrupt chip's name (`mana_q0@pci:...`, `timer0`, `eth0-q0-tx`); written from the kernel's
+  source and untested in a real guest.
+- **Type** - GPU, NVMe, USB, network, audio or other. Network: the usual interface names (`enp…`, `eno…`, `ens…`,
+  `enx…`, `eth…`, `wlp…`, `wlo…`, `wlan…`, `wlx…`) and the drivers iwlwifi, mt79, r8169, igc, e1000, igb, ath and rtw.
+  GPU: amdgpu, nouveau, nvidia and Intel's `i915` and `xe`. Server network drivers (mlx5, i40e, ice) are "other" and are
+  not folded into one row per device.
 - **Allowed cores** - the cores the interrupt may be sent to (smp_affinity_list).
 - **Current cores** - the cores the kernel sends it to now (effective_affinity_list); "not shown by this kernel" on
   older kernels that do not offer it.
 - **Count** - interrupts since start-up, all cores together.
 - **Busiest core** - the core that handled most of them, and its share.
-- The 10 busiest are shown ("Showing the 10 busiest of N device interrupts."). In srs-gui tick **Show all** on the tab
+- The 10 busiest are shown ("Showing the 10 busiest of N device interrupts."). On a PC with more device interrupts than
+  SRS keeps (1,024 numbered lines of /proc/interrupts, or a file over 16 MB) a grey line says "This PC has more device
+  interrupts than SRS lists (the first 1024 by number); the busiest may not be shown." and the count line reads "Showing
+  the 10 busiest of the N device interrupts SRS read." In srs-gui tick **Show all** on the tab
   to list every device interrupt; on the command line ask for `[irqmap:all]` (for example
   `sysreport-search -save=[irqmap:all]=STDOUT`).
 
@@ -175,7 +187,9 @@ and whether irqbalance is running to spread them out. New in 4.3.
 card's interrupts mostly on one core. With irqbalance running, the busy devices usually sit on different cores.
 
 **Unusual values and what they suggest.**
-- One core handling the interrupts of several busy devices: per-core tests on that core can score a little lower.
+- One core handling most of one busy device's interrupts: per-core tests on that core can score a little lower. (The
+  Core Cycler and the CPU checks add their note only when the core handled more than half of that one device's
+  interrupts; the note names the device when the PC has several of its kind.)
 - "not shown by this kernel" under Current cores: an older kernel without effective_affinity_list; the Busiest core
   column still shows where the interrupts really went.
 

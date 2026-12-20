@@ -12,7 +12,7 @@ Rules-Requires-Root: no
 Package: srs-sysinfo
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, hwdata, hicolor-icon-theme, xdg-utils
-Recommends: pkexec, dmidecode, pciutils
+Recommends: pkexec, dmidecode, pciutils, systemd
 Suggests: libayatana-appindicator3-1, i2c-tools, smartmontools, nvme-cli,
  usbutils, lm-sensors, vulkan-tools, clinfo, mesa-utils, iw, bluez,
  wireplumber, pulseaudio-utils, inxi, lshw, hwinfo, zlib1g, libzstd1,

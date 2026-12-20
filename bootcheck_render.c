@@ -2,7 +2,7 @@
  *
  * The notification groups the changes by kind, settings first (settings and the measured eCLK), then identity (BIOS, CPU,
  * DIMMs, VBIOS), then software (only when the user turned that on: bc_due leaves software out otherwise): "Changed since
- * your good settings: memory interleaving OFF (was ON), Curve Optimizer core 3 +5 (was -15). BIOS 1817 re-flashed (same
+ * your good settings: memory speed 4800 MT/s (was 6000 MT/s), Curve Optimizer core 3 +5 (was -15). BIOS 1817 re-flashed (same
  * version, new date)." At most 6 items are named, then "and N more". When the ending is told too, its title wins and its
  * sentence comes first. Values are shown, never changed: "on" / "off" as ON / OFF, a Curve Optimizer value with its sign.
  *
@@ -36,7 +36,7 @@ void bc_item_label(const char *key, char *out, size_t n)
     bc_label(key, out, n);
 }
 
-/* the label inside a sentence: "memory interleaving", but "Curve Optimizer", "BIOS version", "FCLK (fabric clock)" */
+/* the label inside a sentence: "memory speed", but "Curve Optimizer", "BIOS version", "FCLK (fabric clock)" */
 static void label_in_text(const char *key, char *out, size_t n)
 {
     bc_item_label(key, out, n);
@@ -103,7 +103,7 @@ static int has_key(const bc_diffs *d, const char *key)
     return 0;
 }
 
-/* one change in words: "memory interleaving OFF (was ON)", "BIOS 1817 re-flashed (same version, new date)" */
+/* one change in words: "memory speed 4800 MT/s (was 6000 MT/s)", "BIOS 1817 re-flashed (same version, new date)" */
 static void phrase(const bc_snap *now, const bc_diffs *all, const bc_diff *d, char *out, size_t n)
 {
     char lab[96], a[BC_VAL + 8], b[BC_VAL + 8];

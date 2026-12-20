@@ -60,7 +60,7 @@ static int usage(const char *msg)
     fprintf(stderr, "memtest: %s\n", msg);
     fprintf(stderr, "usage: sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE.srsmt|FILE.cfg] [--cycles N]\n"
                     "       [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error]\n"
-                    "       [--no-lock] [--resume] [--skip-late-wait] [--yes]\n"
+                    "       [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]\n"
                     "       sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]\n");
     return 2;
 }
@@ -69,7 +69,7 @@ static void help(const char *risk)
 {
     puts("usage: sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE.srsmt|FILE.cfg] [--cycles N]\n"
          "                               [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB]\n"
-         "                               [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]\n"
+         "                               [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]\n"
          "       sysreport-search memtest --list-profiles\n"
          "       sysreport-search memtest --import FILE.cfg --print\n"
          "       sysreport-search memtest --discard-record [--yes]\n"

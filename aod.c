@@ -13,7 +13,7 @@
  *   3. check ALL requested values before writing ANY of them;
  *   4. check that each value lines up with the firmware's step;
  *   5. never read back a value that can only be written.
- * Pattern from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): src/aod.c's
+ * Pattern from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): src/aod.c's
  * aod_probe_knob_bounds, aod_validate_guarded_knob and aod_apply_limits. Idea and pattern only, no code copied.
  *
  * Calls no so_*, plat_* or bench.c function (the tests that link only $(T43LIB) still resolve); the test root follows

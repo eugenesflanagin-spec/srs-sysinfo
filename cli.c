@@ -259,7 +259,7 @@ static const char *HELP =
     "        that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore\n"
     "        records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage\n"
     "  boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]\n"
-    "        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU\n"
+    "        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory speed and timings, BIOS, GPU\n"
     "        tuning) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's\n"
     "        settings as good; --keep keeps just those changes; --notify is the login step (one desktop notification\n"
     "        through srs-gui). Read only on the hardware. Exit codes: 0 nothing to report; 1 changes or an ending worth\n"
@@ -9100,7 +9100,7 @@ static int cmd_resets(int argc, char **argv)
 
 static const char *const bcl_use =
     "usage: sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]\n"
-    "  Boot Check: what changed since your good settings (Curve Optimizer, PBO, FCLK, EXPO, memory interleaving, BIOS,\n"
+    "  Boot Check: what changed since your good settings (Curve Optimizer, PBO, FCLK, EXPO, memory speed and timings, BIOS,\n"
     "  GPU tuning, ...) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's\n"
     "  settings as your good settings; --keep KEY,... keeps just those changes (the keys --json lists); --json prints it\n"
     "  as JSON; --notify is the login step: it waits until the desktop has settled (at most 2 minutes), then shows one\n"

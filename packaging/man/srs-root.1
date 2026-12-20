@@ -195,9 +195,9 @@ and
 \fBjournalctl \-b \-1 \-o json\fR query with a 20-second limit and a line cap; the whole step stops starting queries after 60 seconds,
 and each one left out says "skipped time budget" in status.txt),
 .I pstore.txt
-(the name, size and time of each crash record in /sys/fs/pstore; never their contents),
+(the name, size and time of each crash record in /sys/fs/pstore, and with the word "var" at the end of the line those systemd-pstore already moved to /var/lib/systemd/pstore; never their contents),
 .I habit.txt
-(for start-ups \-2 to \-6: whether a shutdown was asked for, and whether it finished: after the newest shutdown-initiated line, an unmount, a final shutdown step, or the journal-stopped line with no journal-started line after it),
+(for start-ups \-2 to \-6: whether a shutdown was asked for, and whether it finished: after the newest shutdown-initiated line, an unmount or swapoff that succeeded (a failed one does not count), a final shutdown step, or the journal-stopped line with no journal-started line after it),
 .I df.txt
 (the memory interleaving setting: always "not-read", because the register can only be reached with a write to the chip, which srs-root never does) and
 .I status.txt

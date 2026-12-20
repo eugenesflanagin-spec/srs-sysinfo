@@ -12,7 +12,7 @@
  *   flavour  bcmp_flavour() of the build that ran it
  *   boot_id  this boot's ID (Boot Check), for the settings note
  *   busy     1 = another program was busy during the run, else 0
- *   row      the row name (table in changes/4.3/D-19-compare.md)
+ *   row      the row name (the "Row names in bench-rows.tsv" table in docs/SECTIONS/tools.md)
  *   value    the number (C numeric locale, '.')
  *   dir      1 higher is better, -1 lower is better, 0 neither
  *   cond     the run conditions: rc_encode's token ("gov=...;epp=...;...;io=-"), "-" when not known

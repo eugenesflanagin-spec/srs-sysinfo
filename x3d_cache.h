@@ -2,7 +2,7 @@
  * (from the /sys cache topology), which CCD carries the stacked V-Cache (the one with the larger L3), and the kernel's
  * amd_x3d_mode setting ("cache" / "frequency") with what it means. Read only; nothing is written, no module is loaded.
  *
- * Facts taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): the L3 rule of its
+ * Facts taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): the L3 rule of its
  * scripts/framework/ccd.sh and the amd_x3d_mode paths of its src/sysfs.c and src/daemon/modes.c. Facts only, no code.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */

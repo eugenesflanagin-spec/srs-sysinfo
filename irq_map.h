@@ -4,7 +4,7 @@
  * before / after sample of one core's interrupts for Core Cycler and the CPU checks ("core 3 also handled most of the
  * NVMe interrupts during this test"). Read only: never moves an interrupt, never touches irqbalance.
  *
- * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): the grouping by
+ * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): the grouping by
  * driver name of its src/irq.c (irq_status). Pattern only, no code.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */

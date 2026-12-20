@@ -3,7 +3,7 @@
  * settings) their names. Read only: attributes are listed by name, never opened; no module is loaded, nothing is bound.
  * Shaped so a later "apply at the next start-up" option can be added once a driver is merged (not in 4.3).
  *
- * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): the guard pattern of
+ * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): the guard pattern of
  * its src/aod.c (check that the interface and its driver are there before anything else). Pattern only, no code.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */

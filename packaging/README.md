@@ -143,7 +143,7 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
 
    **For 4.3.0** (2026-12-20, in the 4.3.0 version commit; local only until the author pushes; the date is the planned
    release day and moves with it) the same list applied, from 4.2.2: `srs.h`; a new CHANGELOG heading (`4.3.0 -
-   2026-12-20`, the section written from `changes/4.3/`); the places in `docs/CLI-REFERENCE.md` (the `--version` lines,
+   2026-12-20`); the places in `docs/CLI-REFERENCE.md` (the `--version` lines,
    the saved-report title and the `gpu-tune status --json` example); the GPU Service row in `docs/SECTIONS/tools.md`; the
    guide's "Version" line and its Report a Problem example; a 4.3.0 `<release>` in the metainfo; the `.TH` lines; the
    issue forms; the snap comment; `packaging/release-notes/v4.3.0.md`; `make guide`. After the v4.3.0 tag the Flatpak
@@ -434,12 +434,17 @@ fresh `ubuntu-24.04` runner:
 - **Build and headless tests:**
   - `make -B native CFLAGS="-O2 -Werror"`: no compiler warning is allowed.
   - `make check-licence check-items check-guide test-power test-packaging test-reports cpu-cli test-cpu-see test-search
-    test-bootcheck test-bootend test-busy test-bench-cmp`.
+    test-bootcheck test-bootend test-busy test-bench-cmp test-x3d test-bench-colour` (15 make targets).
   - `appstreamcli validate --no-net` on the metainfo.
 - **AddressSanitizer + UBSan:** `make test-asan`.
 
 Every step calls `packaging/ci.sh` (`deps`, `build`, `gates`, `asan`). `gates` runs every test even after one fails, so
-one run lists every problem; the job then fails and names each failed gate.
+one run lists every problem; the job then fails and names each failed gate. A gate that had to skip a check (it printed
+a line starting with `  skip  `) is not counted as passed: the summary names it as SKIPPED (`15 gates passed, 1 skipped:
+make test-bench-colour (1 skipped: no xvfb-run)` instead of `all 16 gates passed`), and when the skipped gate is
+`test-bench-colour` the run fails (`make test-bench-colour did not run: the gates are not passed`), because without
+xvfb-run the colour test would not have run at all. Known test debt, not a gate: the "Disconnect" check of
+`tests/perf-view-test.sh` fails since 4.2.2.
 
 **What the tests use.** They run on made-up hardware: `fake-sysfs.so`, made-up `/sys` folders and stand-in programs, with
 `SRS_TESTING=1`. Windows open under Xvfb on a private D-Bus bus. A runner has no graphics card, so the Vulkan driver is

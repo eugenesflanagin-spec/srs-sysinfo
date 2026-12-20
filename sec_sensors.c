@@ -1395,7 +1395,7 @@ static void sample_zones(ezone *z, int nz, int gui)
     for (i = 0; i < nz && i < 64; i++) { z[i].w = w[i]; z[i].j = j[i]; z[i].wait = st[i] == ES_WAIT; }
 }
 
-/* (4.3 Task 37) the kernel's standard charge-limit files (Documentation/ABI/testing/sysfs-class-power), shown only when
+/* (4.3 Task 37; the idea of showing the charge limits is archmode's, MIT: idea only, no code adapted) the kernel's standard charge-limit files (Documentation/ABI/testing/sysfs-class-power), shown only when
    present, with plain-English labels: the thresholds are percentages, charge_behaviour lists its choices with the one in
    use in brackets ("[auto] inhibit-charge force-discharge"), so only that word is shown */
 static const char *ps_label(const char *attr)

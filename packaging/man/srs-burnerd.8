@@ -877,7 +877,7 @@ NVMe power-state read needs the capability (see Why the unit holds CAP_SYS_ADMIN
 attacker could do: no mount calls, no new namespaces, read-only system folders, only the device nodes the service reads,
 and the system calls listed above denied. The sandbox cannot block FIFREEZE itself: it is a request through ioctl, the
 same system call the NVMe read uses, and systemd's filter allows or denies a system call as a whole. The service's own
-code never sends it. A restart of the PC ends a freeze.
+code never sends it. A restart of the PC ends a freeze (with the reset button if a normal restart does not go through).
 .PP
 To take the NVIDIA drop-in away: run
 .BR "srs-burnerd \-\-remove" ;

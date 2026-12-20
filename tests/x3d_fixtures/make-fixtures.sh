@@ -5,7 +5,7 @@
 #
 # Every tree is made up and shaped like the real files (sizes like "98304K", lists like "0-7,16-23", no "online" file
 # for cpu0, an offline CPU without its cache and topology folders). The amd_x3d_vcache paths follow x3d-toggle's
-# src/sysfs.c and src/daemon/modes.c (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): facts only.
+# src/sysfs.c and src/daemon/modes.c (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): facts only.
 #
 #   1ccd-7800x3d        one CCD, 96 MB, 16 threads; switch "cache" under the driver's folder; preferred cores on
 #   2ccd-9950x3d        two CCDs, 96 MB on CCD 0 + 32 MB on CCD 1; switch "cache"; preferred cores off;

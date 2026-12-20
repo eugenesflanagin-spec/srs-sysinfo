@@ -754,7 +754,7 @@ GtkWidget *bootcheck_page_new(void)
         gtk_widget_show_all(sw);
         return sw;
     }
-    gtk_box_pack_start(GTK_BOX(v), lbl("What changed since your good settings (Curve Optimizer, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU "
+    gtk_box_pack_start(GTK_BOX(v), lbl("What changed since your good settings (Curve Optimizer, PBO, FCLK, EXPO, memory speed and timings, BIOS, GPU "
                                        "tuning, ...) and how the last start-up ended. Read only: nothing here changes a setting.", "dim-label"), FALSE, FALSE, 0);
     p->status = lbl(BCG_BOOTROOT_OFF, "srs-warn");
     gtk_widget_set_tooltip_text(p->status, "Turn it on in the menu: Options > Refresh root data at boot (one password prompt). Without it, Boot Check "

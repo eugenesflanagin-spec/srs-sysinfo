@@ -6,7 +6,7 @@
  * fixed argv, no shell, at most 2 seconds; under SRS_TESTING=1 only the stand-in SRS_TEST_SYSTEMCTL - absolute, under
  * 200 characters - ever runs, never this PC's systemctl). Never moves an interrupt and never touches irqbalance.
  *
- * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main): src/irq.c's
+ * Pattern taken from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle): src/irq.c's
  * irq_status() groups the interrupts by driver name (amdgpu/nouveau, nvme, xhci_hcd, eth/enp, snd_hda). Pattern only: the
  * code below is SRS's own, nothing was copied. The "current cores" column (effective_affinity_list) and the per-core note
  * are SRS's additions.

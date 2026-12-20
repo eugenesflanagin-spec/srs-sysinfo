@@ -292,6 +292,21 @@ SRS keep the results so far (leaving the tab or closing the window asks first); 
 shutdown, a logout, Ctrl+C) stop a run the same way before SRS ends. It changes no CPU setting. In the classic view it is only the report item. Tested on made\-up cores,
 and with Quick runs on one real PC (see the User Guide, 9.24).
 .PP
+\fBBoot Check\fR (new in 4.3; Operating system page > All N items > Boot Check, \fB\-\-gui\-open=bootcheck\fR, or the
+notification's "Open Boot Check") shows how the last start-up ended, what changed since your good settings as a table
+(Setting, Good settings, This start-up, Keep) and since the previous start-up, and everything this start-up has. Its
+buttons: \fBThese are my good settings\fR ("Mark as my good settings?" while there are none), \fBKeep\fR on a row,
+\fBShow older boots...\fR and \fBRead again\fR; its two options: \fBAlso tell me after a normal shutdown\fR and
+\fBAlso tell me about kernel and boot-option changes\fR (both off). After an update from an older SRS it shows
+"Check at login is off." once, with \fBTurn it on\fR. It only reads: no setting is ever changed. Memory interleaving, the
+Mesa version and the boost clock limit (Fmax) are not read in 4.3 ("not readable here").
+.PP
+\fBThe Processor page\fR has two new tabs in 4.3: \fBX3D V-Cache\fR (\fB\-\-gui\-open=x3d\fR; not shown on a CPU without
+3D V-Cache) and \fBWhere Interrupts Land\fR (\fB\-\-gui\-open=irqmap\fR, with a Show all check box). The CPU Benchmark and
+Cache & Memory pages have a \fBRun on\fR drop-down (whole CPU, CCD 0, CCD 1) on AMD CPUs with two CCDs from the Ryzen
+5000 series on. Every benchmark result ends with a \fBCompared with earlier runs\fR table (vs last, vs best): green is
+better, red is worse, grey and "~" is within the row's normal run-to-run variation.
+.PP
 \fBCO Search\fR (new in 4.0; the Benchmarks & Stress tab after the Core Cycler, \fB\-\-gui\-open=co\-search\fR) finds, core by core, how far
 each core's Curve Optimizer (CO) can go down and still pass the checked loads, and shows one value per core to type into
 the BIOS. \fBIt writes the CPU\fR through SRS's GPU service \fBsrs\-burnerd\fR(8), one core at a time and read back on every
@@ -437,7 +452,7 @@ the user guide (PDF and HTML), with its Markdown sources in the same folder.
 .I ~/.config/srs/SRSDEF.ini
 settings (theme, update interval, tray, "Classic View=1" for Start in classic view,
 "Ask CUDA Toolkit=0" after Don't ask again, "Stress CPU Limit", "Accepted High Temperature Limits",
-"Read DIMM PMIC", "Read EC", "Accepted ACPI Evaluation", "Boot Check At Login", "Benchmark Run On" and
+"Read DIMM PMIC", "Read EC", "Accepted ACPI Evaluation", "Boot Check At Login", "Boot Check Login Hint" (4.3), "Benchmark Run On" and
 "Cache Memory Run On" (4.3: all, ccd0 or ccd1), ...); group [Task Manager] (Update Speed,
 Start Page, Per Core Units, Telemetry Icons (0 = off, the default), Telemetry Meters, Disk Space
 Mount, Summon Shortcut, Tray Position) and [GPU Top] Update ms (The Big Top's update speed).
@@ -503,12 +518,14 @@ where you choose, also as a new file only.
 .TP
 .I ~/.config/autostart/srs\-boot\-check.desktop
 only while Options > Check each boot and tell me what changed is on (4.3): at login (GNOME waits about 20 s first) it runs
-\fBsysreport-search boot-check \-\-notify\fR (in the AppImage: the AppImage with those arguments), Boot Check's login
-check, which shows at most one notification. Unticking the option removes it. While the option has never been set (a new
-install, or the first start of 4.3 after an update) SRS turns it on the first time it starts with Refresh root data at
-boot on, or when that is turned on; after that the choice is kept
-("Boot Check At Login" in SRSDEF.ini) and a file removed by hand is not written back. Never written inside a Flatpak or
-Snap sandbox.
+\fBsysreport-search boot-check \-\-notify\fR (the sysreport-search of the same install by its full path; in the AppImage:
+the AppImage with those arguments, and the entry follows an updated or renamed AppImage the next time SRS starts), Boot
+Check's login check, which shows at most one notification. Unticking the option removes it. On a new install srs-gui
+turns the option on the first time it starts with Refresh root data at boot on, or when that is turned on. After an
+update from an older SRS it stays off and nothing is written: the Boot Check page shows "Check at login is off." once,
+with a "Turn it on" button ("Boot Check Login Hint" in SRSDEF.ini remembers that the line was answered). The choice is
+kept ("Boot Check At Login" in SRSDEF.ini) and a file removed by hand is not written back. Never written inside a
+Flatpak or Snap sandbox.
 .TP
 .I ~/.config/autostart/srs\-burner\-startup.desktop
 only while a start\-up profile is chosen: about 30 s after login it asks SRS's GPU service to apply it, once per start

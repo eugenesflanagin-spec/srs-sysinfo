@@ -14,7 +14,7 @@
  * dyn_on: 1 on, 0 off, -1 the file is there but its value was not readable or not known. floor_cpu[] are logical CPU
  * numbers (a policy's affected_cpus, or N when that file is missing), ascending, one entry per CPU.
  *
- * Idea from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main), which reads both files in its
+ * Idea from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle), which reads both files in its
  * src/daemon/config.c, src/gtk4/pages/gui_cpu.c and src/gtk4/popups/popup_topology.c. Idea and file names only: the code
  * below is SRS's own, nothing was copied.
  *

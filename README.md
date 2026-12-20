@@ -102,12 +102,15 @@ ID Lookup, IR Blaster, Problems and errors, Reset history, Boot Check, X3D V-Cac
     a restart you did not expect, every start-up is compared with them and with the start-up before: memory speed and
     timings, FCLK, EXPO, Curve Optimizer, PBO limits, boost, EPP, the GPU's offsets and power limit, and the BIOS, board,
     AGESA, CPU, memory modules and VBIOS. **Keep** takes over one change, and one plain sentence says how the last
-    start-up ended (normally, a shutdown that did not finish, lost power or froze, a kernel panic, a hardware error, a
-    graphics card reset, a watchdog). **Options > Check each boot and tell me what changed** (on by itself where Refresh
-    root data at boot is on, also after an update) runs it at login and shows at most one notification, each change told
-    once. A line on the Overview. Read only; identifiers masked, boot IDs never shown.
+    start-up ended (normally, a shutdown that did not finish, lost power or froze, a kernel error, a hardware error, a
+    graphics card reset, a watchdog). **Options > Check each boot and tell me what changed** runs it at login and shows
+    at most one notification, each change told once. On a new install it comes on by itself the first time srs-gui
+    starts with Refresh root data at boot on; after an update it stays off, and the Boot Check page offers **Turn it
+    on** once. A line on the Overview. Read only; identifiers masked, boot IDs never shown. Memory interleaving, the Mesa
+    version and the boost clock limit (Fmax) are not read in 4.3.
   - **X3D V-Cache** and **Where Interrupts Land** (4.3, two tabs of the Processor page; items `x3d`, `irqmap`): the CCDs,
-    the cores and L3 of each, which CCD has the 3D V-Cache, and the kernel's cache preference switch with what it means;
+    the cores and L3 of each, which CCD has the 3D V-Cache, and the kernel's cache preference switch with what it means
+    (the tab is not shown on a CPU without 3D V-Cache);
     which cores handle each device's interrupts (NVMe and network queues folded into one row per device) and whether
     irqbalance runs. The CPU section adds amd-pstate's dynamic EPP and floor frequency when the kernel offers them; the
     CPU Tuning window says whether the board has AMD's overclocking interface (AOD); the Power Usage page and the Power
@@ -457,7 +460,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     whole CPU, or 50 % of one core by one program); a **Run conditions** line names the CPU driver, governor, EPP, boost,
     clock range, tuned profile, sched_ext scheduler and THP the run used, with a warning when one lowers results; Cache &
     Memory says when RAM speed is "much lower than your usual" (often memory interleaving or a channel off in the BIOS).
-    On AMD CPUs with two CCDs the CPU Benchmark and Cache & Memory can **Run on** one CCD (`--run-on ccd0|ccd1`). The
+    On AMD CPUs with two CCDs (Ryzen 5000 and newer) the CPU Benchmark and Cache & Memory can **Run on** one CCD
+    (`--run-on ccd0|ccd1`). The
     Core Cycler and the CPU checks add a note under a core that also handled most of one device's interrupts.
   - Every benchmark asks before it starts (the command line too; `--yes` skips the question). **Tested on one PC** (Ryzen 7 7800X3D, Radeon RX 9070 XT,
     wired network): parts that need other hardware may have a bug or two - please report them on
@@ -729,7 +733,7 @@ you see.
     srs-gui burn --threads N --seconds S [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N]
                  [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
     srs-gui cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
-                  [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]   Core Cycler (3.2)
+                  [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]   Core Cycler (3.2)
     srs-gui memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N]
                     [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume]
                     [--skip-late-wait] [--no-redact] [--yes]   Memory Test (4.0)
@@ -954,16 +958,16 @@ window page has two entries with the same Alt+letter.
 | `reset_hist.c`, `reset_hist.h`, `tests/reset_hist_unit.c`, `tests/reset-history-test.sh` | (4.2.1) Reset history (`resets`, `sysreport-search resets`): the start-ups from `journalctl --list-boots`, how each ended (the shutdown lines by message ID), the AMD reset reason the next start-up logged, machine checks and pstore records per start-up; read only. Tests: made-up journal text (clean, abrupt, a reason, a machine check) in `make test-reports` |
 | `bootcheck.h`, `bootcheck_collect.c`, `bootcheck_snap.c`, `bootcheck_state.c`, `bootcheck_render.c`, `bootcheck_share.h`, `bootcheck_il.c` | (4.3) Boot Check: the readers of this start-up's settings (the user part at login, srs-root's boot data), the snapshots and the comparison with your good settings and the start-up before (`~/.cache/srs/boot-check`, `~/.local/share/srs/boot-check`), when to notify (each change once), the page's text shared by `sysreport-search boot-check`, the `[bootcheck]` item and the window, and memory interleaving's "not readable here"; read only on the hardware |
 | `bootcheck_gui.c`, `bootcheck_gui.h`, `bootcheck_notify_gui.c`, `srs_notify.c`, `srs_notify.h` | (4.3) the Boot Check page of srs-gui (**These are my good settings**, **Keep**, **Show older boots...**, the two notification options), `srs-gui --boot-check-notify FILE` (the login notification with **Open Boot Check** and **Keep this change**), and desktop notifications with actions over D-Bus (power.c's notification moved here) |
-| `bootend.c`, `bootend.h` | (4.3) how the last start-up ended, in one sentence: from srs-root's boot data when it belongs to this start-up, else from the journal as the user; normal (with the program that asked), a shutdown that did not finish, a kernel panic, a hardware error, a graphics card reset, a watchdog, lost power or froze, or not known and why |
+| `bootend.c`, `bootend.h` | (4.3) how the last start-up ended, in one sentence: from srs-root's boot data when it belongs to this start-up, else (also when srs-root could not read the journal in time) from the journal as the user; normal (with the program that asked), a shutdown that did not finish, a kernel error (panic, Oops or BUG), a hardware error, a graphics card reset, a watchdog, lost power or froze, or not known and why |
 | `busy.c`, `busy.h` | (4.3) "another program was busy": the other programs' share of the whole CPU and the busiest one during a benchmark or CPU check (SRS's own programs and kernel threads never count), and the run conditions captured when a run starts |
 | `bench_cmp.c`, `bench_cmp.h` | (4.3) vs last / vs best: every measured row of a run in `~/.cache/srs/bench-rows.tsv`, the last and best earlier run of the same test, options and build, the normal-variation band, the older-run fallback to `bench-history.tsv`, and the settings and conditions notes |
 | `runcond.c`, `runcond.h` | (4.3) the run conditions: CPU driver and governor, EPP, boost, clock range, tuned profile, sched_ext scheduler, THP and a drive's I/O scheduler, as a line, a warning, a history token and a then / now difference; read only (idea from archmode) |
-| `x3d_cache.c`, `x3d_cache.h`, `irq_map.c`, `irq_map.h`, `aod.c`, `aod.h`, `pstate_extra.c`, `pstate_extra.h`, `pcie_pm.c`, `pcie_pm.h` | (4.3) the X3D V-Cache panel (`[x3d]`) and Run on's CCD choices; Where Interrupts Land (`[irqmap]`) and the per-core interrupt note of the Core Cycler and the CPU checks; the AMD overclocking interface line; amd-pstate's dynamic EPP and floor frequency; the PCIe power-saving line. All read only (facts and patterns from x3d-toggle, ideas from archmode; no code copied) |
+| `x3d_cache.c`, `x3d_cache.h`, `irq_map.c`, `irq_map.h`, `aod.c`, `aod.h`, `pstate_extra.c`, `pstate_extra.h`, `pcie_pm.c`, `pcie_pm.h` | (4.3) the X3D V-Cache panel (`[x3d]`) and Run on's CCD choices (AMD CPUs with two CCDs, cpu family 25 = Ryzen 5000 or newer); Where Interrupts Land (`[irqmap]`) and the per-core interrupt note of the Core Cycler and the CPU checks; the AMD overclocking interface line; amd-pstate's dynamic EPP and floor frequency; the PCIe power-saving line. All read only (facts and patterns from x3d-toggle, ideas from archmode; no code copied) |
 | `tests/bootcheck_unit.c`, `tests/bootcheck-cli-test.sh`, `tests/srs-root-bootcheck-test.sh`, `tests/bootcheck-notify-test.sh`, `tests/bootcheck-gui-test.sh`, `tests/bench-colour-gui-test.sh`, `tests/fake_notifyd.c`, `tests/bootcheck_fixtures/` | `make test-bootcheck` (4.3): Boot Check on made-up start-ups, a made-up `/sys` and PM table and stand-in programs (the comparison, the once-per-value notification, the login check through a stand-in notification service, srs-root's boot-check block, the page and Options switch under Xvfb), the Processor page's two new tabs and the Run on drop-down; `make test-bench-colour` (4.3): benchmark results keep their colours in the window (two Cache & Memory runs at the smallest settings under Xvfb) |
 | `tests/bootend_unit.c`, `tests/bootend_fixtures/` | `make test-bootend` (4.3): how the last start-up ended, on made-up journal lines and boot data |
 | `tests/busy_unit.c`, `tests/busy-bench-test.sh`, `tests/busy_fixtures/` | `make test-busy` (4.3): the busy figures on a made-up `/proc`, short benchmark runs with the busy line, the run conditions, "much lower than your usual" and Run on one CCD of a made-up two-CCD CPU |
 | `tests/bench_cmp_unit.c`, `tests/bench_cmp_fixtures/` | `make test-bench-cmp` (4.3): vs last / vs best, the band, the older-run fallback and the conditions note on made-up rows files |
-| `tests/x3d_unit.c`, `tests/x3d_probe.c`, `tests/runcond_unit.c`, `tests/x3d_fixtures/`, `tests/irq_fixtures/`, `tests/aod_fixtures/`, `tests/runcond_fixtures/`, `tests/pcie_fixtures/`, `tests/battery_fixtures/` | `make test-x3d` (4.3): the X3D panel, Run on's helpers, the interrupt map and note, the AOD line, the amd-pstate extras, the run conditions, the PCIe line and the battery charge limits on made-up `/sys` and `/proc` trees, and archmode in the other-programs list (`cpu-tune-harness archmode`) |
+| `tests/x3d_unit.c`, `tests/x3d_probe.c`, `tests/runcond_unit.c`, `tests/x3d_fixtures/`, `tests/irq_fixtures/`, `tests/aod_fixtures/`, `tests/runcond_fixtures/`, `tests/pcie_fixtures/`, `tests/battery_fixtures/` | `make test-x3d` (4.3): the X3D panel, Run on's helpers, the interrupt map and note, the AOD line, the amd-pstate extras, the run conditions, the PCIe line and the battery charge limits on made-up `/sys` and `/proc` trees, and archmode in the other-programs list (`cpu-tune-harness archmode`). It never writes into the source folder (its scratch trees are under `$TMPDIR`); with `SRS_TESTING=1`, `SRS_TEST_IRQ_MAX_FILE` sets a smaller read limit for `/proc/interrupts` (64 bytes or more) |
 | `tests/run-on-cli-test.sh` | (4.3, run by `make test-bootcheck`) `sysreport-search bench` / `cachemem` with `--run-on` on made-up one- and two-CCD CPUs: the refusals, the question and short runs pinned to one CCD |
 | `cpu_hwread.c`, `cpu_hwread.h`, `burnerd_hwread.c`, `burnerd_hwread.h` | (4.0) the client's side and the service's side of the four CPU reads (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`): the compiled lists (named UMC registers, allowed MSRs, no RAPL), the once-a-second limits, the one SMN function |
 | `cpu_checks.c`, `cpu_checks.h` | (4.0) the four CPU checks (boost by core count, clock stretch & frequency, V/F picture, efficiency), their run record and lock, and the verdict rules |
@@ -1051,7 +1055,7 @@ window page has two entries with the same Alt+letter.
 | `gpu_top_gui.c` | The Big Top window: the GPU, SMI, DRM Info, PowerPlay Table and NPU (XDNA) tabs, top row, Guide buttons |
 | `perf_view.c`, `perf_data.c`, `perf_procs.c`, `perf_admin.c`, `perf_autostart.c` | The Big Top's Performance tab: the pages, the shared sampler (`/proc`, `/sys`, GPU), process actions, Startup Apps / Users / Services / Run New Task, and the autostart core |
 | `perf_tray.c`, `perf_sni.c` | live tray meters (StatusNotifierItem + dbusmenu over GDBus) and the Task Manager Settings |
-| `tests/gpu-top-test.sh`, `tests/perf-view-test.sh`, `tests/autostart-test.sh`, `tests/perf-tray-test.sh` | GPU Top on recorded fixtures (five made-up GPUs, an NVML stand-in), the Performance tab on `/proc` + `/sys` fixtures under Xvfb, Startup Apps on a throw-away HOME with a fake systemctl, the tray meters on a private bus with a fake tray |
+| `tests/gpu-top-test.sh`, `tests/perf-view-test.sh`, `tests/autostart-test.sh`, `tests/perf-tray-test.sh` | GPU Top on recorded fixtures (five made-up GPUs, an NVML stand-in), the Performance tab on `/proc` + `/sys` fixtures under Xvfb, Startup Apps on a throw-away HOME with a fake systemctl, the tray meters on a private bus with a fake tray. Known test debt: the "Disconnect" check of `tests/perf-view-test.sh` fails since 4.2.2; the test is not a CI gate |
 | `ir.c`, `gui_ir.c`, `tests/ir-test.sh` | IR Blaster (2.5): dongle detection, the elksmart-comm protocol over usbfs, IR Remote's codes file, `sysreport-search ir`; the IR Blaster tab; tests (packets checked byte for byte against elksmart-comm) |
 | `gui_tabs.inc`, `tblsort.c` | main window: tab lineups and the item jump list; unit-aware table sorting |
 | `gui.c`, `plat_win32.c`, `srs.rc` | optional Windows build (`SRS64X.exe` / `SRS32X.exe`, search features only) |
@@ -1145,7 +1149,7 @@ Details: [CREDITS.md](CREDITS.md).
 
 The X3D V-Cache panel, "Where interrupts land", Run on one CCD, the amd-pstate extras and the AMD overclocking interface
 line (4.3) are SRS's own C code and read-only. Facts and patterns from x3d-toggle (GPL-3.0-or-later,
-<https://github.com/X3D-Toggle/x3d-toggle-main>): ccd.sh's L3 rule, the amd_x3d_mode sysfs paths from sysfs.c / modes.c,
+<https://github.com/X3D-Toggle/x3d-toggle>): ccd.sh's L3 rule, the amd_x3d_mode sysfs paths from sysfs.c / modes.c,
 irq.c's per-device grouping and aod.c's guard pattern, and the ideas of Run on one CCD and of showing amd-pstate's
 dynamic EPP and floor frequency; no code copied. The run conditions, the PCIe power-saving line, archmode in CPU Tuning's
 other-programs warning and the battery charge-limit line (4.3) take ideas only from archmode by the ArchMode Contributors

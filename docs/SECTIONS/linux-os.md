@@ -1128,16 +1128,24 @@ row: this user cannot read the system journal (the `systemd-journal`, `adm` or `
 
 - *Shutdown started but did not finish (waiting for X.service)* (4.3): the PC began to shut down and waited on X until its
   stop timed out. Nothing finished after that, and what ended it is not in the log (often the power or reset button). X is
-  the place to look (a service that hangs on stop). This shows only on a PC whose earlier shutdowns logged their finishing
-  lines, so a missing one means something.
+  the place to look (a service that hangs on stop). This shows only on a PC where one of the five start-ups before logged
+  a line that proves a good shutdown is recorded there (a successful unmount or swapoff, a "Reached target" shutdown
+  line or the journal's own last line), so a missing one means something. A "Failed unmounting" line is not such proof:
+  PCs that log little store those and nothing else.
 - *Shutdown started but did not finish* without a unit: on such a PC, the shutdown was logged and then nothing more, so the
   system froze while shutting down.
-- *Clean power off (no 'finished' line logged)*: the shutdown was logged, but no line after it says it finished. This PC's
-  earlier shutdowns never logged one either; many PCs log at a level that leaves those lines out. So it is still counted
+- *Clean power off (no 'finished' line logged)*: the shutdown was logged, but no line after it says it finished. None of
+  this PC's five start-ups before logged a line that proves a good shutdown is recorded there; many PCs log at a level
+  that leaves those lines out. So it is still counted
   as clean, only less certain.
 - "...; a stop job timed out: X" on such a PC: the timeout is logged, but a good unmount after it would not be, so it is no
   proof of a hang. It is still worth a look at X.
 - A service timeout followed by an unmount line is a finished shutdown (it happened on the author's PC on 2026-12-19).
+  So is a shutdown that took longer than 5 minutes and then logged a finishing line: it reads `Clean power off` /
+  `Clean restart`, as Boot Check says. `Shutdown began, log ran on` means the log ran on after the shutdown line with no
+  finishing line after the last timeout.
+- When the shutdown lines could not all be read, a note says: `The shutdown lines may be incomplete (<why>), so a
+  start-up may show "Ended abruptly" or "did not finish" though it was shut down cleanly.`
 
 **Where Linux gets it.** `journalctl --list-boots -o json` (the plain table on systemd older than 251); one query for the
 shutdown lines of every start-up by their message IDs (systemd-logind's shutdown line 98268866..., systemd's "Reached target"
@@ -1147,10 +1155,13 @@ update restarting journald - is not an end; 4.3: systemd's "unit stopped" line 9
 for `*.mount` / `*.swap` units, any result, and "unit failed" d9b373ed... with `UNIT_RESULT=timeout`, counted only with `UNIT=`,
 the system manager's - a user manager's unit (`USER_UNIT=`, such as a container scope at logout) never counts. Both count
 only at or after the shutdown line, so a USB stick unmounted during the session or a service that timed out earlier does
-not count. The PC's habit comes from start-ups -2 to -6: did any shutdown there log a finishing line?); `journalctl -k -b ID -o cat` per start-up (the kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
+not count. The PC's habit comes from start-ups -2 to -6: did any shutdown there log a line that proves a good shutdown
+is recorded - a stop job of a mount or swap unit that succeeded (`JOB_RESULT=done`), a "Reached target" shutdown line or
+the final "Journal stopped"? A failed unmount does not count); `journalctl -k -b ID -o cat` per start-up (the kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
 printed by `arch/x86/kernel/cpu/amd.c` from the FCH's S5 reset status register, and the machine-check lines, counted like the
 Machine Checks item; read newest start-up first, 30 s in all, so on a slow journal the oldest are the ones left out and a
-note names them); `/sys/fs/pstore` and `/var/lib/systemd/pstore` (listed only). A soft reboot ("System userspace is
+note names them; when this start-up's kernel lines pass the query's 64 MB or its time limit, the oldest lines, where the
+reset reason is, are kept); `/sys/fs/pstore` and `/var/lib/systemd/pstore` (listed only). A soft reboot ("System userspace is
 rebooting.") is not an end; a `journalctl` that ends with an error or is stopped gives a note that the list may be
 incomplete. All as the user, a fixed argument list, no shell; nothing is written. Boot IDs are used for matching and never shown.
 
@@ -1176,7 +1187,17 @@ nothing and tells nothing. See [User Guide 6.19](../USER-GUIDE.md#619-boot-check
 - `Good settings` - when you marked them, or "none yet".
 - **How the last start-up ended** - one sentence (such as "The last shutdown started at 08:37 but did not finish: the PC
   froze while shutting down (last entry 08:37:58)."), where it came from (srs-root's boot data or the journal), and the
-  last warnings that start-up logged.
+  last warnings that start-up logged. The other sentences: "The last start-up ended after a kernel error (panic, Oops or
+  BUG) at 08:37.", "The last start-up ended with a hardware error: ...", "The graphics card reset at 09:31; settings on
+  the card may be back to defaults.", "The last start-up ended after a watchdog fired at 08:37 (the kernel's hard-lockup
+  watchdog)." - each with "No shutdown was recorded after it (last entry 08:37:58)." when none followed - and "The PC
+  lost power or froze: no shutdown was recorded ...", which adds "This PC's journal recorded no shutdown for the last N
+  start-ups either, so it may not record them at all." when none of the last three or more start-ups has a shutdown
+  line (then no notification). When srs-root could not read all of the journal at start-up, SRS reads it as the user
+  instead; srs-root's answer replaces one read as the user when it arrives. In a report section that does not read the
+  journal, a half-read answer shows "How the last start-up ended is not known: srs-root could not read all of the last
+  start-up's journal lines." The quoted journal lines hide IP addresses and the user name as well as the other
+  identifiers.
 - **Changed since your good settings** - one row per change: the setting, this start-up's value, "was X (kind)". The kind
   is setting, identity, measured or software. Then how many items were not compared (not readable now, or not read yet).
   With no good settings: "No good settings yet, so nothing is reported as changed." and "Mark as my good settings?
@@ -1192,7 +1213,9 @@ nothing and tells nothing. See [User Guide 6.19](../USER-GUIDE.md#619-boot-check
 
 **Healthy / typical values.** "Nothing changed since your good settings." and an ending that is a clean restart or power
 off. A new BIOS shows as changed BIOS version and date; memory and CO rows that are back to factory after a flash are the
-thing to look at. Memory interleaving is always "not readable here (no read-only path on this CPU)".
+thing to look at. Memory interleaving is always "not readable here (no read-only path on this CPU)"; the Mesa version
+and the boost clock limit (Fmax) are "not readable here" too, and none of the three is ever reported as changed. The base
+clock reads "about 104 MHz" (it is measured; differences under 0.5 MHz are ignored).
 
 **Unusual values and what they suggest.** Memory speed, FCLK or timings back at default after a restart you did not
 start: the BIOS reset its settings (a failed memory training, a CMOS reset, a dead CMOS battery). Curve Optimizer or PBO
@@ -1209,7 +1232,9 @@ ryzen_smu (PBO limits, FCLK/UCLK/MCLK); the base clock (eCLK) measured against C
 (`srs-burnerd`, `cpu_co_read`); amdgpu's `pp_od_clk_voltage`, `power1_cap` and `vbios_version` of each awake card;
 the modules' SPD through the spd5118 driver (which EXPO / XMP profile matches the live speed and timings);
 `/proc/sys/kernel/osrelease`, the running sched_ext scheduler, and the amdgpu firmware versions. The boost clock limit (Fmax)
-and the Mesa version are not read yet ("not readable here"). The stored start-ups and good settings are
+and the Mesa version are not read in 4.3 ("not readable here"). A crash record in pstore (`/sys/fs/pstore`, or one that
+systemd-pstore saved to `/var/lib/systemd/pstore`: names, sizes and dates only) counts for the ending only when it was
+written at the end of that start-up or saved in the first minutes of this one. The stored start-ups and good settings are
 in `~/.cache/srs/boot-check` and `~/.local/share/srs/boot-check`. Nothing is written by the item, and it makes no folder
 (a report run as root leaves nothing behind in the user's home). Boot IDs are used for
 matching and never shown.

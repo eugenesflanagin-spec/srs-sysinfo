@@ -30,6 +30,7 @@ Requires:       hicolor-icon-theme
 Recommends:     polkit
 Recommends:     dmidecode
 Recommends:     pciutils
+Recommends:     systemd
 Suggests:       i2c-tools
 Suggests:       smartmontools
 Suggests:       nvme-cli

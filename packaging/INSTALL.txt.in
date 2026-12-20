@@ -22,6 +22,8 @@ Needed at run time
   - glibc @GLIBC@+, GTK 3 (libgtk-3-0 / gtk3), GLib, Pango, Cairo
   - SQLite 3 (libsqlite3-0 / sqlite / sqlite-libs) for srs-gui (the Power & Cost history)
   - hwdata (PCI/USB name database, read from /usr/share/hwdata)
+  - recommended: systemd's journalctl (Boot Check's "how the last start-up ended" and Reset history read the journal
+    with it; without it they cannot say how a start-up ended)
   - optional: libayatana-appindicator3 (tray icon), polkit (srs-root prompt),
     dmidecode, smartmontools, nvme-cli, i2c-tools, pciutils, usbutils, lm-sensors,
     vulkan-tools, clinfo, mesa-utils, inxi, lshw, hwinfo;

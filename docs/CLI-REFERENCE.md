@@ -49,7 +49,7 @@ sysreport-search devices [--bus pci|usb|all]
 sysreport-search sensors --log FILE|- [--interval S] [--duration D] [--sensors PATTERN[,PATTERN...]] [--pm-table]   (4.2.1, read only)
 sysreport-search sensors --columns [--sensors PATTERN[,PATTERN...]] [--pm-table]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
-sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]
 sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool] [--accept-current-co] [--yes]
 sysreport-search co-search agree [--show | --withdraw]  |  co-search status  |  co-search --check-write CORE
 sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
@@ -158,9 +158,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
        [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
         CPU burn-in with a temperature limit (default 10 s, limit 90 C); optional memory, sync and disk-write loads
   cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle]
-        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+        [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]
         Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which
-        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short
+        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short;
+        identifiers are hidden in its report and saved summary unless --no-redact
   co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]
             [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status
             |  co-search --check-write CORE
@@ -172,9 +173,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
           |  --import FILE.cfg --print  |  --discard-record [--yes]
         Memory Test: tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;
         exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started
-  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
+  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--run-on all|ccd0|ccd1] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
-        asks first, --yes starts at once
+        --run-on: the whole CPU (default) or one CCD of an AMD CPU with two CCDs; asks first, --yes starts at once
   ipi [--cpus N] [--rounds R] [--yes]
         core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once
   latency [--max MB] [--yes]
@@ -190,9 +191,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         --all-threads-only skips the 1-thread pass (the GUI's All Cores; about half the time);
         asks first, --yes starts at once
   cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3]
-           [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]
+           [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]
         Cache & Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1-L3 (all threads,
-        ~20 s; asks first, --yes starts at once)
+        ~20 s; --run-on: the whole CPU or one CCD of a two-CCD AMD CPU; asks first, --yes starts at once)
   storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
   storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
         read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,
@@ -346,7 +347,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore
         records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage
   boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]
-        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU
+        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory speed and timings, BIOS, GPU
         tuning) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's
         settings as good; --keep keeps just those changes; --notify is the login step (one desktop notification
         through srs-gui). Read only on the hardware. Exit codes: 0 nothing to report; 1 changes or an ending worth
@@ -474,7 +475,8 @@ What each item shows: [Section Reference](SECTIONS/README.md).
 - **Redacted by default (3.0).** A saved report masks identifiers, so it is safe to share as it is: serial
   numbers (board, system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
   partitions, the system UUID, the root file system in the kernel command line), MAC addresses
-  (the vendor half is kept: `04:7c:16:XX:XX:XX`), WWNs, the GPU and Thunderbolt unique IDs, the
+  (the vendor half is kept: `04:7c:16:XX:XX:XX`; 4.3: also in a network device named after its MAC address, `enx…`,
+  `wlx…`, `wwx…`), WWNs, the GPU and Thunderbolt unique IDs, the
   boot and machine IDs, and the host name. Letters and digits become `X` and the length is kept, so
   columns stay aligned; the first line ends with `(identifiers redacted)` and the second line says
   what was removed and how to keep it. Published constants such as GPT partition-type GUIDs are left
@@ -2073,7 +2075,10 @@ the saved result (`~/.cache/srs/bench-<name>.txt`):
   426-5053 MHz, tuned cachyos-gaming, scheduler scx_lavd, THP always` (a storage run adds `, I/O scheduler adios`). When a
   run condition lowers results (boost off, the powersave governor without EPP, the highest CPU clock capped), the
   command prints `Warning: <what> during this run - results are lower than this CPU can do.` on standard error as the run
-  starts; the result repeats it under `Run conditions: ...`. The run still goes ahead. `Run conditions changed during the
+  starts; the result repeats it under `Run conditions: ...`. On an Intel PC (`intel_pstate`) the boost warning reads
+  `Turbo was off during this run (switched off, or this CPU has none) - results may be lower than with turbo.`, because
+  Linux shows a CPU without turbo and a CPU with turbo switched off the same way. `gpu-burn --json` prints no
+  conditions warning on standard error. The run still goes ahead. `Run conditions changed during the
   run: ...` (then → now) when they changed while it ran.
 - **Compared with earlier runs:** each result ends with a table: **Row**, **This run**, **vs last**, **vs best**
   (`+4.7 %`, `-2.1 %`; `-` = nothing to compare with; `~` = within the row's normal run-to-run spread; `(busy)` = the last
@@ -2191,7 +2196,7 @@ CPU setting**: finding each core's best CO is [`co-search`](#co-search---find-ea
 
 ```
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
-                       [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+                       [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--no-redact] [--yes]
 ```
 
 | Option | Meaning | Default |
@@ -2207,6 +2212,7 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 | `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers); a core this CPU does not have is refused (exit 2). A list is read whole, however long | every core |
 | `--resume` | Continue a run that a crash or a closed SRS cut short (it takes no other run options: the run goes on as it was set up). After a restart of the PC the core that was running is marked FAIL ("crash"); after SRS ended without Stop it is tested again (a second time on the same core: FAIL) | |
 | `--skip-late-wait` | Do not wait at the end for errors the kernel reports late | wait |
+| `--no-redact` | (4.3) Keep identifiers in the report it prints and in the summary it saves. Without it they are hidden, as in a saved report: a network device named after its MAC address in a core's interrupt note (`enx…`, `wlx…`, `wwx…`) keeps only the maker's half (`enx02005e123456` becomes `enx02005eXXXXXX`). Before 4.3 they were shown unless `--redact` was given | hidden |
 | `--yes` (`-y`) | Start even when another SRS benchmark runs (it warns) | |
 
 It **starts at once** when no other SRS load runs, and prints the "Use at your own risk" notice. When another SRS
@@ -2219,7 +2225,7 @@ lost) and loads the CPU again: use `--resume` to continue, or `sysreport-search 
 Output: one line each time the step changes (example values), then the same text as the window's **Copy report** -
 the preset with the seconds per load, Threads, Loads, the CO line of the run's start, the status, the table (Core,
 CPUs, CO, Result, Failed load / after, Errors (MCE), Top clock, Max temp), the machine-check lines and the verdict - and
-the file it saved. The CO line comes first, before the run:
+the file it saved (4.3: with identifiers hidden in both unless `--no-redact`). The CO line comes first, before the run:
 
 ```
 CO (read from the CPU): all-core -25
@@ -2260,10 +2266,12 @@ for a core that passed turns it into FAIL ("error reported after its turn").
 ignored stays ignored: `nohup sysreport-search cycle --preset overnight &` goes on when the terminal or SSH session
 closes (stop it then with `kill -TERM`).
 
-**Interrupt note (4.3).** Under a core's row the report can carry `Interrupts: core N also handled most of the <device>
+**Interrupt note (4.3).** Under a core's row the report can carry `Interrupts: core N also handled most of the <kind>
 interrupts during this test (<count>) - results on this core can be a little lower` (or `core N (CPU M) ...` when the
 CPU is not the core's own number): the core handled at least 1,000 of one device's interrupts a second during its turn
-and at least half of that device's. Information only: no change to the verdict, the options or the exit
+and more than half of that device's. `<kind>` is the kind of device (`the NVMe interrupts`); when the PC has more than
+one device of that kind the note names the device (`most of nvme0's interrupts`, or `most of the interrupts of xhci_hcd
+(IRQ 41)` for two devices with one name). Information only: no change to the verdict, the options or the exit
 codes; the run record keeps the note with its core (`irq_note`) ([User Guide 9.24](USER-GUIDE.md#924-core-cycler)).
 
 Exit codes, checked in this order: **1** = a core failed (also when the run was then stopped: a failed core is never
@@ -2565,9 +2573,10 @@ when the median of the last 5 one-second readings of the CPU busy outside the ch
 4.3: when the programs together stay under 10 % but one of them kept 50 % or more of one core busy over the whole check,
 `Warning: another program was busy during this run: <program> used N % of one core (M % of the whole CPU): results will be
 lower` is printed when the check ends (several warnings are joined with "; ", each kept whole). `stretch` and `vf`'s
-one-core steps can add a line under a core: `Interrupts: core N also handled most of the <device> interrupts during this
-test (<count>) - results on this core can be a little lower` (at least 1,000 of one device's interrupts a second and at
-least half of them; information only, never in the exit status). `efficiency` shows vs last / vs best on its `Work per
+one-core steps can add a line under a core: `Interrupts: core N also handled most of the <kind> interrupts during this
+test (<count>) - results on this core can be a little lower` (at least 1,000 of one device's interrupts a second and more
+than half of them; the device is named, as in `most of nvme0's interrupts`, when the PC has more than one of that kind;
+information only, never in the exit status). `efficiency` shows vs last / vs best on its `Work per
 joule` row. No change to options or exit codes. At the end the table is printed and saved to
 `~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Under the table one line sums up the
 run's machine checks (4.0.1): "Machine checks: none during the run." when every reading was watched and none was logged,
@@ -2829,7 +2838,8 @@ caches. It loads every CPU thread and the memory bus for about 20 seconds and **
 4.3: the result can have a line `RAM write speed is much lower than your usual N GB/s - check memory interleaving and
 channels in the BIOS` (or `RAM copy speed ...`) when RAM write or copy is more than 30 % below the median of the last 5
 good runs measured alike (the same memory speed, MB unit, threads, `--isa`, `--mem-write`, `--mem-mib` and CCD; at least 3
-such runs, and the memory speed from the root data). No change to options or exit codes.
+such runs, and the memory speed from the root data). It catches a sudden drop, not a lasting one: after about three low
+runs in a row the low speed is the usual. No change to options or exit codes.
 
 | Option | Meaning |
 |---|---|
@@ -2870,7 +2880,8 @@ Where `ccd0` / `ccd1` cannot be used, nothing starts. Exit code **2**, with one 
 |---|---|
 | One CCD (one L3 cache, such as a Ryzen 7 7800X3D; Intel CPUs with one L3 cache too) | `this CPU has one CCD: --run-on is for two-CCD chips` |
 | Two L3 caches but not an AMD CPU (or `/proc/cpuinfo` could not be read) | `this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips` |
-| Three or more CCDs (Threadripper, EPYC) | `this CPU has N CCDs: --run-on is for two-CCD chips` |
+| Three or more CCDs (Threadripper, EPYC) | `this CPU has N CCDs: --run-on is for two-CCD chips` (`this CPU has 64 or more CCDs: ...` beyond what SRS lists) |
+| An AMD CPU older than Ryzen 5000 (Zen, Zen+, Zen 2: `cpu family` below 25) | `--run-on needs a Ryzen 5000 or newer AMD CPU with two CCDs: on older AMD CPUs the L3 caches are not the CCDs, so SRS cannot tell the CCDs apart` |
 | No L3 cache that SRS could read in `/sys` | `this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips` |
 
 A value other than `all`, `ccd0` or `ccd1` is refused the same way (exit code 2, `unknown --run-on
@@ -2942,7 +2953,9 @@ today's size, not a fixed figure.
 - **Exit code** 0 when it ran to its end (the drop, the most it may write, the free-space margin or the
   2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start.
 - **Result** in `~/.cache/srs/bench-storage-slc.txt` (the speed result is kept); history test
-  `storage-slc`, settings `drive=... fs=... full=N% max=NGB` (`devices=N` for more than one drive),
+  `storage-slc`, settings `drive=<model> dev=<kernel name> fs=... full=N% max=NGB` (4.3: `dev=`, such as `dev=nvme1n1`,
+  keeps two drives of the same model apart; if the kernel gives a drive another name after a restart, that drive's
+  comparison starts fresh; a file system on more than one drive has `devices=N` and no `dev=`),
   result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s` (fewer than 5 whole seconds: `no drop in N GB, A MB/s`), plus ` ERROR` or ` LOW SPACE` when the run ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. `-save` shows it in the `storage-bench` item after the speed result.
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) it refuses with `test mode: a full SLC
   run is not allowed here` unless a test hook is active (a made-up speed trace that writes nothing,
@@ -3503,9 +3516,11 @@ Exit status: 0 the list was read, or at least one `--line` was explained; 3 no l
 
 **In plain words.** Why did my PC restart? The last start-ups from the systemd journal: when each started and when its log
 ends, how it ended (a clean restart, power off or shutdown that the system logged, or a log that just stops; 4.3: a
-shutdown that started but did not finish, "Shutdown started but did not finish (waiting for X.service)", on a PC whose
-earlier shutdowns logged their finishing lines, and "<kind> (no 'finished' line logged)" on a PC that never logs them;
-the summary then counts "N where a shutdown did not finish"), the AMD
+shutdown that started but did not finish, "Shutdown started but did not finish (waiting for X.service)", on a PC where
+one of the five start-ups before logged a line that proves a good shutdown is recorded there (a successful unmount or
+swapoff, a "Reached target" shutdown line or the journal's own last line; a "Failed unmounting" line is not such proof),
+and "<kind> (no 'finished' line logged)" on a PC without that proof; a shutdown that took longer than 5 minutes and
+then finished is a clean one; the summary then counts "N where a shutdown did not finish"), the AMD
 chipset's reset reason that the next start-up's kernel logged, machine checks and pstore crash records. Read only:
 nothing is changed and nothing is sent anywhere. The same as the `[resets]` item ([User Guide 6.18](USER-GUIDE.md#618-reset-history-why-did-my-pc-restart-421)).
 
@@ -3522,7 +3537,10 @@ older than 251), one `journalctl -o json` query for the shutdown lines of all th
 search), and `journalctl -k -b ID -o cat` once per start-up, newest first (about 0.3 s for 20 on the author's PC; 10 s
 at most each, 30 s in all). When the time runs out, the oldest start-ups are the ones whose kernel lines are not read,
 and a note says which. When `journalctl` ends with an error status or is stopped after giving some lines, a note says
-the list (or those lines) may be incomplete. A soft reboot (systemd's "System userspace is rebooting.") keeps the boot
+the list (or those lines) may be incomplete (4.3, for the shutdown lines: `The shutdown lines may be incomplete (<why>),
+so a start-up may show "Ended abruptly" or "did not finish" though it was shut down cleanly.`). A query that asks for the
+oldest lines (this start-up's kernel lines, where the reset reason is) keeps what fitted when it reaches its size
+(64 MB) or time limit; a query for the newest lines is dropped whole, as before. A soft reboot (systemd's "System userspace is rebooting.") keeps the boot
 and is not counted as an end; a journal with more than 4096 start-ups keeps the newest. It lists `/sys/fs/pstore` and
 `/var/lib/systemd/pstore` (names, dates and sizes; never opened, never removed). Boot IDs are used for matching and
 never printed.
@@ -3557,7 +3575,7 @@ the reason is printed, no table); 2 usage error.
 ### `boot-check` - Boot Check (4.3)
 
 **In plain words.** After a BIOS flash, a CMOS reset or a restart you did not expect: which of your settings changed since
-the settings you marked as good (memory speed, timings, FCLK, EXPO, memory interleaving, Curve Optimizer, PBO limits, boost,
+the settings you marked as good (memory speed, timings, FCLK, EXPO, Curve Optimizer, PBO limits, boost,
 GPU tuning, the BIOS itself), what changed since the previous start-up, and how the last start-up ended. It never changes
 a setting: it only reads the PC and keeps a small record of each start-up for you. The same page as the `[bootcheck]`
 item ([User Guide 6.19](USER-GUIDE.md#619-boot-check-what-changed-since-my-good-settings-43)).
@@ -3573,7 +3591,7 @@ sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify]
 | `--accept` | Mark this start-up's settings as your good settings ("Marked this start-up's settings as your good settings."). Refused (exit 2) when no settings of this start-up were read (an ending alone is not enough). Without srs-root's data for this start-up only the desktop settings are marked, and it says so |
 | `--keep KEY[,KEY...]` | Keep only these changes in your good settings, the rest stays as it was. One sentence per key: kept, not different, not readable now (nothing kept), or not in this start-up's settings. A key that is not a Boot Check item is an error (exit 2) |
 | `--notify` | The login step (started by the autostart entry that Options -> *Check each boot and tell me what changed* writes). Shows at most one desktop notification, through `srs-gui --boot-check-notify`. Prints nothing when there is nothing to tell. Not meant to be typed by hand, but harmless |
-| `--no-redact` | Show identifiers (such as the disk UUID in the kernel command line) as they are. By default they are masked |
+| `--no-redact` | Show identifiers (such as the disk UUID in the kernel command line) as they are. By default they are masked; the text that comes from the last start-up's journal (the ending's sentence and its waiting unit, the last warnings; in `--json` the `end` object's `sentence`, `why`, `client`, `waiting`, `detail` and `tail`) also hides IP addresses and your user name, as in `sshd: Failed password for XXXXXX from XXX.X.X.XX port 22 ssh2`. A UUID or MAC address inside an escaped unit name (`luks\x2d<UUID>`) is masked too. The values of the compared settings are not touched by the IP rule (a version such as 1.3.0.1 stays readable) |
 
 `--accept` and `--keep` cannot be used together; `--notify` takes no other option.
 
@@ -3582,28 +3600,44 @@ the memory controller's clocks and timings, the AGESA version, and its `boot-che
 previous start-up's shutdown lines; written by *Run as root* or by the boot unit), `/proc/cpuinfo`, `/proc/cmdline`,
 the modules' SPD (spd5118 driver, for EXPO/XMP), the PM table (ryzen_smu, when loaded), the Curve Optimizer through SRS's GPU service
 (`srs-burnerd`'s `cpu_co_read`), and the amdgpu tuning files of each awake card. A card that is asleep is not woken
-("card asleep"). Memory interleaving cannot be read on these CPUs without writing to the chip, so it is always "not
-readable here". Items that need srs-root's data say "not read yet for this start-up" until it is there. When
-srs-root's boot data has no ending, it reads the journal itself (`journalctl -b -1`, about a minute at most).
+("card asleep"). Memory interleaving cannot be read on AMD Ryzen CPUs without writing to the chip, so it is always "not
+readable here"; the Mesa version and the boost clock limit (Fmax) are not read in 4.3 either and say the same. None of
+the three is ever reported as changed. Items that need srs-root's data say "not read yet for this start-up" until it is
+there. When srs-root's boot data has no ending, or srs-root could not read the journal in time, it reads the journal
+itself (`journalctl -b -1`, about a minute at most); only "the journal keeps only this start-up" is kept as srs-root's
+final answer. A crash record in pstore counts for the ending only when it was written at the end of that start-up (within
+5 minutes before its last journal line) or saved by systemd-pstore to `/var/lib/systemd/pstore` in the first 5 minutes
+of this one. An over-long value (the kernel command line, a long list of memory modules) is cut at a space and ends
+`... (cut, check 1a2b3c4d)`.
 
 **What it stores.** `~/.cache/srs/boot-check/` (each start-up's settings, the newest 30) and
-`~/.local/share/srs/boot-check/` (`good.snap`, your good settings; `notified.txt`, what was already told);
+`~/.local/share/srs/boot-check/` (`good.snap`, your good settings; `notified.txt`, what was already told, with a line
+`end.class <boot> <class>` after `end <boot>` for the kind of ending that was told);
 `~/.config/srs/boot-check.conf` holds the two choices *Also tell me after a normal shutdown* and *Also tell me about
 kernel and boot-option changes* (both off). The folders are yours alone (mode 0700). Boot IDs are used for matching and
 never printed.
 
 **What is told.** Settings (memory, CO, PBO, boost, GPU tuning) and identity (BIOS, board, CPU, DIMMs, VBIOS) changes are
-told once each. Software changes (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware) are shown but
-told only when you turn that on. The base clock (eCLK) is compared with a small tolerance. The ending is told when the last
-start-up did not end normally (and after a normal shutdown only when you turn that on).
+told once each. Software changes (kernel, kernel command line, microcode, scheduler, amdgpu firmware) are shown but
+told only when you tick **Also tell me about kernel and boot-option changes** on the Boot Check page (off). The base
+clock (eCLK) is measured, so it is shown as `about 104 MHz` (`--json` and the stored value keep two decimals) and
+differences under 0.5 MHz are ignored. The ending is told when the last start-up did not end normally (and after a
+normal shutdown only when you tick **Also tell me after a normal shutdown**). No notification is sent for "lost power
+or froze" on a PC whose journal recorded no shutdown for the last three or more start-ups either (the sentence says so).
 
 **The login step (`--notify`).** It runs once per login: `~/.local/share/srs/boot-check/login.lock` keeps a second copy
-out (it then exits 0 at once). It waits until the desktop has settled (at most 2 minutes), reads and stores this
+out (it then exits 0 at once). It waits until the desktop has settled (at most 2 minutes: until LACT and SRS's own
+start-up GPU profile have been applied, and while SRS's GPU service has not answered yet, so a Curve Optimizer read is
+not stored as "not readable" just because the service was still starting), reads and stores this
 start-up, and when something is due writes `notify-pending.txt` and hands it to `srs-gui --boot-check-notify` (in the
-AppImage: the AppImage's own srs-gui, else the AppImage file itself; never an srs-gui on PATH first). When
+AppImage: the AppImage's own srs-gui, else the AppImage file itself; never an srs-gui on PATH first; outside an AppImage
+the srs-gui beside this sysreport-search before one on PATH). The autostart entry names the sysreport-search of the same
+install by its full path (`Exec=/usr/bin/sysreport-search boot-check --notify`). When
 srs-root's boot data is not there yet (the boot unit is still running), a small helper stays behind at idle priority: it
 looks every 30 seconds for up to 15 minutes, and when the data arrives it stores it and tells only what that adds (the BIOS
-and memory items, and the ending). It runs in the background and prints nothing (its errors are dropped). `sysreport-search boot-check --accept` while the login step runs marks only the
+and memory items, and the ending), so a second notification can follow in the same login. If the ending was first read
+as you and srs-root's answer differs, srs-root's replaces it; it is told again only when it is a different kind of ending
+that is worth a notification. It runs in the background and prints nothing (its errors are dropped). `sysreport-search boot-check --accept` while the login step runs marks only the
 start-up settings and says so.
 
 On the made-up PC of `tests/bootcheck-cli-test.sh`, after `--accept` and a BIOS update that also lowered the GPU's power
@@ -3698,8 +3732,8 @@ or every download failed); 2: a bad option. The window has the same on the Tools
 
 Every `bench` (4.2.2; the test is named after the mode, such as `benchmark-ac`), `ipi` (4.2.2), `cachemem`, `storage` (the SLC cache size test as `storage-slc`), `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `pi`, `crypto` and `prime` run is added to `~/.cache/srs/bench-history.tsv`. A `bench` run that was stopped is marked `(partial)`; a `bench` stopped before any CPU was measured, a stopped `ipi` and `ipi` on one CPU add no line.
 Its columns (4.3: eleven): time, test, settings, result, build, other_cpu_pct, busiest, busiest_core_pct, mem_mts,
-mb_bytes, conditions (`-` = not measured or not known). An older file (five or ten columns) is added to as it is and still
-read. Each measured row also goes to `~/.cache/srs/bench-rows.tsv` (4.3), which vs last / vs best read.
+mb_bytes, conditions (`-` = not measured or not known). An older file (five columns, from before 4.3) is added to as it
+is and still read. Each measured row also goes to `~/.cache/srs/bench-rows.tsv` (4.3), which vs last / vs best read.
 
 #### bench-history as JSON (4.3)
 

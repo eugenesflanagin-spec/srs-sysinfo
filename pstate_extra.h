@@ -11,7 +11,7 @@
  * dyn_on: 1 on, 0 off, -1 the file is there but its value is not readable or not known (shown as "not readable") - test
  * dyn_on == 1, not dyn_on. floor_cpu[] are logical CPU numbers, ascending, one entry each.
  *
- * Idea from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle-main), which reads both files in its
+ * Idea from x3d-toggle (GPL-3.0-or-later, https://github.com/X3D-Toggle/x3d-toggle), which reads both files in its
  * src/daemon/config.c, src/gtk4/pages/gui_cpu.c and src/gtk4/popups/popup_topology.c. Idea and file names only, no code.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */

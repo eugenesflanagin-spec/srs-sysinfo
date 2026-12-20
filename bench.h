@@ -158,7 +158,7 @@ const char *bench_build_tag(void);
 
 /* ---- 4.3 (Task 20): "vs last" and "vs best" on every result (bench_cmp.h does the comparing) ----
    Per run: the engine adds each measured row (bench_cmp_add: the row's fixed saved name and unit from
-   changes/4.3/D-19-compare.md and D-20-columns.md, the words the result's own table uses for it, its value, its direction
+   the "Row names in bench-rows.tsv" table of docs/SECTIONS/tools.md, the words the result's own table uses for it, its value, its direction
    and the value as the result shows it), then calls bench_cmp_run ONCE, after the measuring and before bench_save_render
    and bench_history_add, with the SAME params string it gives bench_history_add: it ends the busy sampler (busy_end),
    saves the rows (bcmp_save_at; save 0 = a run whose rows must never count: Stopped, an error, a failed self-test) and

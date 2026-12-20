@@ -631,7 +631,7 @@ vary by a few % from run to run.
   5 good runs measured alike (the same memory speed, MB unit, threads, vector code, RAM write method, RAM block size and
   CCD; at least 3 such runs, and the memory speed from the root data). Often memory interleaving or a memory channel
   turned off in the BIOS. A run where another program was busy, or with a "not valid" RAM result, never shows it or
-  counts.
+  counts. It catches a sudden drop, not a lasting one: after about three low runs in a row the low speed is your usual.
 
 **"not valid" and KSM (2.5).** Linux can merge memory pages that hold identical bytes into one
 copy (KSM, kernel same-page merging), and tools such as ksmtuned turn that on for every program. A
@@ -1840,8 +1840,11 @@ means the result had the busy warning), `mem_mts` (a Cache & Memory run's memory
 in one "MB" of that run's result: `1000000`, or `1048576` with `--mib`; Cache & Memory uses both to find "your usual"),
 `conditions` (the run conditions as one token, such as
 `gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-`).
-`-` = not measured or not known; no field is ever empty. An older file (five columns, or ten from an early 4.3 build) is
-still read (missing columns = `-`) and added to as it is. Cache & Memory's settings gain `mw=stream` / `mem=<N>MiB` only
+`-` = not measured or not known; no field is ever empty. An older file (five columns, from before 4.3) is still read
+(missing columns = `-`) and added to as it is. On an Intel PC with the turbo switch the `conditions` token ends in
+`;intel=1`. The settings of Storage Benchmark and the SLC cache test are `drive=<model> dev=<kernel name> fs=...`:
+`dev=` (such as `dev=nvme1n1`) keeps two drives of the same model apart; a drive the kernel renames after a restart
+starts a fresh comparison, and a file system on more than one drive has `devices=N` and no `dev=`. Cache & Memory's settings gain `mw=stream` / `mem=<N>MiB` only
 when not the default, a run on one CCD ends its settings with ` ccd=0` / ` ccd=1`, and a result with a RAM value that
 was not valid ends with `RAM-NOT-VALID`.
 
@@ -1849,12 +1852,16 @@ Since 4.3 each run also adds its rows to `~/.cache/srs/bench-rows.tsv` (time, te
 value, dir, cond), which the "vs last" / "vs best" columns read. The options are the run's settings minus `full=` and
 `max=` (they change from run to run on their own), with a decimal comma read as a point (the window writes numbers the
 way your language does, the command line always with a point). `cond` is the run conditions the run was made under
-(governor, EPP, boost, clock range, tuned profile, sched_ext scheduler, THP, I/O scheduler), `-` when not known. Lines
-written before 4.3 added it have 9 columns and are still read. The comparison uses `cond` only for its "conditions
+(governor, EPP, boost, clock range, tuned profile, sched_ext scheduler, THP, I/O scheduler), `-` when not known. The
+comparison uses `cond` only for its "conditions
 differed" note, never to decide which runs match. The file is only ever added to. Old `bench-history.tsv` lines stay as
 they are and are used as "older run" when no newer run matches: they match on the test, the row, their settings (the same
 way) and the build flavour from their Build column. A run limited to one CCD is compared only with earlier runs on the
 same CCD; runs from before 4.3 are never used for it, so its first comparison appears with the second run on that CCD.
+The "within normal variation" band of a row is +/- 3 % until it has 5 earlier runs where no other program was busy; from
+then on it is three times the row's usual run-to-run spread over the last 20 of those runs (the median absolute
+deviation x 1.4826, as a percentage of the median: about how far a typical run lands from your middle result), and
+never less than +/- 1 %.
 
 **Row names in `bench-rows.tsv`.** The saved names are the keys in the file, in this item's view and in its JSON; the
 result's own table shows each row in the result's words instead. "Higher" = higher is better (dir 1), "lower" = lower is
@@ -1865,7 +1872,7 @@ self-test is saved.
 |---|---|---|---|---|
 | `crypto` | `aes-hw 1 thread`, `aes-hw all threads`, and the same for `aes-c`, `sha-hw`, `sha-c` | MB/s | higher | yes |
 | `compute` | `<id> 1 thread`, `<id> all threads` for `sgemm`, `dgemm`, `fma-sp`, `fma-dp`, `fft-sp`, `fft-dp`, `nbody`, `mandelbrot`, `raytrace` | GFLOPS (`mandelbrot`, `raytrace`: Mpixels/s) | higher | yes |
-| `cachemem` | `mem read`, `mem write`, `mem copy`, `mem latency`, and the same for `L1`, `L2`, `L3` | read / write / copy: MB/s (a MiB/s run is converted); latency: ns | read / write / copy higher, latency lower | yes (taken as MB/s) |
+| `cachemem` | `mem read`, `mem write`, `mem copy`, `mem latency`, and the same for `L1`, `L2`, `L3` | read / write / copy: MB/s (a MiB/s run is converted); latency: ns | read / write / copy higher, latency lower | the four latency rows only (`L1 latency`, `L2 latency`, `L3 latency`, `mem latency`): a line from before 4.3 does not record whether its speeds were MB/s or MiB/s, so read / write / copy are first compared at the second 4.3 run |
 | `benchmark-ac`, `-as`, `-dd`, `-dw`, `-ec`, `-ep`, `-lc`, `-lp`, `-pc`, `-pp` | `total DMIPS`, `total MWIPS` | DMIPS, MWIPS | higher | yes (a `(partial)` line is skipped) |
 | `pi` | `time` | s | lower | yes |
 | `os-latency` | `getpid`, `sw-thr-same`, `sw-thr-diff`, `thread`, `fork`, `spawn`, `futex-diff`, `tick1ms p99`, `fault4k`, `fault2m`, `create` | ns (the median; `tick1ms p99`: the 99th percentile) | lower | yes |
@@ -2225,8 +2232,11 @@ the CPU): ...` - the CO the cores still to run run at - and `CO changed since th
 recorded value changed), the status line, the table,
 the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
 says how to resume it. A grey "Interrupts: ..." line under a core (4.3): that core also handled most of one device's
-interrupts during its turn; informational, see the [User Guide 9.24](../USER-GUIDE.md#924-core-cycler). It is kept with
-its core in the run record (Resume and another SRS window show it); in the tab it is the row's tooltip.
+interrupts during its turn (more than half of them, and at least 1,000 a second; it names the device when the PC has
+several of its kind); informational, see the [User Guide 9.24](../USER-GUIDE.md#924-core-cycler). It is kept with
+its core in the run record (Resume and another SRS window show it); in the tab it is the row's tooltip. When identifiers
+are hidden (**Copy report**, the saved summary and `sysreport-search cycle` unless `--no-redact`; 4.3), a network device
+named after its MAC address keeps only the maker's half.
 
 | Column | Meaning |
 |---|---|
