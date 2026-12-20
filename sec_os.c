@@ -16,6 +16,7 @@
 #include "reset_hist.h"   /* 4.2.1: Reset history */
 #include "bootcheck.h"    /* 4.3: Boot Check */
 #include "bootcheck_share.h"   /* 4.3: its reading shared with the command line and srs-gui's page */
+#include "pcie_pm.h"      /* 4.3: the PCIe power-saving summary line (idea from archmode, idea only) */
 
 #include <ctype.h>
 #include <gnu/libc-version.h>
@@ -2903,7 +2904,14 @@ static void s_power_policy(srs_out *o)
     so_par(o);
     so_b(o, C_VALUE, "Platform");
     so_par(o);
-    for (i = 0; i < (int)(sizeof f / sizeof *f); i++) if (rd_str(f[i].p, b, sizeof b)) so_kv(o, f[i].l, C_PURPLE, b);
+    for (i = 0; i < (int)(sizeof f / sizeof *f); i++) {
+        if (rd_str(f[i].p, b, sizeof b)) so_kv(o, f[i].l, C_PURPLE, b);
+        if (!strcmp(f[i].l, "PCIe ASPM policy")) {   /* 4.3: one summary line right after the ASPM row; nothing when unreadable or no PCI devices */
+            pcie_pm pm;
+            char pl[512];
+            if (pcie_pm_read(&pm) > 0) { pcie_pm_line(&pm, pl, sizeof pl); if (pl[0]) so_note(o, pl); }
+        }
+    }
     so_par(o);
     so_b(o, C_VALUE, "Power supplies  (/sys/class/power_supply)");
     so_par(o);
@@ -3560,7 +3568,7 @@ const srs_item sec_os[] = {
     { "plm-srv", "windows", "ProLiant monitor service", B_ABSENT, 0, "n/a (HP ProLiant)", NULL, 0, "os" },
     { "policies", "windows", "Windows policies", B_WINONLY, 0, "none; nearest /etc/polkit-1/rules.d", s_policies, 0, "os" },
     { "pools", "windows", "Memory pools", B_LINUX, 0, "/proc/meminfo; /proc/vmstat", s_pools, 1000, "os" },
-    { "power-policy", "windows", "Power policy", B_LINUX, 0, "cpupower frequency-info; /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference; powerprofilesctl", s_power_policy, 0, "os" },
+    { "power-policy", "windows", "Power policy", B_LINUX, 0, "cpupower frequency-info; /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference; powerprofilesctl; /sys/bus/pci/devices/*/power/control and link/*aspm (PCIe power saving)", s_power_policy, 0, "os" },
     { "power-scheme", "windows", "Power scheme", B_LINUX, 0, "powerprofilesctl; tuned-adm active", s_power_scheme, 0, "os" },
     { "priv", "windows", "Privileges", B_LINUX, 0, "/proc/self/status; capsh --print", s_priv, 0, "os" },
     { "problems", "windows", "Problems and errors", B_LINUX, 0, "/dev/kmsg (read only), else srs-root's dmesg.txt; journalctl -o json --priority=warning (read only); the explanation list data/explain", s_problems, 0, "os" },

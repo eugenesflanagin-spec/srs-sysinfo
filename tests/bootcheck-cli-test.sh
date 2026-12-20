@@ -453,6 +453,24 @@ appcase appdirnx APPDIR="$AD0" APPIMAGE=relative/SRS.AppImage
     || bad "no usable srs-gui: exit $rc, ran '$(ran)', pending $(ls "$C/notify-pending.txt" 2>&1): $out"
 export GUI_DIR=$TMP/gui
 
+echo "== the [power-policy] report item: the PCIe power-saving line (4.3 Task 38)"
+# A made-up /sys built here (git keeps no empty folders): 4 PCI devices, 3 power/control = auto, policy [default], an empty link/
+# folder. SRS_TEST_SYSFS_ROOT points at it, so this PC's real /sys/bus/pci is never read for the line.
+PS=$TMP/pcie-sys; mkdir -p "$PS/sys/module/pcie_aspm/parameters"
+echo "[default] performance powersave powersupersave" >"$PS/sys/module/pcie_aspm/parameters/policy"
+for d in 0000:00:00.0:on 0000:00:01.0:auto 0000:00:02.0:auto 0000:00:03.0:auto; do
+    mkdir -p "$PS/sys/bus/pci/devices/${d%:*}/power"; echo "${d##*:}" >"$PS/sys/bus/pci/devices/${d%:*}/power/control"
+done
+mkdir -p "$PS/sys/bus/pci/devices/0000:00:01.0/link"
+PCIE_LINE="PCIe devices allowed to power down when idle: 3 of 4 (runtime power management); kernel ASPM policy: default. The links show no ASPM files, which usually means the BIOS kept ASPM control."
+fresh pcie
+SRS_TEST_SYSFS_ROOT=$PS timeout 60 "$SRS" '-save=[power-policy]=STDOUT' >"$TMP/out" 2>"$TMP/err"; rc=$?; out=$(cat "$TMP/out"); clean_err "[power-policy]"
+[ $rc = 0 ] && has "$PCIE_LINE" && ok "-save=[power-policy]: the exact PCIe power-saving line (3 of 4 devices, policy default)" \
+    || bad "-save=[power-policy]: exit $rc, no line '$PCIE_LINE': $(head -c 600 "$TMP/out")"
+mkdir -p "$TMP/pcie-none/sys/bus/pci/devices"
+SRS_TEST_SYSFS_ROOT=$TMP/pcie-none timeout 60 "$SRS" '-save=[power-policy]=STDOUT' >"$TMP/out" 2>"$TMP/err"; rc=$?; out=$(cat "$TMP/out"); clean_err "[power-policy] none"
+[ $rc = 0 ] && ! has "allowed to power down when idle" && ok "-save=[power-policy]: no PCI devices, no PCIe line" || bad "-save=[power-policy] none: exit $rc: $(head -c 400 "$TMP/out")"
+
 srs_rt_check || fail=1
 echo "bootcheck-cli-test: $nok ok, $nbad FAIL"
 [ $fail = 0 ] && echo "bootcheck-cli-test: ALL OK" || echo "bootcheck-cli-test: FAILED"
