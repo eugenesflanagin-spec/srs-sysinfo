@@ -6,7 +6,7 @@ Read only on the hardware.
 
 - **`[x3d]` X3D V-Cache** (`sec_cpu.c`, `s_x3d`; group cpu, Linux data): F's `x3d_read` / `x3d_render`. A CPU without
   V-Cache (L3 found, `any_vcache == 0`) gets only "This CPU has no 3D V-Cache." as a grey note, so srs-gui's "nothing
-  to show" check leaves the tab out (the item table has no separate summary flag; this is the same mechanism as the
+  to show" check (Options > Check now / Check daily; off by default) leaves the tab out once it has run (the item table has no separate summary flag; this is the same mechanism as the
   other optional items).
 - **`[irqmap]` Where Interrupts Land** (`sec_cpu.c`, `s_irqmap`): F's `irq_read` / `irq_group` / `irq_render` on a heap
   `irq_map`; the 10 busiest, `[irqmap:all]` every device interrupt.
@@ -70,9 +70,8 @@ Read only on the hardware.
 
 ### Notes for Task 23
 
-- `bc_short("os.x3d_mode")` still returns the key itself: the brief's short name "X3D switch" needs `bootcheck_state.c`,
-  which this task does not own; software keys are skipped by `bc_setting_changes` anyway, so nothing user-visible uses
-  it today.
+- `bc_short("os.x3d_mode")` is "X3D switch" (fix round 1; `bootcheck.h`'s comment that software keys return the key
+  itself is now stale, filed by the coordinator).
 - Whole-report tests that render `[all]` or the Processor page now run `[irqmap]`: without an absolute
   `SRS_TEST_PROC_ROOT` it reads this PC's /proc/interrupts (read only); under `SRS_TESTING=1` the real systemctl never
   runs (irqbalance's service state is then left out).

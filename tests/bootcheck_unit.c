@@ -65,6 +65,7 @@ static void t_short_prefix(void)
     short_is("gpu12.od.mclk_max", "GPU tuning");
     short_is("gpu1.power_cap_w", "GPU power limit");
     short_is("gpu0.vbios", "VBIOS");
+    short_is("os.x3d_mode", "X3D switch");   /* 4.3 Task 28 */
 }
 
 /* anything else is its own key; NULL is "" (never NULL) */
@@ -1656,6 +1657,18 @@ static void t_x3d_mode_item(void)
     CHECK(due_now(w, &OPTS0, due) == 0 && !due_has(due, "os.x3d_mode", NULL), "default options: the switch is NOT due (%d)", due->n);
     bc_opts on = { 0, 1 };
     CHECK(due_now(w, &on, due) == 1 && due_has(due, "os.x3d_mode", "frequency"), "\"kernel and boot-option changes\" on: due (%d)", due->n);
+    /* good settings from before the switch existed (an older SRS, or a kernel without the driver) + now with it: one ADDED
+       software change, still not due with the default options */
+    fresh_state("x3dmode-older");
+    bc_snap *og = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    CHECK(!bc_snap_get(og, "os.x3d_mode"), "the older good settings have no X3D switch");
+    CHECK(bc_accept_all(og) == 0, "accept all (no switch)");
+    bc_snap *ow = boot_snap(FIX_BOOT_ID, BC_PART_ROOT | BC_PART_USER);
+    bc_snap_set(ow, "os.x3d_mode", BC_PART_USER, 1, "cache");
+    CHECK(bc_compare(og, ow, d) == 1 && d->d[0].state == BC_D_ADDED && d->d[0].kind == BC_SOFTWARE && !strcmp(d->d[0].key, "os.x3d_mode")
+          && !strcmp(d->d[0].now, "cache"), "older good settings: exactly one ADDED software change (%d, state %d)", d->n, d->n ? d->d[0].state : -1);
+    CHECK(due_now(ow, &OPTS0, due) == 0, "...not due with the default options (%d)", due->n);
+    free(og); free(ow);
     env_amd("proc-amd");
     free(s); free(c); free(p); free(n); free(g); free(w); free(due); free(d);
 }
@@ -1669,6 +1682,8 @@ static void t28_add(t28cap *c, const char *s)
     if (c->n + l + 1 > c->cap) { c->cap = (c->n + l + 1) * 2; c->buf = realloc(c->buf, c->cap); if (!c->buf) exit(2); }
     memcpy(c->buf + c->n, s, l + 1); c->n += l;
 }
+/* (a subset of em_text: it does not copy em_text's "(none)", "n/a" and checkbox (☐ ☑) exclusions, nor its "srs-gui - "
+   title-line rule; none of those appears in [x3d] or [irqmap]) */
 static void t28_text(srs_out *o, int color, int bold, int mono, const char *s)
 {
     t28cap *c = o->ctx; (void)mono;

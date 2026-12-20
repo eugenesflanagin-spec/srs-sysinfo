@@ -2245,7 +2245,8 @@ are, the L3 and cores of each, which CCD has the 3D V-Cache, and the kernel's ca
 `cache` = the scheduler prefers the V-Cache CCD, `frequency` = it prefers the faster CCD). On a one-CCD chip (7800X3D,
 9800X3D) it says the switch has no effect; on a two-CCD chip with preferred cores off it tells you to set CPPC Dynamic
 Preferred Cores to Driver in the BIOS. Read-only: SRS never changes the switch. Other CPUs get one grey line, "This CPU
-has no 3D V-Cache.", and the tab is left out as having nothing to show. Boot Check records the switch where it exists
+has no 3D V-Cache."; once **Options -> Check now** (or **Check daily**) has run, the tab is left out as having nothing
+to show, and until then it shows that one line. Boot Check records the switch where it exists
 ("X3D cache preference switch", a software setting). Two-CCD chips are untested on the author's PC; reports are welcome.
 
 **Where interrupts land** (4.3, item `irqmap`; the next tab): for every device interrupt (graphics card, NVMe drive,

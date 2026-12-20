@@ -378,8 +378,9 @@ if [ -x "$SRS" ]; then
         && ok "[cpu] with the pstate-extras tree: the dynamic EPP and floor lines (this PC's kernel has neither: the made-up tree was read)" \
         || bad "pstate extras: $(grep -i 'amd-pstate' "$TMP/save-pse")"
     save psenone cpu SRS_TEST_SYSFS_ROOT="$XFIX/pstate-none"
-    ! grep -qE 'Dynamic EPP|Floor frequency' "$TMP/save-psenone" && grep -q 'CPU-0' "$TMP/save-psenone" \
-        && ok "[cpu] with the pstate-none tree: the table, and neither line (no \"not available\" noise)" || bad "pstate-none: $(grep -iE 'EPP|Floor|CPU-0' "$TMP/save-psenone" | head -3)"
+    # (the table's rows are this PC's: only the item's own header, which every PC prints, and the absent lines are checked)
+    grep -q '^\[cpu\]' "$TMP/save-psenone" && ! grep -qE 'Dynamic EPP|Floor frequency' "$TMP/save-psenone" \
+        && ok "[cpu] with the pstate-none tree: the item, and neither line (no \"not available\" noise)" || bad "pstate-none: $(grep -iE '^\[cpu|EPP|Floor' "$TMP/save-psenone" | head -3)"
     echo "== Task 28: [x3d] and [irqmap] in the report"
     save x3d x3d SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
     grep -qF 'CCD 0: 96 MB, V-Cache; CCD 1: 32 MB' "$TMP/save-x3d" && grep -q '^\[x3d\]' "$TMP/save-x3d" \

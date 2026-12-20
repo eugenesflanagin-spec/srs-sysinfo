@@ -113,8 +113,8 @@ cache), and how the kernel's cache preference switch is set. New in 4.3.
 
 **What you see.**
 - **3D V-Cache** - yes or no. Any CPU without it (Intel, Ryzen without X3D) shows only "This CPU has no 3D V-Cache.",
-  as a grey note: the item has nothing to show there, so srs-gui leaves its tab out (like other items that have nothing
-  to show on a PC).
+  as a grey note. The item then has nothing to show, so once srs-gui's **Options -> Check now** (or **Check daily**)
+  has run, its tab is left out like other items with nothing to show on a PC; until then the tab shows that one line.
 - **CCDs** - how many L3 caches the online CPUs have; on X3D chips each one is a CCD.
 - **L3 per CCD** - e.g. "CCD 0: 96 MB, V-Cache; CCD 1: 32 MB". The CCD with the larger L3 has the V-Cache.
 - **Cores per CCD** - cores and threads of each CCD (threads as Linux lists them, e.g. 0-7,16-23).

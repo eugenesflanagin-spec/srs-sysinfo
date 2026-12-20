@@ -35,6 +35,7 @@ const char *bc_short(const char *key)
         { "mem.ratio", "UCLK:MCLK" }, { "mem.expo", "EXPO" }, { "mem.interleave", "interleaving" }, { "mem.dimms", "DIMMs" },
         { "cpu.eclk", "eCLK" }, { "cpu.boost", "boost" }, { "cpu.fmax", "Fmax" }, { "cpu.epp", "EPP" },
         { "cpu.pstate_driver", "CPU driver" }, { "board", "board" }, { "cpu.model", "CPU" },
+        { "os.x3d_mode", "X3D switch" },   /* 4.3 Task 28: a software item; named here for any later use of its short name */
     };
     static const struct { const char *prefix, *name; } prefix[] = {   /* "<prefix><something>" */
         { "mem.timing.", "memory timings" }, { "cpu.co.", "CO" }, { "cpu.pbo.", "PBO" }, { "bios.", "BIOS" },
