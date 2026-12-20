@@ -583,7 +583,7 @@ read at idle on the author's RX 9070 XT, where it did not match the card's repor
   its counter updates. Its current code does not (the delay it is meant to have never takes effect); the text now says so.
 - **Saved reports no longer blank a lone `00000001` or `01010101` because of a monitor's filler serial.** Many monitors
   carry a filler numeric serial instead of a real one, such as `0x00000001` or `0x01010101`. SRS treated it as an
-  identifier, so every `00000001` / `01010101` that stood alone anywhere in a redacted report became eight `X` characters. Such
+  identifier, so every `00000001` / `01010101` that stood alone anywhere in a redacted report became `XXXXXXXX`. Such
   fillers (1, or the same byte four times) are no longer masked. Any other numeric serial still is, small ones such as
   `0x00001234` too.
 
@@ -994,7 +994,7 @@ versions.
   and device name and version it reads (also in `gpu-burn --list`).
 - **Saved reports no longer blank out small zero-padded numbers.** Some USB chips report a placeholder "serial number" such
   as `0000000000000001` or `000000001537`. A saved report hides every serial number wherever it appears, so such a value
-  turned the same digits into a run of `X` characters in unrelated places, for example a register value in the MSR table. Serial numbers
+  turned the same digits into `XXXX…` in unrelated places, for example a register value in the MSR table. Serial numbers
   that are all digits, at least 12 long, at least half leading zeros, with at most 4 digits after them, now count as
   placeholders and are left alone, like "Default string" already was. Real serial numbers are still hidden.
 - **A monitor's numeric serial number is now hidden in saved reports too.** The Monitors item shows each monitor's EDID
@@ -4242,7 +4242,7 @@ experts.
 - Pages that said "not read" now show their data:
   - **System CMOS**: the CMOS RAM (0x0E-0x7F) from the kernel's `cmos_nvram0` device - no root, no port I/O - as a
     hexdump with CMOS addresses, the standard AT bytes decoded (diagnostic and shutdown status, floppy types, base
-    / extended memory, checksum, century). The bytes are masked as two `X` characters when Redact Reports is on.
+    / extended memory, checksum, century). The bytes are masked as `XX` when Redact Reports is on.
   - **System EBDA**: srs-root reads the BIOS Data Area pointer at 0x40E and, when there is an EBDA, its size and
     contents (below 0xA0000, at most 64 KiB) into `ebda.txt` / `ebda.bin`; the page shows pointer, size and dump
     (on UEFI PCs usually "no EBDA").
@@ -5009,8 +5009,8 @@ topic and a search box. The classic SIV-style windows are still there, one click
 - **Redact identifiers in reports you share.** `sysreport-search -save ... --redact`, or **Menu ->
   Options -> Redact identifiers in saved reports** for Save Report / Save All Items. Serial
   numbers, UUIDs, WWNs, GPU and Thunderbolt unique IDs, boot and machine IDs and the host name
-  become a run of `X` characters (same length, so columns stay lined up); MAC addresses keep their vendor half
-  (`04:7c:16:` and three masked bytes). The report header says `(identifiers redacted)`. Normal reports are
+  become `XXXX` (same length, so columns stay lined up); MAC addresses keep their vendor half
+  (`04:7c:16:XX:XX:XX`). The report header says `(identifiers redacted)`. Normal reports are
   unchanged and complete. IP addresses and Wi-Fi names are not masked.
 - `--help` now lists every command: `-save`, `--list`, `guide`, `burn`, `bench`, `ipi`,
   `latency`, and srs-gui's `--gui-open` / `--gui-tray` / `SRS_OPEN`.
