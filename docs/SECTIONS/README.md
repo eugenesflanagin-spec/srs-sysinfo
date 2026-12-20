@@ -3,7 +3,7 @@
 I wanted a Linux version of SIV (System Information Viewer) for myself, so I built one and set out to improve on it along the way. SRS is free and open source for the Linux and open-source community. (SRS is an independent project, not affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe, RH Software (rh-software.com).
 ## How to use this reference
 
-This reference explains **every item SRS can show** - all 571 of them - one by one. For each item it
+This reference explains **every item SRS can show** - all 573 of them - one by one. For each item it
 says, in this order:
 
 1. **In plain words** - what it is, in one to three short sentences.
@@ -49,7 +49,7 @@ The groups are in the same order as SRS's Menu.
 
 | Group | Items | Page | Main-window page |
 |---|---|---|---|
-| Processors | 44 | [processors.md](processors.md) | Processor |
+| Processors | 46 | [processors.md](processors.md) | Processor |
 | Machine / BIOS / Memory | 58 | [machine.md](machine.md) | Memory; Motherboard & BIOS |
 | Sensors / Cooling / Power | 34 | [sensors.md](sensors.md) | Sensors |
 | Volumes / Drives | 28 | [storage.md](storage.md) | Storage |
@@ -68,6 +68,8 @@ The groups are in the same order as SRS's Menu.
 | Item | id | Badge |
 |---|---|---|
 | [AMD Ryzen Power Management](processors.md#amd-ryzen-power-management) | `amd-cpu` | Linux data |
+| [X3D V-Cache](processors.md#x3d-v-cache) | `x3d` | Linux data |
+| [Where Interrupts Land](processors.md#where-interrupts-land) | `irqmap` | Linux data |
 | [AMD Fuses](processors.md#amd-fuses) | `amd-fus` | Linux data |
 | [AMD PM Table](processors.md#amd-pm-table) | `amd-pmt` | Linux data |
 | [AMD PM Table 0](processors.md#amd-pm-table-0) | `amd-pmt-0` | Linux data |

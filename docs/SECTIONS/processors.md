@@ -2,7 +2,7 @@
 
 [Back to the section index](README.md) - [Glossary](../GLOSSARY.md)
 
-**Where to find these items (SRS 2.0).** In the main window they are on the **Processor** page (Alt+2). Its tabs are CPU Summary, Processors, CPU Clocks, CPUID Features, Cache Levels, CPUID, Microcode and Speculation Control; **All N items** lists the rest, plus **Each CPU** and **Cache levels of each CPU** (SIV's CPU-n and Cache-n buttons). You can also type an item's name or id into the search box (Ctrl+F). The rest of this introduction describes the classic view (Menu -> Classic View), with its Menu and panel buttons.
+**Where to find these items (SRS 2.0).** In the main window they are on the **Processor** page (Alt+2). Its tabs are CPU Summary, Processors, X3D V-Cache, Where Interrupts Land (4.3), CPU Clocks, CPUID Features, Cache Levels, CPUID, Microcode and Speculation Control; **All N items** lists the rest, plus **Each CPU** and **Cache levels of each CPU** (SIV's CPU-n and Cache-n buttons). You can also type an item's name or id into the search box (Ctrl+F). The rest of this introduction describes the classic view (Menu -> Classic View), with its Menu and panel buttons.
 
 This group covers everything about the processor (CPU): its name and family, how many cores and threads
 it has, its caches, the features it supports, its clock speeds, power and idle states, temperatures,
@@ -16,6 +16,8 @@ items need the optional `ryzen_smu`, `zenergy` or `k10temp` drivers. Many pages 
 
 ## Contents
 - [AMD Ryzen Power Management](#amd-ryzen-power-management) `amd-cpu`
+- [X3D V-Cache](#x3d-v-cache) `x3d`
+- [Where Interrupts Land](#where-interrupts-land) `irqmap`
 - [AMD Fuses](#amd-fuses) `amd-fus`
 - [AMD PM Table](#amd-pm-table) `amd-pmt`
 - [AMD PM Table 0](#amd-pm-table-0) `amd-pmt-0`
@@ -101,6 +103,85 @@ core, Max freq 5.05GHz, Nonlinear 2.98GHz, EPP `performance`, HW prefcore `enabl
 **Background.** CPPC (Collaborative Processor Performance Control) is an ACPI standard. Instead of a
 few fixed speed steps, the CPU offers a smooth scale of "performance levels" and the OS gives it a target
 range. The CPU then picks the exact clock many times per second.
+
+---
+## X3D V-Cache  
+`x3d` - Linux data
+
+**In plain words.** Whether this CPU has AMD's stacked 3D V-Cache, on which CCD (the group of cores that shares one L3
+cache), and how the kernel's cache preference switch is set. New in 4.3.
+
+**What you see.**
+- **3D V-Cache** - yes or no. Any CPU without it (Intel, Ryzen without X3D) shows only "This CPU has no 3D V-Cache.",
+  as a grey note. The item then has nothing to show, so once srs-gui's **Options -> Check now** (or **Check daily**)
+  has run, its tab is left out like other items with nothing to show on a PC; until then the tab shows that one line.
+- **CCDs** - how many L3 caches the online CPUs have; on X3D chips each one is a CCD.
+- **L3 per CCD** - e.g. "CCD 0: 96 MB, V-Cache; CCD 1: 32 MB". The CCD with the larger L3 has the V-Cache.
+- **Cores per CCD** - cores and threads of each CCD (threads as Linux lists them, e.g. 0-7,16-23).
+- **Cache preference switch (amd_x3d_mode)** - `cache`: the scheduler prefers the V-Cache CCD; `frequency`: it prefers
+  the faster CCD. On a one-CCD chip the switch has no effect (nothing to choose between); with V-Cache on both CCDs
+  neither.
+- **Preferred cores (amd-pstate)** - on or off, on two-CCD X3D chips. When off, the switch cannot steer work.
+
+**Healthy / typical values.** On the author's Ryzen 7 7800X3D: "3D V-Cache: yes. CCDs: 1. L3: 96 MB on CCD 0
+(8 cores, threads 0-15). Cache preference switch (amd_x3d_mode): cache. On a one-CCD CPU this switch has no effect."
+A 7950X3D or 9950X3D shows 96 MB on one CCD and 32 MB on the other. Two-CCD chips are tested on made-up /sys trees
+only; reports are welcome.
+
+**Unusual values and what they suggest.**
+- "the amd_x3d_vcache driver is not loaded (needed only on two-CCD X3D chips)": the kernel is older than 6.13 or was
+  built without `CONFIG_AMD_3D_VCACHE`, or the BIOS does not offer the AMDI0101 device. Work is then placed by the
+  scheduler's own rules only.
+- "Preferred cores (amd-pstate): off": set CPPC Dynamic Preferred Cores to Driver in the BIOS for the switch to work.
+- A CPU listed as offline is left out of its CCD's counts.
+
+**Boot Check.** Where the switch exists, Boot Check records it as "X3D cache preference switch" (a software setting:
+shown on its page, and notified only with "Also tell me about kernel and boot-option changes"). On a PC without the
+switch there is no such item.
+
+**Where Linux gets it.** `/sys/devices/system/cpu/cpuN/cache/index3/{id,size,shared_cpu_list}`,
+`/sys/devices/system/cpu/cpuN/topology/core_id`, `/proc/cpuinfo` (model name), the first `amd_x3d_mode` under
+`/sys/bus/platform/drivers/amd_x3d_vcache/*/` or `/sys/devices/platform/AMDI*/`, and
+`/sys/devices/system/cpu/amd_pstate/prefcore`. Read only; SRS never changes the switch.
+
+**Background.** On two-CCD X3D chips only one CCD has the extra cache; the other clocks higher. The kernel's
+`amd_x3d_vcache` driver (Linux 6.13) offers one switch that tells the scheduler which CCD to fill first. Tools such as
+x3d-toggle or gamemode change it; SRS only shows it.
+
+---
+## Where Interrupts Land  
+`irqmap` - Linux data
+
+**In plain words.** Which cores handle the interrupts of each device (graphics card, NVMe drive, USB, network, audio),
+and whether irqbalance is running to spread them out. New in 4.3.
+
+**What you see.**
+- **irqbalance** - "irqbalance is running (process found; service active)." or "irqbalance is not running (service
+  inactive)." The process is looked for in /proc; the service state comes from systemd (at most 2 seconds).
+- **IRQ** - the interrupt number. A device with several queues (NVMe, most network cards) is one row; its number is
+  the first queue's.
+- **Device** - the driver's name for it (amdgpu, nvme0, enp5s0, xhci_hcd ...).
+- **Type** - GPU, NVMe, USB, network, audio or other.
+- **Allowed cores** - the cores the interrupt may be sent to (smp_affinity_list).
+- **Current cores** - the cores the kernel sends it to now (effective_affinity_list); "not shown by this kernel" on
+  older kernels that do not offer it.
+- **Count** - interrupts since start-up, all cores together.
+- **Busiest core** - the core that handled most of them, and its share.
+- The 10 busiest are shown ("Showing the 10 busiest of N device interrupts."). In srs-gui tick **Show all** on the tab
+  to list every device interrupt; on the command line ask for `[irqmap:all]` (for example
+  `sysreport-search -save=[irqmap:all]=STDOUT`).
+
+**Healthy / typical values.** Each NVMe queue on its own core (Current cores 0-15 for the drive as a whole); a graphics
+card's interrupts mostly on one core. With irqbalance running, the busy devices usually sit on different cores.
+
+**Unusual values and what they suggest.**
+- One core handling the interrupts of several busy devices: per-core tests on that core can score a little lower.
+- "not shown by this kernel" under Current cores: an older kernel without effective_affinity_list; the Busiest core
+  column still shows where the interrupts really went.
+
+**Where Linux gets it.** `/proc/interrupts`, `/proc/irq/N/smp_affinity_list`, `/proc/irq/N/effective_affinity_list`,
+`/proc/<pid>/comm`, `systemctl is-active irqbalance.service`. Read only; SRS never moves an interrupt or changes
+irqbalance. Timer and inter-processor lines (LOC, RES, CAL, TLB ...) are never listed.
 
 ---
 ## AMD Fuses  
@@ -440,6 +521,15 @@ IDs, and its current speed settings. The window refreshes it every 2 seconds.
 | Highest | amd_pstate highest perf level | The core's boost potential. |
 
 Empty values show as `-`.
+
+**amd-pstate extras (4.3).** Under the table, when the kernel offers them (they follow amd-pstate patch series that are
+not in a released kernel yet; otherwise nothing is added, not even an empty line):
+- **Dynamic EPP (amd-pstate)** - "on." or "off.". When on, the amd-pstate driver picks the energy/performance
+  preference by itself.
+- **Floor frequency (amd-pstate)** - the floor clock amd-pstate reports for each core: "3000 MHz on every core." when
+  every core has the same value, otherwise per core ("3000 MHz on CPUs 0-1,3; 3500 MHz on CPUs 2,4-6.").
+They come from `/sys/devices/system/cpu/amd_pstate/dynamic_epp` (or `cpufreq/policy0/dynamic_epp`) and
+`cpufreq/policyN/amd_pstate_floor_freq`. Tested on made-up /sys trees only; reports welcome.
 
 **Healthy / typical values.** On the author's 7800X3D: CPU-0 to CPU-7 are Thread 0 of cores 0-7 and
 CPU-8 to CPU-15 are their siblings (Thread 1). APIC IDs are even for first threads (0000, 0002 ...) and

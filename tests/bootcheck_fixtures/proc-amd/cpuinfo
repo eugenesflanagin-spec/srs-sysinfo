@@ -1,0 +1,14 @@
+processor	: 0
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 97
+model name	: Made-Up AMD Ryzen Test 8-Core Processor
+stepping	: 2
+microcode	: 0xa601209
+flags		: fpu vme de pse tsc msr constant_tsc
+
+processor	: 1
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 97
+model name	: Made-Up AMD Ryzen Test 8-Core Processor

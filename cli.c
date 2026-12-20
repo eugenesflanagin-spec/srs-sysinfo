@@ -38,7 +38,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets} ...\n";
+    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets,boot-check} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -85,9 +85,9 @@ static const char *HELP =
     "          |  --import FILE.cfg --print  |  --discard-record [--yes]\n"
     "        Memory Test: tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
     "        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started\n"
-    "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
+    "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--run-on all|ccd0|ccd1] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
-    "        asks first, --yes starts at once\n"
+    "        --run-on: the whole CPU (default) or one CCD of an AMD CPU with two CCDs; asks first, --yes starts at once\n"
     "  ipi [--cpus N] [--rounds R] [--yes]\n"
     "        core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once\n"
     "  latency [--max MB] [--yes]\n"
@@ -103,9 +103,9 @@ static const char *HELP =
     "        --all-threads-only skips the 1-thread pass (the GUI's All Cores; about half the time);\n"
     "        asks first, --yes starts at once\n"
     "  cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3]\n"
-    "           [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]\n"
+    "           [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]\n"
     "        Cache & Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1-L3 (all threads,\n"
-    "        ~20 s; asks first, --yes starts at once)\n"
+    "        ~20 s; --run-on: the whole CPU or one CCD of a two-CCD AMD CPU; asks first, --yes starts at once)\n"
     "  storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]\n"
     "  storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]\n"
     "        read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,\n"
@@ -257,6 +257,12 @@ static const char *HELP =
     "        journal - when each started and ended, how it ended (a clean restart, power off or shutdown, or a log\n"
     "        that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore\n"
     "        records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage\n"
+    "  boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]\n"
+    "        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU\n"
+    "        tuning) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's\n"
+    "        settings as good; --keep keeps just those changes; --notify is the login step (one desktop notification\n"
+    "        through srs-gui). Read only on the hardware. Exit codes: 0 nothing to report; 1 changes or an ending worth\n"
+    "        reporting; 2 error or usage; 3 --notify could not show its notification (the text is printed)\n"
     "  cpu status [--json]\n"
     "  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
     "  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
@@ -1654,41 +1660,133 @@ static int cmd_co_search(int argc, char **argv)
     return rc;
 }
 
-/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
-static int ask_bench(const char *cmd, const bench_ask *a)
+/* ---- 4.3 Task 33 (spec F4): "Run on" - the whole CPU or one CCD of a two-CCD AMD chip, for the CPU Benchmark (bench) and
+   Cache & Memory (cachemem): --run-on all|ccd0|ccd1. Only the benchmark's own threads are pinned, by the engines (bench.h,
+   bench_run_cfg / cm_cfg.ccd); the CPU is read as x3d_read reads it (SRS_TEST_SYSFS_ROOT with SRS_TESTING=1). ---- */
+#include "x3d_cache.h"
+#include <ctype.h>
+
+/* the value of --run-on -> *ccd (X3D_RUN_ALL = the whole CPU: pin nothing). 0 = good; 2 = refused, said on stderr: a word
+   other than all / ccd0 / ccd1, or ccd0 / ccd1 where Run on is not offered (x3d_run_parse: AMD CPUs with exactly two CCDs).
+   "all" is good on every CPU and reads nothing. The refusal says what this CPU has: one CCD (one L3 cache - Intel's
+   one-L3 chips too), no L3 cache SRS could read, two L3 caches on a CPU that is not AMD's (or /proc/cpuinfo unread), or
+   three CCDs and more (Threadripper / EPYC). */
+static int cli_run_on(const char *cmd, const char *v, int *ccd)
+{
+    x3d_info *x;
+    int got = X3D_RUN_ALL;
+    if (strcmp(v, "all") && strcmp(v, "ccd0") && strcmp(v, "ccd1")) {
+        fprintf(stderr, "%s: unknown --run-on value '%s' (valid: all, ccd0, ccd1)\n", cmd, v);
+        return 2;
+    }
+    *ccd = X3D_RUN_ALL;
+    if (!strcmp(v, "all")) return 0;
+    if (!(x = calloc(1, sizeof *x))) { fprintf(stderr, "%s: out of memory\n", cmd); return 2; }
+    x3d_read(x);
+    if (!x3d_run_parse(v, x, &got)) { *ccd = got; free(x); return 0; }   /* the return says it, never got (all = -1) */
+    if (x->nccd == 1) fprintf(stderr, "%s: this CPU has one CCD: --run-on is for two-CCD chips\n", cmd);
+    else if (x->nccd < 1) fprintf(stderr, "%s: this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips\n", cmd);
+    else if (x->nccd == 2) fprintf(stderr, "%s: this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips\n", cmd);
+    else fprintf(stderr, "%s: this CPU has %d CCDs: --run-on is for two-CCD chips\n", cmd, x->nccd);
+    free(x);
+    return 2;
+}
+
+static void runon_time(double s, char *b, size_t n)   /* bench.c's ask_time: the same words */
+{
+    if (s < 1) snprintf(b, n, "under a second");
+    else if (s < 1.5) snprintf(b, n, "about a second");
+    else if (s < 90) snprintf(b, n, "about %.0f seconds", s);
+    else if (s < 5400) snprintf(b, n, "about %.0f minutes", s / 60);
+    else snprintf(b, n, "about %.1f hours", s / 3600);
+}
+
+/* The CPU Benchmark's start question (bench_ask_text, BA_BENCH) for a run on one CCD: bench_ask_text counts the whole
+   CPU's threads; on one CCD only k CPU threads (bench_ccd_cpus' count) take part, so the count and the time follow that
+   CCD: "on 8 CPU threads of CCD 1, ...". A mode that keeps only some CPUs (physical / logical cores) keeps the same share
+   of the CCD (two-CCD chips have the same CPUs on both CCDs). Changes body in place; a text this does not recognise gets
+   a sentence added instead. Shared with the window (gui_gtk.c). Stop-gap: this function (and its hand-written prototype in
+   gui_gtk.c) goes away once stream C's bench_ask gets a CCD field and bench_ask_text counts that CCD itself (requested,
+   Task 33); tests/run-on-cli-test.sh checks its result for modes as, pc and dd. */
+void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn)
+{
+    char out[2400], t[64], *p = body, *q, *e;
+    long nall = -1;
+    int ncpu = burn_ncpu(), nk, conc = mode == BM_AC || mode == BM_PC || mode == BM_LC || mode == BM_EC;
+    size_t l;
+    if (k <= 0 || !label || !label[0] || !bn) return;
+    if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
+    for (; (p = strstr(p, " on ")); p += 4)   /* " on <n> CPU thread" */
+        if (isdigit((unsigned char)p[4])) { nall = strtol(p + 4, &q, 10); if (!strncmp(q, " CPU thread", 11)) break; nall = -1; }
+    if (nall < 1) {
+        l = strlen(body);
+        snprintf(body + l, bn - l, "\n\nRun on %s: only its %d CPU thread%s take part.", label, k, k == 1 ? "" : "s");
+        return;
+    }
+    nk = nall >= ncpu ? k : (int)((nall * k + ncpu / 2) / ncpu);
+    if (nk < 1) nk = 1;
+    q += 11;
+    if (*q == 's') q++;
+    l = (size_t)(p - body);
+    snprintf(out, sizeof out, "%.*s on %d CPU thread%s of %s", (int)l, body, nk, nk == 1 ? "" : "s", label);
+    if (!conc && (e = strstr(q, "per measurement: ")) && strstr(e, ". ")) {   /* one CPU (or one core) at a time: the time follows */
+        double s = (mode == BM_DD || mode == BM_DW ? (strstr(body, "two halves of one core") ? (k + 1) / 2 : k) : nk) * 2 * secs + 0.5;
+        runon_time(s, t, sizeof t);
+        e += 17;
+        l = strlen(out);
+        snprintf(out + l, sizeof out - l, "%.*s%s%s", (int)(e - q), q, t, strstr(e, ". "));
+    } else {
+        l = strlen(out);
+        snprintf(out + l, sizeof out - l, "%s", q);
+    }
+    snprintf(body, bn, "%s", out);
+}
+
+/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start. Run on one CCD: k of its CPU
+   threads (bench_ccd_cpus), label "CCD 1"; k 0 = the whole CPU */
+static int ask_bench_ccd(const char *cmd, const bench_ask *a, int k, const char *label)
 {
     char title[200], body[2048], what[2400];
-    size_t i, k = 0, col = strlen(cmd) + 16, last = 0;   /* the first line starts after "cmd: not started - " */
+    size_t i, k2 = 0, col = strlen(cmd) + 16, last = 0;   /* the first line starts after "cmd: not started - " */
     if (bench_ask_text(a, title, sizeof title, body, sizeof body) < 0) return 1;   /* nothing would run: the run says so */
-    for (i = 0; body[i] && k + 2 < sizeof what; i++) {   /* wrap at about 100 columns on spaces */
-        what[k] = body[i];
+    if (a->kind == BA_BENCH && k > 0) srs_runon_ask_fix(a->mode, a->secs, k, label, body, sizeof body);
+    for (i = 0; body[i] && k2 + 2 < sizeof what; i++) {   /* wrap at about 100 columns on spaces */
+        what[k2] = body[i];
         if (body[i] == '\n') col = last = 0;
-        else if (body[i] == ' ') last = k;
-        if (++col > 100 && last && what[last] == ' ') { what[last] = '\n'; col = k - last; last = 0; }
-        k++;
+        else if (body[i] == ' ') last = k2;
+        if (++col > 100 && last && what[last] == ' ') { what[last] = '\n'; col = k2 - last; last = 0; }
+        k2++;
     }
-    what[k] = 0;
+    what[k2] = 0;
     return ask_start(cmd, what);
 }
 
-/* bench MODE [--seconds S] | ipi [--cpus N] [--rounds R] | latency [--max MB] - explicit runs only; asks first unless --yes */
+/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
+static int ask_bench(const char *cmd, const bench_ask *a) { return ask_bench_ccd(cmd, a, 0, NULL); }
+
+/* bench MODE [--seconds S] [--run-on all|ccd0|ccd1] | ipi [--cpus N] [--rounds R] | latency [--max MB] - explicit runs
+   only; asks first unless --yes */
 static int cmd_bench(int argc, char **argv)
 {
     srs_out o;
     bench_ask q;
-    const char *cmd = argv[1], *mode = NULL;
+    bench_cpu_cfg cfg;
+    const char *cmd = argv[1], *mode = NULL, *runon = NULL;
     double secs = 1;
     long mb = 256;
     int i, m, yes = 0, cpus = 0, rounds = 20000;
     memset(&q, 0, sizeof q);
+    bench_cpu_cfg_default(&cfg);
     so_text_init(&o, stdout);
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        int need = (!strcmp(cmd, "bench") && !strcmp(a, "--seconds")) ||
+        int need = (!strcmp(cmd, "bench") && (!strcmp(a, "--seconds") || !strcmp(a, "--run-on"))) ||
                    (!strcmp(cmd, "ipi") && (!strcmp(a, "--cpus") || !strcmp(a, "--rounds"))) ||
                    (!strcmp(cmd, "latency") && !strcmp(a, "--max"));
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            puts(!strcmp(cmd, "bench") ? "usage: sysreport-search bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]" :
+            puts(!strcmp(cmd, "bench") ? "usage: sysreport-search bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--run-on all|ccd0|ccd1] [--yes]\n"
+                 "  --run-on: the whole CPU (all, the default) or one CCD of an AMD CPU with two CCDs (ccd0 / ccd1);\n"
+                 "  only the benchmark's own threads are kept on that CCD while it runs" :
                  !strcmp(cmd, "ipi") ? "usage: sysreport-search ipi [--cpus N] [--rounds R] [--yes]" :
                  "usage: sysreport-search latency [--max MB] [--yes]\n"
                  "  times random memory reads by block size, on 4 KiB pages and then on 2 MiB pages;\n"
@@ -1700,6 +1798,7 @@ static int cmd_bench(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "%s: %s needs a value\n", cmd, a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--seconds") && need) secs = opt_num(v);
+        else if (!strcmp(a, "--run-on") && need) runon = v;
         else if (!strcmp(a, "--cpus") && need) cpus = atoi(v);
         else if (!strcmp(a, "--rounds") && need) rounds = atoi(v);
         else if (!strcmp(a, "--max") && need) mb = atol(v);
@@ -1709,11 +1808,20 @@ static int cmd_bench(int argc, char **argv)
     if (!strcmp(cmd, "bench")) {
         if (!mode) return usage_error("bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S]");
         if (secs < 0.1 || secs > 60) return usage_error("--seconds must be 0.1..60");
+        if (runon && cli_run_on("bench", runon, &cfg.ccd)) return 2;
         for (m = 0; m < BM_COUNT; m++)
             if (!strcmp(mode, bench_mode_id((bench_mode)m) + 10)) {
+                int k = 0, ccpu[BURN_MAXCPU];
+                char label[48], why[256];
                 q.kind = BA_BENCH; q.mode = m; q.secs = secs;
-                if (!yes && !ask_bench("bench", &q)) return 2;
-                return bench_run((bench_mode)m, secs, &o) ? 1 : 0;
+                /* Run on one CCD: the engine's own check, before the question (it says why and starts nothing: exit 1, as the
+                   run itself would refuse it) */
+                if (cfg.ccd != X3D_RUN_ALL && (k = bench_ccd_cpus(cfg.ccd, ccpu, BURN_MAXCPU, label, sizeof label, why, sizeof why)) < 0) {
+                    so_err(&o, why);
+                    return 1;
+                }
+                if (!yes && !ask_bench_ccd("bench", &q, k, label)) return 2;
+                return bench_run_cfg((bench_mode)m, secs, &cfg, &o) ? 1 : 0;   /* -1 refused (Run on, no E-cores), 1 stopped */
             }
         return usage_error("bench: unknown mode");
     }
@@ -1770,7 +1878,9 @@ static int cmd_cachemem(int argc, char **argv)
     srs_out o;
     cm_cfg c;
     unsigned lvmask = 0, temask = 0;
-    int i, lv, te, yes = 0, rc;
+    int i, lv, te, yes = 0, rc, k = 0, ccpu[BURN_MAXCPU];
+    const char *runon = NULL;
+    char label[48] = "", why[256];
     so_text_init(&o, stdout);
     cm_cfg_default(&c);
     for (i = 2; i < argc; i++) {
@@ -1778,11 +1888,13 @@ static int cmd_cachemem(int argc, char **argv)
         static const int lvb[] = { CM_MEM, CM_L1, CM_L2, CM_L3 }, teb[] = { CM_READ, CM_WRITE, CM_COPY, CM_LAT, CM_LAT };
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         int need = !strcmp(a, "--threads") || !strcmp(a, "--seconds") || !strcmp(a, "--mem-mib") || !strcmp(a, "--mem-write") ||
-                   !strcmp(a, "--isa") || !strcmp(a, "--only") || !strcmp(a, "--tests");
+                   !strcmp(a, "--isa") || !strcmp(a, "--only") || !strcmp(a, "--tests") || !strcmp(a, "--run-on");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             puts("usage: sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M]\n"
                  "                                 [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib]\n"
-                 "                                 [--mem-write auto|clzero|stream] [--yes]");
+                 "                                 [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]\n"
+                 "  --run-on: the whole CPU (all, the default) or one CCD of an AMD CPU with two CCDs (ccd0 / ccd1);\n"
+                 "  only the benchmark's own threads are kept on that CCD while it runs (--threads is cut to its CPU threads)");
             help_risk();
             return 0;
         }
@@ -1792,6 +1904,7 @@ static int cmd_cachemem(int argc, char **argv)
         else if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--mem-mib")) c.mem_mib = atol(v);
         else if (!strcmp(a, "--mib")) c.mb = 1048576.0;
+        else if (!strcmp(a, "--run-on")) runon = v;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
         else if (!strcmp(a, "--mem-write")) {
             if (!strcmp(v, "stream")) c.mem_write = CM_MW_STREAM;
@@ -1810,6 +1923,12 @@ static int cmd_cachemem(int argc, char **argv)
         } else { fprintf(stderr, "cachemem: unknown option '%s'\n", a); return 2; }
     }
     if (c.seconds < 0.1 || c.seconds > 60) return usage_error("cachemem: --seconds must be 0.1..60");
+    if (runon && cli_run_on("cachemem", runon, &c.ccd)) return 2;
+    /* Run on one CCD: the engine's own check, before the question (it says why and starts nothing: exit 1, as the run would) */
+    if (c.ccd != X3D_RUN_ALL && (k = bench_ccd_cpus(c.ccd, ccpu, BURN_MAXCPU, label, sizeof label, why, sizeof why)) < 0) {
+        so_err(&o, why);
+        return 1;
+    }
     if (lvmask || temask) {
         if (!lvmask) lvmask = 0xF;
         if (!temask) temask = 0xF;
@@ -1820,18 +1939,22 @@ static int cmd_cachemem(int argc, char **argv)
     if (!cm_available()) { bench_cachemem(&c, &o, NULL); return 1; }
     if (!yes) {
         char ans[16];
+        char load[120];
+        int nt = c.threads > 0 && c.threads < k ? c.threads : k;
+        if (k > 0) snprintf(load, sizeof load, "%d CPU thread%s of %s", nt, nt == 1 ? "" : "s", label);
+        else snprintf(load, sizeof load, "every CPU thread");
         if (!isatty(0)) {
-            fprintf(stderr, "cachemem: not started - it loads every CPU thread and the memory bus for about 20 s.\n"
-                            "          Run it from a terminal to be asked, or pass --yes to start without asking.\n");
+            fprintf(stderr, "cachemem: not started - it loads %s and the memory bus for about 20 s.\n"
+                            "          Run it from a terminal to be asked, or pass --yes to start without asking.\n", load);
             return 2;
         }
-        fprintf(stderr, "The Cache & Memory benchmark loads every CPU thread and the memory bus for about 20 seconds.\n"
-                        "Close other programs (and other benchmarks) for accurate results. Start now? [y/N] ");
+        fprintf(stderr, "The Cache & Memory benchmark loads %s and the memory bus for about 20 seconds.\n"
+                        "Close other programs (and other benchmarks) for accurate results. Start now? [y/N] ", load);
         fflush(stderr);
         if (!fgets(ans, sizeof ans, stdin) || (ans[0] != 'y' && ans[0] != 'Y')) { fprintf(stderr, "cachemem: not started\n"); return 2; }
     }
     rc = bench_cachemem(&c, &o, NULL);
-    if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");
+    if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");   /* (2 = not started: Run on refused, said in o) */
     return rc == 0 ? 0 : 1;
 }
 
@@ -6398,7 +6521,7 @@ static int cmd_cpu_checks(int argc, char **argv)
     cpk_cfg c;
     cpk_status st;
     ct_core all[CT_MAX_CORES];
-    char why[300], err[300], ask_why[300] = "", path[600], last[200] = "", lastw[200] = "", res[1500];
+    char why[300], err[300], ask_why[300] = "", path[600], last[200] = "", lastw[sizeof st.warn] = "", res[1500];
     int i, nall, yes = 0, tty, rc, nsel, steps = 0, secs, minutes, stopping = 0, kind = -1, saved;
     const char *kinds[4] = { "boost", "stretch", "vf", "efficiency" }, *list = NULL;
     char *report;
@@ -8999,6 +9122,361 @@ static int cmd_resets(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
+/* ---- boot-check (SRS 4.3, "Boot Check"): what changed since the good settings, and how the last start-up ended ----
+   The snapshot of this start-up (srs-root's boot part, the user's part read after login, the ending) is stored once per
+   boot ID (bootcheck_state.c) and compared with the good settings. Read only on the hardware; the only files written are
+   Boot Check's own (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check). Exit: 0 nothing to report; 1 changes since the
+   good settings, or an ending worth reporting; 2 error or usage; 3 --notify could not show its notification.
+   --notify is the login step: one at a time (<data>/login.lock, held: exit 0 at once), waits for the session to settle
+   (bc_settle), stores this start-up's parts, and hands what is due to `srs-gui --boot-check-notify FILE` (which shows it,
+   marks it as told and offers "Open Boot Check" / "Keep this change"). When srs-root's boot data was not there in time, a
+   child keeps the login lock and looks for it every 30 s for up to BC_LATE_MAX_S, at idle priority; when it comes, the
+   child stores it and hands over only the boot items (and the ending) that are due.
+   The other forms never wait for the settle: they store the user part only when no login step is at work (another
+   process holding login.lock, seen read-only in /proc/locks), so the login step's settled reading is the one kept. */
+/* bootcheck.h names a FUNCTION bc_dirs, burner_card.h (through gpu_tune.h, above) a TYPE bc_dirs: the function is
+   declared here under another C name with its link name, so both stay usable in this file */
+int bcl_state_dirs(char *cache, size_t cn, char *data, size_t dn) __asm__("bc_dirs");
+#define bc_dirs bcl_state_dirs
+#include "bootcheck.h"
+#include "bootcheck_share.h"   /* the reading, the sentences and the words shared with the report item and srs-gui's page */
+#undef bc_dirs
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+
+#define BC_LATE_MAX_S 900   /* the late watch for srs-root's boot data: 15 minutes after the settle */
+
+static const char *const bcl_use =
+    "usage: sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]\n"
+    "  Boot Check: what changed since your good settings (Curve Optimizer, PBO, FCLK, EXPO, memory interleaving, BIOS,\n"
+    "  GPU tuning, ...) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's\n"
+    "  settings as your good settings; --keep KEY,... keeps just those changes (the keys --json lists); --json prints it\n"
+    "  as JSON; --notify is the login step: it waits until the desktop has settled (at most 2 minutes), then shows one\n"
+    "  desktop notification through srs-gui when something changed or the last start-up did not end normally.\n"
+    "  Read only on the hardware. Identifiers are hidden unless --no-redact.\n"
+    "  Exit status: 0 nothing to report, 1 changes or an ending worth reporting, 2 error or usage, 3 --notify could not\n"
+    "  show its notification (the text is printed instead).";
+
+static int bcl_testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+
+/* this start-up's snapshot: what is stored for it, and what is read now (bc_read_now, shared with srs-gui's page). user:
+   the user part may be stored. Returns bc_update's parts (now = the stored snapshot plus what was read now and not
+   stored), -1 = error (why). (An ending not stored stays in now->end, so "not known (why)" is still shown) */
+static int bcl_gather(bc_snap *now, const char *id, const char *root_cache, int user, char *why, size_t wn)
+{
+    bc_read_now(now, id, root_cache, 1, 1);
+    return bc_update(now, BC_PART_ROOT | BC_PART_END | (user ? BC_PART_USER : 0), why, wn);
+}
+
+/* the pending file of srs-gui --boot-check-notify (bootcheck_notify_gui.c): boot_id, title, body (one line: "\n" and
+   "\\" encoded), the due keys, end 0|1; through a temp file and rename, 0600. 0 = written */
+static int bcl_pending(const char *path, const bc_snap *now, const bc_diffs *due, int end, const char *title, const char *body)
+{
+    char tmp[4200];
+    int fd;
+    FILE *f;
+    if (snprintf(tmp, sizeof tmp, "%s.XXXXXX", path) >= (int)sizeof tmp || (fd = mkstemp(tmp)) < 0) return -1;
+    if (fchmod(fd, 0600) || !(f = fdopen(fd, "w"))) { close(fd); unlink(tmp); return -1; }
+    fprintf(f, "boot_id %s\ntitle ", now->boot_id);
+    for (const char *p = title; *p; p++) fputc((unsigned char)*p < ' ' || *p == 0x7f ? ' ' : *p, f);
+    fputs("\nbody ", f);
+    for (const char *p = body; *p; p++) {
+        if (*p == '\\') fputs("\\\\", f);
+        else if (*p == '\n') fputs("\\n", f);
+        else fputc((unsigned char)*p < ' ' || *p == 0x7f ? ' ' : *p, f);
+    }
+    fputc('\n', f);
+    for (int i = 0; due && i < due->n; i++)
+        if (due->d[i].key[0] && strspn(due->d[i].key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == strlen(due->d[i].key))
+            fprintf(f, "due %s\n", due->d[i].key);
+    fprintf(f, "end %d\n", end ? 1 : 0);
+    if (fflush(f) || fsync(fileno(f)) || fclose(f)) { unlink(tmp); return -1; }
+    if (rename(tmp, path)) { unlink(tmp); return -1; }
+    return 0;
+}
+
+/* an absolute path to an executable regular file */
+static int bcl_exe_ok(const char *path)
+{
+    struct stat st;
+    return path && path[0] == '/' && stat(path, &st) == 0 && S_ISREG(st.st_mode) && access(path, X_OK) == 0;
+}
+
+/* hand what is due to srs-gui (it shows it and marks it as told); srs-gui missing: the text here, exit 3, nothing marked,
+   so the next login tries again. Returns only when srs-gui could not be started.
+   Which srs-gui, first that starts: inside the AppImage (its runtime sets APPDIR and APPIMAGE; AppRun runs this program as
+   $APPDIR/usr/bin/sysreport-search and leaves PATH as it was) its own $APPDIR/usr/bin/srs-gui; then the AppImage file
+   itself, whose AppRun hands --boot-check-notify FILE to its srs-gui (a new mount: also when the first one is gone, as for
+   the late watch after the login step ended); then srs-gui on PATH (a package). Tests set PATH, APPDIR and APPIMAGE */
+static int bcl_hand(const char *cache, const char *name, const bc_snap *now, const bc_diffs *due, int end)
+{
+    char title[256], body[2048], p[4200];
+    bc_notify_text(now, due, end, title, sizeof title, body, sizeof body);
+    bc_redact(title, sizeof title);
+    bc_redact(body, sizeof body);
+    snprintf(p, sizeof p, "%s/%s", cache, name);
+    if (bcl_pending(p, now, due, end, title, body)) {
+        printf("%s\n%s\n", title, body);
+        fprintf(stderr, "boot-check: the notification could not be handed to srs-gui (%s could not be written)\n", name);
+        return 3;
+    }
+    fflush(stdout);
+    fflush(stderr);
+    {   /* AppRun execs the command line BEFORE its linuxdeploy hooks, so $APPDIR/usr/bin/srs-gui starts here without their
+           GTK_PATH / GDK_PIXBUF_* / GSETTINGS_SCHEMA_DIR. That is safe: srs-gui --boot-check-notify opens no window and
+           uses only GDBus and g_spawn (bootcheck_notify_gui.c), and its "Open Boot Check" starts $APPIMAGE, i.e. the full
+           AppRun with its hooks */
+        const char *ad = getenv("APPDIR"), *ai = getenv("APPIMAGE");
+        char g[4200];
+        if (ad && *ad && snprintf(g, sizeof g, "%s/usr/bin/srs-gui", ad) < (int)sizeof g && bcl_exe_ok(g))
+            execl(g, "srs-gui", "--boot-check-notify", p, (char *)NULL);
+        if (bcl_exe_ok(ai)) execl(ai, ai, "--boot-check-notify", p, (char *)NULL);
+    }
+    execlp("srs-gui", "srs-gui", "--boot-check-notify", p, (char *)NULL);
+    {
+        int er = errno;
+        unlink(p);
+        printf("%s\n%s\n", title, body);
+        fprintf(stderr, "boot-check: srs-gui could not be started (%s): the notification was not shown\n", strerror(er));
+    }
+    return 3;
+}
+
+/* a test's number of seconds (SRS_TESTING=1 only): lo .. hi, else def */
+static double bcl_test_s(const char *name, double def, double lo, double hi)
+{
+    const char *v = bcl_testing() ? getenv(name) : NULL;
+    double d;
+    if (!v || !*v) return def;
+    d = opt_num(v);
+    return d < lo ? lo : d > hi ? hi : d;
+}
+
+static void bcl_nap(double s)
+{
+    struct timespec t;
+    if (s <= 0) return;
+    t.tv_sec = (time_t)s;
+    t.tv_nsec = (long)((s - (double)t.tv_sec) * 1e9);
+    while (nanosleep(&t, &t) && errno == EINTR) {}
+}
+
+/* the late watch (a detached grandchild of the login step, stdio on /dev/null so its errors are dropped; it holds the login
+   lock through the inherited descriptor): every 30 s, for up
+   to BC_LATE_MAX_S, look for srs-root's boot data of this start-up; when it comes, store it and hand over only the boot
+   items (and the ending) that are due. Idle priority; no terminal. Test (SRS_TESTING=1): SRS_TEST_BOOTCHECK_LATE_S (the
+   limit), SRS_TEST_BOOTCHECK_LATE_STEP_S (the time between looks), SRS_TEST_BOOTCHECK_LATE_PIDFILE (its PID, so a test
+   can wait for it) */
+static int bcl_late(const char *cache, const char *id, const char *root_cache)
+{
+    double max = bcl_test_s("SRS_TEST_BOOTCHECK_LATE_S", BC_LATE_MAX_S, 0, BC_LATE_MAX_S);
+    double step = bcl_test_s("SRS_TEST_BOOTCHECK_LATE_STEP_S", 30, 0.05, 30), el = 0;
+    struct timespec t0, t1;
+    char why[300];
+    bc_snap *s = calloc(1, sizeof *s), *good = calloc(1, sizeof *good);
+    bc_diffs *vs = calloc(1, sizeof *vs), *due = calloc(1, sizeof *due);
+    be_result *e = calloc(1, sizeof *e);
+    bc_opts op;
+    if (!s || !good || !vs || !due || !e) return 2;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    while (el < max) {
+        bcl_nap(max - el < step ? max - el : step);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        el = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+        memset(s, 0, sizeof *s);
+        s->format = BC_FORMAT;
+        snprintf(s->boot_id, sizeof s->boot_id, "%s", id);
+        bc_collect_root(root_cache, s);
+        if (!(s->parts & BC_PART_ROOT)) continue;
+        {
+            bc_snap *st = calloc(1, sizeof *st);
+            if (st && (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_END)) && be_from_root(root_cache, e) == 0) {
+                s->end = *e;
+                s->parts |= BC_PART_END;
+            }
+            free(st);
+        }
+        if (bc_update(s, BC_PART_ROOT | BC_PART_END, why, sizeof why) < 0) return 2;
+        bc_opts_load(&op);
+        if (bc_good(good) == 0) bc_compare(good, s, vs);
+        bc_due(s, vs, &op, due);
+        {   /* only the boot items: the login step handed over the rest already */
+            int k = 0;
+            for (int i = 0; i < due->n; i++) {
+                const bc_item *it = bc_snap_get(s, due->d[i].key), *g = bc_snap_get(good, due->d[i].key);
+                int part = it ? it->part : g ? g->part : 0;
+                if (part == BC_PART_ROOT) due->d[k++] = due->d[i];
+            }
+            due->n = k;
+        }
+        {
+            int end = bc_end_due(s, &op);
+            if (!due->n && !end) return 0;
+            return bcl_hand(cache, "notify-pending-late.txt", s, due, end);
+        }
+    }
+    return 0;
+}
+
+static void bcl_late_start(const char *cache, const char *id, const char *root_cache)
+{
+    pid_t pid;
+    fflush(stdout);
+    fflush(stderr);
+    /* Two forks: the middle one ends at once and is reaped here, so the watch is nobody's child (srs-gui, exec'd next in
+       this process, never reaps it) and leaves no zombie. It keeps the login lock (the shared open file). */
+    if ((pid = fork()) < 0) return;   /* (fork failed: no late watch; the next login reads it) */
+    if (pid > 0) { while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {} return; }
+    setsid();
+    if (fork() != 0) _exit(0);   /* the middle one (a failed second fork: no late watch) */
+    {   /* nothing of the caller's: a caller that reads our output (2>&1 | ...) is not kept waiting for 15 minutes */
+        int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+    }
+    if (setpriority(PRIO_PROCESS, 0, 19)) {}
+#ifdef SYS_ioprio_set
+    syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
+#endif
+    {
+        const char *pf = bcl_testing() ? getenv("SRS_TEST_BOOTCHECK_LATE_PIDFILE") : NULL;
+        FILE *f = pf && pf[0] == '/' ? fopen(pf, "w") : NULL;
+        if (f) { fprintf(f, "%d\n", (int)getpid()); fclose(f); }
+    }
+    _exit(bcl_late(cache, id, root_cache));
+}
+
+static int bcl_notify(const char *cache, const char *data, const char *id, const char *root_cache)
+{
+    char lp[4200], why[300];
+    int fd, parts, end, rc = 2;
+    bc_snap *now = calloc(1, sizeof *now), *st = calloc(1, sizeof *st), *good = calloc(1, sizeof *good);
+    bc_diffs *vs = calloc(1, sizeof *vs), *due = calloc(1, sizeof *due);
+    bc_opts op;
+    if (!now || !st || !good || !vs || !due) { fprintf(stderr, "boot-check: out of memory\n"); goto out; }
+    snprintf(lp, sizeof lp, "%s/login.lock", data);
+    if ((fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0) {
+        fprintf(stderr, "boot-check: the login lock could not be opened (%s)\n", strerror(errno));
+        goto out;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
+        int e = errno;
+        close(fd);
+        if (e == EWOULDBLOCK || e == EAGAIN) { rc = 0; goto out; }   /* another login step is at work: it tells */
+        fprintf(stderr, "boot-check: the login lock could not be taken (%s)\n", strerror(e));
+        goto out;
+    }
+    if (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_USER)) bc_settle(BC_SETTLE_MAX_S, why, sizeof why);
+    if ((parts = bcl_gather(now, id, root_cache, 1, why, sizeof why)) < 0) {
+        fprintf(stderr, "boot-check: %s\n", why);
+        goto out;
+    }
+    bc_opts_load(&op);
+    if (bc_good(good) == 0) bc_compare(good, now, vs);
+    bc_due(now, vs, &op, due);
+    end = bc_end_due(now, &op);
+    if (!(parts & BC_PART_ROOT)) bcl_late_start(cache, id, root_cache);
+    rc = due->n || end ? bcl_hand(cache, "notify-pending.txt", now, due, end) : 0;
+out:
+    free(now); free(st); free(good); free(vs); free(due);
+    return rc;   /* (the login lock is let go at exit; the late watch keeps its own copy) */
+}
+
+/* --keep KEY,...: keep just those changes in the good settings. A key that is not a Boot Check item: exit 2; a key with
+   nothing to keep (not different, not readable now, a part the good settings do not have): a plain sentence */
+static int bcl_keep(FILE *out, const char *list, const bc_snap *now, const bc_snap *good, int have_good)
+{
+    char buf[2048], *save = NULL;
+    const char *keys[64];
+    int nk = 0;
+    snprintf(buf, sizeof buf, "%s", list);
+    for (char *k = strtok_r(buf, ",", &save); k; k = strtok_r(NULL, ",", &save)) {
+        while (*k == ' ') k++;
+        size_t l = strlen(k);
+        while (l && k[l - 1] == ' ') k[--l] = 0;
+        if (!l) continue;
+        if (l >= BC_KEY || strspn(k, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != l || bc_kind_of(k) < 0) {
+            fprintf(stderr, "boot-check: --keep: '%s' is not a Boot Check item (the keys are the \"key\" values of --json)\n%s\n", k, bcl_use);
+            return 2;
+        }
+        if (nk < 64) keys[nk++] = k;
+    }
+    if (!nk) { fprintf(stderr, "boot-check: --keep needs at least one key\n%s\n", bcl_use); return 2; }
+    if (!have_good) { fprintf(stderr, "boot-check: there are no good settings yet to keep a change in: mark them first (--accept)\n"); return 2; }
+    char *msg = malloc(8192);
+    if (!msg) { fprintf(stderr, "boot-check: out of memory\n"); return 2; }
+    int r = bc_keep_say(now, good, keys, nk, msg, 8192);   /* the sentences shared with srs-gui's Keep */
+    fputs(msg, out);
+    free(msg);
+    if (r == -2) { fprintf(stderr, "boot-check: out of memory\n"); return 2; }
+    if (r) { fprintf(stderr, "boot-check: the good settings could not be saved\n"); return 2; }
+    return 0;
+}
+
+static int cmd_bootcheck(int argc, char **argv)
+{
+    int json = 0, accept = 0, notify = 0, rc = 2, parts, user;
+    const char *keep = NULL;
+    char cache[4096], data[4096], id[33], rcache[4200], why[300];
+    bc_snap *now = NULL, *good = NULL, *prev = NULL;
+    bc_diffs *d = NULL;
+    bc_opts op;
+    for (int i = 2; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts(bcl_use); return 0; }
+        if (!strcmp(a, "--json")) json = 1;
+        else if (!strcmp(a, "--accept")) accept = 1;
+        else if (!strcmp(a, "--notify")) notify = 1;
+        else if (!strcmp(a, "--keep") && i + 1 < argc) keep = argv[++i];
+        else if (!strncmp(a, "--keep=", 7)) keep = a + 7;
+        else { fprintf(stderr, "boot-check: unknown or incomplete option '%s'\n%s\n", a, bcl_use); return 2; }
+    }
+    if (notify && (json || accept || keep)) { fprintf(stderr, "boot-check: --notify goes alone (it is the login step)\n%s\n", bcl_use); return 2; }
+    if (accept && keep) { fprintf(stderr, "boot-check: --accept and --keep do not go together (--accept keeps everything)\n%s\n", bcl_use); return 2; }
+    if (bcl_state_dirs(cache, sizeof cache, data, sizeof data)) {
+        fprintf(stderr, "boot-check: Boot Check's folders (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check) could not be made\n");
+        return 2;
+    }
+    if (bc_boot_id(id)) { fprintf(stderr, "boot-check: this start-up's ID could not be read\n"); return 2; }
+    bc_root_cache(rcache, sizeof rcache);
+    if (notify) return bcl_notify(cache, data, id, rcache);
+
+    now = calloc(1, sizeof *now); good = calloc(1, sizeof *good); prev = calloc(1, sizeof *prev); d = calloc(1, sizeof *d);
+    if (!now || !good || !prev || !d) { fprintf(stderr, "boot-check: out of memory\n"); goto out; }
+    user = !bc_login_running();
+    if ((parts = bcl_gather(now, id, rcache, user, why, sizeof why)) < 0) { fprintf(stderr, "boot-check: %s\n", why); goto out; }
+    bc_opts_load(&op);
+    int have_good = bc_good(good) == 0;
+    if (accept) {
+        char msg[300];
+        if (bc_accept_say(now, msg, sizeof msg)) { fprintf(stderr, "boot-check: %s\n", msg); goto out; }   /* (refused: an ending alone) */
+        fprintf(json ? stderr : stdout, "%s\n", msg);
+        have_good = bc_good(good) == 0;
+    }
+    if (keep) {
+        int k = bcl_keep(json ? stderr : stdout, keep, now, good, have_good);
+        if (k) { rc = k; goto out; }
+        have_good = bc_good(good) == 0;
+    }
+    {
+        char notes[1200];
+        bc_parts_notes(now, user, accept, "Run --accept again", notes, sizeof notes);
+        fputs(notes, json ? stderr : stdout);
+    }
+    int havep = bc_prev(now, prev) == 0;
+    if (json) bc_json(stdout, now, have_good ? good : NULL, havep ? prev : NULL);
+    else {
+        srs_out o;
+        so_text_init(&o, stdout);
+        bc_render(&o, now, have_good ? good : NULL, havep ? prev : NULL, &op);
+    }
+    if (have_good) bc_compare(good, now, d);
+    rc = (have_good && bc_worth(d, &op)) || be_notifies(&now->end, op.notify_clean) ? 1 : 0;
+out:
+    free(now); free(good); free(prev); free(d);
+    return rc;
+}
+
 /* ---- explain (SRS 3.1, "Problems and errors"): the PC's warnings and errors, explained; or explain given lines ----
    Read only. Its output is redacted by default (log lines carry host names, serials, addresses and the user's name),
    like a saved report: --no-redact keeps them. Exit: 0 = done (a list) or at least one line explained; 3 = only lines
@@ -9402,6 +9880,7 @@ int srs_cli_main(int argc, char **argv)
         return cmd_explain(argc, argv);
     }
     if (!strcmp(cmd, "resets")) return cmd_resets(argc, argv);   /* 4.2.1: Reset history, read only */
+    if (!strcmp(cmd, "boot-check")) { srs_redact = redact_opt != 0; return cmd_bootcheck(argc, argv); }   /* 4.3: Boot Check; hidden identifiers unless --no-redact */
     if (!strcmp(cmd, "intel-imc-dump")) return mt_intel_dump(stdout);   /* srs-root only (root): Intel memory timings, read-only */
 #endif
     if (!strcmp(cmd, "guide")) {

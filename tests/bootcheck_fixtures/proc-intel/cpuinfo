@@ -1,0 +1,8 @@
+processor	: 0
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 183
+model name	: Made-Up Intel Core Test CPU
+stepping	: 1
+microcode	: 0x12b
+flags		: fpu vme de pse tsc msr constant_tsc

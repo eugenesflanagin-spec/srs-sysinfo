@@ -21,7 +21,7 @@ SRS has four programs:
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
 > **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `co-search`, `memtest`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain` and `resets` (4.2.1).
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain`, `resets` (4.2.1) and `boot-check` (4.3).
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -54,7 +54,7 @@ sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over]
 sysreport-search co-search agree [--show | --withdraw]  |  co-search status  |  co-search --check-write CORE
 sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
 sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
-sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
+sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--run-on all|ccd0|ccd1] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
 sysreport-search pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N] [--method chudnovsky|agm] [--save-digits FILE] [--yes]
@@ -62,7 +62,7 @@ sysreport-search crypto [--threads N] [--seconds S] [--all-threads-only] [--yes]
 sysreport-search prime [--limit 1e8|1e9|1e10|1e11|N] [--threads N] [--yes]
 sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
 sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
-sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]
+sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]
 sysreport-search os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
 sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [--code auto|c|sse2|avx2|avx512] [--single | --all-threads-only] [--yes]
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
@@ -96,6 +96,7 @@ sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
 sysreport-search resets [--boots N]                                                (4.2.1, read only)
+sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]   (4.3, read only on the hardware)
 sysreport-search cpu status [--json]                                                (4.0, read only)
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
@@ -106,6 +107,7 @@ sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-ta
 
 srs-gui [--gui-open=WHAT[,WHAT...]] [--gui-tray | --tray] [--gui-classic | --gui-new]
 srs-gui --power-recorder
+srs-gui --boot-check-notify FILE                    (4.3, no window: Boot Check's login notification)
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root --ec-sys load|unload|status                (4.0, read only: the EC reader)
@@ -126,7 +128,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets} ...
+usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,sensors,resets,boot-check} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -343,6 +345,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         journal - when each started and ended, how it ended (a clean restart, power off or shutdown, or a log
         that just stops), the AMD chipset's reset reason the next start-up logged, machine checks and pstore
         records. Read only. Exit codes: 0 shown; 1 the journal's list of start-ups could not be read; 2 usage
+  boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]
+        Boot Check: what changed since your good settings (CO, PBO, FCLK, EXPO, memory interleaving, BIOS, GPU
+        tuning) and since the previous start-up, and how the last start-up ended. --accept marks this start-up's
+        settings as good; --keep keeps just those changes; --notify is the login step (one desktop notification
+        through srs-gui). Read only on the hardware. Exit codes: 0 nothing to report; 1 changes or an ending worth
+        reporting; 2 error or usage; 3 --notify could not show its notification (the text is printed)
   cpu status [--json]
   cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
   cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
@@ -426,7 +434,7 @@ SRS sends nothing itself: only what you type or paste into the form leaves this 
 
 ### `--list`
 
-Lists every item SRS knows (571 lines), one per line:
+Lists every item SRS knows (573 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS
@@ -458,6 +466,10 @@ What each item shows: [Section Reference](SECTIONS/README.md).
 - `-SAVE` works too (case does not matter), as in SIV.
 - Some items take an argument after a colon, the same as the panel buttons:
   `[processor:4]` (CPU-4), `[cache:2]`, `[volumes:/]`, `[ntfs:/]`.
+- 4.3: `[x3d]` (X3D V-Cache: the CCDs, the L3 of each, which has the 3D V-Cache, the cache preference switch) and
+  `[irqmap]` (Where Interrupts Land: the 10 busiest device interrupts, the cores they may use and go to now, irqbalance);
+  `[irqmap:all]` lists every device interrupt. `[cpu]` ends with amd-pstate's dynamic EPP and floor frequency lines
+  when the kernel offers them. All read-only.
 - An unknown id prints `No such item` for that item (exit code still 0).
 - **Redacted by default (3.0).** A saved report masks identifiers, so it is safe to share as it is: serial
   numbers (board, system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
@@ -2658,7 +2670,7 @@ sysreport-search cpu-tune check-write limits --yes                 # each limit 
 ### `bench` - Dhrystone and Whetstone
 
 ```
-sysreport-search bench MODE [--seconds S] [--yes]
+sysreport-search bench MODE [--seconds S] [--run-on all|ccd0|ccd1] [--yes]
 ```
 
 | Mode | What runs |
@@ -2679,6 +2691,13 @@ stored and shown in the window and in `-save` reports. Results: DMIPS (Dhrystone
 Exit code 0 when it ran, 1 when there is nothing to run in that mode on this CPU (for example
 `ec` without efficiency cores; then there is no question either), 2 for a bad mode or option, or
 when it was not started.
+
+**Run on one CCD (4.3, `--run-on`):** on an AMD CPU with two CCDs (such as a Ryzen 9 7950X3D or
+9950X) `--run-on ccd0` or `--run-on ccd1` runs the benchmark on that CCD only - the group of cores
+that shares one L3 cache. `--run-on all` is the whole CPU, the default; it is accepted on every CPU
+and pins nothing. See [Run on one CCD](#run-on-one-ccd---run-on) below `cachemem`; it works the same
+way for both commands. On one CCD the question counts that CCD's CPU threads (`... on 8 CPU threads
+of CCD 1 ...`), and the time follows them.
 
 ### `ipi` - core-to-core delay
 
@@ -2763,7 +2782,7 @@ also warns about unstable overclocks); `--yes` starts at once. Exit code 1 when 
 ```
 sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M]
                           [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib]
-                          [--mem-write auto|clzero|stream] [--yes]
+                          [--mem-write auto|clzero|stream] [--run-on all|ccd0|ccd1] [--yes]
 ```
 
 Read / Write / Copy (MB/s, caches in GB/s) and Latency (ns) of the RAM and the L1, L2 and L3
@@ -2780,9 +2799,55 @@ caches. It loads every CPU thread and the memory bus for about 20 seconds and **
 | `--only` / `--tests` | Run only some rows / columns, e.g. `--only l1 --tests read` |
 | `--mib` | Binary units (MiB/s, GiB/s) |
 | `--mem-write` | RAM write method: `auto` (CLZERO on AMD CPUs that have it), `clzero`, `stream` |
+| `--run-on` | (4.3) `all` (the whole CPU, the default), `ccd0` or `ccd1`: one CCD of an AMD CPU with two CCDs; see below |
 
-x86-64 only. Exit code 0 when it ran, 1 if memory could not be allocated, 2 for a bad option or no
-confirmation. See [tools.md](SECTIONS/tools.md#cache--memory-benchmark).
+x86-64 only. Exit code 0 when it ran, 1 if memory could not be allocated or a CCD run was refused
+before it started (the message says why; SRS does not then say "could not allocate"), 2 for a bad
+option or no confirmation. See [tools.md](SECTIONS/tools.md#cache--memory-benchmark).
+
+#### Run on one CCD (`--run-on`)
+
+`bench` and `cachemem` take `--run-on all|ccd0|ccd1` (4.3). It is for AMD CPUs with **two CCDs**
+(such as a Ryzen 9 7950X3D, 9950X3D or 9950X): a CCD is a group of cores that shares one L3 cache,
+and on X3D chips one of them carries the stacked cache, marked "(V-Cache)".
+
+- `all` - the whole CPU, as before 4.3 (the default). Accepted on every CPU; nothing is pinned.
+- `ccd0` / `ccd1` - only that CCD's CPU threads run the benchmark, one worker per CPU thread, so at
+  most that many threads (`cachemem --threads` is cut to it). Each of the benchmark's own threads is
+  kept on one of those CPU threads while it runs; no other program is moved and nothing on the PC is
+  changed. The result has a line `Ran on: CCD 1` (or `Ran on: CCD 0 (V-Cache)`), in the terminal and in
+  the saved result, and its Benchmark History settings end with ` ccd=1`, for example
+  `mode=benchmark-as seconds=1 cpus=8 ccd=1` or `threads=8 seconds=1.0 code=AVX-512 ccd=1`. A CCD run
+  is compared (vs last, vs best, Cache & Memory's "your usual" RAM speed) only with earlier runs on
+  the same CCD - never with a whole-CPU run or the other CCD. Cache & Memory sizes its cache tests by
+  that CCD's own caches.
+
+Where `ccd0` / `ccd1` cannot be used, nothing starts. Exit code **2**, with one of these sentences
+(the command's name first, e.g. `bench: this CPU has one CCD: ...`):
+
+| The CPU | The sentence |
+|---|---|
+| One CCD (one L3 cache, such as a Ryzen 7 7800X3D; Intel CPUs with one L3 cache too) | `this CPU has one CCD: --run-on is for two-CCD chips` |
+| Two L3 caches but not an AMD CPU (or `/proc/cpuinfo` could not be read) | `this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips` |
+| Three or more CCDs (Threadripper, EPYC) | `this CPU has N CCDs: --run-on is for two-CCD chips` |
+| No L3 cache that SRS could read in `/sys` | `this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips` |
+
+A value other than `all`, `ccd0` or `ccd1` is refused the same way (exit code 2, `unknown --run-on
+value '...' (valid: all, ccd0, ccd1)`). When the CCD is there but SRS may not use any of its CPU
+threads (`taskset` or a cgroup keeps it off them), the run does not start and says so: `SRS may not
+use the CPUs of CCD 1 (taskset or a cgroup keeps it off them). Run it on the whole CPU.` (exit code
+1, as the benchmark itself refuses it). Linux only, like the other benchmark commands. Untested on a
+real two-CCD chip: the author's PC has one CCD (it was tested on made-up two-CCD CPUs); reports are
+welcome.
+
+Example (a two-CCD PC):
+
+```
+$ sysreport-search cachemem --run-on ccd0 --yes
+...
+Ran on: CCD 0 (V-Cache)
+...
+```
 
 ### `storage` - drive read / write speed
 
@@ -3445,6 +3510,122 @@ How to read this
 Exit status: 0 shown; 1 the journal's list of start-ups could not be read (no journalctl, or nothing this user may read:
 the reason is printed, no table); 2 usage error.
 
+### `boot-check` - Boot Check (4.3)
+
+**In plain words.** After a BIOS flash, a CMOS reset or a restart you did not expect: which of your settings changed since
+the settings you marked as good (memory speed, timings, FCLK, EXPO, memory interleaving, Curve Optimizer, PBO limits, boost,
+GPU tuning, the BIOS itself), what changed since the previous start-up, and how the last start-up ended. It never changes
+a setting: it only reads the PC and keeps a small record of each start-up for you. The same page as the `[bootcheck]`
+item ([User Guide 6.19](USER-GUIDE.md#619-boot-check-what-changed-since-my-good-settings-43)).
+
+```
+sysreport-search boot-check [--json] [--accept] [--keep KEY[,KEY...]] [--notify] [--no-redact]
+```
+
+| Option | Meaning |
+|---|---|
+| (none) | Read this start-up's settings, store them, and print what changed since your good settings and since the previous start-up, how the last start-up ended, and every setting read |
+| `--json` | The same as one JSON object (`format`, `this_boot`, `end`, `good`, `vs_good`, `vs_previous`, `items`; `null` where there is nothing yet). Messages go to standard error |
+| `--accept` | Mark this start-up's settings as your good settings ("Marked this start-up's settings as your good settings."). Refused (exit 2) when no settings of this start-up were read (an ending alone is not enough). Without srs-root's data for this start-up only the desktop settings are marked, and it says so |
+| `--keep KEY[,KEY...]` | Keep only these changes in your good settings, the rest stays as it was. One sentence per key: kept, not different, not readable now (nothing kept), or not in this start-up's settings. A key that is not a Boot Check item is an error (exit 2) |
+| `--notify` | The login step (started by the autostart entry that Options -> *Check each boot and tell me what changed* writes). Shows at most one desktop notification, through `srs-gui --boot-check-notify`. Prints nothing when there is nothing to tell. Not meant to be typed by hand, but harmless |
+| `--no-redact` | Show identifiers (such as the disk UUID in the kernel command line) as they are. By default they are masked |
+
+`--accept` and `--keep` cannot be used together; `--notify` takes no other option.
+
+**What it reads.** As you, read only: srs-root's cached data in `~/.cache/srs/root` (the BIOS and board from dmidecode,
+the memory controller's clocks and timings, the AGESA version, and its `boot-check/` folder: this start-up's ID and the
+previous start-up's shutdown lines; written by *Run as root* or by the boot unit), `/proc/cpuinfo`, `/proc/cmdline`,
+the modules' SPD (spd5118 driver, for EXPO/XMP), the PM table (ryzen_smu, when loaded), the Curve Optimizer through SRS's GPU service
+(`srs-burnerd`'s `cpu_co_read`), and the amdgpu tuning files of each awake card. A card that is asleep is not woken
+("card asleep"). Memory interleaving cannot be read on these CPUs without writing to the chip, so it is always "not
+readable here". Items that need srs-root's data say "not read yet for this start-up" until it is there. When
+srs-root's boot data has no ending, it reads the journal itself (`journalctl -b -1`, about a minute at most).
+
+**What it stores.** `~/.cache/srs/boot-check/` (each start-up's settings, the newest 30) and
+`~/.local/share/srs/boot-check/` (`good.snap`, your good settings; `notified.txt`, what was already told);
+`~/.config/srs/boot-check.conf` holds the two choices *Also tell me after a normal shutdown* and *Also tell me about
+kernel and boot-option changes* (both off). The folders are yours alone (mode 0700). Boot IDs are used for matching and
+never printed.
+
+**What is told.** Settings (memory, CO, PBO, boost, GPU tuning) and identity (BIOS, board, CPU, DIMMs, VBIOS) changes are
+told once each. Software changes (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware) are shown but
+told only when you turn that on. The base clock (eCLK) is compared with a small tolerance. The ending is told when the last
+start-up did not end normally (and after a normal shutdown only when you turn that on).
+
+**The login step (`--notify`).** It runs once per login: `~/.local/share/srs/boot-check/login.lock` keeps a second copy
+out (it then exits 0 at once). It waits until the desktop has settled (at most 2 minutes), reads and stores this
+start-up, and when something is due writes `notify-pending.txt` and hands it to `srs-gui --boot-check-notify` (in the
+AppImage: the AppImage's own srs-gui, else the AppImage file itself; never an srs-gui on PATH first). When
+srs-root's boot data is not there yet (the boot unit is still running), a small helper stays behind at idle priority: it
+looks every 30 seconds for up to 15 minutes, and when the data arrives it stores it and tells only what that adds (the BIOS
+and memory items, and the ending). It runs in the background and prints nothing (its errors are dropped). `sysreport-search boot-check --accept` while the login step runs marks only the
+start-up settings and says so.
+
+On the made-up PC of `tests/bootcheck-cli-test.sh`, after `--accept` and a BIOS update that also lowered the GPU's power
+limit:
+
+```
+$ sysreport-search boot-check
+Boot Check - what changed since your good settings
+
+Boot settings                     read at start-up by srs-root (2026-12-19 09:00)
+Login settings                    read after login (2026-12-19 22:13)
+Good settings                     marked 2026-12-19 22:13
+
+How the last start-up ended
+How the last start-up ended is not known: boot data not collected.
+(from srs-root's boot data)
+
+Changed since your good settings
+GPU 1 power limit                 304 W                             was 374 W (setting)
+BIOS version                      1818                              was 1817 (identity)
+BIOS date                         12/20/2026                        was 12/05/2026 (identity)
+10 items were not compared: not readable here, or not read yet for this start-up.
+
+Changed since the previous start-up
+GPU 1 power limit                 304 W                             was 374 W (setting)
+BIOS version                      1818                              was 1817 (identity)
+BIOS date                         12/20/2026                        was 12/05/2026 (identity)
+
+This start-up's settings
+Settings
+Memory speed                      6000 MT/s
+...
+Curve Optimizer                   not readable here (no srs-burnerd)
+...
+Kernel command line               BOOT_IMAGE=/vmlinuz-linux root=UUID=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX rw quiet
+...
+$ sysreport-search boot-check --keep gpu1.power_cap_w
+GPU 1 power limit: kept in your good settings.
+```
+
+The first time there are no good settings yet, so nothing is reported as changed and the page ends that part with
+"Mark as my good settings?  sysreport-search boot-check --accept".
+
+The notification's words, for the same change: title *Settings changed since your good settings*, text "Changed since
+your good settings: GPU 1 power limit 304 W (was 374 W). BIOS version 1818 (was 1817)." (the BIOS date is left out when the version is named) Settings come first, then the BIOS and
+other identity changes; a BIOS flashed again with the same version reads "BIOS 1817 re-flashed (same version, new date)".
+At most six are named, then "and N more". After a start-up that did not end normally the title is *The last start-up did
+not end normally* and the text begins with the ending in plain words.
+
+**Keys** for `--keep` (as `--json` names them): `board`, `bios.version`, `bios.date`, `bios.agesa`, `cpu.model`,
+`mem.dimms`, `mem.mts`, `mem.fclk`, `mem.uclk`, `mem.mclk`, `mem.ratio`, `mem.expo`, `mem.timing.NAME` (such as
+`mem.timing.tCL`), `mem.interleave`, `cpu.co.N`, `cpu.pbo.ppt`, `cpu.pbo.tdc`, `cpu.pbo.edc`, `cpu.boost`, `cpu.fmax`,
+`cpu.epp`, `cpu.pstate_driver`, `cpu.eclk`, `cpu.microcode`, `gpuN.vbios`, `gpuN.od.voltage_mv`, `gpuN.od.sclk_off`,
+`gpuN.od.mclk_max`, `gpuN.power_cap_w`, `os.kernel`, `os.cmdline`, `os.scheduler`, `os.mesa`, `os.amdgpu_fw`, `os.x3d_mode` (4.3; only where the kernel has the X3D cache preference switch). GPUs are
+numbered by their PCI address, as on the GPU page.
+
+Exit status: 0 nothing to report: no change since your good settings (software changes count only when you turn them
+on), no good settings yet (the first run), and no ending worth telling; 1 changes since your good settings or an ending
+worth telling (also after `--accept` or `--keep` when something still differs, such as desktop settings the login step had
+not stored yet, or changes you did not keep); 2 a bad option, a key that is not a Boot Check item, `--keep` with no good
+settings yet, no state folder, this start-up's ID not readable, `--accept` with no settings read, or (`--notify`) the
+login lock could not be taken. With `--notify`: 0
+nothing to tell, another login step already at work, or told (srs-gui's own status: 0 shown, 3 not shown); 3 the
+notification could not be shown (no `srs-gui`, no session bus or no notification service: the text is printed, nothing
+is recorded as told, and the next login tries again).
+
 ### `update-lists` - newer hardware name lists (2.4)
 
 ```
@@ -3486,6 +3667,7 @@ Every `bench` (4.2.2; the test is named after the mode, such as `benchmark-ac`),
 | `--gui-classic` | Start in the classic view: SIV's main window with its button row, every item in its own panel (as in SRS 1.1). |
 | `--gui-new` | Start in the main window with the sidebar, even when **Start in classic view** is on. |
 | `--power-recorder` | Record **Power & Cost** history with no window, following the page's Recording setting (Off / For a set time / Always). Used by the optional systemd user service that **Power & Cost -> Setup -> Keep recording when SRS is closed** writes. Only one process records at a time (a lock file beside the database); stop it with Ctrl+C or SIGTERM. |
+| `--boot-check-notify FILE` | 4.3, no window and no display needed: show **Boot Check**'s one desktop notification after a start-up (used by `sysreport-search boot-check --notify` at login, which writes FILE). Buttons **Open Boot Check** (starts `srs-gui --gui-open=bootcheck`; in the AppImage the AppImage itself) and **Keep this change** (adds the told items to your good settings; not shown when only the last start-up's ending is told). The notification lasts 30 minutes, as long as its buttons work (less when it is answered or closed). What it told is recorded once the desktop has taken it, so it is not told again. Exit status 0 shown, 2 a bad FILE, 3 not shown (no session bus or no notification service: the text is printed, nothing is recorded, and the next login tries again). Not meant to be typed by hand. |
 | `--gpu-burn-child`, `--gpu-compare-child`, `--gpu-rocm-check`, `--gpu-rocm-check-auto`, `--rocm-opencl-rdna4 allow\|skip`, `--test-rocm-pre-check`, `--test-rocm-dialog` | Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison in a process of their own; 4.0: the ROCm check on RDNA4 cards, which only lists the OpenCL platform and device names and opens nothing - for HIP the card is read from /sys, no helper - and the answer to "use ROCm (HIP and OpenCL) on this RDNA4 card?" handed to the run's own child). `--test-rocm-pre-check` and `--test-rocm-dialog` work only in the tests (`SRS_TESTING=1`). Not meant to be typed by hand. |
 | any other argument | Run as the command line (`srs-gui -save` = `sysreport-search -save`). |
 

@@ -21,6 +21,10 @@
 #include "burner.h"
 #include "bench.h"
 #include "bench_cachemem.h"
+#include "x3d_cache.h"   /* 4.3 Task 33: Run on (x3d_read, x3d_run_choices) */
+/* cli.c (4.3 Task 33): the CPU Benchmark's start question for a run on one CCD - its thread count and time follow that CCD.
+   A stop-gap: this prototype and the function go away once stream C's bench_ask gets a CCD field (requested). */
+void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn);
 #include "bench_os.h"
 #include "bench_compute.h"
 #include "bench_work.h"
@@ -59,6 +63,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include "cuda_toolkit.h"
 #include "runenv.h"
 #include "sensor_log_gui.h"   /* 4.2.1: the Sensors tab's CSV sensor log */
+#include "bootcheck_gui.h"   /* 4.3: Boot Check (its page, its Overview row, the no-window notification mode) */
 
 #include <dlfcn.h>
 #include <signal.h>
@@ -127,6 +132,12 @@ static int g_classic_session;  /* this run started in the classic (SIV-style) ma
 
 #define TS_MAXBLK 16
 static int g_opt_sort = 1;     /* Options > Sortable tables (SRSDEF.ini "Sortable Tables") */
+/* 4.3: Options > Check each boot and tell me what changed (SRSDEF.ini "Boot Check At Login"): 1 / 0 as last set; -1 = the
+   key is absent, the default is not decided yet (bootcheck_login_default) and settings_save leaves the key out */
+static int g_opt_bootcheck = -1;
+/* 4.3 Task 33: the Run on choice of the CPU Benchmark / Cache & Memory pages (SRSDEF.ini "Benchmark Run On" / "Cache Memory
+   Run On": all / ccd0 / ccd1); "" = never chosen (the whole CPU), and settings_save leaves the key out */
+static char g_runon_bench[8], g_runon_cm[8];
 
 typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER, W_COSEARCH, W_MEMTEST } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c); W_COSEARCH (4.0 A): the CO Search tab (co_search_gui.c); W_MEMTEST (4.0 B): the Memory Test tab (memtest_gui.c) */
 enum { BK_BENCH, BK_IPI, BK_LAT, BK_PI, BK_CRYPTO, BK_PRIME, BK_CACHEMEM, BK_STORAGE, BK_OSLAT, BK_COMPUTE, BK_WORK, BK_NET, BK_GPU, BK_GPUBURN, BK_GPUCOMPARE, BK_LAST = BK_GPUCOMPARE };
@@ -186,6 +197,8 @@ typedef struct swin {
     GtkWidget *st_mode, *st_size_l, *st_secs_l;   /* 4.2: Test (0 read / write speed, 1 SLC cache size) and the labels it greys out */
     GtkWidget *cp_isa, *cp_single;
     GtkWidget *bm_runall;  /* Run All (Everyday Work, GPU Compute comparison): every test / back end ticked, then Run */
+    GtkWidget *bm_runon;   /* 4.3 Run on (CPU Benchmark, Cache & Memory; two-CCD AMD chips only, else NULL): runon_ccd[i] per entry */
+    int runon_ccd[4], runon_n;
     GtkWidget *allcores;   /* All Cores (Ma_x) toggle (benchmark threads / Stress CPU threads): this run only, the page's own values come back */
     GtkWidget *wk_grp[WK_NGROUP], *wk_lib[WK_NLIB], *wk_row;
     GtkWidget *nt_local, *nt_inet, *nt_ipv, *nt_info;
@@ -201,6 +214,10 @@ typedef struct swin {
     int running;
     volatile int *cancelp;   /* the running job's cancel flag (SRS Pi, Prime sieve) */
     double run_t0;
+    /* 4.3 Task 33b (benchmark pages): the last run's result op by op with its colours, and its result name
+       ("cachemem", "storage-slc"): shown again when the Storage page switches back to it */
+    GArray *bm_rec;
+    char bm_rec_name[32];
     /* sortable tables (main-window tabs, 2.2): the last render op by op, replayed in the chosen order */
     GArray *rec;
     char *plain;             /* the text in the item's own order: what Copy copies, so it stays as before */
@@ -216,6 +233,7 @@ typedef struct swin {
     int modded;        /* 3.0: the card is "Modified from stock": an orange dot on the tab's label */
     int copy_wait;     /* 3.1: Copy was pressed while Problems and errors' report was still being read: copy when it ends */
     GtkWidget *stack;  /* 3.1: the Problems and errors tab's two pages (Problems, Report) */
+    int show_all;      /* 4.3: the Where Interrupts Land tab's Show all: the item is drawn with its argument "all" */
 } swin;
 
 static GPtrArray *g_wins;
@@ -1010,6 +1028,21 @@ static void settings_load(void)
                 if (e2) g_error_free(e2);
             }
         }
+        {   /* 4.3 */
+            GError *eb = NULL;
+            int v = g_key_file_get_integer(kf, "SRSDEF", "Boot Check At Login", &eb);
+            if (!eb) g_opt_bootcheck = v != 0; else g_error_free(eb);
+        }
+        {   /* 4.3 Task 33: Run on, per page (all / ccd0 / ccd1; anything else: never chosen) */
+            static const char *const rk[] = { "Benchmark Run On", "Cache Memory Run On" };
+            char *rv[] = { g_runon_bench, g_runon_cm };
+            int k;
+            for (k = 0; k < 2; k++) {
+                char *r = g_key_file_get_string(kf, "SRSDEF", rk[k], NULL);
+                if (r && (!strcmp(r, "all") || !strcmp(r, "ccd0") || !strcmp(r, "ccd1"))) snprintf(rv[k], sizeof g_runon_bench, "%s", r);
+                g_free(r);
+            }
+        }
         memtest_settings_load(kf);   /* 4.0: [Memory Test] Profile, Recent TM5 1 .. 10 */
         g_free(c);
         g_free(gc);
@@ -1063,6 +1096,9 @@ static void settings_save(void)
     g_key_file_set_string(kf, "SRSDEF", "Theme", g_theme == TH_DARK ? "Dark" : g_theme == TH_SYSTEM ? "System" : "Light");
     g_key_file_set_integer(kf, "SRSDEF", "Text Size", g_text_pct);
     g_key_file_set_integer(kf, "SRSDEF", "Update Interval", g_update_ms);
+    if (g_opt_bootcheck >= 0) g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", g_opt_bootcheck);   /* 4.3: absent until decided */
+    if (g_runon_bench[0]) g_key_file_set_string(kf, "SRSDEF", "Benchmark Run On", g_runon_bench);   /* 4.3 Task 33: absent until chosen */
+    if (g_runon_cm[0]) g_key_file_set_string(kf, "SRSDEF", "Cache Memory Run On", g_runon_cm);
     memtest_settings_save(kf);   /* 4.0: [Memory Test] */
     g_key_file_save_to_file(kf, g_ini, NULL);
     g_key_file_free(kf);
@@ -1415,6 +1451,7 @@ static void on_destroy(GtkWidget *wid, gpointer data)
     if (w->have_fr) srs_find_free(&w->fr);
     if (w->marks) g_ptr_array_free(w->marks, TRUE);
     if (w->rec) g_array_free(w->rec, TRUE);
+    if (w->bm_rec) g_array_free(w->bm_rec, TRUE);
     g_free(w->plain);
     { int b; for (b = 0; b < TS_MAXBLK; b++) g_free(w->blk_head[b]); }
     g_ptr_array_remove(g_wins, w);
@@ -1946,10 +1983,11 @@ static void render(swin *w)
     srs_out o;
     gctx g;
     const srs_item *it;
-    const char *colon;
+    const char *colon, *arg;
     if (w->kind != W_SECTION) return;
     colon = strchr(w->id, ':');
     it = srs_section_find(w->id);
+    arg = colon ? colon + 1 : w->show_all ? "all" : NULL;   /* 4.3: Show all ([irqmap]) = the item's argument "all" */
     if (w->embedded && g_opt_sort && it) {   /* main-window tab: record, then replay with the tables sorted */
         if (w->rec) g_array_free(w->rec, TRUE);
         w->rec = rec_new();
@@ -1957,14 +1995,14 @@ static void render(swin *w)
         o.text = rc_text; o.tab = rc_tab; o.par = rc_par; o.tabs = rc_tabs;
         o.ctx = w->rec;
         o.gui = 1;
-        o.arg = colon ? colon + 1 : NULL;
+        o.arg = arg;
         srs_section_render(it, &o);
         tbl_replay(w);
         return;
     }
     if (w->rec) { g_array_free(w->rec, TRUE); w->rec = NULL; g_free(w->plain); w->plain = NULL; w->nblk = 0;
                   if (w->reset_btn) gtk_widget_hide(w->reset_btn); }
-    out_begin_live(w, &o, &g, colon ? colon + 1 : NULL);
+    out_begin_live(w, &o, &g, arg);
     if (!it) { so_err(&o, "No such item"); return; }
     srs_section_render(it, &o);
 }
@@ -3677,10 +3715,13 @@ typedef struct {
     double secs, limit, size_mb;
     int large;                            /* 4.1: GPU Compute: gpucmp_cfg.large_n */
     int slc;                              /* 4.2: Storage: the SLC cache size test instead of the speed test */
+    int ccd;                              /* 4.3 Run on (CPU Benchmark, Cache & Memory): X3D_RUN_ALL = the whole CPU, 0 / 1 = that CCD */
     long max;
     size_t digits;
     char *dir, why[1024];   /* (fix round 3, F-2: the whole ROCm refusal) */
     volatile int cancel;
+    GArray *rec;            /* 4.3 Task 33b: what the engine rendered, op by op with its colours (rec_new; NULL for the
+                               GPU Compute comparison, whose engine runs in a child process); freed by bench_done */
 } benchjob;
 
 /* the result file (bench-<name>.txt), window title and guide item of each benchmark window */
@@ -3810,6 +3851,106 @@ static int load_lock_ok(GtkWindow *parent)
     return r == GTK_RESPONSE_YES;
 }
 
+/* 4.3 Task 33b: a recording's text with every space, tab and line end left out - the window's columns (tab stops) and
+   the file's (spaces) differ only there */
+static GString *rec_bare(GArray *rec)
+{
+    GString *t = g_string_new(NULL);
+    guint i;
+    for (i = 0; rec && i < rec->len; i++) {
+        const rop *x = &g_array_index(rec, rop, i);
+        const char *p;
+        if (x->kind != RO_TEXT || !x->s) continue;
+        for (p = x->s; *p; p++) if (!g_ascii_isspace(*p)) g_string_append_c(t, *p);
+    }
+    return t;
+}
+
+/* bench_show_last(name, o) in colour (4.3 Task 33b): when rec - what the engine rendered as the run ended, op by op -
+   holds the same text as bench-<name>.txt (spaces aside), rec is shown with the colours the engine gave it (in the
+   page's monospace font, as the file always was); otherwise the file, exactly as before. An engine that refused or
+   stopped before its result was saved left only a red line (or nothing) in rec, which never matches: the file's older
+   result shows, in black. *found = 0: no result file at all (nothing shown). Returns 1 = shown in colour */
+static int bench_show_rec(GArray *rec, const char *name, srs_out *o, int *found)
+{
+    GArray *f = rec_new();
+    srs_out fo;
+    int have, same = 0;
+    guint i;
+    memset(&fo, 0, sizeof fo);
+    fo.text = rc_text; fo.tab = rc_tab; fo.par = rc_par; fo.tabs = rc_tabs;
+    fo.ctx = f;
+    fo.gui = 1;
+    have = bench_show_last(name, &fo);   /* the file, recorded: compared, and shown as it is when rec does not match */
+    if (have && rec && rec->len) {
+        GString *a = rec_bare(rec), *b = rec_bare(f);
+        same = a->len > 0 && a->len == b->len && !memcmp(a->str, b->str, a->len);
+        g_string_free(a, TRUE);
+        g_string_free(b, TRUE);
+    }
+    if (same)
+        for (i = 0; i < rec->len; i++) {
+            rop x = g_array_index(rec, rop, i);   /* (a copy: the kept recording is shown again later) */
+            if (x.kind == RO_TEXT) x.m = 1;
+            replay_op(o, &x);
+        }
+    else for (i = 0; i < f->len; i++) replay_op(o, &g_array_index(f, rop, i));
+    g_array_free(f, TRUE);
+    if (found) *found = have;
+    return same;
+}
+
+/* the result of the run that just ended (bench_done): in colour when its recording matches the saved file; the page
+   keeps that recording (w->bm_rec) for the Storage page's switch between its two tests. 0 = no result file */
+static int bench_show_run(swin *w, benchjob *j, const char *name, srs_out *o)
+{
+    int found = 0, col = bench_show_rec(j->rec, name, o, &found);
+    if (col) {
+        if (w->bm_rec) g_array_free(w->bm_rec, TRUE);
+        w->bm_rec = j->rec;
+        j->rec = NULL;
+        snprintf(w->bm_rec_name, sizeof w->bm_rec_name, "%s", name);
+    }
+    if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: bench %s colours=%d\n", name, col);
+    return found;
+}
+
+/* tests (SRS_TESTING=1 and SRS_TEST_BENCH_VIEW_DUMP=FILE): a benchmark page's result view as text, each run of text
+   after its colour and style, "{teal,b,m}Compared with earlier runs" (b bold, m monospace); spaces, tabs and line ends
+   as they are */
+static void bench_view_dump(swin *w)
+{
+    static const char *const cn[C_NCOL] = { "def", "label", "value", "purple", "teal", "orange", "green", "red", "black", "gray" };
+    const char *t = getenv("SRS_TESTING"), *path = getenv("SRS_TEST_BENCH_VIEW_DUMP");
+    GtkTextIter it, nx, end;
+    FILE *f;
+    if (!t || strcmp(t, "1") || !path || !*path || !w->buf || !(f = fopen(path, "w"))) return;
+    gtk_text_buffer_get_bounds(w->buf, &it, &end);
+    while (gtk_text_iter_compare(&it, &end) < 0) {
+        GSList *tags = gtk_text_iter_get_tags(&it), *l;
+        int col = -1, b = 0, m = 0;
+        char *txt, *p;
+        for (l = tags; l; l = l->next) {
+            char *n = NULL;
+            g_object_get(l->data, "name", &n, NULL);
+            if (n && n[0] == 'c' && g_ascii_isdigit(n[1]) && !n[2]) col = n[1] - '0';
+            else if (n && !strcmp(n, "b")) b = 1;
+            else if (n && !strcmp(n, "m")) m = 1;
+            g_free(n);
+        }
+        g_slist_free(tags);
+        nx = it;
+        if (!gtk_text_iter_forward_to_tag_toggle(&nx, NULL) || gtk_text_iter_compare(&nx, &end) > 0) nx = end;
+        txt = gtk_text_buffer_get_text(w->buf, &it, &nx, FALSE);
+        for (p = txt; *p && g_ascii_isspace(*p); p++) ;
+        if (*p) fprintf(f, "{%s%s%s}", col >= 0 && col < C_NCOL ? cn[col] : "none", b ? ",b" : "", m ? ",m" : "");
+        fputs(txt, f);
+        g_free(txt);
+        it = nx;
+    }
+    fclose(f);
+}
+
 static gboolean bench_done(gpointer data)
 {
     benchjob *j = data;
@@ -3865,7 +4006,7 @@ static gboolean bench_done(gpointer data)
             if (!bench_show_last(name, &o)) so_note(&o, "No finished run yet.");
         } else if (j->sub == BK_STORAGE || j->sub == BK_NET || j->sub == BK_GPU ||
                    j->sub == BK_GPUCOMPARE) {
-            if (!bench_show_last(name, &o)) so_note(&o, "No result yet.");
+            if (!bench_show_run(w, j, name, &o)) so_note(&o, "No result yet.");
         } else if (j->rc == -4) {
             char b[1200];
             snprintf(b, sizeof b, "Not started: %s. The last finished result is below.", j->why);
@@ -3878,13 +4019,15 @@ static gboolean bench_done(gpointer data)
             so_par(&o);
             if (!bench_show_last(name, &o)) so_note(&o, "No finished run yet.");
         } else if (!strcmp(w->id, "numa-speeds")) srs_section_render(srs_section_find("numa-speeds"), &o);   /* the page with the new run */
-        else if (!bench_show_last(name, &o)) so_err(&o, "No result (nothing to run in this mode on this CPU)");
+        else if (!bench_show_run(w, j, name, &o)) so_err(&o, "No result (nothing to run in this mode on this CPU)");
         if (w->plot) gtk_widget_queue_draw(w->plot);
+        bench_view_dump(w);
         if (getenv("SRS_TEST_BENCH_AUTO"))
             fprintf(stderr, "SRS-TEST: bench %s done stopped=%d rc=%d run=%d status=%s\n", name, j->stopped, j->rc,
                     gtk_widget_get_sensitive(w->bm_run), gtk_label_get_text(GTK_LABEL(w->bm_status)));
     }
     load_ui_update();   /* the other pages' Run buttons come back */
+    if (j->rec) g_array_free(j->rec, TRUE);   /* (not kept by the page: no window any more, not shown in colour, or not used) */
     g_free(j->dir);
     g_free(j);
     return G_SOURCE_REMOVE;
@@ -4260,44 +4403,73 @@ static int gpu_compare_child_main(int argc, char **argv)
     _exit(GCC_EXIT_BASE + rc);
 }
 
+/* 4.3 Task 33: a run on one CCD the engine refused (its check, bench_ccd_cpus): j->rc -4 and its sentence in j->why
+   ("Not started: CCD 1 is not on this CPU - ..."); 0 when the CCD is fine (the run refused for another reason) */
+static int runon_why(benchjob *j)
+{
+    int cp[BURN_MAXCPU];
+    j->why[0] = 0;
+    if (bench_ccd_cpus(j->ccd, cp, BURN_MAXCPU, NULL, 0, j->why, sizeof j->why) >= 0) return 0;
+    if (!j->why[0]) snprintf(j->why, sizeof j->why, "the chosen CCD cannot be used. Run it on the whole CPU.");
+    j->rc = -4;
+    return 1;
+}
+
 static gpointer bench_worker(gpointer data)
 {
     benchjob *j = data;
+    srs_out ro, *o = NULL;
+    /* 4.3 Task 33b: the engine renders its result into a recording too (rc_*: GLib only, no GTK call on this thread), as
+       bench_save_render does into bench-<name>.txt; bench_done shows it with its colours. gui = 1: the window's output
+       (busy_cond_begin then prints no command-line warning). The GPU Compute comparison's engine runs in a child process */
+    if (j->sub != BK_GPUCOMPARE) {
+        j->rec = rec_new();
+        memset(&ro, 0, sizeof ro);
+        ro.text = rc_text; ro.tab = rc_tab; ro.par = rc_par; ro.tabs = rc_tabs;
+        ro.ctx = j->rec;
+        ro.gui = 1;
+        o = &ro;
+    }
     bench_set_cancel(&j->cancel);   /* CPU Benchmark, IPI Delay, Latency and Crypto take their Stop from here */
     if (j->sub == BK_IPI) {
-        if ((j->rc = bench_ipi(j->cpus, j->rounds, NULL)) == -2) ;   /* stopped: no result, the last one stays ("Stopped - no result") */
+        if ((j->rc = bench_ipi(j->cpus, j->rounds, o)) == -2) ;   /* stopped: no result, the last one stays ("Stopped - no result") */
         else if (j->rc < 0) {   /* not started: the last result stays */
             j->rc = -4;
             snprintf(j->why, sizeof j->why, "%s", j->cpus == 1 || burn_ncpu() < 2 ? "IPI Delay needs at least two CPU threads (one pair)" : "out of memory");
         }
     }
-    else if (j->sub == BK_LAT) { if (bench_latency(j->max, NULL) == 1) j->stopped = 1; }
-    else if (j->sub == BK_PI) j->rc = bench_pi(j->digits, j->threads, j->algo, NULL, &j->cancel, NULL);
-    else if (j->sub == BK_CRYPTO) { if ((j->rc = bench_crypto(j->threads, j->secs, j->all_only, NULL)) == 2) { j->rc = 0; j->stopped = 1; } }
-    else if (j->sub == BK_PRIME) j->rc = bench_prime((uint64_t)j->limit, j->threads, NULL, &j->cancel);
+    else if (j->sub == BK_LAT) { if (bench_latency(j->max, o) == 1) j->stopped = 1; }
+    else if (j->sub == BK_PI) j->rc = bench_pi(j->digits, j->threads, j->algo, o, &j->cancel, NULL);
+    else if (j->sub == BK_CRYPTO) { if ((j->rc = bench_crypto(j->threads, j->secs, j->all_only, o)) == 2) { j->rc = 0; j->stopped = 1; } }
+    else if (j->sub == BK_PRIME) j->rc = bench_prime((uint64_t)j->limit, j->threads, o, &j->cancel);
     else if (j->sub == BK_CACHEMEM) {
         cm_cfg c;
         cm_cfg_default(&c);
         c.threads = j->threads;
         c.seconds = j->secs;
-        j->rc = bench_cachemem(&c, NULL, &j->cancel);
+        c.ccd = j->ccd;
+        j->rc = bench_cachemem(&c, o, &j->cancel);
         if (j->rc == 1) { j->rc = 0; j->stopped = 1; }   /* stopped: the partial result is shown, marked as stopped */
+        else if (j->rc == 2 && !runon_why(j)) {   /* 4.3: not started - Run on refused (runon_why: the engine's sentence) */
+            j->rc = -4;
+            snprintf(j->why, sizeof j->why, "the chosen CCD could not be used. Run it on the whole CPU.");
+        }
     } else if (j->sub == BK_STORAGE && j->slc) {   /* 4.2: one long write until the speed drops (asked first) */
         slc_cfg c;
         memset(&c, 0, sizeof c);
         c.dir = j->dir; c.allow_usb = j->allow_usb;
-        j->rc = bench_storage_slc(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_storage_slc(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_STORAGE) {
         storage_cfg c;
         memset(&c, 0, sizeof c);
         c.dir = j->dir; c.size_mb = j->size_mb; c.secs = j->secs; c.profile = j->profile; c.allow_usb = j->allow_usb;
-        j->rc = bench_storage(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_storage(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_OSLAT) {
         os_cfg c;
         os_cfg_default(&c);
         c.samples = j->max;
         c.jitter_secs = j->secs;
-        j->rc = bench_os(&c, NULL, NULL, &j->cancel);
+        j->rc = bench_os(&c, NULL, o, &j->cancel);
         if (j->rc == 1) { j->rc = 0; j->stopped = 1; }   /* stopped: the partial result is shown, marked as stopped */
         else if (j->rc < 0) { j->rc = -4; snprintf(j->why, sizeof j->why, "not available on this system, or out of memory"); }
     } else if (j->sub == BK_COMPUTE) {
@@ -4308,7 +4480,7 @@ static gpointer bench_worker(gpointer data)
         c.isa = j->isa;
         c.single_only = j->single;
         c.multi_only = j->all_only;
-        j->rc = bench_compute(&c, NULL, &j->cancel);
+        j->rc = bench_compute(&c, o, &j->cancel);
         if (j->rc == -2) { j->rc = 0; j->stopped = 1; }
         else if (j->rc == -1) { j->rc = -4; snprintf(j->why, sizeof j->why, "Stress & Burnin is running, or out of memory"); }
     } else if (j->sub == BK_WORK) {
@@ -4320,7 +4492,7 @@ static gpointer bench_worker(gpointer data)
         c.codec_mask = j->libs;
         c.single_only = j->single;
         c.multi_only = j->all_only;
-        j->rc = bench_work(&c, NULL, &j->cancel);
+        j->rc = bench_work(&c, o, &j->cancel);
         if (j->rc == -2) { j->rc = 0; j->stopped = 1; }
         else if (j->rc == -1) { j->rc = -4; snprintf(j->why, sizeof j->why, "Stress & Burnin is running, or out of memory"); }
     } else if (j->sub == BK_NET) {
@@ -4331,7 +4503,7 @@ static gpointer bench_worker(gpointer data)
         c.streams = j->threads;
         c.secs = j->secs;
         c.ipv = j->ipv;
-        j->rc = bench_net(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_net(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_GPU) {
         gpu_cfg c;
         gpu_cfg_default(&c);
@@ -4339,7 +4511,7 @@ static gpointer bench_worker(gpointer data)
         c.seconds = j->secs;
         c.mem_mib = j->size_mb;
         c.software_only = g_gpu_software_only;
-        j->rc = bench_gpu(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_gpu(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_GPUCOMPARE) {
         gpucmp_cfg c;
         gpucmp_cfg_default(&c);
@@ -4350,7 +4522,15 @@ static gpointer bench_worker(gpointer data)
         c.software_only = g_gpu_software_only;
         j->rc = gpucmp_run_child(j, &c, j->why, sizeof j->why);   /* 2.6.0: in a child process (see above) */
     }
-    else if (bench_run((bench_mode)j->mode, j->secs, NULL) == 1) j->stopped = 1;
+    else {   /* the CPU Benchmark; 4.3: on the Run on choice */
+        bench_cpu_cfg cfg;
+        int rc;
+        bench_cpu_cfg_default(&cfg);
+        cfg.ccd = j->ccd;
+        rc = bench_run_cfg((bench_mode)j->mode, j->secs, &cfg, o);
+        if (rc == 1) j->stopped = 1;
+        else if (rc == -1 && j->ccd != X3D_RUN_ALL) runon_why(j);   /* refused on that CCD: not started (else: no E-cores, as before) */
+    }
     bench_set_cancel(NULL);
     g_idle_add(bench_done, j);
     return NULL;
@@ -4444,6 +4624,7 @@ static void ctk_maybe_ask(GtkWindow *parent, int force);   /* the NVIDIA CUDA to
 static void on_bench_run(GtkWidget *x, gpointer data);
 /* tests: SRS_TEST_BENCH_AUTO set = the start questions of the benchmark pages answer Yes (never the internet test's) */
 static int bench_test_yes(void) { return getenv("SRS_TEST_BENCH_AUTO") != NULL; }
+static int runon_get(swin *w);   /* 4.3 Task 33: the page's Run on choice (below, with the page) */
 
 /* Storage: remember the folder of the last run for next time (both tests) */
 static void storage_remember_dir(const char *dir)
@@ -4502,15 +4683,32 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         gtk_label_set_text(GTK_LABEL(w->bm_status), "Not started - another SRS benchmark is running (see bench.lock); wait for it");
         return;
     }
+    /* 4.3 Task 33: Run on one CCD - the engine's own check before the question (a CCD this CPU does not have, or one SRS may
+       not use): "Not started: <why>" and nothing starts. ron_k = the CCD's CPU threads SRS may use (0 = the whole CPU) */
+    int runon = runon_get(w), ron_k = 0;
+    char ron_label[48] = "", ron_why[256] = "";
+    if (runon != X3D_RUN_ALL) {
+        int cp[BURN_MAXCPU];
+        if ((ron_k = bench_ccd_cpus(runon, cp, BURN_MAXCPU, ron_label, sizeof ron_label, ron_why, sizeof ron_why)) < 0) {
+            char b[400];
+            gtk_widget_error_bell(w->win);
+            snprintf(b, sizeof b, "Not started: %s", ron_why);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), b);
+            if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: bench run-on not started status=%s\n", b);
+            return;
+        }
+    }
     if (w->sub == BK_CACHEMEM) {
         GtkWidget *d;
         int ok;
+        char on[120] = "";
         if (!cm_available()) { gtk_label_set_text(GTK_LABEL(w->bm_status), "Not available: needs an x86-64 CPU"); return; }
+        if (ron_k > 0) snprintf(on, sizeof on, " of %s (at most its %d)", ron_label, ron_k);
         d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
                                    "Start the Cache & Memory benchmark?");
         gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-            "It keeps the chosen CPU threads and the memory bus busy for about 20 seconds.\n"
-            "For accurate results close other programs, and do not run any other benchmark at the same time.");
+            "It keeps the chosen CPU threads%s and the memory bus busy for about 20 seconds.\n"
+            "For accurate results close other programs, and do not run any other benchmark at the same time.", on);
         ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
         gtk_widget_destroy(d);
         if (!ok || w->running || g_bench_busy || burn_active()) return;
@@ -4633,6 +4831,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
             }
         }
         heavy = bench_ask_text(&q, title, sizeof title, body, sizeof body);
+        if (heavy >= 0 && w->sub == BK_BENCH && ron_k > 0) srs_runon_ask_fix(q.mode, q.secs, ron_k, ron_label, body, sizeof body);   /* that CCD's threads */
         if (heavy >= 0) {   /* -1: nothing would run in this mode (no efficiency cores): the run only says so */
             GtkWidget *d;
             int ok;
@@ -4867,6 +5066,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
     j = g_new0(benchjob, 1);
     j->w = w;
     j->sub = w->sub;
+    j->ccd = runon;   /* 4.3: X3D_RUN_ALL except on the CPU Benchmark / Cache & Memory pages with a CCD chosen */
     j->all_only = allcores_on(w);   /* All Cores: Crypto, Compute and Everyday Work skip their 1-thread pass */
     if (w->sub == BK_BENCH) {
         gtk_spin_button_update(GTK_SPIN_BUTTON(w->bm_secs));
@@ -4972,7 +5172,11 @@ static void on_storage_mode(GtkWidget *x, gpointer data)
     if (w->st_profile) gtk_widget_set_sensitive(w->st_profile, speed);
     if (w->running || !w->buf) return;   /* a running test keeps its own page */
     out_begin(w, &o, &g, NULL);
-    if (!bench_show_last(st_result(w), &o)) so_note(&o, "Not run yet. Press Run.");
+    {   /* 4.3 Task 33b: the test this page last ran comes back in colour (while its file is still that run's) */
+        int found = 0;
+        bench_show_rec(w->bm_rec && !strcmp(w->bm_rec_name, st_result(w)) ? w->bm_rec : NULL, st_result(w), &o, &found);
+        if (!found) so_note(&o, "Not run yet. Press Run.");
+    }
 }
 
 /* Storage: show which drive the chosen folder is on (never the serial number) */
@@ -5131,6 +5335,69 @@ static void gpu_device_combo(swin *w, GtkWidget *row)
                                            "no work is sent); ROCm / HIP, CUDA and OpenCL start only after you answer Yes.");
     g_signal_connect(w->gp_dev, "notify::popup-shown", G_CALLBACK(on_gpu_devs), w);
     gtk_box_pack_start(GTK_BOX(row), w->gp_dev, FALSE, FALSE, 0);
+}
+
+/* 4.3 Task 33 (spec F4): "Run on" - the whole CPU (the default) or one CCD - on the CPU Benchmark and Cache & Memory pages.
+   Offered only on AMD CPUs with two CCDs (x3d_run_choices; hidden elsewhere, and a hidden choice always runs on the whole CPU,
+   whatever SRSDEF.ini says). The CPU's CCDs are read once, when the page is built (x3d_read: /sys, nothing more on the GTK
+   thread then); a CCD SRS may not use (taskset, a cgroup) is refused when Run is pressed (bench_ccd_cpus: "Not started:
+   <why>"). The choice is kept per page in SRSDEF.ini ("Benchmark Run On" /
+   "Cache Memory Run On": all / ccd0 / ccd1), and only that key is written when it changes (settings_save would also store
+   choices nobody made yet - see bootcheck_login_default). Only the benchmark's own threads are pinned, by the engine. */
+static char *runon_saved(int sub) { return sub == BK_BENCH ? g_runon_bench : g_runon_cm; }
+static void ini_set_one(const char *key, const char *val)
+{
+    GKeyFile *kf = g_key_file_new();
+    char *dir = g_path_get_dirname(g_ini);
+    g_mkdir_with_parents(dir, 0755);
+    g_free(dir);
+    g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_string(kf, "SRSDEF", key, val);
+    g_key_file_save_to_file(kf, g_ini, NULL);
+    g_key_file_free(kf);
+}
+static void on_runon(GtkComboBox *cb, gpointer d)
+{
+    swin *w = d;
+    int i = gtk_combo_box_get_active(cb);
+    char *v = runon_saved(w->sub);
+    if (i < 0 || i >= w->runon_n) return;
+    if (w->runon_ccd[i] == X3D_RUN_ALL) snprintf(v, sizeof g_runon_bench, "all");
+    else snprintf(v, sizeof g_runon_bench, "ccd%d", w->runon_ccd[i]);
+    ini_set_one(w->sub == BK_BENCH ? "Benchmark Run On" : "Cache Memory Run On", v);
+}
+/* the page's choice: X3D_RUN_ALL (the whole CPU) when it is hidden or nothing is chosen */
+static int runon_get(swin *w)
+{
+    int i = w->bm_runon ? gtk_combo_box_get_active(GTK_COMBO_BOX(w->bm_runon)) : -1;
+    return i >= 0 && i < w->runon_n ? w->runon_ccd[i] : X3D_RUN_ALL;
+}
+static void runon_add(swin *w, GtkWidget *row)
+{
+    x3d_info *x = g_new0(x3d_info, 1);
+    int ccd[4], n, i, act = 0, want = X3D_RUN_ALL;
+    char label[4][40];
+    const char *sv = runon_saved(w->sub);
+    x3d_read(x);
+    n = x3d_run_choices(x, ccd, label, 4);
+    g_free(x);
+    if (n <= 1) return;   /* not a two-CCD AMD chip: no choice, the whole CPU */
+    if (!strncmp(sv, "ccd", 3)) want = sv[3] - '0';
+    w->bm_runon = gtk_combo_box_text_new();
+    w->runon_n = 0;
+    for (i = 0; i < n && w->runon_n < 4; i++) {
+        if (ccd[i] == want) act = w->runon_n;
+        w->runon_ccd[w->runon_n++] = ccd[i];
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w->bm_runon), label[i]);
+    }
+    gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_runon), act);
+    gtk_widget_set_tooltip_text(w->bm_runon, "Whole CPU (the default) or one CCD - the group of cores that shares one L3 cache; "
+                                             "\"(V-Cache)\" marks the CCD with the stacked cache. On one CCD only this benchmark's own "
+                                             "threads are kept on that CCD's CPU threads while it runs; nothing else on the PC is moved "
+                                             "or changed. A CCD run is compared only with earlier runs on the same CCD.");
+    g_signal_connect(w->bm_runon, "changed", G_CALLBACK(on_runon), w);   /* after set_active: opening the page writes nothing */
+    gtk_box_pack_start(GTK_BOX(row), lbl("Run on"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), w->bm_runon, FALSE, FALSE, 0);
 }
 
 static void build_bench(swin *w, GtkWidget *vb)
@@ -5384,6 +5651,7 @@ static void build_bench(swin *w, GtkWidget *vb)
         gtk_spin_button_set_digits(GTK_SPIN_BUTTON(w->bm_secs), 1);
         gtk_box_pack_start(GTK_BOX(row), w->bm_secs, FALSE, FALSE, 0);
     }
+    if (w->sub == BK_BENCH || w->sub == BK_CACHEMEM) runon_add(w, row);   /* 4.3: two-CCD AMD chips only */
     w->bm_run = sbtn("_Run");
     g_signal_connect(w->bm_run, "clicked", G_CALLBACK(on_bench_run), w);
     gtk_box_pack_start(GTK_BOX(row), w->bm_run, FALSE, FALSE, 0);
@@ -5886,7 +6154,7 @@ static void perf_tray_start(void)
     perf_tray_shortcut_restore();
 }
 
-enum { OPT_TRAY, OPT_CLOSE, OPT_MIN, OPT_START, OPT_AUTOSTART, OPT_BOOTROOT, OPT_REDACT, OPT_CLASSIC, OPT_SORT, OPT_PMIC, OPT_EC, OPT_EXPERT };
+enum { OPT_TRAY, OPT_CLOSE, OPT_MIN, OPT_START, OPT_AUTOSTART, OPT_BOOTROOT, OPT_REDACT, OPT_CLASSIC, OPT_SORT, OPT_PMIC, OPT_EC, OPT_EXPERT, OPT_BOOTCHECK };
 /* "Refresh root data at boot": the packaged srs-root@<user>.service runs srs-root as root
  * once per boot, so the root-only panels are filled without a password prompt. */
 static char *bootroot_unit(void) { return g_strdup_printf("srs-root@%s.service", g_get_user_name()); }
@@ -5896,6 +6164,8 @@ static int bootroot_on(void)
     char *unit = bootroot_unit(), *out = NULL;
     char *argv[] = { "systemctl", "is-enabled", unit, NULL };
     int on = 0;
+    const char *tb = getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") ? getenv("SRS_TEST_BOOTCHECK_BOOTROOT") : NULL;
+    if (tb && *tb) { g_free(unit); return atoi(tb) != 0; }   /* 4.3 tests only: the boot unit's state stands in (the page reads the same switch) */
     if (g_getenv("SRS_TEST_PRIVATE_BUS")) { g_free(unit); return 0; }   /* (3.0 phase 11 triple check: a test never asks the real systemd) */
     if (srs_spawn_bounded(argv, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, 10000, &out, NULL, NULL, NULL))
         on = out && !strncmp(out, "enabled", 7);
@@ -5929,6 +6199,95 @@ static int bootroot_set(int on)
     return ok && g_spawn_check_wait_status(status, NULL);
 }
 
+/* 4.3: Options > Check each boot and tell me what changed. On: ~/.config/autostart/srs-boot-check.desktop (hidden from the
+   menus, NoDisplay) runs Boot Check's login step, `sysreport-search boot-check --notify`, 20 s after login; in the AppImage
+   `"$APPIMAGE" sysreport-search boot-check --notify` (its AppRun hands a first argument "sysreport-search" to the command
+   line). Off: the file is removed. The switch shows whether the file is there; SRSDEF.ini "Boot Check At Login" keeps the
+   last choice. Never written inside a Flatpak / Snap sandbox (greyed there: the login step needs srs-root's data). */
+#define BCL_LABEL "Check each boot and tell me what changed"
+#define BCL_NO_ROOT " (needs a session with root data)"
+static char *bootcheck_login_path(void) { return g_build_filename(g_get_user_config_dir(), "autostart", "srs-boot-check.desktop", NULL); }
+static int bootcheck_login_on(void) { char *p = bootcheck_login_path(); int on = g_file_test(p, G_FILE_TEST_EXISTS); g_free(p); return on; }
+
+/* a program path as ONE argument of a Desktop Entry Exec line: in double quotes, " ` $ \ escaped with a backslash (the Exec
+   quoting), then every backslash doubled (the key file's string escapes come first when it is read: GLib refuses the whole
+   Exec value with a single "\$"), and % as %% (field codes). NULL for a control character (a line break would end the line) */
+static char *desktop_exec_arg(const char *in)
+{
+    GString *s = g_string_new("\"");
+    for (; *in; in++) {
+        if ((unsigned char)*in < 0x20 || *in == 0x7f) { g_string_free(s, TRUE); return NULL; }
+        if (*in == '\\') g_string_append(s, "\\\\\\\\");
+        else if (*in == '"' || *in == '`' || *in == '$') { g_string_append(s, "\\\\"); g_string_append_c(s, *in); }
+        else if (*in == '%') g_string_append(s, "%%");
+        else g_string_append_c(s, *in);
+    }
+    g_string_append_c(s, '"');
+    return g_string_free(s, FALSE);
+}
+
+/* on: the file written (atomically) or off: removed. 1 = done, 0 = not (inside a sandbox, an AppImage path that cannot be
+   written into the file, or the write failed) */
+static int bootcheck_login_set(int on)
+{
+    char *p = bootcheck_login_path(), *dir, *txt, *ex, *te;
+    const char *ai = g_getenv("APPIMAGE");
+    int ok;
+    if (!on) {
+        ok = g_unlink(p) == 0 || errno == ENOENT;
+        g_free(p);
+        return ok;
+    }
+    if (srs_runenv_no_root()) { g_free(p); return 0; }
+    if (ai && *ai) {   /* the AppImage file, not its mount folder, which changes every start */
+        GString *t = g_string_new(NULL);
+        char *q = desktop_exec_arg(ai);
+        const char *c;
+        if (!q) { g_string_free(t, TRUE); g_free(p); return 0; }
+        ex = g_strconcat(q, " sysreport-search", NULL);
+        g_free(q);
+        for (c = ai; *c; c++) { if (*c == '\\') g_string_append(t, "\\\\"); else g_string_append_c(t, *c); }   /* TryExec: a plain string */
+        te = g_string_free(t, FALSE);
+    } else {   /* a package: the command line by name */
+        ex = g_strdup("sysreport-search");
+        te = g_strdup("sysreport-search");
+    }
+    dir = g_path_get_dirname(p);
+    g_mkdir_with_parents(dir, 0755);
+    txt = g_strdup_printf("[Desktop Entry]\nType=Application\nName=SRS Boot Check\n"
+                          "Comment=Boot Check at login: one notification when something changed since your good settings\n"
+                          "Exec=%s boot-check --notify\nTryExec=%s\nIcon=srs\nTerminal=false\nNoDisplay=true\n"
+                          "X-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=20\n", ex, te);
+    ok = g_file_set_contents(p, txt, -1, NULL);   /* (a temporary file renamed over it) */
+    g_free(txt); g_free(dir); g_free(ex); g_free(te); g_free(p);
+    return ok;
+}
+
+/* the default, while SRSDEF.ini has no "Boot Check At Login" (a new install, or the first start of 4.3): on where the boot unit (Refresh root data at
+   boot) is enabled. Run at each start of the window and after the boot unit is turned on in Options. It stores the key only
+   when it decides something (the entry is there, or it wrote it): a hand-removed entry is never written back, and with the
+   boot unit still off nothing is stored, so turning the boot unit on later still brings the default. Never in a sandbox */
+static void bootcheck_login_default(void)
+{
+    const char *t = getenv("SRS_TESTING");
+    if (g_opt_bootcheck >= 0 || srs_runenv_no_root()) return;
+    if (t && !strcmp(t, "1") && !getenv("SRS_TEST_BOOTCHECK_BOOTROOT")) return;   /* a test decides nothing without the stand-in */
+    if (bootcheck_login_on() || (bootroot_on() && bootcheck_login_set(1))) {
+        /* only this key is written: settings_save would also store choices nobody made yet (on a first start the theme
+           the window picked for itself, e.g. Light for --gui-classic, after which the new window would no longer follow
+           the desktop) */
+        GKeyFile *kf = g_key_file_new();
+        char *dir = g_path_get_dirname(g_ini);
+        g_opt_bootcheck = 1;
+        g_mkdir_with_parents(dir, 0755);
+        g_free(dir);
+        g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL);
+        g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", 1);
+        g_key_file_save_to_file(kf, g_ini, NULL);
+        g_key_file_free(kf);
+    }
+}
+
 static void on_option(GtkCheckMenuItem *mi, gpointer d)
 {
     int on = gtk_check_menu_item_get_active(mi);
@@ -5959,7 +6318,22 @@ static void on_option(GtkCheckMenuItem *mi, gpointer d)
             g_signal_handlers_block_by_func(mi, on_option, d);
             gtk_check_menu_item_set_active(mi, bootroot_on());
             g_signal_handlers_unblock_by_func(mi, on_option, d);
+        } else if (on) {
+            bootcheck_login_default();   /* 4.3: never decided yet: the login check comes on with the boot unit */
+            tray_apply();   /* (the tray's menu shows the Options too) */
         }
+        return;
+    }
+    if (GPOINTER_TO_INT(d) == OPT_BOOTCHECK) {   /* 4.3: the login autostart entry; the key saved on every change */
+        int now;
+        if (!bootcheck_login_set(on)) {
+            g_signal_handlers_block_by_func(mi, on_option, d);
+            gtk_check_menu_item_set_active(mi, bootcheck_login_on());   /* not done (a sandbox, a write that failed): what is there */
+            g_signal_handlers_unblock_by_func(mi, on_option, d);
+        }
+        now = bootcheck_login_on();
+        if (!srs_runenv_no_root()) { g_opt_bootcheck = now; settings_save(); }
+        tray_apply();   /* rebuilds the tray menu so its tick stays in step */
         return;
     }
     if (GPOINTER_TO_INT(d) == OPT_EC) {   /* 2.4: asked before it goes on */
@@ -6374,6 +6748,7 @@ static void build_options(GtkWidget *menu)
         { "_Minimize hides to tray (X11 / XWayland)", OPT_MIN }, { "_Start hidden in tray", OPT_START },
         { "Start with the _desktop (autostart)", OPT_AUTOSTART },
         { "Refresh _root data at boot (system service, asks for your password once)", OPT_BOOTROOT },
+        { BCL_LABEL, OPT_BOOTCHECK },   /* (no Alt+letter: every letter of it is taken in this menu) */
         { "R_edact identifiers in saved reports and copied text (serials, UUIDs, MACs, host name)", OPT_REDACT },
         { "Start in c_lassic view (SIV-style main window)", OPT_CLASSIC },
         { "S_ortable tables in the main window (click a column heading)", OPT_SORT },
@@ -6438,9 +6813,9 @@ static void build_options(GtkWidget *menu)
               : opts[i].id == OPT_START ? g_opt_start_tray : opts[i].id == OPT_BOOTROOT ? bootroot_on()
               : opts[i].id == OPT_REDACT ? g_opt_redact : opts[i].id == OPT_CLASSIC ? g_opt_classic
               : opts[i].id == OPT_SORT ? g_opt_sort : opts[i].id == OPT_PMIC ? g_opt_pmic : opts[i].id == OPT_EC ? g_opt_ec
-              : opts[i].id == OPT_EXPERT ? gtune_expert_on() : autostart_on();
+              : opts[i].id == OPT_EXPERT ? gtune_expert_on() : opts[i].id == OPT_BOOTCHECK ? bootcheck_login_on() : autostart_on();
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), v);
-        if (!have && opts[i].id != OPT_AUTOSTART && opts[i].id != OPT_BOOTROOT && opts[i].id != OPT_REDACT && opts[i].id != OPT_CLASSIC && opts[i].id != OPT_SORT && opts[i].id != OPT_PMIC && opts[i].id != OPT_EC && opts[i].id != OPT_EXPERT)
+        if (!have && opts[i].id != OPT_AUTOSTART && opts[i].id != OPT_BOOTROOT && opts[i].id != OPT_REDACT && opts[i].id != OPT_CLASSIC && opts[i].id != OPT_SORT && opts[i].id != OPT_PMIC && opts[i].id != OPT_EC && opts[i].id != OPT_EXPERT && opts[i].id != OPT_BOOTCHECK)
             gtk_widget_set_sensitive(it, FALSE);
         if (opts[i].id == OPT_BOOTROOT && !bootroot_available()) {
             gtk_widget_set_sensitive(it, FALSE);
@@ -6452,6 +6827,18 @@ static void build_options(GtkWidget *menu)
             gtk_widget_set_sensitive(it, FALSE);
             gtk_widget_set_tooltip_text(it, "Not available inside the Flatpak / Snap sandbox: SRS cannot install a start-up entry "
                                             "or a boot-time service from there. Use the SRS package for your distribution.");
+        }
+        if (opts[i].id == OPT_BOOTCHECK) {   /* 4.3 */
+            if (srs_runenv_no_root()) {
+                gtk_menu_item_set_label(GTK_MENU_ITEM(it), BCL_LABEL BCL_NO_ROOT);
+                gtk_widget_set_sensitive(it, FALSE);
+                gtk_widget_set_tooltip_text(it, "Boot Check's login check needs srs-root's data from each start-up, which SRS cannot "
+                                                "collect inside the Flatpak / Snap sandbox. Use the SRS package for your distribution.");
+            } else {
+                gtk_widget_set_tooltip_text(it, "At each login, compare this start-up with your good settings and show one notification "
+                                                "when something changed or the last start-up did not end normally (Boot Check). Writes "
+                                                "~/.config/autostart/srs-boot-check.desktop; untick to remove it.");
+            }
         }
         g_signal_connect(it, "toggled", G_CALLBACK(on_option), GINT_TO_POINTER(opts[i].id));
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
@@ -6488,6 +6875,34 @@ static void build_options(GtkWidget *menu)
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
     }
     /* MNEMONIC-END */
+}
+
+/* 4.3 tests (the Boot Check page's test dump, SRS_TESTING=1 only): Options > Check each boot and tell me what changed, from
+   an Options menu built as the real one is; click 1 / 0 sets its tick as a click does (on_option runs, also on a greyed
+   entry, which a user cannot click), -1 only looks. out (may be NULL): "opt-bootcheck ACTIVE SENSITIVE|LABEL|TOOLTIP" */
+static void bootcheck_option_probe(int click, char *out, size_t n)
+{
+    GtkWidget *menu = gtk_menu_new(), *found = NULL;
+    GList *l, *kids;
+    g_object_ref_sink(menu);
+    build_options(menu);
+    kids = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = kids; l; l = l->next) {
+        const char *lab = GTK_IS_CHECK_MENU_ITEM(l->data) ? gtk_menu_item_get_label(l->data) : NULL;
+        if (lab && g_str_has_prefix(lab, BCL_LABEL)) found = l->data;
+    }
+    g_list_free(kids);
+    if (found && click >= 0) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(found), click);
+    if (out && found) {
+        char *tip = gtk_widget_get_tooltip_text(found);
+        snprintf(out, n, "opt-bootcheck %d %d|%s|%s", gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(found)),
+                 gtk_widget_get_sensitive(found), gtk_menu_item_get_label(GTK_MENU_ITEM(found)), tip ? tip : "");
+        g_free(tip);
+    } else if (out) {
+        snprintf(out, n, "opt-bootcheck missing");
+    }
+    gtk_widget_destroy(menu);
+    g_object_unref(menu);
 }
 
 /* main window: close / minimise go to the tray when those options are on */
@@ -6881,7 +7296,7 @@ static const catdef g_cats[CAT_N] = {
     { "overview", "Overview", "computer-symbolic", "A quick health check and the key facts about this PC.", { NULL } },
     { "processor", "Processor", "cpu-symbolic|processor-symbolic|system-run-symbolic",
       "The processor (CPU) runs every program. Model, cores and threads, clock speeds, features and caches.",
-      { "cpus", "processors", "cpu-clocks", "features", "cache", "cpuid", "microcode", "speculation", NULL } },
+      { "cpus", "processors", "x3d", "irqmap", "cpu-clocks", "features", "cache", "cpuid", "microcode", "speculation", NULL } },
     { "memory", "Memory", "memory-symbolic|media-flash-symbolic",
       "Memory (RAM) holds the programs and data in use. How much is installed and in use, the memory sticks and their timings.",
       { "memory", "dimms", "spd", "mem-tweak", "dimm-status", "physical", "numa", NULL } },
@@ -6920,7 +7335,7 @@ static const catdef g_cats[CAT_N] = {
 };
 
 enum { LV_UNK = -1, LV_OK, LV_WARN, LV_BAD };
-#define NCHECK 9
+#define NCHECK 10
 #define NFACT 8
 static const int g_card_cats[] = { CAT_CPU, CAT_GPU, CAT_MEM, CAT_STORAGE, CAT_OS, CAT_BOARD };
 #define NCARD ((int)(sizeof g_card_cats / sizeof g_card_cats[0]))
@@ -7659,6 +8074,15 @@ static void checks_collect(check *c)
         else snprintf(c[8].text, sizeof c[8].text, "Never slowed down by heat since start-up");
     }
     snprintf(c[8].tip, sizeof c[8].tip, "Thermal throttling events counted by the CPU (thermal_throttle/core_throttle_count).");
+
+    c[9].name = "Boot Check"; c[9].item = "bootcheck";   /* 4.3: what is stored for this start-up only (no reading here) */
+    {
+        int lv = bootcheck_overview_row(c[9].text, sizeof c[9].text);
+        if (lv == -2) c[9].show = 0;   /* nothing stored for this start-up */
+        else c[9].level = lv == 0 ? LV_OK : lv == 1 ? LV_WARN : lv == 2 ? LV_BAD : LV_UNK;
+    }
+    snprintf(c[9].tip, sizeof c[9].tip, "This start-up's stored Boot Check snapshot compared with your good settings, and how the last start-up "
+             "ended. Details opens the Boot Check page.");
 }
 
 /* ---- widgets ---- */
@@ -7763,6 +8187,7 @@ static void on_tab_destroy(GtkWidget *p, gpointer d)
     if (t->commit_id) g_source_remove(t->commit_id);
     if (t->scratch) g_object_unref(t->scratch);
     if (t->rec) g_array_free(t->rec, TRUE);
+    if (t->bm_rec) g_array_free(t->bm_rec, TRUE);
     g_free(t->plain);
     { int b; for (b = 0; b < TS_MAXBLK; b++) g_free(t->blk_head[b]); }
     g_ptr_array_remove(g_wins, t);
@@ -7789,6 +8214,13 @@ static void on_tab_btn(GtkButton *b, gpointer d)
     else if (!strcmp(tg, "!resetview")) tbl_reset(t);
     else if (!strcmp(tg, "!copy") && (!t->rendered || pr_waiting(t))) tab_copy(t);   /* not drawn yet (Startup shows its manager first) */
     else do_target(t, tg);
+}
+/* 4.3: Where Interrupts Land's Show all: every device interrupt instead of the 10 busiest (the item drawn again at once) */
+static void on_irq_all(GtkToggleButton *b, gpointer d)
+{
+    swin *t = d;
+    t->show_all = gtk_toggle_button_get_active(b);
+    if (t->rendered) render(t);
 }
 static void on_tab_live(GObject *sw, GParamSpec *ps, gpointer d)
 {
@@ -8363,7 +8795,16 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         tb_add(tb, tool_btn(t, NULL, "_Hide unused", "!hide", "Hide or show sensors that read nothing (press again to show them)"));
         tb_add(tb, slog_gui_button());   /* 4.2.1: the CSV sensor log (sensor_log_gui.c; no Alt+letter is free) */
     }   /* MNEMONIC-END */
-    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page */
+    if (!strcmp(id, "irqmap")) {   /* 4.3: Where Interrupts Land - the 10 busiest, or every device interrupt (no Alt+letter, like Reset view) */
+        GtkWidget *cb = gtk_check_button_new_with_label("Show all");
+        const char *ts = getenv("SRS_TESTING");
+        gtk_widget_set_tooltip_text(cb, "List every device interrupt, not only the 10 busiest");
+        g_object_set_data(G_OBJECT(cb), "target", (gpointer)"!irqall");   /* (its name in the tests' button list) */
+        g_signal_connect(cb, "toggled", G_CALLBACK(on_irq_all), t);
+        tb_add(tb, cb);
+        if (ts && !strcmp(ts, "1") && getenv("SRS_TEST_IRQMAP_SHOW_ALL")) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(cb), TRUE);   /* tests: switched on */
+    }
+    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page, bootcheck-page */
     t->reset_btn = tool_btn(t, "view-sort-ascending-symbolic", "Reset view", "!resetview",
                             "Put the tables back in the item's own order. Click a column heading to sort by it: "
                             "first click smallest or A first (\u25B2), second click largest or Z first (\u25BC).");
@@ -8448,6 +8889,18 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_widget_set_tooltip_text(ss, "Problems (where the tab opens): the PC's warnings and errors with filters, each explained in plain words, "
                                             "and a box to explain any line. Report: the Problems and errors item as text, read-only (what Copy and "
                                             "Save Report give; a saved report removes identifiers).");
+            gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
+            gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
+            gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
+        } else if (!strcmp(id, "bootcheck")) {   /* 4.3: Boot Check - the page (shown first; --gui-open=bootcheck) and the report */
+            GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
+            gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
+            gtk_stack_add_titled(GTK_STACK(st), bootcheck_page_new(), "bootcheck", "Boot Check");
+            gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
+            gtk_widget_set_tooltip_text(ss, "Boot Check (where the tab opens): how the last start-up ended, what changed since your good settings "
+                                            "and since the previous start-up, These are my good settings, Keep, Show older boots and the "
+                                            "notification options. Report: the Boot Check item as text, read-only (what Copy and Save Report give).");
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
@@ -8583,6 +9036,19 @@ static void open_explain(void)
     t = tab_add(cat, "problems", 1);
     gtk_window_present(GTK_WINDOW(g_home->w->win));
     if (t && t->stack) explain_page_focus_line(gtk_stack_get_child_by_name(GTK_STACK(t->stack), "problems"));
+}
+
+/* 4.3: Boot Check (--gui-open=bootcheck: the login notification's "Open Boot Check"): Operating system > Boot Check on its
+   page. The page is only in the main window: from the classic view that window is opened first (as open_explain) */
+static void open_bootcheck(void)
+{
+    int cat;
+    if (!g_home) home_open(0);
+    if (!g_home) return;
+    cat = cat_of_id("bootcheck");
+    home_go(cat);
+    tab_add(cat, "bootcheck", 1);
+    gtk_window_present(GTK_WINDOW(g_home->w->win));
 }
 
 static void on_go_cat(GtkButton *b, gpointer d) { (void)b; home_go(GPOINTER_TO_INT(d)); }
@@ -9674,6 +10140,11 @@ static gboolean tab_dump(gpointer d)
     pg = at >= 0 ? gtk_notebook_get_nth_page(nb, at) : NULL;
     t = pg ? g_object_get_data(G_OBJECT(pg), "swin") : NULL;
     if (!t || !t->buf) exit(3);
+    {   /* 4.3 Task 33 (tests, SRS_TESTING=1): SRS_TEST_RUNON_PICK=<n> picks entry n of the page's Run on choice first, through
+           the drop-down itself (its own handler stores the key) */
+        const char *ts = getenv("SRS_TESTING"), *pk = getenv("SRS_TEST_RUNON_PICK");
+        if (t->bm_runon && ts && !strcmp(ts, "1") && pk) gtk_combo_box_set_active(GTK_COMBO_BOX(t->bm_runon), atoi(pk));
+    }
     if (!(f = fopen(getenv("SRS_TEST_TAB_DUMP"), "w"))) exit(3);
     item_title(t->id, title, sizeof title);
     prev = at > 0 ? gtk_notebook_get_nth_page(nb, at - 1) : NULL;
@@ -9686,7 +10157,26 @@ static gboolean tab_dump(gpointer d)
         tab_dump_buttons(pg, b);
         gtk_text_buffer_get_bounds(t->buf, &a, &e);
         txt = gtk_text_buffer_get_text(t->buf, &a, &e, FALSE);
-        fprintf(f, "page=%s\ntab=%s\nafter=%s\nitem=%s\nbuttons=%s\n%s\n", g_cats[cat].title, title, before, t->id, b->str, txt);
+        fprintf(f, "page=%s\ntab=%s\nafter=%s\nitem=%s\nbuttons=%s\n", g_cats[cat].title, title, before, t->id, b->str);
+        if (t->kind == W_BENCH && (t->sub == BK_BENCH || t->sub == BK_CACHEMEM)) {   /* 4.3 Task 33: the Run on choice, or "hidden" */
+            int i;
+            fprintf(f, "runon=");
+            if (!t->bm_runon) fprintf(f, "hidden");
+            if (t->bm_runon) {
+                GtkTreeModel *m = gtk_combo_box_get_model(GTK_COMBO_BOX(t->bm_runon));
+                GtkTreeIter it;
+                gboolean more = gtk_tree_model_get_iter_first(m, &it);
+                for (i = 0; more; i++, more = gtk_tree_model_iter_next(m, &it)) {
+                    char *l = NULL;
+                    gtk_tree_model_get(m, &it, 0, &l, -1);
+                    fprintf(f, "%s%s", i ? "|" : "", l ? l : "");
+                    g_free(l);
+                }
+                fprintf(f, " active=%d", gtk_combo_box_get_active(GTK_COMBO_BOX(t->bm_runon)));
+            }
+            fprintf(f, "\n");
+        }
+        fprintf(f, "%s\n", txt);
         g_free(txt);
         g_string_free(b, TRUE);
     }
@@ -9936,6 +10426,7 @@ int main(int argc, char **argv)
     snprintf(g_image, sizeof g_image, "%s", base);
     g_free(base);
     if (argc > 1 && !strcmp(argv[1], "--power-recorder")) return power_recorder_main(argc, argv);   /* Power & Cost, no window */
+    if (argc > 1 && !strcmp(argv[1], "--boot-check-notify")) return bootcheck_notify_main(argc > 2 ? argv[2] : NULL);   /* 4.3: Boot Check's login notification, no window */
     if (argc > 1 && !strcmp(argv[1], "--gpu-burn-child")) return gpu_burn_child_main(argc, argv);   /* Stress & Burnin's GPU part */
     if (argc > 1 && !strcmp(argv[1], "--gpu-compare-child")) return gpu_compare_child_main(argc, argv);   /* 2.6.0: GPU Compute comparison */
     if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check")) return gpu_rocm_check_main(0);
@@ -9988,6 +10479,8 @@ int main(int argc, char **argv)
     srs_problems_async = pr_async;   /* 3.1: Problems and errors' report reads its logs in a worker thread */
     srs_mce_async = mc_async;        /* 4.0.1: the Machine Checks item reads the journal in a worker thread */
     srs_resets_async = rh_async;     /* 4.2.1: the Reset history item reads the journal in a worker thread */
+    bootcheck_bootroot_on = bootroot_on;   /* 4.3: the Boot Check page's status line (asked in its worker) */
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) bootcheck_option_test = bootcheck_option_probe;   /* 4.3 tests */
     /* GTK_THEME (e.g. adw-gtk3-dark) would override the in-app theme choice: remember it for
        "Follow desktop", then let the Theme option drive Adwaita light / dark for this process */
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));
@@ -10014,6 +10507,8 @@ int main(int argc, char **argv)
         }
     }
     if (!g_theme_set) g_theme = g_classic_session ? TH_LIGHT : TH_SYSTEM;   /* no Theme= yet: classic stays light, new follows the desktop */
+    bootcheck_login_default();   /* 4.3: Check each boot and tell me what changed, never set yet: on where the boot unit is on
+                                    (it writes its own SRSDEF.ini key only) */
     theme_apply();
     text_size_apply(0);   /* at start: nothing is shown yet, the reports' tab stops are made at this size */
     gdk_event_handler_set(text_size_events, NULL, NULL);   /* Ctrl + mouse wheel */
@@ -10066,6 +10561,7 @@ int main(int argc, char **argv)
             else if (!strcmp(t, "idlookup")) open_tool(W_IDLOOKUP, 0);
             else if (!strcmp(t, "find")) open_tool(W_FIND, 0);
             else if (!strcmp(t, "explain")) open_explain();   /* 3.1: Problems and errors, the Explain a line box */
+            else if (!strcmp(t, "bootcheck")) open_bootcheck();   /* 4.3: the Boot Check page, also from the classic view */
             else if (!strcmp(t, "menu")) popup_menu(g_main->win);
             else if (!strcmp(t, "cudatoolkit")) g_idle_add(ctk_open_idle, GINT_TO_POINTER(0));   /* Options > NVIDIA CUDA toolkit */
             else if (!strcmp(t, "cudaask")) g_idle_add(ctk_open_idle, GINT_TO_POINTER(1));       /* the question before a CUDA run */

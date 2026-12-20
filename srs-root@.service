@@ -6,7 +6,8 @@ RequiresMountsFor=/home
 
 [Service]
 Type=oneshot
-# Read-only collectors (dmidecode, SMART, SPD, MSRs, ACPI tables). Collected in /run, then put
+# Read-only collectors (dmidecode, SMART, SPD, MSRs, ACPI tables; 4.3: Boot Check's boot ID and the previous
+# start-up's journal lines, never its full log). Collected in /run, then put
 # into ~%i/.cache/srs/root by a process running as %i (srs-root never writes there as root).
 # Lowest CPU and disk priority so boot isn't slowed.
 ExecStart=/usr/bin/srs-root --user %i

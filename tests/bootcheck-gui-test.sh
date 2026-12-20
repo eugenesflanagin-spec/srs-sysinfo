@@ -1,0 +1,524 @@
+#!/usr/bin/env bash
+# tests/bootcheck-gui-test.sh - SRS 4.3 Boot Check: srs-gui's Boot Check page (bootcheck_gui.c) and its Overview row, under
+# xvfb-run, on made-up start-ups. Run by make test-bootcheck as
+#
+#   tests/bootcheck-gui-test.sh SYSREPORT-SEARCH SRS-GUI      (absolute paths; only SRS-GUI is used)
+#
+# The window opens with --gui-open=bootcheck (what the notification's "Open Boot Check" starts). With SRS_TESTING=1 the
+# page writes its state to SRS_TEST_BOOTCHECK_DUMP once its reading (and the click SRS_TEST_BOOTCHECK_CLICK asks for) is
+# done, then srs-gui ends. Cases: the changed rows (Setting | Good | This start-up | Keep; the same words as the CLI: ON /
+# OFF, a CO value with its sign); "These are my good settings" (good.snap written; a second opening says nothing
+# changed); the same button refused for a start-up with only an ending stored (the CLI's sentence, no good.snap); Keep on
+# one row (only that item kept); the boot unit's status line (off: shown; on: not shown); no good settings ("Mark as my good
+# settings?"); nothing stored (opening the page makes no folder and writes no options); Show older boots (the list, any
+# boot against the one before it); a checkbox (boot-check.conf written only when it is clicked); the Overview row's
+# words; srs-root's data coming after the page was read (the button stores it; no note to press again); the last warnings
+# with their identifiers hidden (a made-up UUID and MAC, and this PC's own host name, written into the scratch fixture at
+# run time only); the classic view without --gui-new (what the notification starts); identifiers hidden (the command
+# line's UUID), never a boot ID. At the end it runs tests/bench-colour-gui-test.sh (4.3 Task 33b: a benchmark result keeps
+# its colours in the window; two short Cache & Memory runs).
+#
+# SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
+# folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
+# folders per case; SRS_TESTING=1 with a made-up /proc (tests/bootcheck_fixtures/proc-amd), an empty made-up /sys and PM
+# table folder, a made-up boot ID and srs-root data (tests/bootcheck_fixtures/root-amd); SRS's GPU service socket points at
+# nothing; the journal is never read (SRS_TESTING=1 without a stand-in journalctl). No notification is sent, nothing is
+# marked as told. The only load: short Cache & Memory runs (one thread, 0.2 s a test, nice 19; Task 33 and 33b).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+REAL_HOME=$HOME   # before any scratch HOME: only to check that the real ~/.config/autostart is never touched
+. "$(dirname "$0")/private-bus.sh"
+GUI=${2:-}
+[ -x "$GUI" ] || { echo "usage: $0 SYSREPORT-SEARCH SRS-GUI"; exit 2; }
+command -v xvfb-run >/dev/null || { echo "  skip  no xvfb-run"; exit 0; }
+GUI=$(cd "$(dirname "$GUI")" && pwd)/$(basename "$GUI")
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+FIX=$SRC/tests/bootcheck_fixtures
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srs-bc-gui.XXXXXX") || exit 2
+chmod 700 "$TMP"
+LFD=
+cleanup() { for p in $(jobs -p); do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+. "$SRC/tests/private-runtime.sh" "$TMP"
+nok=0 nbad=0
+ok()  { printf '  ok    %s\n' "$*"; nok=$((nok + 1)); }
+bad() { printf '  FAIL  %s\n' "$*"; nbad=$((nbad + 1)); }
+HOSTN=$(cat /proc/sys/kernel/hostname 2>/dev/null)   # kept in the scratch folder only, never printed
+nohost() { if [ ${#HOSTN} -ge 3 ]; then grep -viF -- "$HOSTN"; else cat; fi; }   # a FAIL message never prints a line with it
+# the real ~/.config/autostart: names, times and sizes before the cases (compared at the end; never printed)
+autostart_list() { find "$REAL_HOME/.config/autostart" -mindepth 1 -maxdepth 1 -printf '%f %T@ %s\n' 2>/dev/null | LC_ALL=C sort | md5sum; }
+AS_BEFORE=$(autostart_list)
+
+export LC_ALL=C.UTF-8 TZ=UTC SRS_TESTING=1 SRS_TEST_BOOTEND_NOW=1797670800 GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY DISPLAY SRS_TEST_RESETS_JOURNALCTL SRS_TEST_BOOTCHECK_BOOTROOT SRS_TEST_BOOTCHECK_ROOT_LATE SRS_TEST_BOOTCHECK_CLICK \
+      SRS_TEST_RUNENV_ROOT APPIMAGE APPDIR
+export SRS_BURNERD_SOCKET=/nonexistent/srs-test-no-srs-burnerd.sock
+export SRS_TEST_BOOTCHECK_PROC=$FIX/proc-amd SRS_TEST_SYSFS_ROOT=$TMP/sys SRS_RSMU_DIR=$TMP/rsmu SRS_SPD_DIR=$TMP/no-spd
+export SRS_BASE_CLOCK_MHZ=104 SRS_TEST_PM_LIMIT_DIR=$TMP/pm-limit
+mkdir -p "$TMP/sys" "$TMP/rsmu" "$SRS_TEST_PM_LIMIT_DIR"
+
+ID=0123456789abcdef0123456789abcdef      # this start-up (root-amd's boot.txt names it)
+ID0=fedcba9876543210fedcba9876543210     # the one before
+IDG=00112233445566778899aabbccddeeff     # the start-up the good settings came from
+ALLIDS="$ID $ID0 $IDG"
+export SRS_TEST_BOOTCHECK_BOOT_ID=$ID
+
+# fresh NAME: a new scratch home; srs-root's data for this start-up in ~/.cache/srs/root; nothing of Boot Check stored
+fresh() {
+    H=$TMP/case-$1; rm -rf "$H"; mkdir -p "$H/.config/srs" "$H/.cache/srs" "$H/.local/share" "$H/.local/state"
+    export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$H/.local/share XDG_STATE_HOME=$H/.local/state
+    printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    cp -r "$FIX/root-amd" "$H/.cache/srs/root"
+    C=$XDG_CACHE_HOME/srs/boot-check D=$XDG_DATA_HOME/srs/boot-check
+}
+# snap FILE SEQ BOOTID PARTS [ITEM-LINES...]: a stored start-up (format 1)
+snap() {
+    local f=$1 seq=$2 id=$3 parts=$4; shift 4
+    mkdir -p "$(dirname "$f")"; chmod 700 "$(dirname "$f")"
+    { printf 'srs-boot-check 1\nseq %s\nboot_id %s\nt_root 1797600000\nt_user 1797600060\nparts %s\n' "$seq" "$id" "$parts"
+      for l in "$@"; do printf '%s\n' "$l"; done; } >"$f"
+}
+END_CLEAN='end clean 1 2 1797590000000000 1797590000000000 plasmashell'
+END_LOST='end no-shutdown 1 0 1797590000000000 0 -'
+# stored: this start-up (seq 2: CO core 3 +5, interleaving OFF), the one before (seq 1) and the good settings (CO core 3
+# -15, interleaving ON)
+stored() {   # stored [END-LINE]
+    local e=${1:-$END_CLEAN}
+    mkdir -p "$C/boots" "$D"; chmod 700 "$C" "$D"
+    snap "$C/boots/000001-$ID0.snap" 1 $ID0 7 'item root 1 bios.version 1817' 'item root 1 mem.interleave on' 'item user 1 cpu.co.3 -15' \
+        'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet' "$END_CLEAN"
+    snap "$C/boots/000002-$ID.snap" 2 $ID 7 'item root 1 bios.version 1817' 'item root 1 mem.interleave off' 'item user 1 cpu.co.3 +5' \
+        'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet' "$e"
+}
+good() {
+    mkdir -p "$D"; chmod 700 "$D"
+    snap "$D/good.snap" 0 $IDG 3 'item root 1 bios.version 1817' 'item root 1 mem.interleave on' 'item user 1 cpu.co.3 -15' \
+        'item user 1 os.cmdline BOOT_IMAGE=/vmlinuz-linux root=UUID=00000000-1111-2222-3333-444444444444 rw quiet'
+}
+# gui TAG [VAR=VALUE ...]: srs-gui on the Boot Check page under xvfb-run; its dump in $TMP/dump-TAG (DUMP=). With --gui-new
+# unless GUI_NEW is set (GUI_NEW= : exactly what the notification starts, srs-gui --gui-open=bootcheck)
+gui() {
+    local tag=$1; shift
+    DUMP=$TMP/dump-$tag
+    rm -f "$DUMP"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_BOOTCHECK_DUMP="$DUMP" "$@" \
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" ${GUI_NEW---gui-new} --gui-open=bootcheck >"$TMP/gui-$tag.out" 2>&1
+    GRC=$?
+    [ "$GRC" = 0 ] || bad "$tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-$tag.out")"
+    [ -s "$DUMP" ] || { bad "$tag: no dump"; : >"$DUMP"; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+    private "$tag"
+}
+private() {   # no boot ID, no host name, the command line's UUID hidden
+    local i
+    for i in $ALLIDS; do grep -qF "$i" "$DUMP" && { bad "$1: a boot ID is shown"; return; }; done
+    [ ${#HOSTN} -ge 3 ] && grep -qiF -- "$HOSTN" "$DUMP" && { bad "$1: the host name is shown"; return; }
+    grep -q '00000000-1111-2222-3333-444444444444' "$DUMP" && { bad "$1: the command line's UUID is shown"; return; }
+    ok "$1: no boot ID, no host name, the UUID hidden"
+}
+has() { grep -qxF -- "$1" "$DUMP"; }
+rows() { grep -c '^row ' "$DUMP"; }
+
+echo "== the changed rows (stored start-up vs good settings)"
+fresh changed; stored; good
+gui changed
+has 'row cpu.co.3|Curve Optimizer core 3|-15|+5|keep' && ok "row: Curve Optimizer core 3, good -15, now +5, Keep" || bad "CO row: $(grep '^row' "$DUMP")"
+has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && ok "row: Memory interleaving ON -> OFF (the CLI's words)" || bad "interleave row: $(grep '^row' "$DUMP")"
+[ "$(rows)" = 2 ] && ok "two changed rows, nothing else" || bad "$(rows) rows"
+has 'button-accept These are my good settings' && ok "the button: These are my good settings" || bad "accept button: $(grep '^button-accept' "$DUMP")"
+has 'button-older Show older boots...' && ok "the button: Show older boots..." || bad "older button: $(grep '^button-older' "$DUMP")"
+has 'ending The last start-up ended normally: a program (plasmashell) at Fri 10:33.' && ok "the ending: the stored clean shutdown, in the CLI's sentence" || bad "ending: $(grep '^ending' "$DUMP")"
+has 'prev-row cpu.co.3|Curve Optimizer core 3|-15|+5' && has 'prev-row mem.interleave|Memory interleaving|ON|OFF' && ok "changed since the previous start-up: the same two" || bad "prev rows: $(grep '^prev-' "$DUMP")"
+grep -q '^item os.cmdline|' "$DUMP" && ok "the full list has the command line (its UUID checked hidden below)" || bad "no command line item"
+has 'status Refresh root data at boot is off: BIOS, memory timings and the last start-up'"'"'s ending need it' && ok "boot unit off: the status line" || bad "status: $(grep '^status' "$DUMP")"
+has 'check-clean 0' && has 'check-software 0' && ok "both checkboxes off (no boot-check.conf)" || bad "checks: $(grep '^check-' "$DUMP")"
+has 'overview 1 2 settings changed since your good settings; the last start-up ended normally' && ok "Overview row: 2 settings changed; ended normally" || bad "overview: $(grep '^overview' "$DUMP")"
+[ ! -e "$XDG_CONFIG_HOME/srs/boot-check.conf" ] && ok "opening the page wrote no options" || bad "boot-check.conf written by opening the page"
+[ ! -e "$D/notified.txt" ] && ok "nothing marked as told (viewing is not telling)" || bad "notified.txt written: $(cat "$D/notified.txt")"
+
+echo "== the boot unit on: no status line"
+gui bootunit SRS_TEST_BOOTCHECK_BOOTROOT=1
+grep -q '^status Refresh' "$DUMP" && bad "boot unit on: the status line is still there" || ok "boot unit on: no status line"
+
+echo "== These are my good settings"
+fresh accept; stored; good
+GOOD0=$(cat "$D/good.snap")
+gui accept SRS_TEST_BOOTCHECK_CLICK=accept
+grep -q '^item user 1 cpu.co.3 +5$' "$D/good.snap" && grep -q '^item root 1 mem.interleave off$' "$D/good.snap" \
+    && ok "good.snap written: CO core 3 +5, interleaving off" || bad "good.snap: $(cat "$D/good.snap")"
+has "message Marked this start-up's settings as your good settings." && ok "the CLI's sentence: Marked ..." || bad "message: $(grep '^message' "$DUMP")"
+has 'none Nothing changed since your good settings.' && [ "$(rows)" = 0 ] && ok "after the click: nothing changed" || bad "after accept: $(grep -E '^(row|none)' "$DUMP")"
+gui accept2
+has 'none Nothing changed since your good settings.' && [ "$(rows)" = 0 ] && ok "a second opening: no changes" || bad "second dump: $(grep -E '^(row|none)' "$DUMP")"
+has 'overview 0 No changes; the last start-up ended normally' && ok "Overview row: No changes; ended normally" || bad "overview: $(grep '^overview' "$DUMP")"
+grep -qE '^(v|end) ' "$D/notified.txt" 2>/dev/null && bad "something marked as told: $(cat "$D/notified.txt")" || ok "still nothing marked as told (notified.txt holds no item and no ending)"
+
+echo "== These are my good settings with only an ending stored: refused"
+fresh endonly
+mkdir -p "$C/boots" "$D"; chmod 700 "$C" "$D"
+snap "$C/boots/000001-$ID.snap" 1 $ID 4 "$END_CLEAN"
+printf 'boot_id=%s\ncollected=1797670800\n' $ID0 >"$HOME/.cache/srs/root/boot-check/boot.txt"   # srs-root's data from another start-up
+exec {LFD}>"$D/login.lock"; flock -n $LFD   # a login step at work (still settling): the desktop part is not stored
+gui endonly SRS_TEST_BOOTCHECK_CLICK=accept
+exec {LFD}>&-
+[ ! -e "$D/good.snap" ] && ok "refused: no good.snap" || bad "good.snap written: $(cat "$D/good.snap")"
+has 'message Nothing of this start-up has been read yet, so there is nothing to mark as good; try again in a minute.' \
+    && ok "the CLI's refusal sentence" || bad "refusal: $(grep '^message' "$DUMP")"
+has 'button-accept Mark as my good settings?' && ok "no good settings: the button reads Mark as my good settings?" || bad "button: $(grep '^button-accept' "$DUMP")"
+has 'overview -2 hidden' && ok "Overview row hidden: no good settings and a normal ending (nothing to look at)" || bad "overview: $(grep '^overview' "$DUMP")"
+
+echo "== Keep on one row"
+fresh keep; stored; good
+gui keep SRS_TEST_BOOTCHECK_CLICK=keep:cpu.co.3
+grep -q '^item user 1 cpu.co.3 +5$' "$D/good.snap" && grep -q '^item root 1 mem.interleave on$' "$D/good.snap" \
+    && ok "good.snap: CO core 3 kept (+5), interleaving still ON" || bad "good.snap: $(cat "$D/good.snap")"
+has 'message Curve Optimizer core 3: kept in your good settings.' && ok "the CLI's sentence: kept in your good settings" || bad "message: $(grep '^message' "$DUMP")"
+has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && [ "$(rows)" = 1 ] && ok "one row left: interleaving" || bad "rows: $(grep '^row' "$DUMP")"
+
+echo "== no good settings"
+fresh nogood; stored "$END_LOST"
+gui nogood
+has 'button-accept Mark as my good settings?' && ok "the button reads Mark as my good settings?" || bad "button: $(grep '^button-accept' "$DUMP")"
+has 'none No good settings yet, so nothing is reported as changed.' && [ "$(rows)" = 0 ] && ok "nothing reported as changed" || bad "nogood: $(grep -E '^(row|none)' "$DUMP")"
+grep -q '^overview 2 No good settings marked yet; the last start-up did not end normally' "$DUMP" && ok "Overview row: a problem (the ending), no good settings yet" || bad "overview: $(grep '^overview' "$DUMP")"
+[ ! -e "$D/good.snap" ] && ok "no good.snap written by opening the page" || bad "good.snap written"
+
+echo "== nothing stored: opening the page makes no folder"
+fresh empty
+gui empty
+[ ! -e "$C" ] && [ ! -e "$D" ] && ok "no ~/.cache/srs/boot-check, no ~/.local/share/srs/boot-check" || bad "folders made: $(ls -d "$C" "$D" 2>/dev/null)"
+[ ! -e "$XDG_CONFIG_HOME/srs/boot-check.conf" ] && ok "no boot-check.conf" || bad "boot-check.conf written"
+grep -q '^parts-boot read now from srs-root' "$DUMP" && ok "the boot settings: read now from srs-root's data, not stored yet" || bad "parts: $(grep '^parts' "$DUMP")"
+has 'overview -2 hidden' && ok "Overview row hidden (nothing stored for this start-up)" || bad "overview: $(grep '^overview' "$DUMP")"
+has 'item bios.version|BIOS version|1817' && ok "read now from the made-up srs-root data: BIOS version 1817" || bad "bios item: $(grep '^item bios' "$DUMP")"
+grep -q '^item cpu.model|.*|Made-Up AMD Ryzen Test 8-Core Processor$' "$DUMP" && ok "read now from the made-up /proc: the CPU model" || bad "cpu item: $(grep '^item cpu.model' "$DUMP")"
+
+echo "== Show older boots"
+fresh older; stored; good
+gui older SRS_TEST_BOOTCHECK_CLICK=older
+[ "$(grep -c '^older-boot ' "$DUMP")" = 2 ] && grep -q '^older-boot 2|Start-up 2 ' "$DUMP" && grep -q '^older-boot 1|Start-up 1 ' "$DUMP" \
+    && ok "the list: start-ups 2 and 1 (by number, never a boot ID)" || bad "older list: $(grep '^older' "$DUMP")"
+has 'older-row cpu.co.3|Curve Optimizer core 3|-15|+5' && has 'older-row mem.interleave|Memory interleaving|ON|OFF' \
+    && ok "start-up 2 against the one before it" || bad "older rows: $(grep '^older-row' "$DUMP")"
+
+echo "== a checkbox writes the options only when clicked"
+fresh check; stored; good
+printf 'notify_clean=0\nnotify_software=1\n' >"$XDG_CONFIG_HOME/srs/boot-check.conf"
+gui check SRS_TEST_BOOTCHECK_CLICK=clean
+grep -qx 'notify_clean=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null && grep -qx 'notify_software=1' "$XDG_CONFIG_HOME/srs/boot-check.conf" \
+    && ok "Also tell me after a normal shutdown: notify_clean=1 saved, notify_software=1 kept" || bad "boot-check.conf: $(cat "$XDG_CONFIG_HOME/srs/boot-check.conf" 2>/dev/null)"
+has 'check-clean 1' && has 'check-software 1' && ok "the checkboxes show both" || bad "check: $(grep '^check-' "$DUMP")"
+
+echo "== srs-root's data comes after the page was read: These are my good settings stores it"
+fresh lateroot   # no good settings yet: good.snap can only get srs-root's part from this press
+gui lateroot SRS_TEST_BOOTCHECK_ROOT_LATE=1 SRS_TEST_BOOTCHECK_CLICK=accept   # the page's reading saw no srs-root data
+grep -q '^item root 1 bios.version 1817$' "$D/good.snap" && grep -q '^item root [01] mem.interleave ' "$D/good.snap" \
+    && ok "good.snap has srs-root's part (BIOS version 1817, the interleaving item)" || bad "good.snap: $(cat "$D/good.snap" 2>/dev/null)"
+grep -q '^parts [0-9]*$' "$D/good.snap" && [ $(( $(sed -n 's/^parts //p' "$D/good.snap") & 1 )) = 1 ] \
+    && ok "good.snap's parts include srs-root's" || bad "good.snap parts: $(grep '^parts' "$D/good.snap" 2>/dev/null)"
+has "message Marked this start-up's settings as your good settings." && ok "Marked ..." || bad "message: $(grep '^message' "$DUMP")"
+grep -qE "^message.*(not there yet|once it is there|again)" "$DUMP" && bad "a press-again note is left: $(grep '^message' "$DUMP")" || ok "no press-again note"
+grep -q '^parts-boot read at start-up by srs-root' "$DUMP" && ok "the boot settings now show as stored (read at start-up by srs-root)" || bad "parts-boot: $(grep '^parts-boot' "$DUMP")"
+
+echo "== the last warnings: identifiers hidden in the text"
+fresh tail; stored "$END_LOST"; good
+{ printf 'end.tail kernel: md/raid1: disk uuid 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d failed\n'
+  printf 'end.tail kernel: r8169 eth0: link down on 0a:1b:2c:3d:4e:5f\n'
+  [ ${#HOSTN} -ge 3 ] && printf 'end.tail %s systemd-journald: host %s lost its watchdog\n' "$HOSTN" "$HOSTN"; } >>"$C/boots/000002-$ID.snap"
+gui tail
+NT=3; [ ${#HOSTN} -ge 3 ] || NT=2
+has "tail $NT" && ok "tail: $NT lines" || bad "tail count: $(grep '^tail ' "$DUMP")"
+has 'tail-line kernel: md/raid1: disk uuid XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX failed' && ok "the made-up UUID is masked in the shown text" || bad "uuid line: $(grep '^tail-line' "$DUMP" | nohost)"
+grep -q '^tail-line kernel: r8169 eth0: link down on 0a:1b:2c:XX:XX:XX$' "$DUMP" && ok "the made-up MAC is masked" || bad "mac line: $(grep '^tail-line' "$DUMP" | nohost)"
+if [ ${#HOSTN} -ge 3 ]; then
+    grep -q '^tail-line .*systemd-journald: host .* lost its watchdog$' "$DUMP" && ! grep -qiF -- "$HOSTN" "$DUMP" \
+        && ok "the host name is masked in the shown text (both places)" || bad "host line not masked (line kept in the scratch dump only)"
+fi
+
+echo "== the classic view, no --gui-new (what the notification's Open Boot Check starts)"
+fresh classic; stored; good
+printf '[SRSDEF]\nTheme=Light\nClassic View=1\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+GUI_NEW= gui classic
+has 'row mem.interleave|Memory interleaving|ON|OFF|keep' && ok "srs-gui --gui-open=bootcheck from the classic view opens the page" || bad "classic: $(head -3 "$DUMP")"
+
+echo "== Options: Check each boot and tell me what changed (the login autostart entry)"
+# the default, the switch (a click on the real Options entry: SRS_TEST_BOOTCHECK_CLICK=opt:on|off), the Exec line (packaged
+# and AppImage, its quoting pinned by a space and a $), the sandbox (greyed, never written) and the key in SRSDEF.ini.
+# All in the scratch XDG_CONFIG_HOME; the real ~/.config/autostart is compared before / after at the end.
+LABEL='Check each boot and tell me what changed'
+af() { AF=$XDG_CONFIG_HOME/autostart/srs-boot-check.desktop; }
+optst() { grep '^opt-bootcheck ' "$DUMP" | cut -d'|' -f1-2; }   # "opt-bootcheck ACTIVE SENSITIVE|LABEL" (then |TOOLTIP)
+key() { sed -n 's/^Boot Check At Login=//p' "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+entry_ok() {   # entry_ok TAG EXEC-LINE TRYEXEC-LINE: the file and its keys, exactly
+    local t=$1 ex=$2 te=$3
+    [ -f "$AF" ] || { bad "$t: no $AF"; return; }
+    grep -qxF -- "$ex" "$AF" && grep -qxF -- "$te" "$AF" && grep -qx 'Type=Application' "$AF" && grep -qx 'NoDisplay=true' "$AF" \
+        && grep -qx 'X-GNOME-Autostart-Delay=20' "$AF" && grep -qx '\[Desktop Entry\]' "$AF" && [ "$(grep -c '^Exec=' "$AF")" = 1 ] \
+        && ok "$t: the entry: $ex, $te, NoDisplay=true, X-GNOME-Autostart-Delay=20" || bad "$t: the entry: $(cat "$AF")"
+}
+fresh optdef; af
+gui optdef SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "key absent, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ok "the default stored once: Boot Check At Login=1" || bad "key: '$(key)'"
+[ "$(optst)" = "opt-bootcheck 1 1|$LABEL" ] && ok "the switch: on, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+[ "$(stat -c %a "$AF")" = 644 ] || [ "$(stat -c %a "$AF")" = 664 ] && ok "the entry is a plain file ($(stat -c %a "$AF"))" || bad "mode $(stat -c %a "$AF")"
+gui optoff SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:off
+[ ! -e "$AF" ] && ok "switched off: the entry is removed" || bad "switched off: $AF still there"
+[ "$(key)" = 0 ] && ok "switched off: Boot Check At Login=0 saved" || bad "key after off: '$(key)'"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch shows off" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+gui optrestart SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && [ "$(key)" = 0 ] && ok "a new start with the key off (boot unit on): no entry written" || bad "restart: $(ls "$AF" 2>&1) key '$(key)'"
+gui opton SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_BOOTCHECK_CLICK=opt:on
+entry_ok "switched on again" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ok "switched on: Boot Check At Login=1 saved" || bad "key after on: '$(key)'"
+rm -f "$AF"
+gui opthand SRS_TEST_BOOTCHECK_BOOTROOT=1
+[ ! -e "$AF" ] && ok "the entry removed by hand (key on): not written back at the next start" || bad "hand-removed entry written back"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch shows what is there (off)" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+
+fresh optai; af
+gui optai SRS_TEST_BOOTCHECK_BOOTROOT=1 APPIMAGE=/x/SRS.AppImage
+entry_ok "AppImage" 'Exec="/x/SRS.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/SRS.AppImage'
+fresh optai2; af
+gui optai2 SRS_TEST_BOOTCHECK_BOOTROOT=1 'APPIMAGE=/x/My Apps/$SRS.AppImage'
+# the Desktop Entry spec: " ` $ \ get a backslash inside the quotes, then the key file's string escapes double every
+# backslash (GLib refuses the whole Exec value with a single \$)
+entry_ok "AppImage, a space and a \$ in its path" 'Exec="/x/My Apps/\\$SRS.AppImage" sysreport-search boot-check --notify' 'TryExec=/x/My Apps/$SRS.AppImage'
+if python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; then
+    A0=$(python3 - "$AF" <<'PY'
+import sys
+from gi.repository import GLib
+k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
+ok, argv = GLib.shell_parse_argv(k.get_string("Desktop Entry", "Exec"))
+print("|".join(argv))
+PY
+)
+    [ "$A0" = '/x/My Apps/$SRS.AppImage|sysreport-search|boot-check|--notify' ] && ok "GLib reads the Exec line back as the AppImage path and three arguments" || bad "GLib reads: '$A0'"
+else
+    echo "  skip  GLib check of the Exec line (no python3-gobject)"
+fi
+
+fresh optai3; af   # " ` \ % in the path: each escaped as the Desktop Entry spec says, read back by GLib
+AI3='/x/a"b`c\d%e.AppImage'
+gui optai3 SRS_TEST_BOOTCHECK_BOOTROOT=1 "APPIMAGE=$AI3"
+grep -qxF 'Exec="/x/a\\"b\\`c\\\\d%%e.AppImage" sysreport-search boot-check --notify' "$AF" && grep -qxF 'TryExec=/x/a"b`c\\d%e.AppImage' "$AF" \
+    && ok "AppImage path with \" \` \\ %: the Exec and TryExec lines (%%, backslashes doubled)" || bad "quoting: $(grep -E '^(Try)?Exec=' "$AF" 2>&1)"
+if python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; then
+    A0=$(python3 - "$AF" <<'PY'
+import sys
+from gi.repository import GLib
+k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
+ex = k.get_string("Desktop Entry", "Exec")
+ok, argv = GLib.shell_parse_argv(ex.replace("%%", "%"))
+print("|".join(argv) + "#" + k.get_string("Desktop Entry", "TryExec"))
+PY
+)
+    [ "$A0" = "$AI3|sysreport-search|boot-check|--notify#$AI3" ] && ok "GLib reads the path back exactly (Exec argv and TryExec)" || bad "GLib reads: '$A0'"
+else
+    echo "  skip  GLib check of the quoted path (no python3-gobject)"
+fi
+
+RE=$TMP/runenv-flatpak; rm -rf "$RE"; mkdir -p "$RE"
+printf '[Application]\nname=io.github.eugenesflanagin_spec.srs_sysinfo\n' >"$RE/.flatpak-info"; : >"$RE/environ"
+fresh optsb; af
+gui optsb SRS_TEST_BOOTCHECK_BOOTROOT=1 SRS_TEST_RUNENV_ROOT="$RE" SRS_TEST_BOOTCHECK_CLICK=opt:on   # a click on the greyed entry
+[ ! -e "$AF" ] && [ ! -e "$XDG_CONFIG_HOME/autostart" ] && ok "inside a sandbox: no entry, even with the boot unit on and a click" || bad "sandbox: $(ls -A "$XDG_CONFIG_HOME/autostart" 2>&1)"
+[ "$(optst)" = "opt-bootcheck 0 0|$LABEL (needs a session with root data)" ] && grep -q '^opt-bootcheck 0 0|.*|.' "$DUMP" \
+    && ok "inside a sandbox: greyed out, needs a session with root data" || bad "sandbox switch: $(grep '^opt-bootcheck' "$DUMP")"
+[ -z "$(key)" ] && ok "inside a sandbox: no key stored" || bad "sandbox key: '$(key)'"
+
+fresh optnounit; af
+gui optnounit SRS_TEST_BOOTCHECK_BOOTROOT=0
+[ ! -e "$AF" ] && [ -z "$(key)" ] && ok "key absent, boot unit off: default off, no entry, the key still absent" || bad "no unit: $(ls "$AF" 2>&1) key '$(key)'"
+[ "$(optst)" = "opt-bootcheck 0 1|$LABEL" ] && ok "the switch: off, can be changed" || bad "switch: $(grep '^opt-bootcheck' "$DUMP")"
+gui optnounit2 SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "key still absent, the boot unit on by the next start" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ok "then stored: Boot Check At Login=1" || bad "key: '$(key)'"
+
+fresh optnoini; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install: no SRSDEF.ini at all
+gui optnoini SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "no SRSDEF.ini yet, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "the default writes only its own key (no Theme: the window still follows the desktop)" \
+    || bad "new install: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+fresh optclassic; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install's first start from the Classic desktop action
+GUI_NEW=--gui-classic gui optclassic SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "first start --gui-classic, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "--gui-classic first start: no Theme key stored (the classic window's Light is not saved as a choice)" \
+    || bad "--gui-classic: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+
+# ---- 4.3 Task 28: stream F shown in SRS. The [cpu] item's amd-pstate extras, [x3d] and [irqmap] through the command line
+# ($1); the Processor page's tabs (Enthusiast lineup) and Show all; the CPU Tuning window's AOD line. Made-up trees only
+# (F's committed fixtures, read only, and a made-up /proc with device names this PC cannot have); a stand-in systemctl
+# (F's tests/irq_fixtures/fake-systemctl) - this PC's systemctl never runs under SRS_TESTING=1, its /proc/interrupts is
+# never read (an absolute SRS_TEST_PROC_ROOT). The [cpu] table itself still reads this PC's cpufreq (sec_cpu.c's literal
+# /sys path, read only): only the extras' lines are checked.
+SRS=${1:-}
+XFIX=$SRC/tests/x3d_fixtures AFIX=$SRC/tests/aod_fixtures
+IRQP=$TMP/proc-t28   # 12 device interrupts on 4 CPUs, named t28madeup0 .. 11 (the busiest first), and the timer line
+mkdir -p "$IRQP/proc"
+{ printf '           CPU0       CPU1       CPU2       CPU3\n'
+  for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
+      printf ' %3d: %10d %10d %10d %10d  PCI-MSIX-0000:%02x:00.0 0-edge      t28madeup%d\n' $((40 + i)) $(((12 - i) * 1000)) 7 0 0 $((i + 1)) $i
+      mkdir -p "$IRQP/proc/irq/$((40 + i))"
+      echo 0-3 >"$IRQP/proc/irq/$((40 + i))/smp_affinity_list"; echo 0 >"$IRQP/proc/irq/$((40 + i))/effective_affinity_list"
+  done
+  printf 'LOC:          5          5          5          5   Local timer interrupts\n'; } >"$IRQP/proc/interrupts"
+T28ENV="SRS_TEST_PROC_ROOT=$IRQP SRS_TEST_SYSTEMCTL=$SRC/tests/irq_fixtures/fake-systemctl"
+save() {   # save TAG ITEM [VAR=VALUE ...]: sysreport-search -save=[ITEM]=STDOUT into $TMP/save-TAG
+    local tag=$1 item=$2; shift 2
+    fresh "save-$tag"
+    env "$@" timeout 60 "$SRS" "-save=[$item]=STDOUT" --no-redact >"$TMP/save-$tag" 2>"$TMP/save-$tag.err" || bad "save $tag: exit $?: $(tail -3 "$TMP/save-$tag.err")"
+}
+if [ -x "$SRS" ]; then
+    echo "== Task 28: the [cpu] item's amd-pstate extras"
+    save pse cpu SRS_TEST_SYSFS_ROOT="$XFIX/pstate-extras"
+    grep -qxF 'Dynamic EPP (amd-pstate): on.' "$TMP/save-pse" && grep -qxF 'Floor frequency (amd-pstate): 3000 MHz on every core.' "$TMP/save-pse" \
+        && ok "[cpu] with the pstate-extras tree: the dynamic EPP and floor lines (this PC's kernel has neither: the made-up tree was read)" \
+        || bad "pstate extras: $(grep -i 'amd-pstate' "$TMP/save-pse")"
+    save psenone cpu SRS_TEST_SYSFS_ROOT="$XFIX/pstate-none"
+    # (the table's rows are this PC's: only the item's own header, which every PC prints, and the absent lines are checked)
+    grep -q '^\[cpu\]' "$TMP/save-psenone" && ! grep -qE 'Dynamic EPP|Floor frequency' "$TMP/save-psenone" \
+        && ok "[cpu] with the pstate-none tree: the item, and neither line (no \"not available\" noise)" || bad "pstate-none: $(grep -iE '^\[cpu|EPP|Floor' "$TMP/save-psenone" | head -3)"
+    echo "== Task 28: [x3d] and [irqmap] in the report"
+    save x3d x3d SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+    grep -qF 'CCD 0: 96 MB, V-Cache; CCD 1: 32 MB' "$TMP/save-x3d" && grep -q '^\[x3d\]' "$TMP/save-x3d" \
+        && ok "[x3d] on a made-up two-CCD 9950X3D: L3 per CCD (this PC has one CCD)" || bad "x3d: $(head -5 "$TMP/save-x3d")"
+    save x3dintel x3d SRS_TEST_SYSFS_ROOT="$XFIX/intel"
+    grep -qxF 'This CPU has no 3D V-Cache.' "$TMP/save-x3dintel" && ok "[x3d] on a made-up Intel CPU: the one sentence" || bad "x3d intel: $(cat "$TMP/save-x3dintel")"
+    save irq irqmap $T28ENV
+    grep -qF 'Showing the 10 busiest of 12 device interrupts.' "$TMP/save-irq" && grep -qF 't28madeup0' "$TMP/save-irq" && ! grep -qF 't28madeup11' "$TMP/save-irq" \
+        && grep -qF 'irqbalance is not running (service inactive).' "$TMP/save-irq" \
+        && ok "[irqmap] on a made-up /proc: the 10 busiest of 12, the stand-in systemctl's answer" || bad "irqmap: $(cat "$TMP/save-irq" | head -20)"
+    save irqall 'irqmap:all' $T28ENV
+    grep -qF 't28madeup11' "$TMP/save-irqall" && ! grep -qF 'Showing the 10 busiest' "$TMP/save-irqall" \
+        && ok "[irqmap:all]: every one of the 12" || bad "irqmap:all: $(cat "$TMP/save-irqall" | head -20)"
+fi
+
+echo "== Task 28: the Processor page's tabs (Enthusiast lineup): X3D V-Cache and Where Interrupts Land after Processors"
+# tabdump TAG ITEM [VAR=VALUE ...]: srs-gui --gui-new --gui-open=ITEM; SRS_TEST_TAB_DUMP writes the page, the tab, the tab
+# before it, its buttons and its text, then srs-gui ends
+tabdump() {
+    local tag=$1 item=$2; shift 2
+    fresh "tab-$tag"; printf '[SRSDEF]\nTheme=Light\n%s[Tabs]\nLineup=Enthusiast\n' "${TAB_INI:-}" >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # TAB_INI: more [SRSDEF] lines (Task 33)
+    DUMP=$TMP/tab-$tag; rm -f "$DUMP"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_TAB_DUMP="$DUMP" "$@" \
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new "--gui-open=$item" >"$TMP/gui-tab-$tag.out" 2>&1
+    GRC=$?
+    [ "$GRC" = 0 ] || bad "tab $tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-tab-$tag.out")"
+    [ -s "$DUMP" ] || { bad "tab $tag: no dump"; : >"$DUMP"; }
+    srs_glib_check "$TMP/gui-tab-$tag.out" "tab $tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+}
+tabdump x3d x3d SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+has 'page=Processor' && has 'tab=X3D V-Cache' && has 'after=Processors' && ok "X3D V-Cache: a tab of the Processor page, right after Processors" || bad "x3d tab: $(head -4 "$DUMP")"
+grep -qF 'CCD 0: 96 MB, V-Cache; CCD 1: 32 MB' "$DUMP" && ok "  ... its text from the made-up two-CCD tree" || bad "x3d tab text: $(sed -n '6,10p' "$DUMP")"
+tabdump irq irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $T28ENV
+has 'page=Processor' && has 'tab=Where Interrupts Land' && has 'after=X3D V-Cache' && ok "Where Interrupts Land: the next tab, after X3D V-Cache" || bad "irq tab: $(head -4 "$DUMP")"
+grep -q '^buttons=.*!irqall' "$DUMP" && ok "  ... with its Show all switch" || bad "irq buttons: $(grep '^buttons=' "$DUMP")"
+grep -qF 'Showing the 10 busiest of 12 device interrupts.' "$DUMP" && ! grep -qF 't28madeup11' "$DUMP" && ok "  ... the 10 busiest at first" || bad "irq tab text: $(grep -E 't28|Showing' "$DUMP")"
+tabdump irqall irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $T28ENV SRS_TEST_IRQMAP_SHOW_ALL=1
+grep -qF 't28madeup11' "$DUMP" && ! grep -qF 'Showing the 10 busiest' "$DUMP" && ok "Show all switched on: every one of the 12" || bad "show all: $(grep -E 't28|Showing' "$DUMP")"
+
+echo "== Task 28: the CPU Tuning window's AOD line"
+# ctw TAG ROOT: srs-gui --gui-open=cputune with a made-up /sys; its test script dumps the window once the first reading is in
+ctw() {
+    local tag=$1 root=$2
+    fresh "ctw-$tag"
+    L=$TMP/ctw-$tag.log; rm -f "$L"
+    printf 'wait 2500\ndump\nquit\n' >"$TMP/ctw-$tag.script"
+    : >"$TMP/kmsg-t28"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_SYSFS_ROOT="$root" SRS_TEST_CPUSEE_KMSG="$TMP/kmsg-t28" SRS_TEST_CTW_SCRIPT="$TMP/ctw-$tag.script" SRS_TEST_CTW_LOG="$L" \
+        timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new --gui-open=cputune >"$TMP/gui-ctw-$tag.out" 2>&1
+    GRC=$?
+    [ "$GRC" = 0 ] || bad "ctw $tag: srs-gui ended with $GRC: $(tail -3 "$TMP/gui-ctw-$tag.out")"
+    [ -s "$L" ] || { bad "ctw $tag: no log"; : >"$L"; }
+    srs_glib_check "$TMP/gui-ctw-$tag.out" "ctw $tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+}
+AODNODRV="AMD's overclocking interface is present on this board; Linux has no driver for it yet (one was proposed upstream in October 2026). When it arrives, SRS can show settings that apply at the next start-up."
+ctw nodrv "$AFIX/present-no-driver"
+grep -qxF "aod: $AODNODRV | shown" "$L" && ok "the interface on the board, no driver: the plain line, shown" || bad "aod: $(grep '^aod' "$L")"
+ctw drv "$AFIX/driver-attrs"
+grep -qxF "aod: AMD's overclocking interface: driver amd-wmi-aod loaded: 3 settings readable | shown" "$L" \
+    && ok "a made-up driver (none exists for this PC): its name and 3 settings readable" || bad "aod driver: $(grep '^aod' "$L")"
+ctw absent "$AFIX/absent"
+grep -qxF "aod: (none)" "$L" && ok "no interface on the board: nothing shown" || bad "aod absent: $(grep '^aod' "$L")"
+
+echo "== Task 33: the Run on choice on the CPU Benchmark and Cache & Memory pages (two-CCD AMD chips only)"
+# tabdump (above) on the benchmark pages: the dump's runon= line lists the drop-down's entries and the chosen one, or says
+# "hidden". SRS_TEST_RUNON_PICK=N (SRS_TESTING=1) picks entry N through the drop-down itself first; its own handler then writes
+# only its key to SRSDEF.ini (never the keys only a full save writes). Nothing runs: no Run is pressed.
+ini() { cat "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+inikeys() { ini | grep -c '='; }
+for pg in benchmark:Benchmark cache-memory:Cache\ Memory; do
+    item=${pg%%:*} key="${pg#*:} Run On"
+    tabdump "ro1-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/1ccd-7800x3d"
+    has 'runon=hidden' && ok "$item, one-CCD 7800X3D: no Run on choice" || bad "$item 1ccd: $(grep '^runon=' "$DUMP" || echo 'no runon line')"
+    TAB_INI="$key=ccd1"$'\n' tabdump "roi-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/intel"   # (a key from another PC: still hidden)
+    has 'runon=hidden' && ok "$item, Intel: no Run on choice" || bad "$item intel: $(grep '^runon=' "$DUMP" || echo 'no runon line')"
+    n0=2   # fresh(): Theme and Lineup
+    tabdump "ro2-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+    has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=0' && ok "$item, two-CCD 9950X3D: whole CPU | CCD 0 (V-Cache) | CCD 1, whole CPU chosen" \
+        || bad "$item 2ccd: $(grep '^runon=' "$DUMP" || echo 'no runon line')"
+    [ "$(inikeys)" = "$n0" ] && ! ini | grep -q 'Run On' && ok "  ... opening the page wrote nothing to SRSDEF.ini" || bad "  ... SRSDEF.ini changed: $(ini | tr '\n' ' ')"
+    tabdump "ro2p-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" SRS_TEST_RUNON_PICK=2
+    has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=2' && ok "$item: CCD 1 picked" || bad "$item pick: $(grep '^runon=' "$DUMP")"
+    ini | grep -qxF "$key=ccd1" && ok "  ... SRSDEF.ini: $key=ccd1" || bad "  ... SRSDEF.ini: $(ini | tr '\n' ' ')"
+    ini | grep -qxF 'Theme=Light' && ! ini | grep -qE '^(Colour Find Text|Text Size|Tray Icon|Classic View)=' && [ "$(inikeys)" = $((n0 + 1)) ] \
+        && ok "  ... only that key was written (Theme kept, no key of a full save)" || bad "  ... SRSDEF.ini: $(ini | tr '\n' ' ')"
+    # the saved choice comes back at the next opening (a new scratch home with only that key)
+    TAB_INI="$key=ccd1"$'\n' tabdump "ro2s-$item" "$item" SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d"
+    has 'runon=whole CPU|CCD 0 (V-Cache)|CCD 1 active=2' && ok "  ... and comes back at the next opening" || bad "$item saved: $(grep '^runon=' "$DUMP")"
+done
+
+echo "== Task 33 fix round 1: Run pressed on Cache & Memory with CCD 1 saved (the made-up two-CCD tree)"
+# benchauto TAG PREFIX: srs-gui opens Cache & Memory (SRS_OPEN=cachemem) with "Cache Memory Run On=ccd1" saved; the existing
+# SRS_TEST_BENCH_AUTO hook sets the smallest settings (0.2 s a test, 1 thread), presses Run and answers the question Yes;
+# srs-gui is ended once its log says the run ended or did not start. PREFIX (e.g. "taskset -c 0-3") runs before srs-gui.
+# A quiet made-up /proc for the busy figures; pinned threads write their CPU list to $AFF (SRS_TEST_BENCH_AFFINITY_DUMP).
+benchauto() {
+    local tag=$1 pre=$2
+    fresh "ba-$tag"; printf '[SRSDEF]\nTheme=Light\nCache Memory Run On=ccd1\n[Tabs]\nLineup=Expert\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    LOG=$TMP/ba-$tag.log AFF=$TMP/ba-$tag.aff; rm -f "$LOG" "$AFF"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" SRS_TEST_BUSY_PROC="$SRC/tests/busy_fixtures/quiet" \
+        SRS_TEST_BENCH_AFFINITY_DUMP="$AFF" SRS_TEST_TERMS_ANSWER=agree SRS_TEST_BENCH_AUTO=cachemem,0.2,1,0 SRS_OPEN=cachemem \
+        timeout 150 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
+            $2 nice -n 19 "$0" >"$1" 2>&1 & g=$!
+            for i in $(seq 1 240); do grep -qE "SRS-TEST: bench .*(done|not started)" "$1" && break; kill -0 $g 2>/dev/null || break; sleep 0.5; done
+            kill $g 2>/dev/null; wait $g 2>/dev/null; exit 0' "$GUI" "$LOG" "$pre"
+    [ -s "$LOG" ] || { bad "benchauto $tag: no log"; : >"$LOG"; }
+    grep -q 'SRS-TEST: bench cachemem run pressed' "$LOG" || bad "benchauto $tag: Run was not pressed: $(grep SRS-TEST "$LOG" | tail -3)"
+    srs_glib_check "$LOG" "benchauto $tag" && nok=$((nok + 1)) || nbad=$((nbad + 1))
+}
+CM_TXT() { cat "$XDG_CACHE_HOME/srs/bench-cachemem.txt" 2>/dev/null; }
+REFUSE='Not started: SRS may not use the CPUs of CCD 1 (taskset or a cgroup keeps it off them). Run it on the whole CPU.'
+benchauto taskset "taskset -c 0-3"
+grep -qxF "SRS-TEST: bench run-on not started status=$REFUSE" "$LOG" && ok "under taskset -c 0-3: '$REFUSE' (status line and the SRS-TEST line)" \
+    || bad "taskset: $(grep SRS-TEST "$LOG" | tail -3)"
+! grep -q 'SRS-TEST: bench cachemem done' "$LOG" && [ -z "$(CM_TXT)" ] && [ ! -e "$AFF" ] && ok "  ... nothing ran: no worker, no result file, nothing pinned" \
+    || bad "  ... something ran: $(grep SRS-TEST "$LOG" | tail -2)"
+if python3 -I -c 'import os, sys; sys.exit(not {8,9,10,11,12,13,14,15,24,25,26,27,28,29,30} & os.sched_getaffinity(0))'; then
+    benchauto run ""
+    grep -qF 'SRS-TEST: bench cachemem done stopped=0 rc=0 run=1 status=Finished' "$LOG" && ok "unrestricted: the run finished ($(grep -o 'done.*' "$LOG" | tail -1))" \
+        || bad "run: $(grep SRS-TEST "$LOG" | tail -3)"
+    CM_TXT | grep -qx 'Ran on: CCD 1' && ok "  ... the result says 'Ran on: CCD 1' (bench-cachemem.txt)" || bad "  ... result: $(CM_TXT | head -12 | tr '\n' '|')"
+    tail -1 "$XDG_CACHE_HOME/srs/bench-history.tsv" 2>/dev/null | cut -f3 | grep -q ' ccd=1$' && ok "  ... history settings end in ' ccd=1'" \
+        || bad "  ... history: $(tail -1 "$XDG_CACHE_HOME/srs/bench-history.tsv" 2>/dev/null)"
+    aff=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$AFF" 2>/dev/null | sort -un | tr '\n' ' ')
+    [ -n "$aff" ] && [ -z "$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$AFF" | grep -vxE '8|9|1[0-5]|2[4-9]|30')" ] \
+        && ok "  ... every pinned thread on one CPU of CCD 1 (8-15,24-30): $aff" || bad "  ... pinned: '$aff'"
+else
+    echo "  skip  this runner may not use any CPU of CCD 1 of the made-up tree (8-15,24-30)"
+fi
+
+echo "== Task 33b: a benchmark result keeps its colours in the window (tests/bench-colour-gui-test.sh)"
+if "$SRC/tests/bench-colour-gui-test.sh" "$GUI" >"$TMP/bench-colour.out" 2>&1; then ok "bench-colour-gui-test: $(tail -1 "$TMP/bench-colour.out")"
+else bad "bench-colour-gui-test: $(tail -1 "$TMP/bench-colour.out")"; fi
+sed 's/^/    /' "$TMP/bench-colour.out"
+
+[ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
+
+srs_rt_check && nok=$((nok + 1)) || { bad "the real runtime folder changed"; }
+echo "bootcheck-gui-test: $nok ok, $nbad FAIL"
+[ $nbad = 0 ]

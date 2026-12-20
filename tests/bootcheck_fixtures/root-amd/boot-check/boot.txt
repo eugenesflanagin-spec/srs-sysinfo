@@ -1,0 +1,2 @@
+boot_id=0123456789abcdef0123456789abcdef
+collected=1797670800

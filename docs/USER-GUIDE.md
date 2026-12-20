@@ -24,7 +24,7 @@ I wanted a Linux version of SIV (System Information Viewer) for myself, so I bui
 
 Other pages:
 
-- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 571 items,
+- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 573 items,
   field by field, what each value means, what is normal and what is not. Start here to *learn*.
 - [CLI-REFERENCE.md](CLI-REFERENCE.md) - every command-line command and option.
 - [GLOSSARY.md](GLOSSARY.md) - every technical word, in plain English.
@@ -88,7 +88,7 @@ It also has tools:
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
 behaves like SIV, the long-running Windows tool, so they feel at home.
-It has all 538 of SIV 5.87's report items (571 in total with SRS's own extras):
+It has all 538 of SIV 5.87's report items (573 in total with SRS's own extras):
 
 - **364** show real Linux data.
 - **136** are hardware most PCs do not have (Itanium, IPMI, RAID cards...). On a normal PC they
@@ -294,7 +294,7 @@ What the sandbox lets SRS reach, and why:
 |---|---|
 | **Run as root (srs-root)**: SMART drive health, memory SPD, DMI serial numbers, MSRs, ACPI table copies and the kernel log cannot be *collected* | A sandbox has no administrator prompt (`pkexec`). If a normal install of SRS (package or AppImage) collected them before, the Flatpak shows that copy from `~/.cache/srs/root`, as old as it is |
 | **The Big Top and the Performance tab** show only SRS's own processes | The sandbox cannot see the PC's other programs |
-| **Refresh root data at boot**, **Start with the desktop**, the **tray icon** | Cannot be set up from inside a sandbox (the two options are greyed out) |
+| **Refresh root data at boot**, **Start with the desktop**, **Check each boot and tell me what changed** (4.3), the **tray icon** | Cannot be set up from inside a sandbox (the three options are greyed out; the Boot Check one says "needs a session with root data") |
 | The Overview's **Free disk space** line, and **Drive health** unless an older copy of the root data exists | They need the real system disk and root data |
 | **Devices**, **Device properties** and similar lists | They come from the `udevadm` program, which is not in the sandbox. The PCI, USB, sensor, drive and graphics pages are complete |
 | Rows that call the system's helper programs (`sensors`, `smartctl`, `dmidecode`, `lsusb`, `iw`, `nmcli`, `vulkaninfo`, `clinfo`, `inxi`), and the full system report | Those programs are not in the sandbox |
@@ -471,6 +471,8 @@ ran sudo (or collects one first if there is none). You do not need to do this no
 - Unticking it disables the unit (one password prompt). If you cancel the prompt, the tick stays
   as it was.
 - By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `disable`).
+- (4.3) Turning it on also turns on **Check each boot and tell me what changed** if you have never set that option
+  ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)).
 - The option is greyed out if the unit file is not installed (`/usr/lib/systemd/system/srs-root@.service`
   or `/etc/systemd/system/srs-root@.service`). That is always the case with the AppImage: use the
   package for your distribution if you want this.
@@ -503,6 +505,7 @@ With **Run as root** (read-only, files in `~/.cache/srs/root/`):
 | Whether the two debug files of a kernel patch for an exact clock floor / ceiling are there - their **names** only, the files are never read (3.0) | `dri-debugfs.txt` | SRS Burner's expert page *Exact clock floor / ceiling* |
 | *(SRS 2.4 to 3.2 only)* The RAPL energy counters, read twice one second apart. **Not read since 4.0** (the 2020 PLATYPUS attack: SRS offers no energy MSR; `srs-root` deletes an old `rapl.txt`). Live power: Power & Cost, Sensors > Power status. **4.2.1:** MSR Setup shows package and per-core watts again, from the `zenergy` driver's energy counters (`/sys/class/hwmon`, readable by normal users; no root, no MSR read). Without `zenergy` it shows one line instead, never a RAPL MSR or powercap reading | | |
 | The UEFI System Table pointers and the firmware-update table (ESRT) details | `efi-systab.txt`, `esrt.txt` | Firmware |
+| (4.3) **Boot Check:** how the previous start-up ended. Read only; the previous start-up's journal lines, never its full log: its shutdown-initiated, journal-stopped, journal-started and unit start / stop / failure lines (the newest 2000), kernel lines, warnings, logind and rasdaemon lines (each a fixed `journalctl -b -1` query with a 20-second limit and a line cap; after 60 seconds the step starts no more queries and says "skipped time budget" for the rest), the name, size and time of each crash record in `/sys/fs/pstore` (never their contents), whether start-ups -2 to -6 were asked to shut down and finished (after the newest shutdown-initiated line: an unmount, a final shutdown step, or the journal-stopped line with no journal-started line after it), and this start-up's ID. Memory interleaving is not read: on these CPUs the setting can only be reached by writing to the chip, and SRS never does that; if it is off, the Cache & Memory benchmark's "much lower than usual" note is the sign to check. Collected by every Run as root and by the boot unit; `status.txt` says which steps worked | the folder `boot-check/` | Boot Check |
 | (4.2) The NVMe *Identify Controller* data of each NVMe drive, from the read-only `nvme id-ctrl` command (needs `nvme-cli`). SRS uses only one number from it, **HMPRE**: whether the drive borrows some of the PC's RAM. The file also holds the drive's serial number: SRS reads only the `hmpre` line and never shows the file | `nvme-idctrl-<dev>.txt` | Storage Benchmark: the SLC cache size test's **Drive memory (DRAM)** line |
 
 How the AMD memory controller is read: the `ryzen_smu` driver has a file (`smn`) where a program
@@ -558,12 +561,12 @@ The window follows your desktop's light or dark theme (see **Options -> Theme** 
 ### 6.1 The pages and the items on them
 
 Every page groups the items of one topic. "Item" is SRS's word for one table of information, such
-as **Sensor status** or **SMART drives**; there are 571 of them.
+as **Sensor status** or **SMART drives**; there are 573 of them.
 
 | Page | What it covers | Tabs |
 |---|---|---|
 | **Overview** | Is the PC healthy, and its key facts | - |
-| **Processor** | The CPU: model, cores and threads, clocks, features, caches | CPU Summary, Processors, CPU Clocks, CPUID Features, Cache Levels, CPUID, Microcode, Speculation Control |
+| **Processor** | The CPU: model, cores and threads, clocks, features, caches | CPU Summary, Processors, X3D V-Cache, Where Interrupts Land, CPU Clocks, CPUID Features, Cache Levels, CPUID, Microcode, Speculation Control |
 | **Memory** | RAM: installed, in use, the sticks and their timings | Memory, DIMMs, SPD (DIMMs), Memory timings, DIMM status/temperatures, Physical memory map, NUMA |
 | **Motherboard & BIOS** | The board and its firmware | Machine, Hardware summary, Firmware, BIOS / SMBIOS tables, UEFI information, ACPI tables, TPM device |
 | **Graphics & Audio** | Graphics cards, monitors, sound | Graphics, GPU information, GPU clock speeds, GPU temperatures, Monitors, OpenCL, Audio devices |
@@ -572,7 +575,7 @@ as **Sensor status** or **SMART drives**; there are 571 of them.
 | **Sensors** | Temperatures, fans, voltages, power | Sensor status, Hardware status, Cooling status (fans), Power status |
 | **Power & Cost** | How much power the PC uses, what it costs, history (estimates; see [6.11](#611-power--cost)) | Now, History, Sessions, Price, Setup, Alarms, Sources |
 | **USB & PCI devices** | Every device in or plugged into the PC | ALL Devices, PCI bus, USB bus, USB tree, HID bus, Thunderbolt, IR Blaster ([6.15](#615-ir-blaster)) |
-| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
+| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)), Boot Check (4.3, [6.19](#619-boot-check-what-changed-since-my-good-settings-43)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
 | **Benchmarks & Stress** | Measure or load the CPU, memory, drives, network and GPU | CPU Benchmarks, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency, Benchmark History (the last results) |
 | **Tools** | Look-ups, reports and SRS's own items; buttons for The Big Top ([6.13](#613-the-big-top-live-pc-and-gpu-activity)), Device ID Lookup, Find and more | About SRS, Help |
 
@@ -621,6 +624,7 @@ The Overview starts with a line about the PC (board, Linux distribution, time si
 | **Memory in use** | Memory used by programs (cache does not count) | below 90 % / 90-94 % / 95 % and up |
 | **Sensor alarms** | Alarm flags of the hardware monitor chips | none / any flag set / - |
 | **CPU throttling** | Thermal throttling counters (shown only on CPUs that count them, such as Intel) | never / slowed down at least once / - |
+| **Boot Check** (4.3) | This start-up's stored Boot Check snapshot against your good settings, and how the last start-up ended ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)); shown only once this start-up is stored and good settings are marked, or when the last start-up did not end normally | no changes / settings changed since your good settings / the last start-up did not end normally |
 
 **Where the limits come from.** Each sensor's own limit wherever it publishes one:
 
@@ -1844,8 +1848,8 @@ counts as not sandboxed.
 
 **What is limited in a sandbox:** see [3.7 Flatpak](#37-any-distribution---flatpak) and
 [3.8 Snap](#38-ubuntu-and-others---snap). Inside one, **Run as root** explains why it cannot work,
-the badge reads **Limited (sandbox)**, and **Refresh root data at boot** and **Start with the
-desktop** are greyed out. **SRS Burner changes nothing** inside a sandbox: its tab shows the card's
+the badge reads **Limited (sandbox)**, and **Refresh root data at boot**, **Start with the
+desktop** and **Check each boot and tell me what changed** are greyed out. **SRS Burner changes nothing** inside a sandbox: its tab shows the card's
 values and the line *GPU service: out of reach inside the Flatpak sandbox*; Try a setting and Find a
 safe undervolt say *Nothing can be changed now: SRS runs inside the Flatpak sandbox ...* and their
 buttons stay greyed. If you have not accepted the GPU tuning agreement (a Flatpak keeps its own
@@ -2038,6 +2042,119 @@ without it the rows say *Not known*.
 
 [Section Reference](SECTIONS/linux-os.md#reset-history).
 
+### 6.19 Boot Check: what changed since my good settings? (4.3)
+
+**In plain words.** A BIOS update, a CMOS reset or a failed memory training can quietly put your settings back to
+factory: the memory runs slower, the Curve Optimizer is gone, the GPU's power limit is back to default. Boot Check
+remembers the settings you mark as good and, after each start-up, tells you what is different, and how the last start-up
+ended (a clean restart, or a shutdown that did not finish). It only reads: it never changes a setting.
+
+**Where to find it.** Operating system page -> **All N items** -> **Boot Check**, or type "boot check" into the search
+box (Ctrl+F). The notification's **Open Boot Check** button opens the same tab (`srs-gui --gui-open=bootcheck`). The tab
+opens on its **Boot Check** page; its **Report** page is the item as text (what Copy and Save Report give). From a
+terminal: `sysreport-search boot-check` ([CLI reference](CLI-REFERENCE.md#boot-check---boot-check-43)).
+
+**How to start.**
+
+1. Set up your PC the way you like it (BIOS, CO, GPU tuning) and check it is stable.
+2. Open the Boot Check page and press **Mark as my good settings?** (from a terminal: `sysreport-search boot-check
+   --accept`). This marks this start-up's settings as your good settings.
+3. From then on, the page (or `sysreport-search boot-check`) lists what changed. With the Options switch *Check each
+   boot and tell me what changed* on, the check runs at each login and shows one desktop notification when something
+   changed.
+
+**The login check (Options -> Check each boot and tell me what changed).** Ticked, SRS writes
+`~/.config/autostart/srs-boot-check.desktop`. When you log in, your desktop runs `sysreport-search boot-check --notify`
+from it (in the AppImage: the AppImage file with `sysreport-search boot-check --notify`). GNOME waits about 20 seconds
+first; KDE Plasma starts it at once. Either way the check waits until the session has settled. The entry is hidden from
+the application menus. Untick the option to remove the file. When it is on:
+
+- While you have never set the option (a new install, or the first start of SRS 4.3 after an update), SRS turns it on by
+  itself the first time it starts with **Refresh root data at boot** on, or when you turn that on. Without the boot unit it
+  stays off until you tick it.
+- Once it is on or off, your choice is kept (`Boot Check At Login` in `~/.config/srs/SRSDEF.ini`). SRS never turns it on
+  again by itself, even if you delete the file by hand.
+- Inside a Flatpak or Snap sandbox it is greyed out with "(needs a session with root data)": SRS cannot collect srs-root's
+  data from there.
+
+<!-- Task 23: a screenshot of the Boot Check page goes here (docs/images/bootcheck-page.png, made-up start-ups, OCR-checked
+     for the host name before it is committed). -->
+
+**The page.** From the top:
+
+- A line in orange when **Refresh root data at boot** is off: "Refresh root data at boot is off: BIOS, memory timings
+  and the last start-up's ending need it". Turn it on in Options (one password prompt), or use Menu -> Run as root after
+  each start-up.
+- **Boot settings**, **Login settings** and **Good settings**: when each was read or marked, or "not read yet".
+- **How the last start-up ended**: one sentence, green for a normal end and red for one that was not. **The last
+  warnings it logged** opens to show that start-up's last warning lines.
+- **Changed since your good settings**: a table with the columns *Setting*, *Good settings*, *This start-up* and *Keep*.
+  **Keep** on a row adds just that change to your good settings (the other rows stay). "Nothing changed since your good
+  settings." when there is nothing to show.
+- **These are my good settings** marks everything this start-up has as good (with no good settings yet the button reads
+  **Mark as my good settings?**). If nothing of this start-up has been read yet, it says so and marks nothing; try again
+  in a minute. If srs-root's data for this start-up arrived after the page was read, the button picks it up when you
+  press it, so the BIOS and memory settings are marked too. If it is still not there, the page says so: press the button
+  again once it is there.
+- **Show older boots...** lists the stored start-ups by number and date (up to 30); pick one to see what changed against
+  the start-up before it, and how that one ended.
+- **Read again** reads this start-up again now. Opening the page or reading again stores nothing and never counts as
+  being told: only the two buttons that mark settings as good store this start-up first, as `--accept` does.
+- Two options for the login notification: **Also tell me after a normal shutdown** and **Also tell me about kernel and
+  boot-option changes** (both off by default; saved in `~/.config/srs/boot-check.conf` when you click them).
+- **Changed since the previous start-up** and, folded away, **This start-up's settings** (everything read).
+
+Reading can take up to a minute when srs-root's boot data is not there (SRS then reads the system journal itself); the
+buttons are greyed until it is done.
+
+**On the Overview.** *Is my PC OK?* gets a **Boot Check** line once this start-up is stored and your good settings are
+marked: "No changes" or "N settings changed since your good settings", followed by "the last start-up ended normally" or
+"the last start-up did not end normally". Without good settings the line appears only when the last start-up did not end
+normally. It uses only what is stored, so it adds no work to the Overview's refresh.
+
+For the BIOS, memory and ending items Boot Check needs srs-root's data from this start-up: Options -> *Refresh root data at
+boot* (the boot unit), or Menu -> Run as root once after each start-up. Without it those rows say "not read yet for this
+start-up".
+
+**What you see.**
+
+- When this start-up's settings were read (at start-up by srs-root, after login) and when you marked your good settings.
+- **How the last start-up ended**, in one sentence, with the last warnings that start-up logged.
+- **Changed since your good settings**: each change with its old value, such as "GPU 1 power limit 304 W, was 374 W
+  (setting)". Settings, identity (BIOS, board, CPU, memory modules, VBIOS), measured (the base clock, with a small
+  tolerance) and software (kernel, kernel command line, microcode, scheduler, Mesa, amdgpu firmware, and from 4.3 the X3D cache preference switch on PCs whose kernel has it; other PCs have no such item).
+- **Changed since the previous start-up**: the same against the start-up before.
+- **This start-up's settings**: everything read, and for what cannot be read, why ("not readable here (no srs-burnerd)"
+  for the Curve Optimizer without SRS's GPU service, "card asleep" for a GPU that is sleeping; SRS does not wake it).
+  Memory interleaving is always "not readable here": on these CPUs it can only be read by writing to the chip, and SRS
+  never does that. If it is off, the Cache & Memory benchmark's "much lower than usual" note is the sign to check.
+
+**The notification.** At most one per login, and each change is told only once. The title is *Settings changed since your
+good settings* (or *The last start-up did not end normally*), the text names the changes, settings first: "Changed since
+your good settings: memory interleaving OFF (was ON), Curve Optimizer core 3 +5 (was -15). BIOS 1817 re-flashed (same
+version, new date)." At most six are named, then "and N more". Its buttons are **Open Boot Check** and **Keep this
+change** (adds those changes to your good settings). Software changes and normal shutdowns are not told unless you turn
+that on. If the notification cannot be shown (no notification service), nothing is recorded and the next login tries
+again. When srs-root's boot data arrives after the login check (the boot unit is still busy), a small helper waits for it
+at idle priority, for up to 15 minutes, and tells only what that adds.
+
+**Keeping a change.** If a change is on purpose (a new BIOS, a new GPU limit), keep it: **Keep** on its row, or
+`sysreport-search boot-check --keep bios.version,bios.date` keeps just those; **These are my good settings** (`--accept`)
+keeps everything. The keys are listed in the CLI reference.
+
+**Privacy.** The page masks identifiers (such as the disk UUID in the kernel command line) like a saved report; boot IDs
+are never shown. Everything stays on your PC: `~/.cache/srs/boot-check` (the last 30 start-ups) and
+`~/.local/share/srs/boot-check` (your good settings).
+
+**Words used here.**
+
+- **Good settings** - the settings you marked as right for this PC; changes are measured against them.
+- **Curve Optimizer (CO)** - per-core voltage offsets for AMD Ryzen CPUs, set in the BIOS.
+- **Identity** - what the PC is (BIOS version and date, board, CPU, memory modules, GPU VBIOS), as opposed to how it is
+  set.
+
+[Section Reference](SECTIONS/linux-os.md#boot-check).
+
 ## 7. The panels and their buttons
 
 In the classic view ([6.6](#66-classic-view-the-siv-style-windows)), and from **Open in window** on
@@ -2122,6 +2239,27 @@ Buttons: Linux, Processors, **Features** (CPU feature flags), **Hypervisor** (vi
 **Groups** (CPU groups / scheduling), **CPU-0, CPU-1, CPU-4, CPU-8** (one CPU's full details),
 **Cache-0 ... Cache-3** (cache levels), **CPU Stress** and **CPU Burnin** (both open Stress & Burnin), **Benchmark**.
 Reference: [processors.md](SECTIONS/processors.md).
+
+**X3D V-Cache** (4.3, item `x3d`; a tab of the Processor page, after Processors): on AMD X3D chips, how many CCDs there
+are, the L3 and cores of each, which CCD has the 3D V-Cache, and the kernel's cache preference switch (`amd_x3d_mode`:
+`cache` = the scheduler prefers the V-Cache CCD, `frequency` = it prefers the faster CCD). On a one-CCD chip (7800X3D,
+9800X3D) it says the switch has no effect; on a two-CCD chip with preferred cores off it tells you to set CPPC Dynamic
+Preferred Cores to Driver in the BIOS. Read-only: SRS never changes the switch. Other CPUs get one grey line, "This CPU
+has no 3D V-Cache."; once **Options -> Check now** (or **Check daily**) has run, the tab is left out as having nothing
+to show, and until then it shows that one line. Boot Check records the switch where it exists
+("X3D cache preference switch", a software setting). Two-CCD chips are untested on the author's PC; reports are welcome.
+
+**Where interrupts land** (4.3, item `irqmap`; the next tab): for every device interrupt (graphics card, NVMe drive,
+USB, network, audio), the cores it may run on, the cores the kernel sends it to now, how many it has had and which core
+handled most of them. NVMe and network queues are shown as one row per device. The first line says whether irqbalance
+is running. The 10 busiest are listed; tick **Show all** on the tab for the rest (on the command line:
+`-save=[irqmap:all]`). Read-only: SRS never moves an interrupt or changes irqbalance.
+
+**amd-pstate extras** (4.3, in **CPU Table**, item `cpu`): **Dynamic EPP (amd-pstate)** - on or off; when on, the
+amd-pstate driver picks the energy/performance preference by itself. **Floor frequency (amd-pstate)** - the floor clock
+amd-pstate reports for each core, as one line when every core has the same value, otherwise per core. Both are shown
+only when the kernel offers them (they are new kernel features, not yet in a released kernel); otherwise nothing is
+shown. Tested on made-up /sys trees only; reports welcome.
 
 ### 7.6 Volumes
 
@@ -2644,6 +2782,20 @@ mode, about how long it takes and how many CPU threads are busy; for the modes t
 threads at once - `ac`, `pc`, `lc` - **No** is the default answer), **Stop** (2.5: at the next CPU or
 set of CPUs; the CPUs measured so far are shown, marked stopped). Command line:
 `sysreport-search bench ac` (asks first; `--yes` starts at once).
+
+**Run on** (4.3; only on AMD CPUs with two CCDs, such as a Ryzen 9 7950X3D, 9950X3D or 9950X): **whole CPU**
+(the default) or **CCD 0** / **CCD 1** - the group of cores that shares one L3 cache; on X3D chips the CCD with the
+stacked cache is marked "(V-Cache)", so you can compare the cache-rich CCD with the faster one. On one CCD the benchmark
+runs only on that CCD's CPU threads (at most that many threads), and each of its threads is kept on one of them while it
+runs; nothing else on the PC is moved or changed. The result says "Ran on: CCD 0 (V-Cache)", and Benchmark History
+records `ccd=0` at the end of the settings. A CCD run is compared (vs last, vs best) only with earlier runs on the
+same CCD - never with a whole-CPU run or the other CCD. On one CCD the question before the run counts that CCD's CPU threads ("on 8 CPU threads of CCD 1"). The page remembers the choice (SRSDEF.ini "Benchmark Run On"). On a CPU
+with one CCD (for example a Ryzen 7 7800X3D), on Threadripper and EPYC, and on Intel or Arm CPUs the choice is not shown,
+and the benchmark always runs on the whole CPU. If the chosen CCD cannot be used when you press Run (SRS may not use its
+CPU threads: `taskset` or a cgroup keeps it off them), nothing starts and the status line says why ("Not started: ...").
+Command line: `--run-on all|ccd0|ccd1` ([CLI reference](CLI-REFERENCE.md#run-on-one-ccd---run-on)). Untested on the
+author's PC (one CCD; tested on made-up two-CCD CPUs): reports are welcome.
+
 The modes, as in SIV:
 
 | Mode | What runs |
@@ -3005,6 +3157,14 @@ page shows it, newest first. Compare only lines with the same settings and the s
 package built for any x86-64 CPU (`-march=x86-64 -O2`) can score well below a build made for your
 own CPU (`-march=native -O3`) - for example SRS Pi 1 million digits 3.1 s vs 2.1 s on a 7800X3D.
 
+**Colours on the page (4.3).** When a run ends, its page shows the result in colour: the **Compared with
+earlier runs** title in teal; a **vs last** or **vs best** cell in green when this run is better, red when it
+is worse, and grey when the difference is within normal variation (marked `~`) or there is nothing to compare
+with (`-`); the notes about a busy PC, changed settings, run conditions or a RAM speed much lower than your
+usual in orange. The saved file (`~/.cache/srs/bench-NAME.txt`) is plain text, so a page you open later, a
+result from a command-line run, and the GPU Compute comparison and GPU Burnin results show it in black. The
+words say the same either way.
+
 **CPU Benchmark and CPU IPI Delay (4.2.2).** Both used to leave nothing in the history. A CPU Benchmark run
 now adds one line per run (the test is named after the mode, such as `benchmark-ac`; the settings are the mode,
 the seconds and the number of CPUs measured), with the totals and the slowest and fastest CPU, for example
@@ -3026,6 +3186,19 @@ Controls: **Threads** (default all; the bandwidth results need all of them), **S
 (up to 60, default 1), **Run** (asks first: every thread and the memory bus are busy for about 20 seconds),
 **Stop**. The status line names the value being measured. A stopped run shows the values it
 finished and says so. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+
+**Run on** (4.3; only on AMD CPUs with two CCDs, such as a Ryzen 9 7950X3D, 9950X3D or 9950X): **whole CPU**
+(the default) or **CCD 0** / **CCD 1** - the group of cores that shares one L3 cache; on X3D chips the CCD with the
+stacked cache is marked "(V-Cache)", so you can compare the cache-rich CCD with the faster one. On one CCD the benchmark
+runs only on that CCD's CPU threads (at most that many threads), and each of its threads is kept on one of them while it
+runs; nothing else on the PC is moved or changed. The result says "Ran on: CCD 0 (V-Cache)", and Benchmark History
+records `ccd=0` at the end of the settings. A CCD run is compared (vs last, vs best, "your usual" RAM speed) only with earlier runs on the
+same CCD - never with a whole-CPU run or the other CCD. Cache & Memory sizes its cache tests by that CCD's own caches (on a 9950X3D: 96 MB of L3 on CCD 0, 32 MB on CCD 1), and **Threads** is cut to the CCD's CPU threads. The page remembers the choice (SRSDEF.ini "Cache Memory Run On"). On a CPU
+with one CCD (for example a Ryzen 7 7800X3D), on Threadripper and EPYC, and on Intel or Arm CPUs the choice is not shown,
+and the benchmark always runs on the whole CPU. If the chosen CCD cannot be used when you press Run (SRS may not use its
+CPU threads: `taskset` or a cgroup keeps it off them), nothing starts and the status line says why ("Not started: ...").
+Command line: `--run-on all|ccd0|ccd1` ([CLI reference](CLI-REFERENCE.md#run-on-one-ccd---run-on)). Untested on the
+author's PC (one CCD; tested on made-up two-CCD CPUs): reports are welcome.
 
 Close other programs first and **never run another benchmark at the same time** (SRS lets only one
 run; it cannot stop other programs). The base clock is measured, so boards with a raised reference
@@ -7207,6 +7380,13 @@ or `srs-gui --gui-open=cputune`. Opening it changes nothing. One window at a tim
 this section; **Copy report** copies the CPU monitor and the machine-check report as text, masked by **Options > Redact** like every other copy.
 The window reads once a second while it is shown, and nothing while it is hidden or closed.
 
+**AMD's overclocking interface (4.3).** Under the tabs, one plain grey line when the board has AMD's overclocking
+interface (AOD, a WMI device of the BIOS): "AMD's overclocking interface is present on this board; Linux has no driver
+for it yet (one was proposed upstream in October 2026). When it arrives, SRS can show settings that apply at the next
+start-up." Once a driver exists it reads "AMD's overclocking interface: driver <name> loaded: N settings readable". On
+a board without the interface nothing is shown. It is read once when the window opens, in the background; SRS only
+looks (the settings are listed by name, never opened) and changes nothing.
+
 **How far this has been checked (4.0).** The reads were checked on one real PC (reads only): MSRs on all 16 threads, the memory
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read and unloaded again).
 On 2026-12-07 the author's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
@@ -7657,6 +7837,7 @@ saved in `~/.config/srs/SRSDEF.ini` and apply at once to every open window.
 | **Start hidden in tray** | Start with no window, just the tray icon. | off |
 | **Start with the desktop (autostart)** | Writes `~/.config/autostart/srs-gui.desktop`, which runs `srs-gui --gui-tray` at login. Untick to remove it. | off |
 | **Refresh root data at boot** | See [5.3](#53-refresh-root-data-at-boot). | off |
+| **Check each boot and tell me what changed** (4.3) | Boot Check's login check: writes `~/.config/autostart/srs-boot-check.desktop`, which runs `sysreport-search boot-check --notify` at login and shows at most one notification when something changed since your good settings or the last start-up did not end normally. Untick to remove it. Greyed out inside a Flatpak or Snap sandbox ("needs a session with root data"). Stored as `Boot Check At Login`. See [6.19](#619-boot-check-what-changed-since-my-good-settings-43). | on once **Refresh root data at boot** is on (until you set it yourself); otherwise off |
 | **Redact identifiers in saved reports and copied text** | Save Report / Save All Items, the **Copy** button and right-click **Copy** / Ctrl+C mask serial numbers, UUIDs, MAC addresses (vendor half kept), boot / machine IDs and the host name - see [17](#17-privacy-before-you-share-a-report). The panels still show everything. On by default since 3.0 (also when an older SRS saved your settings with it off); untick it to save or copy everything. | on |
 | **Start in classic view** | Start SRS in the SIV-style main window instead of the window with the sidebar ([6.6](#66-classic-view-the-siv-style-windows)). | off |
 | **Sortable tables in the main window** | Click a column heading to sort a table ([6.8](#68-sortable-tables)). Off: tables are plain text as in 2.0. | on |
@@ -7848,7 +8029,7 @@ In the classic view:
 - **Menu -> Save Report...** (or **Ctrl+S**) saves SIV's default set of items as text.
   Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
   (the default since 3.0), `srs-<hostname>.txt` when you untick it.
-- **Menu -> Save All Items...** saves every one of the 571 items. Default name: `srs-report-all.txt`
+- **Menu -> Save All Items...** saves every one of the 573 items. Default name: `srs-report-all.txt`
   (`srs-<hostname>-all.txt` with Redact off). Since 3.1 every item includes **Problems and errors** (`[problems]`): this start-up's warnings and errors from the kernel log and the journal, with their explanations. Redacted like the rest (the default), and in this item also IP addresses and your user name.
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
@@ -7929,6 +8110,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 |---|---|
 | `~/.config/srs/SRSDEF.ini` | Settings (SRS's version of SIV's SIVDEF file). See below. |
 | `~/.config/autostart/srs-gui.desktop` | Only if "Start with the desktop" is on. |
+| `~/.config/autostart/srs-boot-check.desktop` | Only if "Check each boot and tell me what changed" is on (4.3): runs Boot Check's login check ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)). |
 | `~/.config/autostart/*.desktop` with `X-SRS-Added` / `X-SRS-Override` | Startup entries you added in Startup Apps (or with the old Startup manager), and your per-user copies that turn a system entry off (same name as the system file) ([6.14.4](#6144-startup-apps)). |
 | `~/.config/srs/startup-backup/` | Only if you used SRS 2.2-2.4: what the old Startup manager moved out of the way or changed (`NAME.desktop.YYYYMMDD-HHMMSS`, `NAME.desktop.orig`). Startup Apps' **Restore Removed...** lists these and brings them back as copies; nothing there is deleted. |
 | `~/.local/share/srs/autostart-removed/` | Entries removed in **Startup Apps** ([6.14.4](#6144-startup-apps)); **Restore Removed...** brings them back. Up to 2.7 they were in `~/.config/autostart/.srs-trash/`; SRS 3.0 moves them here the first time Startup Apps lists or changes them, and removes the old folder when it is empty. |
@@ -8089,7 +8271,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 
 ## 16. Known limits and differences from SIV
 
-- **Two views, same data.** The main window and the classic view show the same 571 items with the
+- **Two views, same data.** The main window and the classic view show the same 573 items with the
   same text. The classic panels' extra buttons (for example Features, ARP, PnP Dev) are items in
   their own right: in the main window find them under **All N items** on the page, or with the
   search box. **Open in window** shows any tab as the classic panel with its button row.

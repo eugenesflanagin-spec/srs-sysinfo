@@ -54,6 +54,9 @@ for SRS Burner's expert page Exact clock floor / ceiling),
 and
 .I esrt.txt
 (UEFI System Table pointers and ESRT entries).
+4.3: every collection (the boot unit and Run as root) also writes the folder
+.I boot\-check/
+for SRS's Boot Check (see FILES): read only; the previous start-up's journal lines, never its full log.
 Two opt-ins, set in srs-gui's Options and read from
 .IR ~/.config/srs/SRSDEF.ini :
 .B Read DIMM PMIC=1
@@ -171,6 +174,40 @@ another srs-root did not finish within 3 minutes; nothing was collected this tim
 .TP
 .B 5
 the data was collected but could not be put into the cache; the earlier data is unchanged.
+.SH FILES
+.TP
+.I ~/.cache/srs/root/
+the collected data (mode 700), put in place by a process running as the user.
+.TP
+.I ~/.cache/srs/root/boot\-check/
+(4.3) Boot Check: read only; the previous start-up's journal lines, never its full log.
+.I boot.txt
+(this start-up's ID without dashes and the collection time; written last),
+.I list.txt
+(\fBjournalctl \-\-list\-boots\fR),
+.IR prev\-markers.json ,
+.IR prev\-kernel.json ,
+.IR prev\-tail.json ,
+.I prev\-logind.json
+and
+.I prev\-ras.json
+(the previous start-up's shutdown-initiated, journal-stopped, journal-started and unit start / stop / failure lines (the newest 2000), kernel lines, warnings, logind and rasdaemon lines, each a fixed
+\fBjournalctl \-b \-1 \-o json\fR query with a 20-second limit and a line cap; the whole step stops starting queries after 60 seconds,
+and each one left out says "skipped time budget" in status.txt),
+.I pstore.txt
+(the name, size and time of each crash record in /sys/fs/pstore; never their contents),
+.I habit.txt
+(for start-ups \-2 to \-6: whether a shutdown was asked for, and whether it finished: after the newest shutdown-initiated line, an unmount, a final shutdown step, or the journal-stopped line with no journal-started line after it),
+.I df.txt
+(the memory interleaving setting: always "not-read", because the register can only be reached with a write to the chip, which srs-root never does) and
+.I status.txt
+(one line per step: ok, failed with its exit status, or skipped and why).
+.TP
+.I /run/srs\-root.XXXXXX
+the folder only root can enter, where a collection is made; removed on every exit.
+.TP
+.I /run/srs\-root.lock
+one srs-root at a time.
 .SH COPYRIGHT
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL\-3.0\-or\-later).
 SRS comes without any warranty.

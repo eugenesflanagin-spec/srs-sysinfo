@@ -19,6 +19,7 @@
 #include "power_src.h"
 #include "power_rates.h"
 #include "perf_autostart.h"   /* srs_spawn_bounded */
+#include "srs_notify.h"      /* 4.3: srs_notify_post */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -565,18 +566,11 @@ static void rec_end(void)
 }
 
 /* desktop notification over D-Bus (org.freedesktop.Notifications): no extra library */
+/* 4.3: the Notify call moved to srs_notify.c (the same arguments: app SRS, icon srs, hint desktop-entry=srs-gui, no actions,
+   the desktop's own expiry; sent without waiting for the answer, as before), shared with Boot Check's notification */
 static void notify_desktop(const char *title, const char *body)
 {
-    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-    GVariantBuilder acts, hints;
-    if (!c) return;
-    g_variant_builder_init(&acts, G_VARIANT_TYPE("as"));
-    g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("srs-gui"));
-    g_dbus_connection_call(c, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                           "Notify", g_variant_new("(susssasa{sv}i)", "SRS", 0u, "srs", title, body, &acts, &hints, -1),
-                           NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL, NULL);
-    g_object_unref(c);
+    srs_notify_post(title, body);
 }
 
 static double ring_avg(double secs)

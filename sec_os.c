@@ -14,6 +14,9 @@
 #include "sec.h"
 #include "explain.h"
 #include "reset_hist.h"   /* 4.2.1: Reset history */
+#include "bootcheck.h"    /* 4.3: Boot Check */
+#include "bootcheck_share.h"   /* 4.3: its reading shared with the command line and srs-gui's page */
+#include "pcie_pm.h"      /* 4.3: the PCIe power-saving summary line (idea from archmode, idea only) */
 
 #include <ctype.h>
 #include <gnu/libc-version.h>
@@ -2901,7 +2904,14 @@ static void s_power_policy(srs_out *o)
     so_par(o);
     so_b(o, C_VALUE, "Platform");
     so_par(o);
-    for (i = 0; i < (int)(sizeof f / sizeof *f); i++) if (rd_str(f[i].p, b, sizeof b)) so_kv(o, f[i].l, C_PURPLE, b);
+    for (i = 0; i < (int)(sizeof f / sizeof *f); i++) {
+        if (rd_str(f[i].p, b, sizeof b)) so_kv(o, f[i].l, C_PURPLE, b);
+        if (!strcmp(f[i].l, "PCIe ASPM policy")) {   /* 4.3: one summary line right after the ASPM row; nothing when unreadable or no PCI devices */
+            pcie_pm pm;
+            char pl[512];
+            if (pcie_pm_read(&pm) > 0) { pcie_pm_line(&pm, pl, sizeof pl); if (pl[0]) so_note(o, pl); }
+        }
+    }
     so_par(o);
     so_b(o, C_VALUE, "Power supplies  (/sys/class/power_supply)");
     so_par(o);
@@ -3479,9 +3489,42 @@ static void s_resets(srs_out *o)
     free(r);
 }
 
-/* 4.3: Boot Check - what changed since the good settings, and how the last start-up ended. Task 1 (the shared scaffold): a
-   placeholder; stream A's Task 8 writes the item */
-static void s_bootcheck(srs_out *o) { so_t(o, C_GRAY, "Boot Check is being built."); so_par(o); }
+/* 4.3: Boot Check - what changed since the good settings, and how the last start-up ended (bootcheck_render.c's page). The item
+   only shows: it stores nothing and tells nothing (that is `sysreport-search boot-check` and the login step), never waits for the
+   session to settle and never reads the journal itself (about a minute): this start-up's stored snapshot when there is one, and
+   for the parts not stored yet what can be read now (srs-root's boot data, the user's settings), shown but not stored. It makes
+   no folder either: the readers (bc_snap_for_boot, bc_good, bc_prev) treat a missing folder as nothing stored, so a report
+   run as root with the user's HOME leaves nothing root-owned behind. */
+static void s_bootcheck(srs_out *o)
+{
+    char id[33], rc[1100];
+    bc_snap *now = calloc(1, sizeof *now), *good = calloc(1, sizeof *good), *prev = calloc(1, sizeof *prev);
+    bc_opts op;
+    int busy = 0;
+    if (!now || !good || !prev) { so_err(o, "Boot Check: out of memory"); goto out; }
+    if (bc_boot_id(id)) { so_head(o, "Boot Check - what changed since your good settings"); so_err(o, "This start-up's ID could not be read."); goto out; }
+    bc_root_cache(rc, sizeof rc);   /* srs-root's hand-over folder */
+    if (!rc[0]) snprintf(rc, sizeof rc, "/nonexistent");
+    bc_opts_load(&op);
+    /* never the journal here (live_end 0: srs-root's boot data only), and never waiting: srs-gui's Boot Check page may be
+       reading in its worker at this moment; then only what is stored is shown */
+    if (bc_read_now(now, id, rc, 0, 0)) {
+        busy = 1;
+        memset(now, 0, sizeof *now);
+        now->format = BC_FORMAT;
+        snprintf(now->boot_id, sizeof now->boot_id, "%s", id);
+    }
+    bc_view(now);   /* shown, not stored: the parts bits stay as stored */
+    {
+        int hg = bc_good(good) == 0, hp = bc_prev(now, prev) == 0;
+        bc_render(o, now, hg ? good : NULL, hp ? prev : NULL, &op);
+    }
+    if (busy) so_note(o, "The Boot Check page is reading this start-up just now: only what is stored is shown here. Refresh in a moment.");
+    else if (!(now->parts & BC_PART_USER) || !(now->parts & BC_PART_END))
+        so_note(o, "Not everything of this start-up is stored yet: sysreport-search boot-check reads and stores it (and reads the journal when srs-root's boot data is not there).");
+out:
+    free(now); free(good); free(prev);
+}
 
 const srs_item sec_os[] = {
     { "acs-srv", "windows", "ASUS control service", B_ABSENT, 0, "systemctl list-units (no such service)", s_acs_srv, 0, "os" },
@@ -3525,7 +3568,7 @@ const srs_item sec_os[] = {
     { "plm-srv", "windows", "ProLiant monitor service", B_ABSENT, 0, "n/a (HP ProLiant)", NULL, 0, "os" },
     { "policies", "windows", "Windows policies", B_WINONLY, 0, "none; nearest /etc/polkit-1/rules.d", s_policies, 0, "os" },
     { "pools", "windows", "Memory pools", B_LINUX, 0, "/proc/meminfo; /proc/vmstat", s_pools, 1000, "os" },
-    { "power-policy", "windows", "Power policy", B_LINUX, 0, "cpupower frequency-info; /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference; powerprofilesctl", s_power_policy, 0, "os" },
+    { "power-policy", "windows", "Power policy", B_LINUX, 0, "cpupower frequency-info; /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference; powerprofilesctl; /sys/bus/pci/devices/*/power/control and link/*aspm (PCIe power saving)", s_power_policy, 0, "os" },
     { "power-scheme", "windows", "Power scheme", B_LINUX, 0, "powerprofilesctl; tuned-adm active", s_power_scheme, 0, "os" },
     { "priv", "windows", "Privileges", B_LINUX, 0, "/proc/self/status; capsh --print", s_priv, 0, "os" },
     { "problems", "windows", "Problems and errors", B_LINUX, 0, "/dev/kmsg (read only), else srs-root's dmesg.txt; journalctl -o json --priority=warning (read only); the explanation list data/explain", s_problems, 0, "os" },
@@ -3538,7 +3581,7 @@ const srs_item sec_os[] = {
     { "reg-srv", "windows", "Remote registry service", B_WINONLY, 0, "none; nearest systemctl status sshd", s_reg_srv, 0, "os" },
     { "render-format", "windows", "Text converter render format", B_WINONLY, 0, "none", NULL, 0, "os" },
     { "resets", "windows", "Reset history", B_LINUX, 0, "journalctl --list-boots; journalctl -o json (the shutdown lines); journalctl -k -b ID -o cat (the AMD reset reason, machine checks); /sys/fs/pstore, /var/lib/systemd/pstore (listed only); all read only", s_resets, 0, "os" },
-    { "bootcheck", "windows", "Boot Check", B_LINUX, 0, "srs-root's boot-check folder (boot ID, previous start-up's journal lines); /sys/class/dmi/id; /proc/cpuinfo; the PM table (ryzen_smu); srs-burnerd's cpu_co_read; amdgpu sysfs; all read only", s_bootcheck, 0, "os" },
+    { "bootcheck", "windows", "Boot Check", B_LINUX, 0, "srs-root's cached data (dmidecode, the memory controller, its boot-check folder: boot ID, the previous start-up's journal lines); /proc/cpuinfo, /proc/cmdline; the modules' SPD (spd5118); the PM table (ryzen_smu); srs-burnerd's cpu_co_read; amdgpu sysfs; Boot Check's stored start-ups and good settings (~/.cache/srs/boot-check, ~/.local/share/srs/boot-check); all read only", s_bootcheck, 0, "os" },
     { "rst-srv", "windows", "Intel RST service", B_ABSENT, 0, "n/a (Intel RST)", s_rst_srv, 0, "os" },
     { "scheduling", "windows", "Scheduling", B_LINUX, 0, "/proc/sys/kernel/sched_autogroup_enabled; /sys/kernel/sched_ext; chrt", s_scheduling, 0, "os" },
     { "services-drv", "windows", "Driver services", B_LINUX, 0, "/proc/modules; /sys/module", s_services_drv, 0, "os" },

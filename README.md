@@ -40,7 +40,7 @@ as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
 SRS adds 31 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, the CO Search, the Memory Test, the CPU Monitor, Machine Checks, UMC Registers, the MSR Viewer, EC Registers (live), Find,
-ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **571** in all.
+ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **573** in all.
 
 | Program | What |
 |---|---|
