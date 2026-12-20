@@ -1,128 +1,160 @@
 processor	: 0
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 1
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 2
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 3
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 4
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 5
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 6
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 7
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 8
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 9
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 10
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 11
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 12
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 13
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 14
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 15
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 16
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 17
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 18
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 19
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 20
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 21
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 22
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 23
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 24
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 25
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 26
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 27
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 28
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 29
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 30
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 
 processor	: 31
 vendor_id	: GenuineIntel
+cpu family	: 6
 model name	: Intel(R) Core(TM) i9-14900K
 

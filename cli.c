@@ -1671,9 +1671,9 @@ static int cmd_co_search(int argc, char **argv)
 
 /* the value of --run-on -> *ccd (X3D_RUN_ALL = the whole CPU: pin nothing). 0 = good; 2 = refused, said on stderr: a word
    other than all / ccd0 / ccd1, or ccd0 / ccd1 where Run on is not offered (x3d_run_parse: AMD CPUs with exactly two CCDs).
-   "all" is good on every CPU and reads nothing. The refusal says what this CPU has: one CCD (one L3 cache - Intel's
-   one-L3 chips too), no L3 cache SRS could read, two L3 caches on a CPU that is not AMD's (or /proc/cpuinfo unread), or
-   three CCDs and more (Threadripper / EPYC). */
+   "all" is good on every CPU and reads nothing. The refusal says what this CPU has (x3d_run_why): one CCD (one L3 cache -
+   Intel's one-L3 chips too), no L3 cache SRS could read, an AMD CPU older than Ryzen 5000 (its L3 caches are not its
+   CCDs), two L3 caches on a CPU that is not AMD's (or /proc/cpuinfo unread), or three CCDs and more (Threadripper / EPYC). */
 static int cli_run_on(const char *cmd, const char *v, int *ccd)
 {
     x3d_info *x;
@@ -1687,10 +1687,14 @@ static int cli_run_on(const char *cmd, const char *v, int *ccd)
     if (!(x = calloc(1, sizeof *x))) { fprintf(stderr, "%s: out of memory\n", cmd); return 2; }
     x3d_read(x);
     if (!x3d_run_parse(v, x, &got)) { *ccd = got; free(x); return 0; }   /* the return says it, never got (all = -1) */
-    if (x->nccd == 1) fprintf(stderr, "%s: this CPU has one CCD: --run-on is for two-CCD chips\n", cmd);
-    else if (x->nccd < 1) fprintf(stderr, "%s: this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips\n", cmd);
-    else if (x->nccd == 2) fprintf(stderr, "%s: this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips\n", cmd);
-    else fprintf(stderr, "%s: this CPU has %d CCDs: --run-on is for two-CCD chips\n", cmd, x->nccd);
+    switch (x3d_run_why(x)) {
+    case X3D_RUN_ONE_CCD: fprintf(stderr, "%s: this CPU has one CCD: --run-on is for two-CCD chips\n", cmd); break;
+    case X3D_RUN_NO_L3: fprintf(stderr, "%s: this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips\n", cmd); break;
+    /* 4.3 final review F1: Zen, Zen+ and Zen 2 (cpu family 23) - their L3 caches are not their CCDs, whatever the count */
+    case X3D_RUN_OLD_AMD: fprintf(stderr, "%s: --run-on needs a Ryzen 5000 or newer AMD CPU with two CCDs: on older AMD CPUs the L3 caches are not the CCDs, so SRS cannot tell the CCDs apart\n", cmd); break;
+    case X3D_RUN_NOT_AMD: fprintf(stderr, "%s: this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips\n", cmd); break;
+    default: fprintf(stderr, "%s: this CPU has %d%s CCDs: --run-on is for two-CCD chips\n", cmd, x->nccd, x->more ? " or more" : ""); break;
+    }
     free(x);
     return 2;
 }

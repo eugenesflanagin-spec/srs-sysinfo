@@ -45,10 +45,12 @@ static const char *aod_test_root(void)
     return r;
 }
 
-/* the files every WMI device folder has (the WMI core's own): never settings */
+/* the files every WMI device folder has (the WMI core's own): never settings. driver_override is the WMI bus's own file in
+   every device folder; notify_id stands in place of object_id on an event device (4.3 final review F3) */
 static int is_wmi_core_file(const char *n)
 {
-    static const char *const core[] = { "guid", "instance_count", "expensive", "object_id", "setable", "uevent", "modalias" };
+    static const char *const core[] = { "guid", "instance_count", "expensive", "object_id", "notify_id", "setable", "uevent",
+                                        "modalias", "driver_override" };
     for (size_t i = 0; i < sizeof core / sizeof *core; i++)
         if (!strcmp(n, core[i])) return 1;
     return 0;
@@ -74,8 +76,9 @@ static void add_attr(aod_info *a, const char *name)
     int i, j;
     snprintf(cut, sizeof cut, "%s", name);
     for (i = 0; i < a->nattr && strcmp(a->attr[i], cut) <= 0; i++) {}
-    if (i >= 32) return;
+    if (i >= 32) { a->more = 1; return; }
     if (a->nattr < 32) a->nattr++;
+    else a->more = 1;                              /* the last of the 32 falls out */
     for (j = a->nattr - 1; j > i; j--) memcpy(a->attr[j], a->attr[j - 1], sizeof a->attr[0]);
     memcpy(a->attr[i], cut, sizeof cut);
 }
@@ -137,5 +140,6 @@ void aod_line(const aod_info *a, char *out, size_t n)
         snprintf(out, n, "AMD's overclocking interface is present on this board; Linux has no driver for it yet (one was "
                  "proposed upstream in October 2026). When it arrives, SRS can show settings that apply at the next start-up.");
     else
-        snprintf(out, n, "AMD's overclocking interface: driver %s loaded: %d settings readable", a->driver, a->nattr);
+        snprintf(out, n, "AMD's overclocking interface: driver %s loaded: %d%s %s readable", a->driver, a->nattr,
+                 a->more ? " or more" : "", a->nattr == 1 && !a->more ? "setting" : "settings");
 }

@@ -9,9 +9,13 @@
  * Nothing of this PC is read: every reader gets a made-up root. Build and run: make test-x3d
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* nftw (the scratch trees) */
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <limits.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
@@ -85,6 +89,67 @@ static int read_fix(const char *name, x3d_info *x)
 {
     memset(x, 0x5a, sizeof *x);          /* x3d_read_at must set every field */
     return x3d_read_at(fix(name), x);
+}
+
+/* ---- scratch trees (4.3 final review): made under $TMPDIR, never inside the source folder ---- */
+static int rm_one(const char *p, const struct stat *st, int flag, struct FTW *f) { (void)st; (void)flag; (void)f; return remove(p); }
+static void rm_tree(const char *root) { if (root && root[0] == '/' && root[1]) nftw(root, rm_one, 16, FTW_DEPTH | FTW_PHYS); }
+static void mkdirs(const char *path)   /* mkdir -p */
+{
+    char p[PATH_MAX + 400];
+    snprintf(p, sizeof p, "%s", path);
+    for (char *c = p + 1; *c; c++) if (*c == '/') { *c = 0; mkdir(p, 0755); *c = '/'; }
+    if (mkdir(p, 0755) && errno != EEXIST) { nfail++; printf("FAIL mkdirs: %s: %s\n", p, strerror(errno)); }
+}
+static void put_file(const char *dir, const char *name, const char *text)
+{
+    char p[PATH_MAX + 500];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    if (!(f = fopen(p, "w"))) { nfail++; printf("FAIL put_file: %s: %s\n", p, strerror(errno)); return; }
+    fputs(text, f);
+    fclose(f);
+}
+/* a new scratch folder; out holds PATH_MAX. Exits when it cannot be made (nothing else could be tested) */
+static const char *scratch_new(char *out, const char *tag)
+{
+    const char *t = getenv("TMPDIR");
+    snprintf(out, PATH_MAX, "%s/srs-x3d-%s-XXXXXX", t && t[0] == '/' && strlen(t) < 100 ? t : "/tmp", tag);
+    if (!mkdtemp(out)) { printf("x3d-unit: mkdtemp %s failed\n", out); exit(1); }
+    return out;
+}
+/* a copy of one fixture tree in a scratch folder (files, folders and links as they are): for a test that must add an empty
+   folder or change a file's mode - the source folder is never written (final review M7) */
+static char cp_from[PATH_MAX], cp_to[PATH_MAX];
+static int cp_one(const char *p, const struct stat *st, int flag, struct FTW *f)
+{
+    char d[PATH_MAX + 600], buf[8192];
+    (void)f;
+    snprintf(d, sizeof d, "%s%s", cp_to, p + strlen(cp_from));
+    if (flag == FTW_D) return mkdir(d, 0755) && errno != EEXIST;
+    if (flag == FTW_SL) {
+        ssize_t r = readlink(p, buf, sizeof buf - 1);
+        if (r < 0) return 1;
+        buf[r] = 0;
+        return symlink(buf, d) != 0;
+    }
+    if (flag == FTW_F) {
+        int in = open(p, O_RDONLY | O_CLOEXEC), out = open(d, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, st->st_mode & 0777);
+        ssize_t r = -1;
+        if (in >= 0 && out >= 0) while ((r = read(in, buf, sizeof buf)) > 0) if (write(out, buf, (size_t)r) != r) { r = -1; break; }
+        if (in >= 0) close(in);
+        if (out >= 0) close(out);
+        return r != 0;
+    }
+    return 1;
+}
+static const char *scratch_copy(const char *src, char *out, const char *tag)
+{
+    scratch_new(out, tag);
+    snprintf(cp_from, sizeof cp_from, "%s", src);
+    snprintf(cp_to, sizeof cp_to, "%s", out);
+    if (nftw(src, cp_one, 16, FTW_PHYS)) { nfail++; printf("FAIL scratch_copy: %s -> %s\n", src, out); }
+    return out;
 }
 
 static void t_x3d_1ccd_7800x3d(void)
@@ -506,6 +571,176 @@ static void t_run_only_two_ccd_amd(void)   /* fix round 1: offered only with exa
     setenv("SRS_TEST_SYSFS_ROOT", fix("2ccd-9950"), 1);
     CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 3);
     c = 7; CHECK_INT(x3d_run_parse("ccd1", &x, &c), 0); CHECK_INT(c, 1);
+}
+
+/* 4.3 final review F1: the L3 caches are the CCDs only from Zen 3 on (cpu family 25). Zen, Zen+ and Zen 2 (family 23) have
+   two L3 caches per CCD: no Run on there, whatever the L3 count */
+static void t_run_needs_zen3(void)
+{
+    x3d_info x;
+    int ccd[20], c;
+    char label[20][40];
+    /* a Ryzen 5 3600 shape: ONE CCD, two L3 caches - was offered "CCD 0 / CCD 1" for the two halves of its only CCD */
+    CHECK_INT(read_run("zen2-1ccd-2l3", &x), 0);
+    CHECK_INT(x.nccd, 2);
+    CHECK_INT(x.ccd[0].ncores, 3);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &x, &c), -1); CHECK_INT(c, 7);
+    c = 7; CHECK_INT(x3d_run_parse("ccd1", &x, &c), -1); CHECK_INT(c, 7);
+    c = 7; CHECK_INT(x3d_run_parse("all", &x, &c), 0); CHECK_INT(c, X3D_RUN_ALL);
+    /* a Ryzen 9 3900X shape: two CCDs, four L3 caches - not offered either */
+    CHECK_INT(read_run("zen2-2ccd-4l3", &x), 0);
+    CHECK_INT(x.nccd, 4);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &x, &c), -1); CHECK_INT(c, 7);
+    /* Strix Point shape (family 26, two L3 groups in one piece of silicon): still offered - a known limit of 4.3 */
+    CHECK_INT(read_run("strix-2l3", &x), 0);
+    CHECK_INT(x.nccd, 2);
+    CHECK_INT(x.any_vcache, 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 3);
+    CHECK_STR(label[1], "CCD 0");
+    CHECK_STR(label[2], "CCD 1");
+    /* the family-25 one-CCD chip and the family-26 two-CCD trees: as before */
+    CHECK_INT(read_run("1ccd-7800x3d", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 0);
+    CHECK_INT(read_run("2ccd-9950x3d", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 3);
+    CHECK_INT(read_run("2ccd-9950", &x), 0);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 20), 3);
+    /* why not, for the command line's sentence */
+    CHECK_INT(x3d_run_why(&x), X3D_RUN_OFFERED);
+    CHECK_INT(read_run("zen2-1ccd-2l3", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_OLD_AMD);
+    CHECK_INT(read_run("zen2-2ccd-4l3", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_OLD_AMD);
+    CHECK_INT(read_run("strix-2l3", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_OFFERED);
+    CHECK_INT(read_run("1ccd-7800x3d", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_ONE_CCD);
+    CHECK_INT(read_run("intel", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_ONE_CCD);
+    CHECK_INT(read_run("xeon-2socket", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_NOT_AMD);
+    CHECK_INT(read_run("arm-2l3-no-model-name", &x), 0); CHECK_INT(x3d_run_why(&x), X3D_RUN_NOT_AMD);
+    CHECK_INT(read_run("no-l3", &x), -1); CHECK_INT(x3d_run_why(&x), X3D_RUN_NO_L3);
+    CHECK_INT(read_run("2ccd-9950", &x), 0);
+    x.ccd[2] = x.ccd[0]; x.nccd = 3;
+    CHECK_INT(x3d_run_why(&x), X3D_RUN_MANY_CCD);
+    CHECK_INT(x3d_run_why(NULL), X3D_RUN_NO_L3);
+}
+
+/* a made-up /sys with nl3 L3 caches of two CPU threads each (one core), and an AMD /proc/cpuinfo */
+static void many_l3_tree(const char *root, int nl3, const char *size, const char *model)
+{
+    char d[PATH_MAX + 200], v[64], info[400];
+    for (int i = 0; i < nl3 * 2; i++) {
+        int id = i / 2;
+        snprintf(d, sizeof d, "%s/sys/devices/system/cpu/cpu%d/cache/index3", root, i);
+        mkdirs(d);
+        snprintf(v, sizeof v, "%d\n", id); put_file(d, "id", v);
+        snprintf(v, sizeof v, "%s\n", size); put_file(d, "size", v);
+        snprintf(v, sizeof v, "%d-%d\n", id * 2, id * 2 + 1); put_file(d, "shared_cpu_list", v);
+        snprintf(d, sizeof d, "%s/sys/devices/system/cpu/cpu%d/topology", root, i);
+        mkdirs(d);
+        snprintf(v, sizeof v, "%d\n", id); put_file(d, "core_id", v);
+    }
+    snprintf(d, sizeof d, "%s/proc", root);
+    mkdirs(d);
+    snprintf(info, sizeof info, "processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel name\t: %s\n\n", model);
+    put_file(d, "cpuinfo", info);
+}
+
+/* 4.3 final review F6: more than 16 L3 caches. 24 (two EPYC 9684X: 2 x 12 CCDs, all with V-Cache) are all read and
+   listed; 70 are more than SRS keeps (X3D_MAX_CCD 64): "64 or more", never "all 64" */
+static void t_x3d_many_l3(void)
+{
+    char root[PATH_MAX];
+    x3d_info x;
+    char *t;
+    int ccd[8], c;
+    char label[8][40];
+    scratch_new(root, "l3x24");
+    many_l3_tree(root, 24, "98304K", "AMD EPYC 9684X 96-Core Processor");
+    memset(&x, 0x5a, sizeof x);
+    CHECK_INT(x3d_read_at(root, &x), 0);
+    CHECK_INT(x.nccd, 24);
+    CHECK_INT(x.more, 0);
+    CHECK_INT(x.all_vcache, 1);
+    CHECK_INT(x.ccd[23].l3_id, 23);
+    CHECK_INT(x.ccd[23].nthreads, 2);
+    t = render(&x);
+    CHECK_HAS(t, "3D V-Cache: yes, all 24 CCDs have V-Cache. CCDs: 24.\n");
+    CHECK_HAS(t, "; CCD 23: 96 MB, V-Cache.\n");                     /* neither list is cut */
+    CHECK_HAS(t, "; CCD 23: 1 core, threads 46-47.\n");
+    CHECK_LACKS(t, "or more");
+    free(t);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 0);                /* 24 CCDs: no Run on */
+    rm_tree(root);
+
+    scratch_new(root, "l3x70");
+    many_l3_tree(root, 70, "98304K", "AMD EPYC 9684X 96-Core Processor");
+    memset(&x, 0x5a, sizeof x);
+    CHECK_INT(x3d_read_at(root, &x), 0);
+    CHECK_INT(x.nccd, X3D_MAX_CCD);
+    CHECK_INT(x.more, 1);
+    t = render(&x);
+    CHECK_HAS(t, "3D V-Cache: yes, on each of the first 64 CCDs. CCDs: 64 or more (SRS lists the first 64).\n");
+    CHECK_LACKS(t, "all 64 CCDs");
+    CHECK_LACKS(t, "CCDs: 64.");
+    CHECK_HAS(t, "; CCD 63: 1 core, threads 126-127.\n");
+    CHECK_LACKS(t, "CCD 64:");
+    free(t);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    CHECK_INT(x3d_run_choices(&x, ccd, label, 8), 0);
+    c = 7; CHECK_INT(x3d_run_parse("ccd0", &x, &c), -1); CHECK_INT(c, 7);
+    rm_tree(root);
+    setenv("SRS_TEST_SYSFS_ROOT", fix("no-such-root"), 1);
+}
+
+/* the [x3d] item through the report engine (sec_cpu.c's s_x3d) with <tree> as the made-up /sys */
+static char *x3d_item(const char *root)
+{
+    const srs_item *it = srs_section_find("x3d");
+    cap_buf b = { 0 };
+    srs_out o;
+    memset(&o, 0, sizeof o);
+    o.text = cap_text; o.tab = cap_tab; o.par = cap_par; o.tabs = cap_tabs; o.ctx = &b;
+    cap_add(&o, "");
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    if (it) srs_section_render(it, &o);
+    else { nfail++; puts("FAIL x3d_item: no [x3d] item"); }
+    return b.s;
+}
+
+/* 4.3 final review F7: a CPU without any L3 cache (Core 2, many Atoms, most Arm boards) has no V-Cache - that is not
+   "could not be read", which stays for a /sys that is not there */
+static void t_x3d_no_l3(void)
+{
+    x3d_info x;
+    char *t;
+    CHECK_INT(read_fix("no-l3", &x), -1);            /* no CCD found: the return is unchanged */
+    CHECK_INT(x.nccd, 0);
+    CHECK_INT(x.sys_ok, 1);
+    CHECK_INT(x.any_vcache, 0);
+    t = render(&x);
+    CHECK_STR(t, "This CPU has no 3D V-Cache.\n");
+    free(t);
+    t = x3d_item(fix("no-l3"));
+    CHECK_HAS(t, "This CPU has no 3D V-Cache.");
+    CHECK_LACKS(t, "could not be read");
+    free(t);
+    CHECK_INT(read_fix("no-such-root", &x), -1);     /* no /sys at all: still "could not be read" */
+    CHECK_INT(x.sys_ok, 0);
+    t = x3d_item(fix("no-such-root"));
+    CHECK_HAS(t, "The CPU's cache layout could not be read from /sys.");
+    CHECK_LACKS(t, "no 3D V-Cache");
+    free(t);
+    CHECK_INT(read_fix("intel", &x), 0);
+    CHECK_INT(x.sys_ok, 1);
+    t = x3d_item(fix("intel"));
+    CHECK_HAS(t, "This CPU has no 3D V-Cache.");
+    free(t);
+    t = x3d_item(fix("2ccd-9950x3d"));
+    CHECK_HAS(t, "CCD 0: 96 MB, V-Cache; CCD 1: 32 MB");
+    free(t);
+    setenv("SRS_TEST_SYSFS_ROOT", fix("no-such-root"), 1);
 }
 
 static void t_run_parse(void)
@@ -1218,9 +1453,11 @@ static void t_core_note_rate_and_share(void)
     CHECK_STR(note, "");
     CHECK_INT(note_for("note/after-share45", 3, note, sizeof note), 0);    /* 4,100 per second, but 45 % of the drive's */
     CHECK_STR(note, "");
-    CHECK_INT(note_for("note/after-half", 3, note, sizeof note), 1);       /* exactly 1,000 per second and exactly half */
-    CHECK_STR(note, "core 3 also handled most of the NVMe interrupts during this test (10,000) - results on this core can "
-                    "be a little lower");
+    /* exactly 1,000 per second and exactly half of the drive's: no note. Expectation reversed by the final review's F9
+       (was: a note) - "most" is more than half; t_core_note_names_the_device has exactly 1,000 per second with one more
+       than half, which is a note */
+    CHECK_INT(note_for("note/after-half", 3, note, sizeof note), 0);
+    CHECK_STR(note, "");
     CHECK_INT(note_for("note/after-below-half", 3, note, sizeof note), 0); /* 10,000 of 20,001 */
     CHECK_INT(note_for("note/after-rate9999", 3, note, sizeof note), 0);   /* 999.9 per second */
     CHECK_INT(note_for("note/after-41000", 4, note, sizeof note), 0);      /* another core: 100 */
@@ -1278,6 +1515,307 @@ static void t_core_note_ignores_LOC(void)   /* the timer and per-CPU lines never
     free(s); free(t);
 }
 
+/* ---- 4.3 final review: F2 (the list was cut), F4 (kinds), F9 (the note names the device), F10 (chip names) ---- */
+
+/* a /proc/interrupts text of 4 CPUs with n numbered lines (IRQ 100 ...), each with count 1 on CPU 0; the LAST line is the
+   busiest by far (900,000): the kernel lists by number, so a cut list loses it. malloc'd */
+static char *irq_text_n(int n)
+{
+    size_t cap = (size_t)n * 96 + 256, l;
+    char *t = malloc(cap);
+    if (!t) { puts("x3d-unit: out of memory"); exit(1); }
+    l = (size_t)snprintf(t, cap, "           CPU0       CPU1       CPU2       CPU3\n");
+    for (int i = 0; i < n; i++)
+        l += (size_t)snprintf(t + l, cap - l, "%4d: %10d          0          0          0  PCI-MSI %d-edge      madeup%d\n",
+                              100 + i, i == n - 1 ? 900000 : 1, i, i);
+    snprintf(t + l, cap - l, " LOC:          5          5          5          5   Local timer interrupts\n");
+    return t;
+}
+
+#define IRQ_CUT_LINE "This PC has more device interrupts than SRS lists (the first 1024 by number); the busiest may not be shown."
+static void t_irq_more_than_max(void)
+{
+    irq_map *m = irq_new();
+    char *text, *t;
+    /* exactly IRQ_MAX numbered lines: all read, nothing cut, the last (busiest) one is shown first */
+    text = irq_text_n(IRQ_MAX);
+    CHECK_INT(irq_parse(text, m), IRQ_MAX);
+    CHECK_INT(m->cut, 0);
+    irq_group(m);
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "Showing the 10 busiest of 1024 device interrupts.");
+    CHECK_HAS(t, "1123\tmadeup1023\tother\t-\t-\t900,000\t");
+    CHECK_LACKS(t, "more device interrupts than SRS lists");
+    free(t); free(text);
+    /* one more: the 1025th (the busiest) is not in the list - SRS says the list was cut, and N is not "all of them" */
+    text = irq_text_n(IRQ_MAX + 1);
+    CHECK_INT(irq_parse(text, m), IRQ_MAX);
+    CHECK_INT(m->cut, IRQ_MAX);
+    CHECK(row_of(m, "madeup1024") == NULL);
+    irq_group(m);
+    CHECK_INT(m->cut, IRQ_MAX);                        /* grouping keeps the mark */
+    t = render_irq(m, 0);
+    CHECK_HAS(t, IRQ_CUT_LINE "\n");
+    CHECK_HAS(t, "Showing the 10 busiest of the 1024 device interrupts SRS read.\n");
+    CHECK_LACKS(t, "of 1024 device interrupts.");
+    CHECK_LACKS(t, "900,000");
+    CHECK_INT(count_lines(t), 1 + 1 + 10 + 1 + 1 + 1);  /* irqbalance, header, 10 rows, "Showing ...", the cut line, read only */
+    free(t);
+    t = render_irq(m, 1);                              /* Show all: no "Showing" line, the cut line stays */
+    CHECK_HAS(t, IRQ_CUT_LINE "\n");
+    CHECK_LACKS(t, "Showing the");
+    free(t); free(text);
+    text = irq_text_n(3);                              /* a later read of a short list clears the mark */
+    CHECK_INT(irq_parse(text, m), 3);
+    CHECK_INT(m->cut, 0);
+    free(text);
+    free(m);
+}
+
+/* a /proc/interrupts longer than SRS reads (16 MB; a test sets a small limit): the text ends after its last whole line, so
+   no row is made from a line cut in the middle, and the list is marked as cut */
+static void t_irq_file_cut_mid_line(void)
+{
+    static const char text[] =
+        "           CPU0       CPU1\n"                                                   /* 33 bytes */
+        "  40:        500        100  PCI-MSI 1-edge      madeupa\n"
+        "  41:        300        200  PCI-MSI 2-edge      madeupb\n"
+        "  42:   90000000         70  PCI-MSI 3-edge      madeupc\n"
+        "  43:          9          9  PCI-MSI 4-edge      madeupd\n";
+    char root[PATH_MAX], d[PATH_MAX + 16], lim[16];
+    irq_map *m = irq_new();
+    irq_snap *sn = calloc(1, sizeof *sn);
+    const char *l42 = strstr(text, "  42:");
+    char *t;
+    if (!sn) { puts("x3d-unit: out of memory"); exit(1); }
+    scratch_new(root, "irqcut");
+    snprintf(d, sizeof d, "%s/proc", root);
+    mkdirs(d);
+    put_file(d, "interrupts", text);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_PROC_ROOT", root, 1);
+    unsetenv("SRS_TEST_SYSTEMCTL");
+    /* the limit falls inside line 42's count column ("  42:   900" read): without the fix a row "42" with total 900 and no
+       name would enter the table */
+    snprintf(lim, sizeof lim, "%d", (int)(l42 - text) + 11);
+    setenv("SRS_TEST_IRQ_MAX_FILE", lim, 1);
+    CHECK_INT(irq_read(m), 2);
+    CHECK_INT(m->n, 2);
+    CHECK_INT(m->cut, 2);
+    CHECK(row_of(m, "") == NULL);                      /* no nameless row */
+    CHECK(row_of(m, "madeupb") != NULL);
+    irq_group(m);
+    t = render_irq(m, 0);
+    CHECK_HAS(t, "This PC has more device interrupts than SRS lists (the first 2 by number); the busiest may not be shown.\n");
+    CHECK_LACKS(t, "\n42\t");
+    free(t);
+    CHECK_INT(irq_snap_take(1, sn), 2);                /* Core Cycler's sample: the same whole lines only */
+    CHECK_INT(sn->ok, 1);
+    CHECK_INT(sn->irq[1], 41);
+    /* the limit exactly at the end of a line: both whole lines, still marked (two more lines follow) */
+    snprintf(lim, sizeof lim, "%d", (int)(l42 - text));
+    setenv("SRS_TEST_IRQ_MAX_FILE", lim, 1);
+    CHECK_INT(irq_read(m), 2);
+    CHECK_INT(m->cut, 2);
+    /* a limit larger than the file, and no limit: all four, nothing cut */
+    setenv("SRS_TEST_IRQ_MAX_FILE", "100000", 1);
+    CHECK_INT(irq_read(m), 4);
+    CHECK_INT(m->cut, 0);
+    unsetenv("SRS_TEST_IRQ_MAX_FILE");
+    CHECK_INT(irq_read(m), 4);
+    CHECK_INT(m->cut, 0);
+    t = render_irq(m, 0);
+    CHECK_LACKS(t, "more device interrupts than SRS lists");
+    free(t);
+    rm_tree(root);
+    setenv("SRS_TEST_PROC_ROOT", irqfix("no-such-root"), 1);
+    free(m); free(sn);
+}
+
+/* F4: the commonest onboard names (eno1, ens3, wlo1, wlan0, the MAC names) and Intel graphics are typed */
+static void t_irq_kinds_more_names(void)
+{
+    static const char text[] =
+        "           CPU0       CPU1\n"
+        "  10:          1          0  PCI-MSI 1-edge      eno1\n"
+        "  11:          1          0  PCI-MSIX-0000:03:00.0 0-edge      ens3-TxRx-0\n"
+        "  12:          1          0  PCI-MSI 2-edge      enx02005e123456\n"
+        "  13:          1          0  PCI-MSI 3-edge      wlo1\n"
+        "  14:          1          0  PCI-MSI 4-edge      wlan0\n"
+        "  15:          1          0  PCI-MSI 5-edge      wlx02005e654321\n"
+        "  16:          1          0  PCI-MSI 6-edge      e1000e\n"
+        "  17:          1          0  PCI-MSIX-0000:04:00.0 0-edge      igb-eth1-TxRx-0\n"
+        "  18:          1          0  PCI-MSI 7-edge      ath11k_pci:base\n"
+        "  19:          1          0  PCI-MSI 8-edge      rtw88_pci\n"
+        "  20:          1          0  PCI-MSI 9-edge      i915\n"
+        "  21:          1          0  PCI-MSI 10-edge      xe\n"
+        "  22:          1          0  PCI-MSI 11-edge      xen-foo\n"                    /* "xe" and "i915" as whole names only */
+        "  23:          1          0  PCI-MSI 12-edge      i9150\n"
+        "  24:          1          0  IO-APIC 16-fasteoi   i801_smbus, i915\n"
+        "  25:          1          0  PCI-MSI 13-edge      wwx02005e111111\n";           /* not in the list: by its name */
+    static const struct { const char *dev, *kind; } want[] = {
+        { "eno1", "network" }, { "ens3-TxRx-0", "network" }, { "enx02005e123456", "network" }, { "wlo1", "network" },
+        { "wlan0", "network" }, { "wlx02005e654321", "network" }, { "e1000e", "network" }, { "igb-eth1-TxRx-0", "network" },
+        { "ath11k_pci:base", "network" }, { "rtw88_pci", "network" }, { "i915", "GPU" }, { "xe", "GPU" },
+        { "xen-foo", "other" }, { "i9150", "other" }, { "i801_smbus, i915", "GPU" }, { "wwx02005e111111", "other" },
+    };
+    irq_map *m = irq_new();
+    const irq_row *r;
+    CHECK_INT(irq_parse(text, m), 16);
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        r = row_of(m, want[i].dev);
+        if (!r) { nfail++; printf("FAIL %s: no row \"%s\"\n", __func__, want[i].dev); continue; }
+        if (!strcmp(r->kind, want[i].kind)) npass++;
+        else { nfail++; printf("FAIL %s: \"%s\" is \"%s\", want \"%s\"\n", __func__, want[i].dev, r->kind, want[i].kind); }
+    }
+    free(m);
+}
+
+/* F10: chip names of more than one word (Hyper-V guests), lines without a hardware-IRQ number (Xen), and the shapes
+   that must stay as they were */
+static void t_irq_chip_names(void)
+{
+    static const char text[] =
+        "           CPU0       CPU1\n"
+        "  24:        900          0  Hyper-V PCIe MSI 1073741824-edge      mana_q0@pci:7870:00:00.0\n"
+        "  25:          7          0  Hyper-V PCIe MSI 1073741825-edge      nvme0q0\n"
+        "  26:          5          0  xen-percpu    -virq      timer0\n"
+        "  27:          4          0  xen-dyn    -event     eth0-q0-tx\n"
+        "  28:          3          0  xen-pirq    -msi-x     nvme1q1\n"
+        "  29:          3          5  GICv3  27 Level     arch_timer\n"
+        "  30:          2          0  GICv3  23 arm-pmu\n"                 /* a number without Level / Edge: today's rule */
+        "  31:          2          0  IR-IO-APIC    2-edge      timer\n"
+        "  32:          1          0  dummy   some device\n"               /* no hardware-IRQ word at all: the first word */
+        "  33:          1          0  IR-PCI-MSI-0000:00:01.1    0-edge\n"
+        "  34:          1          0  PCI-MSI 7-edge      card 2-wire, other\n";   /* "2-wire" in the names is left alone */
+    static const struct { int irq; const char *chip, *dev, *kind; } want[] = {
+        { 24, "Hyper-V PCIe MSI", "mana_q0@pci:7870:00:00.0", "other" }, { 25, "Hyper-V PCIe MSI", "nvme0q0", "NVMe" },
+        { 26, "xen-percpu", "timer0", "other" }, { 27, "xen-dyn", "eth0-q0-tx", "network" }, { 28, "xen-pirq", "nvme1q1", "NVMe" },
+        { 29, "GICv3", "arch_timer", "other" }, { 30, "GICv3", "arm-pmu", "other" }, { 31, "IO-APIC", "timer", "other" },
+        { 32, "dummy", "some device", "other" }, { 33, "PCI-MSI-0000:00:01.1", "", "other" },
+        { 34, "PCI-MSI", "card 2-wire, other", "other" },
+    };
+    irq_map *m = irq_new();
+    CHECK_INT(irq_parse(text, m), 11);
+    for (size_t i = 0; i < sizeof want / sizeof *want && (int)i < m->n; i++) {
+        const irq_row *r = &m->r[i];
+        CHECK_INT(r->irq, want[i].irq);
+        if (!strcmp(r->chip, want[i].chip) && !strcmp(r->dev, want[i].dev) && !strcmp(r->kind, want[i].kind)) npass++;
+        else { nfail++; printf("FAIL %s: IRQ %d is chip \"%s\" device \"%s\" kind \"%s\", want \"%s\" / \"%s\" / \"%s\"\n", __func__,
+                               r->irq, r->chip, r->dev, r->kind, want[i].chip, want[i].dev, want[i].kind); }
+    }
+    free(m);
+}
+
+/* the note for CPU 1 between two inline texts 10 s apart; 1 = a note */
+static int note_text(const char *ta, const char *tb, char *out, size_t n)
+{
+    irq_snap *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
+    int r;
+    if (!a || !b) { puts("x3d-unit: out of memory"); exit(1); }
+    irq_snap_parse(ta, 1, 0, a);
+    irq_snap_parse(tb, 1, 10000, b);
+    strcpy(out, "junk");
+    r = irq_core_note(a, b, 1, out, n);
+    free(a); free(b);
+    return r;
+}
+
+/* F9: the rule is per device, so the note names the device when the PC has another of its kind (two NVMe drives: "nvme0's
+   interrupts", not "the NVMe interrupts"); two devices of one name are told apart by the IRQ number; the kind alone only
+   for the one device of its kind. And "most" is more than half: exactly half gives no note */
+#define NOTE_TAIL " during this test (41,000) - results on this core can be a little lower"
+static void t_core_note_names_the_device(void)
+{
+    static const char before[] =
+        "           CPU0       CPU1\n"
+        "  30:          0          0  PCI-MSIX-0000:02:00.0 1-edge      nvme0q1\n"
+        "  31:          0          0  PCI-MSIX-0000:02:00.0 2-edge      nvme0q2\n"
+        "  32:          0          0  PCI-MSIX-0000:03:00.0 1-edge      nvme1q1\n"
+        "  40:          0          0  PCI-MSI 1-edge      xhci_hcd\n"
+        "  41:          0          0  PCI-MSI 2-edge      xhci_hcd\n"
+        "  50:          0          0  PCI-MSI 3-edge      enx02005e123456\n"
+        "  51:          0          0  PCI-MSI 4-edge      wlx02005e654321\n"
+        "  60:          0          0  PCI-MSI 5-edge      amdgpu\n";
+    /* CPU 1 took 41,000 of nvme0's 50,000; nvme1 was busy on CPU 0 only: "most of the NVMe interrupts" would be false */
+    static const char nvme[] =
+        "           CPU0       CPU1\n"
+        "  30:       5000      20000  PCI-MSIX-0000:02:00.0 1-edge      nvme0q1\n"
+        "  31:       4000      21000  PCI-MSIX-0000:02:00.0 2-edge      nvme0q2\n"
+        "  32:     900000          0  PCI-MSIX-0000:03:00.0 1-edge      nvme1q1\n"
+        "  40:          0          0  PCI-MSI 1-edge      xhci_hcd\n"
+        "  41:          0          0  PCI-MSI 2-edge      xhci_hcd\n"
+        "  50:          0          0  PCI-MSI 3-edge      enx02005e123456\n"
+        "  51:          0          0  PCI-MSI 4-edge      wlx02005e654321\n"
+        "  60:          0          0  PCI-MSI 5-edge      amdgpu\n";
+    static const char usb[] =       /* the second of two controllers with one name */
+        "           CPU0       CPU1\n"
+        "  30:          0          0  PCI-MSIX-0000:02:00.0 1-edge      nvme0q1\n"
+        "  31:          0          0  PCI-MSIX-0000:02:00.0 2-edge      nvme0q2\n"
+        "  32:          0          0  PCI-MSIX-0000:03:00.0 1-edge      nvme1q1\n"
+        "  40:      70000          0  PCI-MSI 1-edge      xhci_hcd\n"
+        "  41:       1000      41000  PCI-MSI 2-edge      xhci_hcd\n"
+        "  50:          0          0  PCI-MSI 3-edge      enx02005e123456\n"
+        "  51:          0          0  PCI-MSI 4-edge      wlx02005e654321\n"
+        "  60:          0          0  PCI-MSI 5-edge      amdgpu\n";
+    static const char net[] =       /* one of two network devices, named after its MAC */
+        "           CPU0       CPU1\n"
+        "  30:          0          0  PCI-MSIX-0000:02:00.0 1-edge      nvme0q1\n"
+        "  31:          0          0  PCI-MSIX-0000:02:00.0 2-edge      nvme0q2\n"
+        "  32:          0          0  PCI-MSIX-0000:03:00.0 1-edge      nvme1q1\n"
+        "  40:          0          0  PCI-MSI 1-edge      xhci_hcd\n"
+        "  41:          0          0  PCI-MSI 2-edge      xhci_hcd\n"
+        "  50:        100      41000  PCI-MSI 3-edge      enx02005e123456\n"
+        "  51:          0          0  PCI-MSI 4-edge      wlx02005e654321\n"
+        "  60:          0          0  PCI-MSI 5-edge      amdgpu\n";
+    static const char gpu[] =       /* the one device of its kind: the kind, as before */
+        "           CPU0       CPU1\n"
+        "  30:          0          0  PCI-MSIX-0000:02:00.0 1-edge      nvme0q1\n"
+        "  31:          0          0  PCI-MSIX-0000:02:00.0 2-edge      nvme0q2\n"
+        "  32:          0          0  PCI-MSIX-0000:03:00.0 1-edge      nvme1q1\n"
+        "  40:          0          0  PCI-MSI 1-edge      xhci_hcd\n"
+        "  41:          0          0  PCI-MSI 2-edge      xhci_hcd\n"
+        "  50:          0          0  PCI-MSI 3-edge      enx02005e123456\n"
+        "  51:          0          0  PCI-MSI 4-edge      wlx02005e654321\n"
+        "  60:          5      41000  PCI-MSI 5-edge      amdgpu\n";
+    static const char one_b[] = "           CPU0       CPU1\n  50:          0          0  PCI-MSI 3-edge      enx02005e123456\n";
+    static const char one_a[] = "           CPU0       CPU1\n  50:        100      41000  PCI-MSI 3-edge      enx02005e123456\n";
+    static const char half[] =  "           CPU0       CPU1\n  50:      41000      41000  PCI-MSI 3-edge      enx02005e123456\n";
+    static const char over[] =  "           CPU0       CPU1\n  50:      40999      41000  PCI-MSI 3-edge      enx02005e123456\n";
+    char note[240];
+    CHECK_INT(note_text(before, nvme, note, sizeof note), 1);
+    CHECK_STR(note, "core 1 also handled most of nvme0's interrupts" NOTE_TAIL);
+    CHECK_INT(note_text(before, usb, note, sizeof note), 1);
+    CHECK_STR(note, "core 1 also handled most of the interrupts of xhci_hcd (IRQ 41)" NOTE_TAIL);
+    CHECK_INT(note_text(before, net, note, sizeof note), 1);
+    CHECK_STR(note, "core 1 also handled most of enx02005e123456's interrupts" NOTE_TAIL);
+    irq_mask_mac_names(note);                          /* what Core Cycler and the CPU checks do when Redact is on */
+    CHECK_STR(note, "core 1 also handled most of enx02005eXXXXXX's interrupts" NOTE_TAIL);
+    {   /* and the redaction's own rule (every other path: Copy, the saved report) masks that form too */
+        int keep = srs_redact;
+        char *r;
+        CHECK_INT(note_text(before, net, note, sizeof note), 1);
+        srs_redact = 1;
+        r = srs_redact_text(note);
+        CHECK(r && !strcmp(r, "core 1 also handled most of enx02005eXXXXXX's interrupts" NOTE_TAIL));
+        free(r);
+        srs_redact = keep;
+    }
+    CHECK_INT(note_text(before, gpu, note, sizeof note), 1);
+    CHECK_STR(note, "core 1 also handled most of the GPU interrupts" NOTE_TAIL);
+    CHECK_INT(note_text(one_b, one_a, note, sizeof note), 1);          /* the only network device: its kind (F4), no name */
+    CHECK_STR(note, "core 1 also handled most of the network interrupts" NOTE_TAIL);
+    CHECK_INT(note_text(one_b, half, note, sizeof note), 0);           /* exactly half is not "most" */
+    CHECK_STR(note, "");
+    CHECK_INT(note_text(one_b, over, note, sizeof note), 1);           /* one more than half is */
+    {   /* exactly 1,000 per second on this core (10,000 in 10 s) and one more than half (the other core: 9,999): a note */
+        static const char rate[] = "           CPU0       CPU1\n  50:       9999      10000  PCI-MSI 3-edge      enx02005e123456\n";
+        CHECK_INT(note_text(one_b, rate, note, sizeof note), 1);
+        CHECK_STR(note, "core 1 also handled most of the network interrupts during this test (10,000) - results on this core can be a little lower");
+    }
+}
+#undef NOTE_TAIL
+
 /* ---- AMD's overclocking interface (AOD, Task 27) ---- */
 static char aoddir[PATH_MAX];
 static const char *aodfix(const char *name)
@@ -1320,9 +1858,35 @@ static void t_aod_present_no_driver(void)
     CHECK_INT(a.present, 1);
     CHECK_INT(a.driver_bound, 0);
     CHECK_STR(a.driver, "");
-    CHECK_INT(a.nattr, 0);               /* the WMI core's own files are not settings */
+    CHECK_INT(a.nattr, 0);               /* the WMI core's own files are not settings (driver_override too: final review F3) */
+    CHECK_INT(a.more, 0);
     aod_line(&a, l, sizeof l);
     CHECK_STR(l, AOD_WORDS_NO_DRIVER);
+}
+
+/* F3: the wording of the count - one setting, several, and "32 or more" when the driver shows more than SRS keeps; a
+   driver that shows no setting at all says 0, not 1 for the WMI bus's own driver_override file */
+static void t_aod_count_words(void)
+{
+    aod_info a;
+    char l[400];
+    memset(&a, 0, sizeof a);
+    a.present = a.driver_bound = 1;
+    snprintf(a.driver, sizeof a.driver, "amd-wmi-aod");
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 0 settings readable");
+    a.nattr = 1;
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 1 setting readable");
+    a.nattr = 2;
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 2 settings readable");
+    a.nattr = 32;
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 32 settings readable");
+    a.more = 1;
+    aod_line(&a, l, sizeof l);
+    CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 32 or more settings readable");
 }
 
 static void t_aod_guid_case(void)   /* lower-case GUID, no -N suffix; and the -N suffix in the upper-case trees */
@@ -1349,20 +1913,25 @@ static void aod_chmod_attrs(const char *dev, mode_t m)
 }
 
 /* attributes are listed by name only: the three fixture files are mode 0200 (write-only) and an inotify watch on the device
-   folder must see no open of any of them (a failed fopen would be silent, and root ignores the mode) */
+   folder must see no open of any of them (a failed fopen would be silent, and root ignores the mode). The modes are set
+   in a scratch copy of the tree: the source folder is never written (final review M7) */
 static void t_aod_driver_attrs(void)
 {
-    char dev[PATH_MAX + 128], buf[4096] __attribute__((aligned(8)));
+    char dev[PATH_MAX + 128], buf[4096] __attribute__((aligned(8))), root[PATH_MAX];
     aod_info a;
     char l[400];
     int ino, opened = 0;
     ssize_t r;
-    snprintf(dev, sizeof dev, "%s/sys/bus/wmi/devices/95F20B61-3D44-41F8-87E1-03CBF94C4E8F-3", aodfix("driver-attrs"));
+    scratch_copy(aodfix("driver-attrs"), root, "aod");
+    snprintf(dev, sizeof dev, "%s/sys/bus/wmi/devices/95F20B61-3D44-41F8-87E1-03CBF94C4E8F-3", root);
     aod_chmod_attrs(dev, 0200);
     ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     CHECK(ino >= 0);
     CHECK(ino < 0 || inotify_add_watch(ino, dev, IN_OPEN) >= 0);
-    CHECK_INT(aod_at("driver-attrs", &a), 1);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    memset(&a, 0x5a, sizeof a);
+    CHECK_INT(aod_read(&a), 1);
     while (ino >= 0 && (r = read(ino, buf, sizeof buf)) > 0) {
         for (char *p = buf; p < buf + r; ) {
             const struct inotify_event *e = (const struct inotify_event *)p;
@@ -1371,12 +1940,13 @@ static void t_aod_driver_attrs(void)
         }
     }
     if (ino >= 0) close(ino);
-    aod_chmod_attrs(dev, 0644);          /* git status stays clean */
+    rm_tree(root);
     CHECK_INT(opened, 0);
     CHECK_INT(a.present, 1);
     CHECK_INT(a.driver_bound, 1);
     CHECK_STR(a.driver, "amd-wmi-aod");
-    CHECK_INT(a.nattr, 3);               /* not guid, uevent ..., the driver and subsystem links or power/ */
+    CHECK_INT(a.nattr, 3);               /* not guid, uevent, driver_override ..., the driver and subsystem links or power/ */
+    CHECK_INT(a.more, 0);
     CHECK_STR(a.attr[0], "edc_limit");   /* sorted */
     CHECK_STR(a.attr[1], "ppt_limit");
     CHECK_STR(a.attr[2], "tdc_limit");
@@ -1407,9 +1977,23 @@ static void t_aod_caps_and_truncation(void)   /* made-up folder in a scratch tre
     memset(&a, 0x5a, sizeof a);
     CHECK_INT(aod_read(&a), 1);
     CHECK_INT(a.nattr, 32);
+    CHECK_INT(a.more, 1);                /* 41 files: more than the 32 kept, and said so ("32 or more", final review F3) */
     CHECK_INT(strlen(a.attr[0]), 47);    /* sorted first, cut safely */
     CHECK(!strncmp(a.attr[0], "a_very_long", 11));
     CHECK_STR(a.attr[1], "knob_00");
+    {   /* the line a bound driver would give for this reading */
+        char l[400];
+        a.driver_bound = 1;
+        snprintf(a.driver, sizeof a.driver, "amd-wmi-aod");
+        aod_line(&a, l, sizeof l);
+        CHECK_STR(l, "AMD's overclocking interface: driver amd-wmi-aod loaded: 32 or more settings readable");
+    }
+    for (int i = 31; i < 40; i++) { snprintf(f, sizeof f, "%s/knob_%02d", dir, i); unlink(f); }   /* exactly 32 left */
+    memset(&a, 0x5a, sizeof a);
+    CHECK_INT(aod_read(&a), 1);
+    CHECK_INT(a.nattr, 32);
+    CHECK_INT(a.more, 0);
+    CHECK_STR(a.attr[31], "knob_30");
     for (int i = 0; i < 40; i++) { snprintf(f, sizeof f, "%s/knob_%02d", dir, i); unlink(f); }
     snprintf(f, sizeof f, "%s/%s", dir, "a_very_long_attribute_name_that_goes_well_past_the_forty_seven_character_limit"); unlink(f);
     rmdir(dir);
@@ -1429,34 +2013,32 @@ static const char *pciefix(const char *name)
     return p;
 }
 
-/* git keeps no empty folder: make the empty link/ folders the kernel shows when the BIOS kept ASPM control */
-static void pcie_empty_link(const char *tree, const char *dev)
+/* git keeps no empty folder: make the empty link/ folders the kernel shows when the BIOS kept ASPM control - in a scratch
+   copy of the tree (root, from scratch_copy), never in the source folder (4.3 final review M7: a read-only checkout, or a
+   run killed half-way, must leave tests/pcie_fixtures as git has it) */
+static void pcie_empty_link(const char *root, const char *dev)
 {
     char d[PATH_MAX + 200];
-    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/%s/link", pciefix(tree), dev);
+    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/%s/link", root, dev);
     if (mkdir(d, 0755) && errno != EEXIST) { nfail++; printf("FAIL pcie_empty_link: mkdir %s\n", d); }
 }
-static void pcie_empty_link_rm(const char *tree, const char *dev)
-{
-    char d[PATH_MAX + 200];
-    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/%s/link", pciefix(tree), dev);
-    rmdir(d);
-}
 
-static int pcie_at(const char *name, pcie_pm *p)
+static int pcie_at_root(const char *root, pcie_pm *p)
 {
     setenv("SRS_TESTING", "1", 1);
-    setenv("SRS_TEST_SYSFS_ROOT", pciefix(name), 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
     memset(p, 0x5a, sizeof *p);
     return pcie_pm_read(p);
 }
+static int pcie_at(const char *name, pcie_pm *p) { return pcie_at_root(pciefix(name), p); }
 
 static void t_pcie_counts(void)   /* 56 devices, 29 "auto"; policy default; every link/ folder empty (the author's PC) */
 {
     pcie_pm p;
-    char l[400], dev[32];
-    for (int i = 0; i < 56; i++) { snprintf(dev, sizeof dev, "0000:%02x:%02x.0", i / 8, i % 8); pcie_empty_link("desktop", dev); }
-    CHECK_INT(pcie_at("desktop", &p), 56);
+    char l[400], dev[32], root[PATH_MAX];
+    scratch_copy(pciefix("desktop"), root, "pcie");
+    for (int i = 0; i < 56; i++) { snprintf(dev, sizeof dev, "0000:%02x:%02x.0", i / 8, i % 8); pcie_empty_link(root, dev); }
+    CHECK_INT(pcie_at_root(root, &p), 56);
     CHECK_INT(p.ndev, 56);
     CHECK_INT(p.auto_pm, 29);
     CHECK_INT(p.always_on, 27);
@@ -1467,15 +2049,16 @@ static void t_pcie_counts(void)   /* 56 devices, 29 "auto"; policy default; ever
     pcie_pm_line(&p, l, sizeof l);
     CHECK_STR(l, "PCIe devices allowed to power down when idle: 29 of 56 (runtime power management); kernel ASPM policy: "
                  "default. The links show no ASPM files, which usually means the BIOS kept ASPM control.");
-    for (int i = 0; i < 56; i++) { snprintf(dev, sizeof dev, "0000:%02x:%02x.0", i / 8, i % 8); pcie_empty_link_rm("desktop", dev); }
+    rm_tree(root);
 }
 
 static void t_pcie_link_files(void)   /* per-link L1 counted; an empty link/ folder and a clkpm-only one */
 {
     pcie_pm p;
-    char l[400];
-    pcie_empty_link("links", "0000:00:01.3");
-    CHECK_INT(pcie_at("links", &p), 6);
+    char l[400], root[PATH_MAX];
+    scratch_copy(pciefix("links"), root, "pcie");
+    pcie_empty_link(root, "0000:00:01.3");
+    CHECK_INT(pcie_at_root(root, &p), 6);
     CHECK_INT(p.ndev, 6);
     CHECK_INT(p.auto_pm, 4);
     CHECK_INT(p.always_on, 2);
@@ -1486,17 +2069,19 @@ static void t_pcie_link_files(void)   /* per-link L1 counted; an empty link/ fol
     pcie_pm_line(&p, l, sizeof l);
     CHECK_STR(l, "PCIe devices allowed to power down when idle: 4 of 6 (runtime power management); kernel ASPM policy: "
                  "powersupersave. Links using ASPM L1 power saving: 2 of the 4 that show their ASPM state.");
-    pcie_empty_link_rm("links", "0000:00:01.3");
+    rm_tree(root);
 }
 
 static void t_pcie_no_policy(void)   /* no pcie_aspm folder, no link/ folders, one device without power/control */
 {
     pcie_pm p;
-    char l[400], d[PATH_MAX + 200];
-    /* git keeps no empty folder: the third device is a folder with nothing in it, made here and removed again */
-    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/0000:00:02.0", pciefix("no-policy"));
-    if (mkdir(d, 0755) && errno != EEXIST) { nfail++; printf("FAIL t_pcie_no_policy: mkdir %s\n", d); }
-    CHECK_INT(pcie_at("no-policy", &p), 3);
+    char l[400], d[PATH_MAX + 200], root[PATH_MAX];
+    /* git keeps no empty folder: the third device is a folder with nothing in it, made in a scratch copy of the tree (the
+       source folder is never written - final review M7) */
+    scratch_copy(pciefix("no-policy"), root, "pcie");
+    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/0000:00:02.0", root);
+    if (mkdir(d, 0755)) { nfail++; printf("FAIL t_pcie_no_policy: mkdir %s\n", d); }
+    CHECK_INT(pcie_at_root(root, &p), 3);
     CHECK_INT(p.ndev, 3);
     CHECK_INT(p.auto_pm, 1);
     CHECK_INT(p.always_on, 1);
@@ -1506,7 +2091,13 @@ static void t_pcie_no_policy(void)   /* no pcie_aspm folder, no link/ folders, o
     pcie_pm_line(&p, l, sizeof l);
     CHECK_STR(l, "PCIe devices allowed to power down when idle: 1 of 3 (runtime power management).");
     CHECK_LACKS(l, "ASPM");
-    rmdir(d);
+    rm_tree(root);
+    {   /* the tree as git has it: two devices (the empty folder was only ever in the copy) */
+        struct stat st;
+        snprintf(d, sizeof d, "%s/sys/bus/pci/devices/0000:00:02.0", pciefix("no-policy"));
+        CHECK(stat(d, &st) != 0);
+        CHECK_INT(pcie_at("no-policy", &p), 2);
+    }
 }
 
 static void t_pcie_no_root(void)   /* nothing readable under the test root: -1, nothing shown (this PC is never read) */
@@ -1791,6 +2382,9 @@ int main(void)
     t_run_choices_vcache_second();
     t_run_choices_9950();
     t_run_only_two_ccd_amd();
+    t_run_needs_zen3();
+    t_x3d_many_l3();
+    t_x3d_no_l3();
     t_run_parse();
     t_run_cpus();
     t_pse_both();
@@ -1815,6 +2409,11 @@ int main(void)
     t_core_note_rate_and_share();
     t_core_note_at();
     t_core_note_ignores_LOC();
+    t_irq_more_than_max();
+    t_irq_file_cut_mid_line();
+    t_irq_kinds_more_names();
+    t_irq_chip_names();
+    t_core_note_names_the_device();
 
     if (!realpath("tests/aod_fixtures", aoddir)) { puts("x3d-unit: run from the source folder (tests/aod_fixtures not found)"); return 1; }
     if (strlen(aoddir) + sizeof "/present-no-driver" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */
@@ -1823,6 +2422,7 @@ int main(void)
     }
     t_aod_absent();
     t_aod_present_no_driver();
+    t_aod_count_words();
     t_aod_guid_case();
     t_aod_driver_attrs();
     t_aod_caps_and_truncation();

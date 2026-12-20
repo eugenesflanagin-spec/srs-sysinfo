@@ -85,20 +85,23 @@ static long long size_kb(const char *s)
     }
 }
 
-/* the first "model name" and "vendor_id" values of <root>/proc/cpuinfo ("" when a line is not there; arm64 kernels
-   print neither). Returns 1 when the file opened, 0 when not (then the L3 rule alone decides) */
-static int read_model(const char *root, char *model, size_t mn, char *vendor, size_t vn)
+/* the first "model name", "vendor_id" and "cpu family" values of <root>/proc/cpuinfo ("" / -1 when a line is not there;
+   arm64 kernels print none of them), in whatever order the lines come. family may be NULL. Returns 1 when the file
+   opened, 0 when not (then the L3 rule alone decides) */
+static int read_model(const char *root, char *model, size_t mn, char *vendor, size_t vn, int *family)
 {
-    char path[512], line[512];
+    char path[512], line[512], fam[16] = "";
     FILE *f;
     model[0] = vendor[0] = 0;
+    if (family) *family = -1;
     snprintf(path, sizeof path, "%s/proc/cpuinfo", root);
     if (!(f = fopen(path, "r"))) return 0;
-    while ((!model[0] || !vendor[0]) && fgets(line, sizeof line, f)) {
+    while ((!model[0] || !vendor[0] || (family && !fam[0])) && fgets(line, sizeof line, f)) {
         char *c, *v, *out;
         size_t l, n;
         if (!strncmp(line, "model name", 10)) { out = model; n = mn; }
         else if (!strncmp(line, "vendor_id", 9)) { out = vendor; n = vn; }
+        else if (!strncmp(line, "cpu family", 10)) { out = fam; n = sizeof fam; }
         else continue;
         if (out[0] || !(c = strchr(line, ':'))) continue;
         for (v = c + 1; *v == ' ' || *v == '\t'; v++) {}
@@ -107,6 +110,7 @@ static int read_model(const char *root, char *model, size_t mn, char *vendor, si
         snprintf(out, n, "%s", v);
     }
     fclose(f);
+    if (family && isdigit((unsigned char)fam[0]) && strlen(fam) <= 4) *family = atoi(fam);
     return 1;
 }
 
@@ -171,8 +175,9 @@ static int same_l3(const x3d_cpu *c, const x3d_ccd *d)
     return !strcmp(c->list, d->cpus);
 }
 
-/* every online CPU with an L3, sorted by CPU number; returns the count (0 = none), *out malloc'd */
-static int read_cpus(const char *root, x3d_cpu **out)
+/* every online CPU with an L3, sorted by CPU number; returns the count (0 = none), *out malloc'd. *sys_ok = the CPU
+   folder itself opened (then 0 means "no CPU has an L3": Core 2, many Atoms, most Arm boards - not a failed read) */
+static int read_cpus(const char *root, x3d_cpu **out, int *sys_ok)
 {
     char dir[512], path[1024], v[128];
     DIR *d;
@@ -180,8 +185,10 @@ static int read_cpus(const char *root, x3d_cpu **out)
     x3d_cpu *a = NULL;
     int n = 0, cap = 0;
     *out = NULL;
+    *sys_ok = 0;
     snprintf(dir, sizeof dir, "%s/sys/devices/system/cpu", root);
     if (!(d = opendir(dir))) return 0;
+    *sys_ok = 1;
     while ((e = readdir(d)) && n < X3D_MAX_CPUS) {
         const char *s = e->d_name;
         x3d_cpu c;
@@ -230,12 +237,12 @@ int x3d_read_at(const char *root, x3d_info *x)
     if (!root) root = "";
 
     /* the CCDs: the distinct L3 caches of the online CPUs, in the order of their ids */
-    nc = read_cpus(root, &c);
+    nc = read_cpus(root, &c, &x->sys_ok);
     for (i = 0; i < nc; i++) {
         x3d_ccd *d = NULL;
         for (j = 0; j < x->nccd; j++) if (same_l3(&c[i], &x->ccd[j])) { d = &x->ccd[j]; break; }
         if (!d) {
-            if (x->nccd >= X3D_MAX_CCD) continue;
+            if (x->nccd >= X3D_MAX_CCD) { x->more = 1; continue; }   /* said by x3d_render: "64 or more" */
             d = &x->ccd[x->nccd++];
             d->l3_id = c[i].l3id;
             d->l3_kb = c[i].kb;
@@ -253,7 +260,7 @@ int x3d_read_at(const char *root, x3d_info *x)
     }
 
     /* which CCDs carry V-Cache (x3d-toggle's ccd.sh rule, with the model name as a second check) */
-    have_cpuinfo = read_model(root, model, sizeof model, vendor, sizeof vendor);
+    have_cpuinfo = read_model(root, model, sizeof model, vendor, sizeof vendor, NULL);
     for (i = 0; i < x->nccd; i++) if (x->ccd[i].l3_kb > maxkb) maxkb = x->ccd[i].l3_kb;
     /* when /proc/cpuinfo opens, the model name must say "X3D" - or, on more than one CCD, the CPU must be AMD's (model name
        "AMD ..." or vendor_id AuthenticAMD: EPYC "X" parts carry no "X3D"). A missing model name line (arm64 kernels: NVIDIA
@@ -332,10 +339,12 @@ static const char *mode_text(const x3d_info *x) { return x->mode[0] ? x->mode : 
 
 void x3d_render(struct srs_out *o, const x3d_info *x)
 {
-    char b[1024], sz[32];
+    char b[8192], sz[32], cnt[64];   /* b: X3D_MAX_CCD entries of "CCD 63: 8 cores, threads <63 characters>; " */
     int i, n;
 
     if (!o) return;
+    /* no CPU has an L3 cache and the CPU folder of /sys opened: a CPU without an L3 (so without V-Cache), not a failed read */
+    if (x && x->nccd <= 0 && x->sys_ok) { line(o, C_VALUE, "This CPU has no 3D V-Cache."); return; }
     if (!x || x->nccd <= 0) { line(o, C_GRAY, "The CPU's cache layout could not be read from /sys."); return; }
     if (!x->any_vcache) { line(o, C_VALUE, "This CPU has no 3D V-Cache."); return; }
     n = x->nccd;
@@ -354,14 +363,18 @@ void x3d_render(struct srs_out *o, const x3d_info *x)
 
     /* two or more CCDs: which has V-Cache, L3 and cores per CCD, the switch and what it means */
     b[0] = 0;
+    /* more L3 caches than SRS keeps (X3D_MAX_CCD): the count is "that many or more", never stated as the full number */
+    if (x->more) snprintf(cnt, sizeof cnt, "%d or more (SRS lists the first %d)", n, n);
+    else snprintf(cnt, sizeof cnt, "%d", n);
     if (x->all_vcache) {
-        if (n == 2) addf(b, sizeof b, "3D V-Cache: yes, both CCDs have V-Cache. CCDs: 2.");
+        if (x->more) addf(b, sizeof b, "3D V-Cache: yes, on each of the first %d CCDs. CCDs: %s.", n, cnt);
+        else if (n == 2) addf(b, sizeof b, "3D V-Cache: yes, both CCDs have V-Cache. CCDs: 2.");
         else addf(b, sizeof b, "3D V-Cache: yes, all %d CCDs have V-Cache. CCDs: %d.", n, n);
     } else {
         int first = 1;
         addf(b, sizeof b, "3D V-Cache: yes, on ");
         for (i = 0; i < n; i++) if (x->ccd[i].vcache) { addf(b, sizeof b, "%sCCD %d", first ? "" : " and ", i); first = 0; }
-        addf(b, sizeof b, ". CCDs: %d.", n);
+        addf(b, sizeof b, ". CCDs: %s.", cnt);
     }
     line(o, C_VALUE, b);
 
@@ -381,7 +394,7 @@ void x3d_render(struct srs_out *o, const x3d_info *x)
     line(o, C_VALUE, b);
 
     if (x->all_vcache) {   /* 9950X3D2-style: nothing to prefer, so no "prefers the V-Cache CCD" */
-        const char *every = n == 2 ? "both CCDs" : "every CCD";
+        const char *every = n == 2 ? "both CCDs" : x->more ? "every CCD listed" : "every CCD";
         if (x->mode_have)
             snprintf(b, sizeof b, "Cache preference switch (amd_x3d_mode): %s. With V-Cache on %s this switch has nothing to "
                      "choose between.", mode_text(x), every);
@@ -409,16 +422,27 @@ void x3d_render(struct srs_out *o, const x3d_info *x)
 static int nccd_of(const x3d_info *x) { return !x || x->nccd < 0 ? 0 : x->nccd > X3D_MAX_CCD ? X3D_MAX_CCD : x->nccd; }
 
 /* "Run on" is offered only on a two-CCD AMD chip: exactly 2 L3 caches, and /proc/cpuinfo (under the test root) says AMD
-   (vendor_id AuthenticAMD, or "AMD" in the model name). Not on Intel / Arm servers with two L3s (not CCDs), not on
-   Threadripper / EPYC with more (Task 33's CLI takes only ccd0 / ccd1), not when cpuinfo cannot be read */
-static int run_offered(const x3d_info *x)
+   (vendor_id AuthenticAMD, or "AMD" in the model name) and cpu family 25 or higher. Not on Intel / Arm servers with two
+   L3s (not CCDs), not on Threadripper / EPYC with more (Task 33's CLI takes only ccd0 / ccd1), not when cpuinfo cannot be
+   read. 4.3 final review F1: the L3 caches are the CCDs only from Zen 3 on (family 25 = 19h; Ryzen 5000). Zen, Zen+ and
+   Zen 2 (family 23; Hygon's Dhyana is 24 and not "AMD") have two L3 caches per CCD: a one-CCD Ryzen 5 3600 has 2 and
+   would be offered "CCD 0 / CCD 1" for the two halves of its only CCD, so those chips get no Run on */
+#define X3D_RUN_MIN_FAMILY 25
+int x3d_run_why(const x3d_info *x)
 {
     char model[256], vendor[64];
     const char *root = x3d_test_root();
-    if (nccd_of(x) != 2) return 0;
-    if (!root || !read_model(root, model, sizeof model, vendor, sizeof vendor)) return 0;
-    return strstr(model, "AMD") || !strcmp(vendor, "AuthenticAMD");
+    int family = -1, nc = nccd_of(x), amd;
+    amd = root && read_model(root, model, sizeof model, vendor, sizeof vendor, &family)
+          && (strstr(model, "AMD") || !strcmp(vendor, "AuthenticAMD"));
+    if (nc < 1) return X3D_RUN_NO_L3;
+    if (amd && family >= 0 && family < X3D_RUN_MIN_FAMILY) return X3D_RUN_OLD_AMD;   /* before the L3 count: it is no CCD count there */
+    if (nc == 1) return X3D_RUN_ONE_CCD;
+    if (nc > 2 || x->more) return X3D_RUN_MANY_CCD;
+    if (!amd || family < X3D_RUN_MIN_FAMILY) return X3D_RUN_NOT_AMD;   /* (an AMD cpuinfo without a "cpu family" line: not known to be Zen 3 or later) */
+    return X3D_RUN_OFFERED;
 }
+static int run_offered(const x3d_info *x) { return x3d_run_why(x) == X3D_RUN_OFFERED; }
 
 void x3d_run_label(const x3d_info *x, int ccd, char *out, size_t n)
 {

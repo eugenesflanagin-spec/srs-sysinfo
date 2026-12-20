@@ -1,0 +1,20 @@
+processor	: 0
+vendor_id	: GenuineIntel
+cpu family	: 6
+model name	: Intel(R) Core(TM)2 Quad CPU Q6600 @ 2.40GHz
+
+processor	: 1
+vendor_id	: GenuineIntel
+cpu family	: 6
+model name	: Intel(R) Core(TM)2 Quad CPU Q6600 @ 2.40GHz
+
+processor	: 2
+vendor_id	: GenuineIntel
+cpu family	: 6
+model name	: Intel(R) Core(TM)2 Quad CPU Q6600 @ 2.40GHz
+
+processor	: 3
+vendor_id	: GenuineIntel
+cpu family	: 6
+model name	: Intel(R) Core(TM)2 Quad CPU Q6600 @ 2.40GHz
+

@@ -40,7 +40,7 @@
 #include <unistd.h>
 
 #define IRQ_MAX_COLS 8192                     /* CPU columns read from the header line */
-#define IRQ_MAX_FILE (4 * 1024 * 1024)        /* /proc/interrupts read up to 4 MB */
+#define IRQ_MAX_FILE (16 * 1024 * 1024)       /* /proc/interrupts read up to 16 MB (about 11 characters per CPU and line) */
 #define IRQ_CPUSET_BITS 8192                  /* CPU lists joined by irq_group */
 #define IRQ_NOT_SHOWN "not shown by this kernel"
 
@@ -66,16 +66,19 @@ static long long now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* a whole file into a malloc'd, 0-terminated buffer (at most max bytes); NULL = not readable */
-static char *read_all(const char *path, size_t max)
+/* a whole file into a malloc'd, 0-terminated buffer (at most max bytes); NULL = not readable. *hit = the file is longer
+   than max: then the text ends after its last whole line (a line cut in the middle would be read as a row with too few
+   counts and no name - 4.3 final review F2) */
+static char *read_all(const char *path, size_t max, int *hit)
 {
     FILE *f = fopen(path, "r");
     char *b = NULL, *p;
     size_t n = 0, cap = 0, r;
+    *hit = 0;
     if (!f) return NULL;
     for (;;) {
         if (n + 1 >= cap) {
-            if (cap >= max + 1) break;
+            if (cap >= max + 1) { *hit = fgetc(f) != EOF; break; }
             cap = cap ? cap * 2 : 65536;
             if (cap > max + 1) cap = max + 1;
             if (!(p = realloc(b, cap))) { free(b); fclose(f); return NULL; }
@@ -88,7 +91,21 @@ static char *read_all(const char *path, size_t max)
     fclose(f);
     if (!b) return NULL;
     b[n] = 0;
+    if (*hit) {
+        while (n && b[n - 1] != '\n') n--;
+        b[n] = 0;
+    }
     return b;
+}
+
+/* the read limit: IRQ_MAX_FILE; a test (SRS_TESTING=1) may set a smaller one in SRS_TEST_IRQ_MAX_FILE (64 bytes or more) */
+static size_t max_file(void)
+{
+    const char *t = getenv("SRS_TESTING"), *v = getenv("SRS_TEST_IRQ_MAX_FILE");
+    long n;
+    if (!t || strcmp(t, "1") || !v || !isdigit((unsigned char)*v) || strlen(v) > 8) return IRQ_MAX_FILE;
+    n = atol(v);
+    return n >= 64 && n < IRQ_MAX_FILE ? (size_t)n : IRQ_MAX_FILE;
 }
 
 /* first line of a small file, blanks at both ends cut off; 0 = read. A CPU list longer than the buffer is cut at a
@@ -148,10 +165,15 @@ static int starts(const char *s, size_t l, const char *pre)
 static const char *kind1(const char *s, size_t l)
 {
     if (starts(s, l, "amdgpu") || starts(s, l, "nouveau") || starts(s, l, "nvidia")) return "GPU";
+    if ((l == 4 && !strncmp(s, "i915", 4)) || (l == 2 && !strncmp(s, "xe", 2))) return "GPU";   /* Intel: the whole name */
     if (starts(s, l, "nvme")) return "NVMe";
     if (starts(s, l, "xhci_hcd")) return "USB";
-    if (starts(s, l, "enp") || starts(s, l, "eth") || starts(s, l, "wlp") || starts(s, l, "iwlwifi")
-        || starts(s, l, "mt79") || starts(s, l, "r8169") || starts(s, l, "igc")) return "network";
+    /* interfaces by their predictable names (enp5s0, eno1, ens3, enx<MAC>, wlp4s0, wlo1, wlan0, wlx<MAC>, eth0) and the
+       drivers that name the interrupt after themselves */
+    if (starts(s, l, "enp") || starts(s, l, "eno") || starts(s, l, "ens") || starts(s, l, "enx") || starts(s, l, "eth")
+        || starts(s, l, "wlp") || starts(s, l, "wlo") || starts(s, l, "wlan") || starts(s, l, "wlx")
+        || starts(s, l, "iwlwifi") || starts(s, l, "mt79") || starts(s, l, "r8169") || starts(s, l, "igc")
+        || starts(s, l, "e1000") || starts(s, l, "igb") || starts(s, l, "ath") || starts(s, l, "rtw")) return "network";
     if (starts(s, l, "snd_hda")) return "audio";
     return "other";
 }
@@ -233,13 +255,31 @@ typedef struct {
     char chip[24], names[48];
 } irq_line;
 
+/* is the word q .. we the hardware-IRQ word for certain: "<digits>-<name>" ("2-edge"), "-<name>" (Xen's "-virq", "-msi-x":
+   no number; the name is letters, with '-' inside) or "<digits>" right before Level / Edge (arm64's "27 Level")?
+   e = the end of the line */
+static int hwirq_word(const char *q, const char *we, const char *e)
+{
+    const char *d, *w;
+    for (d = q; d < we && isdigit((unsigned char)*d); d++) {}
+    if (d < we && *d == '-' && d + 1 < we && isalpha((unsigned char)d[1])) {
+        for (w = d + 1; w < we && (isalpha((unsigned char)*w) || *w == '-'); w++) {}
+        return w == we;
+    }
+    if (d != we || d == q) return 0;
+    while (we < e && (*we == ' ' || *we == '\t')) we++;
+    for (w = we; w < e && *w != ' ' && *w != '\t'; w++) {}
+    return (w - we == 5 && (!strncmp(we, "Level", 5) || !strncmp(we, "level", 5)))
+           || (w - we == 4 && (!strncmp(we, "Edge", 4) || !strncmp(we, "edge", 4)));
+}
+
 /* one numbered line (p .. e, no newline) with ncol counts; 1 = a device interrupt line */
 static int parse_line(const char *p, const char *e, int ncol, int want, irq_line *L)
 {
-    const char *t;
+    const char *t, *q, *w;
     char *end;
     long v;
-    int c;
+    int c, k, found = 0;
     size_t l;
     memset(L, 0, sizeof *L);
     L->top_col = -1;
@@ -265,11 +305,24 @@ static int parse_line(const char *p, const char *e, int ncol, int want, irq_line
     while (p < e && (*p == ' ' || *p == '\t')) p++;
     for (t = p; t < e && *t != ' ' && *t != '\t'; t++) {}
     if (t - p > 3 && !strncmp(p, "IR-", 3)) p += 3;
+    /* a chip name of more than one word ("Hyper-V PCIe MSI 1073741824-edge mana_q0@pci:...", drivers/pci/controller/
+       pci-hyperv.c): the chip runs up to the hardware-IRQ word, when one of the next three words is one for certain -
+       "<digits>-<name>" ("2-edge"), "-<name>" (no number: Xen's "xen-percpu    -virq      timer0") or "<digits>"
+       before Level / Edge (kernel/irq/proc.c prints: chip, number or blanks, Level / Edge, "-<name>", the actions). When
+       none is, the chip is its first word and the rule below decides, as before (4.3 final review F10) */
+    for (q = t, w = t, k = 0; k < 3 && !found; k++) {       /* w: where the chip ends if this word is the hardware IRQ */
+        const char *we;
+        while (q < e && (*q == ' ' || *q == '\t')) q++;
+        if (q >= e) break;
+        for (we = q; we < e && *we != ' ' && *we != '\t'; we++) {}
+        if (hwirq_word(q, we, e)) { found = 1; t = w; break; }
+        q = w = we;
+    }
     copy(L->chip, sizeof L->chip, p, (size_t)(t - p));
     p = t;
     /* the hardware IRQ ("2-edge", "524288-edge", arm64's "27" then "Level") */
     while (p < e && (*p == ' ' || *p == '\t')) p++;
-    if (p < e && isdigit((unsigned char)*p)) {
+    if (p < e && (found || isdigit((unsigned char)*p))) {   /* found: also "-virq", which starts with no digit */
         for (t = p; t < e && *t != ' ' && *t != '\t'; t++) {}
         p = t;
         while (p < e && (*p == ' ' || *p == '\t')) p++;
@@ -311,7 +364,7 @@ static int map_line(void *ctx, const irq_line *L, const int *cpus)
 {
     irq_map *m = ctx;
     irq_row *r;
-    if (m->n >= IRQ_MAX) return 1;
+    if (m->n >= IRQ_MAX) { m->cut = m->n; return 1; }   /* one more numbered line than SRS keeps: said by irq_render */
     r = &m->r[m->n++];
     memset(r, 0, sizeof *r);
     r->irq = L->irq;
@@ -329,6 +382,7 @@ int irq_parse(const char *proc_interrupts, irq_map *m)
     int col;
     if (!m) return 0;
     m->n = 0;
+    m->cut = 0;
     m->irqbalance_running = 0;
     m->irqbalance_unit[0] = 0;
     m->ncpu = each_line(proc_interrupts, -1, map_line, m, &col);
@@ -431,12 +485,13 @@ int irq_read(irq_map *m)
 {
     const char *root = proc_root();
     char path[512], *text;
-    int i;
+    int i, hit = 0;
     if (!m) return 0;
     if (!root) { irq_parse("", m); return 0; }   /* a test without a made-up /proc: nothing read, nothing run */
     snprintf(path, sizeof path, "%s/proc/interrupts", root);
-    text = read_all(path, IRQ_MAX_FILE);
+    text = read_all(path, max_file(), &hit);
     irq_parse(text ? text : "", m);
+    if (hit && !m->cut && m->n > 0) m->cut = m->n;   /* the file is longer than SRS reads: the rest was never seen */
     free(text);
     for (i = 0; i < m->n; i++) {
         irq_row *r = &m->r[i];
@@ -660,7 +715,13 @@ void irq_render(struct srs_out *o, const irq_map *m, int all)
         cell(o, C_VALUE, b, 1);
     }
     if (shown < n) {
-        snprintf(b, sizeof b, "Showing the %d busiest of %d device interrupts.", shown, n);
+        if (m->cut > 0) snprintf(b, sizeof b, "Showing the %d busiest of the %d device interrupts SRS read.", shown, n);
+        else snprintf(b, sizeof b, "Showing the %d busiest of %d device interrupts.", shown, n);
+        line(o, C_GRAY, b);
+    }
+    if (m->cut > 0) {   /* the kernel lists by number, not by count: what was left out may be busier than what is shown */
+        snprintf(b, sizeof b, "This PC has more device interrupts than SRS lists (the first %d by number); the busiest may "
+                 "not be shown.", m->cut);
         line(o, C_GRAY, b);
     }
     line(o, C_GRAY, "Read only: SRS never moves an interrupt or changes irqbalance.");
@@ -698,14 +759,14 @@ int irq_snap_parse(const char *proc_interrupts, int cpu, long long t_ms, irq_sna
 int irq_snap_take(int cpu, irq_snap *s)
 {
     char path[512], *text;
-    int n;
+    int n, hit = 0;
     long long t;
     const char *root = proc_root();
     if (!s) return 0;
     t = now_ms();
     if (!root) { s->ok = 0; s->n = 0; s->cpu = cpu; s->t_ms = t; return 0; }   /* a test without a made-up /proc */
     snprintf(path, sizeof path, "%s/proc/interrupts", root);
-    text = read_all(path, IRQ_MAX_FILE);
+    text = read_all(path, max_file(), &hit);   /* longer than the limit: ends after the last whole line */
     if (!text) { s->ok = 0; s->n = 0; s->cpu = cpu; s->t_ms = t; return 0; }
     n = irq_snap_parse(text, cpu, t, s);
     free(text);
@@ -749,21 +810,36 @@ int irq_core_note_at(const irq_snap *a, const irq_snap *b, int cpu, int core, ch
         tot[g] += b->total[i] - a->total[k];
     }
     /* a device qualifies when this core handled >= IRQ_NOTE_RATE of its interrupts per second on average over the step
-       and >= IRQ_NOTE_SHARE of all of them; the one with the most on this core is named */
+       and more than IRQ_NOTE_SHARE of all of them ("most": exactly half is not most); the one with the most on this core
+       is named */
     for (i = 0; i < b->n; i++) {
         if (gid[i] != i || !tot[i] || !on[i]) continue;
-        if ((double)on[i] / secs < IRQ_NOTE_RATE || (double)on[i] < IRQ_NOTE_SHARE * (double)tot[i]) continue;
+        if ((double)on[i] / secs < IRQ_NOTE_RATE || (double)on[i] <= IRQ_NOTE_SHARE * (double)tot[i]) continue;
         if (best < 0 || on[i] > on[best]) best = i;
     }
     if (best >= 0) {
+        /* the rule is per device (4.3 final review F9): the kind alone ("the NVMe interrupts") is said only when this is
+           the one device of its kind in the snapshot. With two NVMe drives it is "nvme0's interrupts"; with two devices
+           of one name (two USB controllers: "xhci_hcd") the IRQ number tells them apart */
+        char key2[48], what[96];
+        int others = 0, twins = 0;
         kind = kind_of(b->dev[best]);
         queue_key(b->dev[best], key, sizeof key);
+        for (i = 0; i < b->n; i++) {
+            if (gid[i] != i || i == best) continue;
+            queue_key(b->dev[i], key2, sizeof key2);
+            if (!strcmp(key, key2)) twins++;
+            else if (strcmp(kind, "other") && !strcmp(kind, kind_of(b->dev[i]))) others++;
+        }
+        if (twins) snprintf(what, sizeof what, "the interrupts of %s (IRQ %d)", key, b->irq[best]);
+        else if (others) snprintf(what, sizeof what, "%s's interrupts", key);
+        else snprintf(what, sizeof what, "the %s interrupts", strcmp(kind, "other") ? kind : key);
         thousands(cnt, sizeof cnt, on[best]);
         /* the caller's core label: "core 4 (CPU 9)" when the core's number is not the CPU's, else "core 9" */
         if (core >= 0 && core != cpu) snprintf(who, sizeof who, "core %d (CPU %d)", core, cpu);
         else snprintf(who, sizeof who, "core %d", cpu);
-        snprintf(out, n, "%s also handled most of the %s interrupts during this test (%s) - results on this core can "
-                 "be a little lower", who, strcmp(kind, "other") ? kind : key, cnt);
+        snprintf(out, n, "%s also handled most of %s during this test (%s) - results on this core can "
+                 "be a little lower", who, what, cnt);
     }
     free(gid); free(on); free(tot);
     return best >= 0;

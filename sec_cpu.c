@@ -244,14 +244,16 @@ static void s_cpu(srs_out *o)
 /* ======================================================================
  * [x3d]  X3D V-Cache (4.3, x3d_cache.c): the CCDs, the L3 and cores of each, which has the stacked cache, and the
  * kernel's cache preference switch. A CPU without V-Cache gets its one sentence as a grey note, so the item has nothing
- * to show there and srs-gui's empty-item check hides it (as other optional items hide)
+ * to show there; srs-gui hides its tab on such a CPU at once (gui_tabs.inc, item_hidden: 4.3 final review F8)
  * ====================================================================== */
 static void s_x3d(srs_out *o)
 {
     x3d_info x;
     memset(&x, 0, sizeof x);
-    if (x3d_read(&x) == 0 && !x.any_vcache) { so_note(o, "This CPU has no 3D V-Cache."); return; }
-    x3d_render(o, &x);   /* (an unreadable layout is a grey line there too) */
+    /* also a CPU without any L3 cache (nothing read, yet /sys's CPU folder opened): "no V-Cache", not "could not be read"
+       (4.3 final review F7) */
+    if ((x3d_read(&x) == 0 && !x.any_vcache) || (x.nccd == 0 && x.sys_ok)) { so_note(o, "This CPU has no 3D V-Cache."); return; }
+    x3d_render(o, &x);   /* (an unreadable layout - no /sys - is a grey line there too) */
 }
 
 /* ======================================================================

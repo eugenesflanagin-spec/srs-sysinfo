@@ -23,6 +23,14 @@
 #                       "vendor_id" lines (arm64 kernels print "CPU implementer" ...) - not V-Cache
 #   arm-2l3-no-model-name  the same with two equal 114 MB L3 caches (Grace-Grace-like, 4 threads each) - not V-Cache
 #
+# Every x86 cpuinfo carries its "cpu family" line (4.3 final review F1: Run on wants family 25 or higher - Zen 3 and
+# later, one L3 cache per CCD): 25 for the 7800X3D, 26 for the 9950-series trees, 6 for Intel. Three trees for that rule:
+#   zen2-1ccd-2l3       a Ryzen 5 3600 shape: family 23, ONE CCD with two L3 caches of 16 MB (3 cores each) - no Run on
+#   zen2-2ccd-4l3       a Ryzen 9 3900X shape: family 23, two CCDs with four L3 caches of 16 MB (3 cores each) - no Run on
+#   strix-2l3           a Strix Point shape (Ryzen AI 9 HX 370): family 26, one piece of silicon with two L3 groups (16 MB
+#                       for 4 cores, 8 MB for 8 cores) - Run on is offered as "CCD 0 / CCD 1" (a known limit of 4.3)
+#   no-l3               4 CPUs without a cache/index3 folder (a CPU with no L3 cache at all; final review F7)
+#
 # The amd-pstate extras (Task 30, stream F5). Neither file is in a released kernel; the shapes follow the public patch
 # series ("[PATCH v6 1/5] cpufreq/amd-pstate: Add dynamic energy performance preference"; "[PATCH v4 06/12] amd-pstate:
 # Add sysfs support for floor_freq and floor_count"; the July 2026 rework that makes "dynamic" a value of
@@ -57,13 +65,13 @@ cpu() {
     printf '%s\n' "$6" > "$d/topology/core_id"
 }
 
-# cpuinfo <root> <threads> <vendor> <model name>
+# cpuinfo <root> <threads> <vendor> <model name> <cpu family>   (the kernel's order: vendor_id, cpu family, model name)
 cpuinfo() {
     mkdir -p "$1/proc"
     : > "$1/proc/cpuinfo"
     i=0
     while [ "$i" -lt "$2" ]; do
-        printf 'processor\t: %d\nvendor_id\t: %s\nmodel name\t: %s\n\n' "$i" "$3" "$4" >> "$1/proc/cpuinfo"
+        printf 'processor\t: %d\nvendor_id\t: %s\ncpu family\t: %s\nmodel name\t: %s\n\n' "$i" "$3" "$5" "$4" >> "$1/proc/cpuinfo"
         i=$((i + 1))
     done
 }
@@ -104,24 +112,24 @@ two_ccd() {
 
 for f in 1ccd-7800x3d 2ccd-9950x3d 2ccd-vcache-second 2ccd-9950x3d2 2ccd-9950 intel no-driver xeon-big-l3 xeon-2socket no-cpuinfo \
          arm-no-model-name arm-2l3-no-model-name pstate-extras pstate-floor-mixed pstate-none pstate-epp-dynamic \
-         pstate-shared-policy pstate-dyn-unknown; do rm -rf "./$f"; done
+         pstate-shared-policy pstate-dyn-unknown zen2-1ccd-2l3 zen2-2ccd-4l3 strix-2l3 no-l3; do rm -rf "./$f"; done
 
 r=1ccd-7800x3d
 i=0
 while [ "$i" -lt 16 ]; do cpu "$r" "$i" 0 98304K 0-15 $((i % 8)); i=$((i + 1)); done
-cpuinfo "$r" 16 AuthenticAMD "AMD Ryzen 7 7800X3D 8-Core Processor"
+cpuinfo "$r" 16 AuthenticAMD "AMD Ryzen 7 7800X3D 8-Core Processor" 25
 prefcore "$r" enabled
 switch_drv "$r" cache
 
 r=2ccd-9950x3d
 two_ccd "$r" 98304K 32768K 31
-cpuinfo "$r" 31 AuthenticAMD "AMD Ryzen 9 9950X3D 16-Core Processor"
+cpuinfo "$r" 31 AuthenticAMD "AMD Ryzen 9 9950X3D 16-Core Processor" 26
 prefcore "$r" disabled
 switch_drv "$r" cache
 
 r=2ccd-vcache-second
 two_ccd "$r" 32768K 98304K
-cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X3D 16-Core Processor"
+cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X3D 16-Core Processor" 26
 prefcore "$r" enabled
 mkdir -p "$r/sys/bus/platform/drivers/amd_x3d_vcache" "$r/sys/devices/platform/AMDI0101:00"
 : > "$r/sys/bus/platform/drivers/amd_x3d_vcache/uevent"
@@ -129,7 +137,7 @@ printf 'frequency\n' > "$r/sys/devices/platform/AMDI0101:00/amd_x3d_mode"
 
 r=2ccd-9950x3d2
 two_ccd "$r" 98304K 98304K
-cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X3D2 16-Core Processor"
+cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X3D2 16-Core Processor" 26
 prefcore "$r" enabled
 switch_drv "$r" cache
 
@@ -137,7 +145,7 @@ r=2ccd-9950
 two_ccd "$r" 32768K 32768K
 rm -rf "$r/sys/devices/system/cpu/cpu7"
 cpu "$r" 7 0 32768K 0-7,16-23 7 offline-keep
-cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X 16-Core Processor"
+cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X 16-Core Processor" 26
 prefcore "$r" enabled
 
 r=intel
@@ -147,17 +155,17 @@ while [ "$i" -lt 32 ]; do
     cpu "$r" "$i" 0 36864K 0-31 "$core"
     i=$((i + 1))
 done
-cpuinfo "$r" 32 GenuineIntel "Intel(R) Core(TM) i9-14900K"
+cpuinfo "$r" 32 GenuineIntel "Intel(R) Core(TM) i9-14900K" 6
 
 r=no-driver
 two_ccd "$r" 98304K 32768K
-cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X3D 16-Core Processor"
+cpuinfo "$r" 32 AuthenticAMD "AMD Ryzen 9 9950X3D 16-Core Processor" 26
 prefcore "$r" enabled
 
 r=xeon-big-l3
 i=0
 while [ "$i" -lt 8 ]; do cpu "$r" "$i" 0 107520K 0-7 $((i / 2)); i=$((i + 1)); done
-cpuinfo "$r" 8 GenuineIntel "Intel(R) Xeon(R) Platinum 8480+"
+cpuinfo "$r" 8 GenuineIntel "Intel(R) Xeon(R) Platinum 8480+" 6
 
 r=xeon-2socket
 i=0
@@ -166,7 +174,7 @@ while [ "$i" -lt 8 ]; do
     cpu "$r" "$i" "$id" 107520K "$list" $((i / 2))
     i=$((i + 1))
 done
-cpuinfo "$r" 8 GenuineIntel "Intel(R) Xeon(R) Platinum 8480+"
+cpuinfo "$r" 8 GenuineIntel "Intel(R) Xeon(R) Platinum 8480+" 6
 
 r=no-cpuinfo
 i=0
@@ -185,6 +193,43 @@ while [ "$i" -lt 8 ]; do
     i=$((i + 1))
 done
 cpuinfo_arm "$r" 8
+
+r=zen2-1ccd-2l3
+i=0
+while [ "$i" -lt 12 ]; do
+    core=$((i % 6))
+    if [ "$core" -lt 3 ]; then cpu "$r" "$i" 0 16384K 0-2,6-8 "$core"; else cpu "$r" "$i" 1 16384K 3-5,9-11 "$core"; fi
+    i=$((i + 1))
+done
+cpuinfo "$r" 12 AuthenticAMD "AMD Ryzen 5 3600 6-Core Processor" 23
+
+r=zen2-2ccd-4l3
+i=0
+while [ "$i" -lt 24 ]; do
+    core=$((i % 12)); id=$((core / 3))
+    cpu "$r" "$i" "$id" 16384K "$((id * 3))-$((id * 3 + 2)),$((id * 3 + 12))-$((id * 3 + 14))" "$core"
+    i=$((i + 1))
+done
+cpuinfo "$r" 24 AuthenticAMD "AMD Ryzen 9 3900X 12-Core Processor" 23
+
+r=strix-2l3
+i=0
+while [ "$i" -lt 24 ]; do
+    core=$((i % 12))
+    if [ "$core" -lt 4 ]; then cpu "$r" "$i" 0 16384K 0-3,12-15 "$core"; else cpu "$r" "$i" 1 8192K 4-11,16-23 "$core"; fi
+    i=$((i + 1))
+done
+cpuinfo "$r" 24 AuthenticAMD "AMD Ryzen AI 9 HX 370 w/ Radeon 890M" 26
+
+r=no-l3
+i=0
+while [ "$i" -lt 4 ]; do
+    mkdir -p "$r/sys/devices/system/cpu/cpu$i/topology"
+    [ "$i" = 0 ] || printf '1\n' > "$r/sys/devices/system/cpu/cpu$i/online"
+    printf '%s\n' "$i" > "$r/sys/devices/system/cpu/cpu$i/topology/core_id"
+    i=$((i + 1))
+done
+cpuinfo "$r" 4 GenuineIntel "Intel(R) Core(TM)2 Quad CPU Q6600 @ 2.40GHz" 6
 
 # pstate_cpus <root> <n>: cpu0..n-1 (no "online" file for cpu0), amd_pstate status "active", prefcore "enabled"
 pstate_cpus() {

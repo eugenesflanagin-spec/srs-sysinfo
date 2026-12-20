@@ -17,7 +17,9 @@ struct srs_out;
 #define IRQ_MAX 1024                     /* irq_map is about 256 KB: callers allocate it on the heap */
 typedef struct { int irq; char dev[48], kind[16], chip[24]; char allowed[64], effective[64];
                  unsigned long long total; int top_cpu; double top_share; } irq_row;   /* kind: GPU NVMe USB network audio other */
-typedef struct { int n, ncpu; irq_row r[IRQ_MAX]; int irqbalance_running; char irqbalance_unit[16]; } irq_map;
+/* cut (4.3 final review F2): 0 = every numbered line was read; else how many were read before SRS stopped (IRQ_MAX lines,
+   or the 16 MB read limit) - the kernel lists by number, not by count, so the busiest may be among the ones left out */
+typedef struct { int n, ncpu; irq_row r[IRQ_MAX]; int irqbalance_running; char irqbalance_unit[16]; int cut; } irq_map;
 int  irq_parse(const char *proc_interrupts, irq_map *m);   /* pure; rows found */
 int  irq_read(irq_map *m);               /* /proc/interrupts + /proc/irq/N/{smp_affinity_list,effective_affinity_list};
                                             root: SRS_TEST_PROC_ROOT when SRS_TESTING=1, as perf_data.c */
@@ -35,6 +37,6 @@ int  irq_core_note_at(const irq_snap *a, const irq_snap *b, int cpu, int core, c
    kept), in place; the callers do it when srs_redact (sec_cpu.c's [irqmap] item, cycler.c's interrupt note) */
 void irq_mask_mac_names(char *s);
 #define IRQ_NOTE_RATE 1000.0             /* per second on that core, on average over the step */
-#define IRQ_NOTE_SHARE 0.5               /* and at least half of one device's interrupts */
+#define IRQ_NOTE_SHARE 0.5               /* and more than half of one device's interrupts ("most": exactly half is not) */
 
 #endif

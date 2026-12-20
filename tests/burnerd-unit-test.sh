@@ -164,10 +164,12 @@ never = ["open_tree", "open_tree_attr", "move_mount", "fsopen", "fsmount", "fsco
          # 4.3 (task 22): unused by srs-burnerd (grep, nm and strace of the test build); denied by the unit's fourth filter line
          "setns", "unshare", "io_uring_setup", "io_uring_enter", "io_uring_register", "userfaultfd", "process_vm_readv",
          "process_vm_writev", "name_to_handle_at"]
-# a name this systemd does not know cannot be checked here (and is not in its groups, so it is not allowed either)
-never = [c for c in never if c in known]
+# the whole never-list is checked against what is allowed (4.3 final review B12: before, names this systemd does not list
+# as known were dropped first - a name missing from @known but present in one of its groups would have been skipped)
 bad = [c for c in never if c in allowed]
 if bad: print("allowed: " + " ".join(bad)); sys.exit(1)
+# only for the count printed below: a name this systemd does not know (it is not in its groups, so it is not allowed either)
+never = [c for c in never if c in known]
 print("%d calls allowed; none of the %d never-list calls" % (len(allowed), len(never)))
 # clone / clone3 stay on purpose (threads); listmount / statmount are left out of the deny line (too new for libseccomp 2.5)
 print("still allowed (watched): " + " ".join(c for c in ["clone", "clone3", "listmount", "statmount"] if c in allowed))

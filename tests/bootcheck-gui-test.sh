@@ -611,6 +611,19 @@ grep -qF 'Showing the 10 busiest of 12 device interrupts.' "$DUMP" && ! grep -qF
 tabdump irqall irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $T28ENV SRS_TEST_IRQMAP_SHOW_ALL=1
 grep -qF 't28madeup11' "$DUMP" && ! grep -qF 'Showing the 10 busiest' "$DUMP" && ok "Show all switched on: every one of the 12" || bad "show all: $(grep -E 't28|Showing' "$DUMP")"
 
+echo "== 4.3 final review F8: the X3D V-Cache tab is hidden on a CPU without V-Cache (the item itself still answers)"
+# the tab before Where Interrupts Land tells whether the X3D V-Cache tab is there (X3D tree above: after=X3D V-Cache)
+for tree in intel 2ccd-9950 no-l3; do
+    tabdump "nox3d-$tree" irqmap SRS_TEST_SYSFS_ROOT="$XFIX/$tree" $T28ENV
+    has 'page=Processor' && has 'tab=Where Interrupts Land' && has 'after=Processors' \
+        && ok "made-up $tree (no V-Cache): no X3D V-Cache tab - Where Interrupts Land comes right after Processors" || bad "nox3d $tree: $(head -4 "$DUMP")"
+done
+tabdump x3d1 irqmap SRS_TEST_SYSFS_ROOT="$XFIX/1ccd-7800x3d" $T28ENV
+has 'after=X3D V-Cache' && ok "made-up one-CCD 7800X3D: the X3D V-Cache tab is there" || bad "x3d 1ccd: $(head -4 "$DUMP")"
+tabdump x3dasked x3d SRS_TEST_SYSFS_ROOT="$XFIX/intel"   # asked for by name (--gui-open=x3d): opened, with its one sentence
+has 'page=Processor' && has 'tab=X3D V-Cache' && grep -qxF 'This CPU has no 3D V-Cache.' "$DUMP" \
+    && ok "--gui-open=x3d on the Intel tree: the tab opens when asked for, and says 'This CPU has no 3D V-Cache.'" || bad "x3d asked: $(head -8 "$DUMP")"
+
 echo "== 4.3 final review X2: a network device named after its MAC in Where Interrupts Land - the saved item and the tab's Copy follow Redact"
 IRQX=$TMP/proc-x2   # two made-up devices named after a MAC (enx with a queue name, wlx)
 mkdir -p "$IRQX/proc"

@@ -14,7 +14,8 @@
 
 struct srs_out;
 #define AOD_WMI_GUID "95F20B61-3D44-41F8-87E1-03CBF94C4E8F"
-typedef struct { int present, driver_bound; char driver[32]; int nattr; char attr[32][48]; } aod_info;
+typedef struct { int present, driver_bound; char driver[32]; int nattr; char attr[32][48];
+                 int more; } aod_info;   /* more: the driver shows more than the 32 settings kept ("32 or more") */
 int  aod_read(aod_info *a);              /* /sys/bus/wmi/devices/<GUID>[-N], its driver link, attributes listed by name only */
 void aod_line(const aod_info *a, char *out, size_t n);   /* "" when absent */
 

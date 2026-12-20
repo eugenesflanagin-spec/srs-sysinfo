@@ -12,11 +12,13 @@
 #include <stddef.h>
 
 struct srs_out;
-#define X3D_MAX_CCD 16
+#define X3D_MAX_CCD 64                   /* x3d_info is about 6 KB (4.3 final review F6: was 16; two-socket EPYC X parts have 24) */
 #define X3D_VCACHE_MIN_KB 65536          /* equal L3 of 64 MB or more on every CCD = V-Cache on all (x3d-toggle ccd.sh rule) */
 typedef struct { int l3_id, ncores, nthreads, vcache; long long l3_kb; char cpus[64]; } x3d_ccd;
 typedef struct {
     int nccd; x3d_ccd ccd[X3D_MAX_CCD];
+    int more;                            /* 1 = the CPU has more L3 caches than X3D_MAX_CCD: nccd is "that many or more" */
+    int sys_ok;                          /* <root>/sys/devices/system/cpu opened (nccd 0 then means "no L3", not "not readable") */
     int any_vcache, all_vcache;          /* any_vcache 0 = "no 3D V-Cache" */
     int mode_have;                       /* the amd_x3d_vcache driver's file exists */
     char mode[16];                       /* "cache" / "frequency" / "" */
@@ -31,8 +33,11 @@ int  x3d_mode_value(char *out, size_t n);                /* for Boot Check: 0 = 
 /* "Run on" (SRS 4.3, stream F4): whole CPU / one CCD for the CPU and Cache & Memory benchmarks, on two-CCD chips only.
  * Only the benchmark's own threads are pinned, by the caller; these helpers read, they change nothing.
  * Offered only on a two-CCD AMD chip: exactly 2 L3 caches (x->nccd == 2) and /proc/cpuinfo, read under the same
- * SRS_TEST_SYSFS_ROOT rule as x3d_read, says AMD (vendor_id AuthenticAMD or "AMD" in the model name). Not on one-CCD
- * chips, Intel / Arm CPUs with two L3s, Threadripper / EPYC (3 or more), or when cpuinfo cannot be read.
+ * SRS_TEST_SYSFS_ROOT rule as x3d_read, says AMD (vendor_id AuthenticAMD or "AMD" in the model name) and "cpu family" 25
+ * or higher (Zen 3 = Ryzen 5000 and later: one L3 cache per CCD. Zen, Zen+ and Zen 2 are family 23 and have two L3 caches
+ * in a CCD, so a one-CCD Ryzen 5 3600 shows 2 and a two-CCD Ryzen 9 3900X shows 4: no Run on there in 4.3 - final review
+ * F1). Not on one-CCD chips, Intel / Arm CPUs with two L3s, Threadripper / EPYC (3 or more), or when cpuinfo cannot be
+ * read. Known limit: a chip with two unlike L3 groups in one piece of silicon (Strix Point, family 26) is offered too.
  * x3d_run_choices: whole CPU first (ccd[0] = X3D_RUN_ALL, "whole CPU"), then CCD 0, CCD 1; returns how many it wrote
  *   (at most max), 0 when Run on is not offered (the choice is hidden). "(V-Cache)" follows ccd[i].vcache: only the
  *   CCD with the larger L3 of an X3D chip, both on a V-Cache-on-both chip, neither on a non-X3D chip.
@@ -49,5 +54,8 @@ int  x3d_run_choices(const x3d_info *x, int *ccd, char label[][40], int max);  /
 int  x3d_run_parse(const char *arg, const x3d_info *x, int *ccd);  /* "all" / "ccd0" / "ccd1"; -1 = bad or not on this CPU */
 int  x3d_run_cpus(const x3d_info *x, int ccd, int *cpus, int max);  /* that CCD's online logical CPUs; count */
 void x3d_run_label(const x3d_info *x, int ccd, char *out, size_t n);  /* "whole CPU", "CCD 0 (V-Cache)", "CCD 1" */
+/* why ccd0 / ccd1 is refused on this CPU, for the command line's sentence (0 = it is offered) */
+enum { X3D_RUN_OFFERED, X3D_RUN_NO_L3, X3D_RUN_ONE_CCD, X3D_RUN_MANY_CCD, X3D_RUN_NOT_AMD, X3D_RUN_OLD_AMD };
+int  x3d_run_why(const x3d_info *x);
 
 #endif

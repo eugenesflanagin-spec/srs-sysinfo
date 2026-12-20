@@ -6,6 +6,7 @@
 #   packaging/ci.sh deps        install the build and test tools (Ubuntu 24.04 / Debian; uses sudo when not root)
 #   packaging/ci.sh build       make -B native CFLAGS="-O2 -Werror": no compiler warning is allowed
 #   packaging/ci.sh gates       the headless tests (list below), then the metainfo check; all run, then it fails if any did
+#                               (a gate that printed "  skip  ..." is named as SKIPPED, not counted as passed)
 #   packaging/ci.sh asan        the AddressSanitizer + UBSan build and its tests (make test-asan)
 #   packaging/ci.sh all         deps, build, gates
 #
@@ -50,24 +51,49 @@ build() {
     make -B native CFLAGS="-O2 -Werror"
 }
 
-# every gate runs even when an earlier one fails, so one run lists every problem; the job fails at the end if any did
+# every gate runs even when an earlier one fails, so one run lists every problem; the job fails at the end if any did.
+# 4.3 final review (M6): a test that cannot run prints a line "  skip  <why>" and ends well (bench-colour-gui-test.sh without
+# xvfb-run skips everything). Such a gate is not called passed: it is counted and named as SKIPPED in the summary, and a
+# skip in test-bench-colour - a whole gate that did not run - fails the run. Each gate's output still goes to the terminal
+# as it comes (tee); the copy is read only for the skip lines.
 gates() {
-    local t failed=()
+    local t n why log total failed=() skipped=() notrun=""
     unset VK_LOADER_DRIVERS_DISABLE VK_ICD_FILENAMES VK_DRIVER_FILES
+    log=$(mktemp)
     for t in "${GATES[@]}"; do
         echo "::group::make $t"
-        if ! make "$t"; then failed+=("make $t"); fi
+        if ! make "$t" 2>&1 | tee "$log"; then failed+=("make $t")
+        elif n=$(grep -c '^  skip  ' "$log") && [ "$n" -gt 0 ]; then
+            why=$(grep -m1 '^  skip  ' "$log" | sed 's/^  skip  //' | cut -c1-100)
+            skipped+=("make $t ($n skipped: $why)")
+            [ "$t" != test-bench-colour ] || notrun="make $t"
+        fi
         echo "::endgroup::"
     done
+    rm -f "$log"
     echo "::group::appstreamcli validate --no-net"
     if ! appstreamcli validate --no-net "$METAINFO"; then failed+=("appstreamcli validate"); fi
     echo "::endgroup::"
+    total=$(( ${#GATES[@]} + 1 ))
+    if [ ${#skipped[@]} -gt 0 ]; then
+        for t in "${skipped[@]}"; do echo "::warning::SKIPPED: $t"; done
+    fi
     if [ ${#failed[@]} -gt 0 ]; then
         for t in "${failed[@]}"; do echo "::error::FAILED: $t"; done
-        echo "${#failed[@]} of $(( ${#GATES[@]} + 1 )) gates FAILED: ${failed[*]}" >&2
+        echo "${#failed[@]} of $total gates FAILED: ${failed[*]}" >&2
         return 1
     fi
-    echo "all $(( ${#GATES[@]} + 1 )) gates passed"
+    if [ ${#skipped[@]} -gt 0 ]; then
+        why=$(printf '%s; ' "${skipped[@]}")
+        echo "$(( total - ${#skipped[@]} )) gates passed, ${#skipped[@]} skipped: ${why%; }"
+        if [ -n "$notrun" ]; then
+            echo "::error::NOT RUN: $notrun (install xvfb-run: packaging/ci.sh deps)"
+            echo "$notrun did not run: the gates are not passed" >&2
+            return 1
+        fi
+        return 0
+    fi
+    echo "all $total gates passed"
 }
 
 asan() {

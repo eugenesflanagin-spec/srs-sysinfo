@@ -53,6 +53,8 @@ CM=(cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1)
 ONE='this CPU has one CCD: --run-on is for two-CCD chips'
 NOTAMD='this CPU is not an AMD chip (or /proc/cpuinfo could not be read): --run-on is for two-CCD AMD chips'
 NOL3="this CPU's CCDs (its L3 caches) could not be read: --run-on is for two-CCD chips"
+# 4.3 final review F1: Zen / Zen+ / Zen 2 (cpu family 23) - the L3 caches are not the CCDs there
+OLDAMD='--run-on needs a Ryzen 5000 or newer AMD CPU with two CCDs: on older AMD CPUs the L3 caches are not the CCDs, so SRS cannot tell the CCDs apart'
 
 echo "== help and usage"
 "$BIN" bench --help >|"$TMP/h1" 2>&1
@@ -99,6 +101,8 @@ refuse "$X3D/1ccd-7800x3d" "$ONE" "one-CCD 7800X3D"
 refuse "$X3D/intel" "$ONE" "Intel, one L3"
 refuse "$X3D/xeon-2socket" "$NOTAMD" "two-socket Xeon (two L3, not AMD)"
 refuse "$TMP/empty-sys" "$NOL3" "no L3 cache in /sys"
+refuse "$X3D/zen2-1ccd-2l3" "$OLDAMD" "Ryzen 5 3600 shape (family 23: one CCD, two L3 caches)"
+refuse "$X3D/zen2-2ccd-4l3" "$OLDAMD" "Ryzen 9 3900X shape (family 23: two CCDs, four L3 caches)"
 
 echo "== --run-on all: accepted on a one-CCD CPU (pin nothing)"
 rm -f "$DUMP" "$C"

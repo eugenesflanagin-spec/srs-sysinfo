@@ -339,6 +339,24 @@ static void lineup_label_update(void)
 }
 
 /* ---- which items can show something here ---- */
+/* 4.3 final review F8 (spec F1: "on a non-X3D CPU the item ... is hidden"): the X3D V-Cache item on a CPU without V-Cache -
+   also one with no L3 cache at all - is hidden like an item with nothing to show, at once and without the opt-in
+   empty-item check: no tab on the Processor page, greyed in the Tabs window, shown again by "Show hidden items" or when
+   asked for by name (--gui-open=x3d, Find); the item itself still says "This CPU has no 3D V-Cache." (command line, a
+   report). A layout that could not be read (no /sys) keeps the tab and its "could not be read" line. The CPU's caches do
+   not change while SRS runs: read once (x3d_read: a few small /sys files) */
+static int x3d_no_vcache(void)
+{
+    static int known = -1;
+    if (known < 0) {
+        x3d_info *x = g_new0(x3d_info, 1);
+        int rc = x3d_read(x);
+        known = (rc == 0 && !x->any_vcache) || (x->nccd == 0 && x->sys_ok);
+        g_free(x);
+    }
+    return known;
+}
+
 static const char *item_hidden(const char *id)
 {
     const srs_item *s;
@@ -346,6 +364,7 @@ static const char *item_hidden(const char *id)
     if (!(s = srs_section_find(id))) return "unknown item";
     if (s->bucket == B_WINONLY) return "Windows-only";
     if (s->bucket == B_ABSENT) return "not present";
+    if (!strcmp(id, "x3d") && x3d_no_vcache()) return "this CPU has no 3D V-Cache";
     if (g_empty && g_hash_table_contains(g_empty, id)) return "nothing to show on this PC";
     return NULL;
 }
