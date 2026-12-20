@@ -6088,6 +6088,24 @@ static void tray_apply(void)
     }
 }
 
+/* a program path as ONE argument of a Desktop Entry Exec line: in double quotes, " ` $ \ escaped with a backslash (the Exec
+   quoting), then every backslash doubled (the key file's string escapes come first when it is read: GLib refuses the whole
+   Exec value with a single "\$"), and % as %% (field codes). NULL for a control character (a line break would end the line).
+   Shared by the tray entry (autostart_set) and the Boot Check entry (bootcheck_login_set) */
+static char *desktop_exec_arg(const char *in)
+{
+    GString *s = g_string_new("\"");
+    for (; *in; in++) {
+        if ((unsigned char)*in < 0x20 || *in == 0x7f) { g_string_free(s, TRUE); return NULL; }
+        if (*in == '\\') g_string_append(s, "\\\\\\\\");
+        else if (*in == '"' || *in == '`' || *in == '$') { g_string_append(s, "\\\\"); g_string_append_c(s, *in); }
+        else if (*in == '%') g_string_append(s, "%%");
+        else g_string_append_c(s, *in);
+    }
+    g_string_append_c(s, '"');
+    return g_string_free(s, FALSE);
+}
+
 /* Start with the desktop: ~/.config/autostart/srs-gui.desktop launching straight into the tray */
 static char *autostart_path(void) { return g_build_filename(g_get_user_config_dir(), "autostart", "srs-gui.desktop", NULL); }
 static int autostart_on(void) { char *p = autostart_path(); int on = g_file_test(p, G_FILE_TEST_EXISTS); g_free(p); return on; }
@@ -6095,27 +6113,24 @@ static void autostart_set(int on)
 {
     char *p = autostart_path();
     if (on) {
-        char exe[1024] = "/usr/bin/srs-gui", *dir = g_path_get_dirname(p), *txt;
+        char exe[1024] = "/usr/bin/srs-gui", *dir, *txt, *ex;
+        const char *ai = g_getenv("APPIMAGE");
         ssize_t l = readlink("/proc/self/exe", exe, sizeof exe - 1);
         if (l > 0) exe[l] = 0;
-        if (g_getenv("APPIMAGE")) {   /* the AppImage file, not its mount folder, which changes every start */
-            /* Desktop Entry Exec quoting: double quotes, with " ` $ \\ escaped by a backslash */
-            const char *in = g_getenv("APPIMAGE");
-            size_t o = 0;
-            exe[o++] = '"';
-            for (; *in && o < sizeof exe - 3; in++) {
-                if (strchr("\"`$\\", *in)) exe[o++] = '\\';
-                exe[o++] = *in;
-            }
-            exe[o++] = '"';
-            exe[o] = 0;
-        }
+        /* Exec quoting as the Boot Check entry's (desktop_exec_arg): the AppImage file, not its mount folder, which changes
+           every start; else this program, as it is when its path needs no quoting (/usr/bin/srs-gui) */
+        if (ai && *ai) ex = desktop_exec_arg(ai);
+        else if (exe[strspn(exe, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+-")]) ex = desktop_exec_arg(exe);
+        else ex = g_strdup(exe);
+        if (!ex) { g_free(p); return; }   /* a control character in the path: no entry that could start it */
+        dir = g_path_get_dirname(p);
         g_mkdir_with_parents(dir, 0755);
         txt = g_strdup_printf("[Desktop Entry]\nType=Application\nName=SRS System Information (tray)\n"
                               "Comment=Start SRS hidden in the system tray\nExec=%s --gui-tray\nIcon=srs\nTerminal=false\n"
-                              "X-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n", exe);
+                              "X-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n", ex);
         g_file_set_contents(p, txt, -1, NULL);
         g_free(txt);
+        g_free(ex);
         g_free(dir);
     } else {
         g_unlink(p);
@@ -6208,23 +6223,6 @@ static int bootroot_set(int on)
 #define BCL_NO_ROOT " (needs a session with root data)"
 static char *bootcheck_login_path(void) { return g_build_filename(g_get_user_config_dir(), "autostart", "srs-boot-check.desktop", NULL); }
 static int bootcheck_login_on(void) { char *p = bootcheck_login_path(); int on = g_file_test(p, G_FILE_TEST_EXISTS); g_free(p); return on; }
-
-/* a program path as ONE argument of a Desktop Entry Exec line: in double quotes, " ` $ \ escaped with a backslash (the Exec
-   quoting), then every backslash doubled (the key file's string escapes come first when it is read: GLib refuses the whole
-   Exec value with a single "\$"), and % as %% (field codes). NULL for a control character (a line break would end the line) */
-static char *desktop_exec_arg(const char *in)
-{
-    GString *s = g_string_new("\"");
-    for (; *in; in++) {
-        if ((unsigned char)*in < 0x20 || *in == 0x7f) { g_string_free(s, TRUE); return NULL; }
-        if (*in == '\\') g_string_append(s, "\\\\\\\\");
-        else if (*in == '"' || *in == '`' || *in == '$') { g_string_append(s, "\\\\"); g_string_append_c(s, *in); }
-        else if (*in == '%') g_string_append(s, "%%");
-        else g_string_append_c(s, *in);
-    }
-    g_string_append_c(s, '"');
-    return g_string_free(s, FALSE);
-}
 
 /* on: the file written (atomically) or off: removed. 1 = done, 0 = not (inside a sandbox, an AppImage path that cannot be
    written into the file, or the write failed) */
