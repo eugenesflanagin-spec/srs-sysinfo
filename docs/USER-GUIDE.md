@@ -561,7 +561,7 @@ The window follows your desktop's light or dark theme (see **Options -> Theme** 
 ### 6.1 The pages and the items on them
 
 Every page groups the items of one topic. "Item" is SRS's word for one table of information, such
-as **Sensor status** or **SMART drives**; there are 571 of them.
+as **Sensor status** or **SMART drives**; there are 573 of them.
 
 | Page | What it covers | Tabs |
 |---|---|---|

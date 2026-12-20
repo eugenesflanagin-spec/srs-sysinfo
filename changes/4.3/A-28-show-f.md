@@ -14,6 +14,8 @@ Read only on the hardware.
   frequency (no blank line otherwise). No new item.
 - **Item count** 571 -> 573 in every file `tests/item-count-check.sh` checks; `docs/SECTIONS/README.md` Processors group
   44 -> 46 and both rows in "Every item"; `guide_map.inc` regenerated (`docs/gen_guide_map.py`, 573 items mapped).
+  USER-GUIDE 6.1's "there are 573 of them" (a wording the checker does not match) and the Boot Check software list of
+  `packaging/man/sysreport-search.1` too.
 - **Boot Check `os.x3d_mode`** (`bootcheck_collect.c`, `bootcheck_snap.c`): a USER-part, software-class item, label
   "X3D cache preference switch". Added only when `x3d_mode_value` returns 1 (an empty file: "not readable here (the
   file is empty)"); on a PC without the file there is no item at all. Read only under bootcheck_collect.c's own /sys

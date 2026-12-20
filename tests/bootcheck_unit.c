@@ -1717,6 +1717,14 @@ static void t_x3d_report_item(void)
     t = t28_render("x3d", NULL, &v);
     CHECK(!strcmp(t, "This CPU has no 3D V-Cache.\n") && v == 0, "no V-Cache: the one sentence, as a note only (vals %d): \"%s\"", v, t);
     free(t);
+    {   /* no L3 at all (a VM, an Arm board, a tree x3d_read finds nothing in): nothing to show either */
+        char none[400];
+        snprintf(none, sizeof none, "%s/sys-x3d-empty", scratch()); mkp(none);
+        setenv("SRS_TEST_SYSFS_ROOT", none, 1);
+        t = t28_render("x3d", NULL, &v);
+        CHECK(v == 0, "no L3 found: no value text, so the tab is left out (vals %d): \"%s\"", v, t);
+        free(t);
+    }
     setenv("SRS_TEST_SYSFS_ROOT", ffix("x3d_fixtures", "1ccd-7800x3d"), 1);
     t = t28_render("x3d", NULL, &v);
     CHECK(strstr(t, "On a one-CCD CPU this switch has no effect.") && v > 0, "one CCD: the plain sentence, a value (%s)", t);
