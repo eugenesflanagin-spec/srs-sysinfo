@@ -16,6 +16,7 @@
 #include "cpu_checks.h"
 #include "cpu_loads.h"
 #include "run_record.h"
+#include "runcond.h"   /* 4.3 Task 36 fix round 1: Efficiency's own run conditions */
 #include "sec.h"
 #include "tjson.h"
 
@@ -2122,7 +2123,7 @@ static void t_eff_run(void)
     cpk_cfg c;
     cpk_status st;
     cpk_eff_run h[4];
-    char why[300] = "", *rep, *rec, rp[600];
+    char why[300] = "", *rep, *rec, rp[600], rc_a[PATH_MAX], tok_b[400];
     int rc, i, nbusy_ok = 1, nh;
     setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
     memset(&c, 0, sizeof c);
@@ -2130,6 +2131,20 @@ static void t_eff_run(void)
     snprintf(c.co_line, sizeof c.co_line, "CO -10 all cores");
     rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
     rr_write_synced(rp, "{\"other\": 1}\n");
+    /* 4.3 Task 36 fix round 1: a benchmark ran first in this process (the window) and took its run conditions on another tree
+       (A: tests/runcond_fixtures/normal); Efficiency must save its OWN (B: this test's root), never the benchmark's copy */
+    {
+        rc_info cb;
+        if (realpath("tests/runcond_fixtures/normal", rc_a)) {
+            setenv("SRS_TEST_SYSFS_ROOT", rc_a, 1);
+            busy_begin(BUSY_CPU_RUN);
+            busy_end(NULL);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+        } else rc_a[0] = 0;
+        CHECK(rc_a[0] && rc_last(&cb) && cb.tuned[0], "t_eff_run: a benchmark's capture on tree A is there before Efficiency starts");
+        rc_read(&cb, NULL);
+        rc_encode(&cb, tok_b, sizeof tok_b);   /* what Efficiency's run reads on tree B */
+    }
     rc = cpk_start(&c, why, sizeof why);
     CHECK(rc == 0, "t_eff_run: CPK_EFF starts with the confirmation hook");
     if (rc) { printf("        why: %s\n", why); unsetenv("SRS_TEST_CPUSEE_CONFIRMED"); return; }
@@ -2157,9 +2172,20 @@ static void t_eff_run(void)
         char rows[600], *t;
         snprintf(rows, sizeof rows, "%s/.cache/srs/bench-rows.tsv", getenv("HOME"));
         t = slurp(rows);
-        CHECK(t && strstr(t, "\tefficiency\tseconds=") && strstr(t, " threads=2\t") && strstr(t, "\twork per joule\t") && strstr(t, "\t1\n"),
+        CHECK(t && strstr(t, "\tefficiency\tseconds=") && strstr(t, " threads=2\t") && strstr(t, "\twork per joule\t") && strstr(t, "\t1\t"),   /* dir 1, then (Task 35) the cond column */
               "t_eff_run: its work-per-joule row is saved for later comparisons (efficiency, threads=2, higher is better)");
         if (t && !strstr(t, "\tefficiency\t")) printf("        rows: %.300s\n", t);
+        {   /* 4.3 Task 36 fix round 1: the row's cond (10th column) is tree B's, not the earlier capture on tree A */
+            char *l = t ? strstr(t, "\tefficiency\t") : NULL, *e, *c10 = NULL, *nx;
+            int col = 0;
+            while (l && (nx = strstr(l + 1, "\tefficiency\t"))) l = nx;   /* the newest efficiency row */
+            while (l && l > t && l[-1] != '\n') l--;
+            for (e = l; e && *e && *e != '\n'; e++) if (*e == '\t' && ++col == 9) c10 = e + 1;
+            if (c10) c10[strcspn(c10, "\t\n")] = 0;
+            CHECK(c10 && !strcmp(c10, tok_b) && !strstr(c10, "tuned=cachyos-gaming"),
+                  "t_eff_run: its row's run conditions are its own run's (tree B), not a benchmark's earlier copy (tree A)");
+            if (!c10 || strcmp(c10, tok_b)) printf("        cond '%s', want '%s'\n", c10 ? c10 : "(none)", tok_b);
+        }
         free(t);
     }
     CHECK(lock_free(), "t_eff_run: the lock is let go");

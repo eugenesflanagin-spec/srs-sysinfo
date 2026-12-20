@@ -69,6 +69,8 @@ int main(void)
         char home[1024];
         snprintf(home, sizeof home, "%s", getenv("HOME"));
         if (old) { setenv("HOME", old, 1); bench_history_add("prime", "limit=100 threads=1", "0.001 s count=25 unchecked"); setenv("HOME", home, 1); }
+        /* 4.3 Task 36 fix round 1: a 10-column file (written by 4.3 before Task 36) is appended to as it is, too */
+        if ((old = getenv("MID_HOME"))) { setenv("HOME", old, 1); bench_history_add("prime", "limit=200 threads=1", "0.001 s count=46 unchecked"); setenv("HOME", home, 1); }
         /* an empty result (CPU Compute with every test skipped) and a tab inside a field: never an empty or an extra field */
         if ((old = getenv("EMPTY_HOME"))) { setenv("HOME", old, 1); bench_history_add("compute", "a\tb", ""); setenv("HOME", home, 1); }
     }
@@ -165,11 +167,15 @@ OH=$TMP/old-home
 mkdir -p "$OH/.cache/srs"
 printf 'time\ttest\tsettings\tresult\tbuild\n2026-01-02 03:04:05\tcrypto\tthreads=2 seconds=1.0\taes-hw 1/2 aes-c 3/4 sha-hw 5/6 sha-c 7/8 MB/s\tgcc 15.2, x86-64-v3 (AVX2), optimised\n' >"$OH/.cache/srs/bench-history.tsv"
 cp "$OH/.cache/srs/bench-history.tsv" "$TMP/old.tsv"
+MH=$TMP/mid-home   # 4.3 Task 36 fix round 1: a file from 4.3 before Task 36 (10 names, 10 columns, busy figures)
+mkdir -p "$MH/.cache/srs"
+printf 'time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\n2026-11-02 03:04:05\tcrypto\tthreads=2 seconds=1.0\taes-hw 9/9 MB/s\tgcc 15.2, x86-64-v3 (AVX2), optimised\t12\tamiberry\t58\t-\t-\n' >"$MH/.cache/srs/bench-history.tsv"
+cp "$MH/.cache/srs/bench-history.tsv" "$TMP/mid.tsv"
 EH=$TMP/empty-home
 mkdir -p "$EH"
 CH=$TMP/cond-home
 mkdir -p "$CH"
-out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH EMPTY_HOME=$EH COND_HOME=$CH RC_FIXTURES=$SRC/tests/runcond_fixtures "$TMP/harness" 2>"$TMP/harness.err")
+out=$(SRS_TESTING=1 SRS_TEST_BENCH_STOP_ROWS=2 OLD_HOME=$OH MID_HOME=$MH EMPTY_HOME=$EH COND_HOME=$CH RC_FIXTURES=$SRC/tests/runcond_fixtures "$TMP/harness" 2>"$TMP/harness.err")
 g() { grep "^$1|" <<<"$out" | cut -d'|' -f2-; }
 [ "$(g T1)" = "600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "full run" || bad "T1: $(g T1)"
 [ "$(g T2)" = "(partial) 600 DMIPS, 60 MWIPS; lowest CPU-0 100 DMIPS / 10 MWIPS, highest CPU-1 300 DMIPS / 30 MWIPS" ] && ok "Stopped run is prefixed (partial)" || bad "T2: $(g T2)"
@@ -196,6 +202,15 @@ grep -q 'Other programs' <<<"$view" && ok "the view has an Other programs column
 grep 'crypto' <<<"$view" | grep -q 'aes-hw 1/2' && grep 'crypto' <<<"$view" | grep -qE ' -$' && ok "the old row is shown, Other programs '-'" \
     || bad "old row: $(grep crypto <<<"$view")"
 grep 'limit=100' <<<"$view" | grep -qE ' -$' && ok "the new row without busy figures: '-'" || bad "new row: $(grep limit=100 <<<"$view")"
+echo "== 4.3 Task 36: a 10-column history file (4.3 before Task 36) stays readable"
+MT=$MH/.cache/srs/bench-history.tsv
+[ "$(head -2 "$MT")" = "$(cat "$TMP/mid.tsv")" ] && ok "its 10-name header and row kept as they were" || bad "10-column file changed: $(head -2 "$MT")"
+[ "$(wc -l <"$MT")" = 3 ] && [ "$(tail -1 "$MT" | awk -F'\t' '{print NF}')" = 11 ] && [ "$(tail -1 "$MT" | cut -f11)" = - ] \
+    && ok "one new row, 11 columns, conditions '-'" || bad "new rows: $(tail -n +3 "$MT")"
+view=$(HOME=$MH "$BIN" '-save=[bench-history]' 2>&1)
+grep 'crypto' <<<"$view" | grep -q 'aes-hw 9/9 MB/s' && grep 'crypto' <<<"$view" | grep -q 'BUSY: 12 % of the CPU, amiberry 58 % of one core' \
+    && ok "the view reads the 10-column row (its busy figures)" || bad "10-column row: $(grep crypto <<<"$view")"
+grep -q 'limit=200' <<<"$view" && ! grep -q '^    Run conditions' <<<"$view" && ok "the new row is shown; no conditions line (none known)" || bad "view: $view"
 EL=$(tail -1 "$EH/.cache/srs/bench-history.tsv" 2>/dev/null)
 [ "$(awk -F'\t' '{print NF}' <<<"$EL")" = 11 ] && [ "$(cut -f3,4 <<<"$EL")" = "$(printf 'a?b\t-')" ] \
     && ok "an empty result is written '-' and a tab inside a field '?': still 11 columns" || bad "empty-result line: $EL"

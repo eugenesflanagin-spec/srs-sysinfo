@@ -134,6 +134,21 @@ grep -q 'vs last' "$TMP/out1" && grep -qE '^Time +[0-9.]+ s +- +-$' "$TMP/out1" 
     || { bad "first run's comparison table:"; grep -A3 'Compared with' "$TMP/out1" | sed 's/^/        /'; }
 # a made-up earlier quiet run of the same options and build: 4 x as slow as run 1 (a sub-second run's own spread stays well
 # inside that), before it in the file
+# fix round 1: a rows file from before Task 35 (9 names, 9 columns) still reads: its newest run is in the JSON, compared, no conditions
+H9=$TMP/h9; mkdir -p "$H9/.cache/srs"
+fl=$(printf '%s' "$r1" | cut -f4)
+{ printf 'time\ttest\toptions\tflavour\tboot_id\tbusy\trow\tvalue\tdir\n'
+  printf '2026-11-01 00:00:00.000\toldtest\tx=1\t%s\t-\t0\ttime\t2.0\t-1\n' "$fl"
+  printf '2026-11-02 00:00:00.000\toldtest\tx=1\t%s\t-\t0\ttime\t1.0\t-1\n' "$fl"; } >"$H9/.cache/srs/bench-rows.tsv"
+HOME=$H9 "$BIN" '-save=[bench-history:json]' 2>&1 | grep -E '^\{' >|"$TMP/json9"
+python3 -I - "$TMP/json9" <<'PY' && ok "a 9-column rows file still reads: its newest run, compared (-50 %), conditions null" || { bad "9-column rows file:"; sed 's/^/        /' "$TMP/json9"; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read())
+t = [x for x in d["newest_runs"] if x["test"] == "oldtest"]
+assert len(t) == 1 and t[0]["conditions"] is None, t
+r = t[0]["rows"][0]
+assert r["value"] == 1.0 and abs(r["vs_last_pct"] + 50) < 0.01 and r["cond_note"] == "", r
+PY
 v1=$(printf '%s' "$r1" | cut -f8)
 seed=$(printf '%s' "$r1" | awk -F'\t' -v OFS='\t' '{ $1 = "2026-01-01 00:00:00.000"; $6 = 0; $8 = $8 * 4; print }')
 { head -1 "$R"; printf '%s\n' "$seed"; tail -n +2 "$R"; } >|"$TMP/rows" && cp "$TMP/rows" "$R"
@@ -226,6 +241,10 @@ assert k.index("cond_note") == k.index("settings_note") + 1, k
 PY
 "$BIN" '-save=[bench-history]' >|"$TMP/view" 2>&1
 grep -qxF "prime: $CN" "$TMP/view" && ok "text view: prime: $CN" || { bad "text view: no conditions note"; grep -A8 'Newest run' "$TMP/view" | sed 's/^/        /'; }
+# fix round 1: the view shows the conditions where they change - under run 4 (the newest), run 2 (differs from run 1) and run 1
+# (the oldest), not under run 3 (the same as run 2); the boost-off warning stays under run 1
+seq=$(grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} .* prime |^    Run conditions: |^    Warning: ' "$TMP/view" | sed -E 's/^[0-9]{4}-.*/R/; s/^    Run conditions: .*/C/; s/^    Warning: .*/W/' | tr -d '\n')
+[ "$seq" = RCRRCRCW ] && ok "the view: conditions only where they change (run 4, -, run 2, run 1 + its warning): $seq" || { bad "the view's rows / lines: $seq"; grep -E 'prime|^    ' "$TMP/view" | sed 's/^/        /'; }
 
 echo "== SLC cache on a made-up trace and the made-up drive nvme0n1: the history records its I/O scheduler (Task 36)"
 SD=$TMP/slcdir; mkdir -p "$SD"

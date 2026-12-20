@@ -1467,7 +1467,8 @@ static void eff_compare(void)
             m += (size_t)snprintf(note + m, sizeof note - m, "~ = within normal variation (+/- %.1f %%).\n", k.noise_pct);
         if (m < sizeof note && k.have_last && k.last_busy)
             m += (size_t)snprintf(note + m, sizeof note - m, "(busy) vs last: that run was marked busy, so its result was likely lower.\n");
-        if (m < sizeof note && k.settings_note[0]) snprintf(note + m, sizeof note - m, "%s - see Boot Check.\n", k.settings_note);
+        if (m < sizeof note && k.settings_note[0]) m += (size_t)snprintf(note + m, sizeof note - m, "%s - see Boot Check.\n", k.settings_note);
+        if (m < sizeof note && k.cond_note[0]) snprintf(note + m, sizeof note - m, "%s\n", k.cond_note);   /* 4.3 Task 36: like the settings note */
     }
     if (l < n) snprintf(b + l, n - l, "%s", note);
     if (busy && l < n) {
@@ -1685,6 +1686,7 @@ static void *runner(void *arg)
     busy_result br;
     (void)arg;
     live_sample(0);
+    if (g.kind == CPK_EFF) busy_cond_capture();   /* 4.3 Task 36: Efficiency saves a row (bcmp_save): its own run conditions */
     bw = busy_win_begin();   /* 4.3 Task 17: one /proc scan before the first load, one after the last (busy_win_end) */
     sampler_ok = !pthread_create(&g.sth, NULL, sampler, NULL);
     for (k = 1; k <= g.nsteps; k++) {

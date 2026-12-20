@@ -288,6 +288,9 @@ double cpk_other_push(cpk_other_win *w, double pct);   /* adds a reading (< 0 = 
 typedef struct busy_win busy_win;
 busy_win *busy_win_begin(void);
 int busy_win_end(busy_win *w, busy_result *r);
+/* 4.3 Task 36 fix round 1 (busy.c): Efficiency's own run conditions, taken at its start (rc_capture(NULL); under SRS_TESTING=1
+   only from a made-up SRS_TEST_SYSFS_ROOT), so its saved row never carries a benchmark's earlier copy */
+void busy_cond_capture(void);
 
 /* C's own pinned worker (only for what ctest_run cannot do: the timed chain, the pass count) */
 enum { CPK_WORK_INT, CPK_WORK_SPIN };

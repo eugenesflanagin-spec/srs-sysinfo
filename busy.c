@@ -674,6 +674,13 @@ int busy_win_end(busy_win *w, busy_result *r)
     return r->valid;
 }
 
+/* 4.3 Task 36 fix round 1 (declared in cpu_checks.h): a CPU check that saves rows (Efficiency) takes its own run conditions at
+   its start - it has no busy_begin, and without this bcmp_save would take a benchmark's copy (rc_last keeps one for 6 h) */
+void busy_cond_capture(void)
+{
+    if (cond_ok()) rc_capture(NULL);
+}
+
 /* 4.3 Task 36 (declared in bench.h): right after busy_begin. blockdev = the tested drive's /sys/block name for a storage run
    (its I/O scheduler is then part of the conditions), NULL otherwise. o = the run's output: a command-line one (gui 0) gets
    the "results are lower" warning on stderr now, as the run starts; the window (NULL, or gui 1) shows it in the result */

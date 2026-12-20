@@ -373,6 +373,14 @@ static void bench_history_newest(srs_out *o)
     free(runs);
 }
 
+/* 4.3 Task 36: a history line's 11th field, conditions (not split yet: the line keeps its tabs); "-" when the line has none */
+static void hist_cond_of(const char *l, char *out, size_t n)
+{
+    int k;
+    for (k = 0; k < 10 && l; k++) if ((l = strchr(l, '\t'))) l++;
+    snprintf(out, n, "%.*s", l ? (int)strcspn(l, "\t") : 1, l ? l : "-");
+}
+
 /* [bench-history] - the run history of the CPU Benchmark, IPI Delay, SRS Pi, Crypto, Prime sieve and the other benchmarks, newest first */
 static void s_bench_history(srs_out *o)
 {
@@ -415,18 +423,17 @@ static void s_bench_history(srs_out *o)
         c[5] = other;
         so_row(o, 6, (const char *const *)c,
                (const int[]){ C_GRAY, C_PURPLE, C_VALUE, strstr(c[3], "WRONG") ? C_RED : C_BLACK, C_GRAY, busy ? C_ORANGE : C_GRAY });
-        /* 4.3 Task 36: the run conditions on a line of their own under the run (a column would make the table too wide), and
-           the warning under them when one lowers results; nothing when not known ("-": runs before Task 36) */
+        /* 4.3 Task 36: the run conditions on a line of their own under the run (a column would make the table too wide) - only
+           where they change: under the newest run, and under a run whose conditions differ from the next older one shown (or
+           that has none older); the warning under the run whenever one lowers its results. Nothing when not known ("-") */
         if (strcmp(c[10], "-") && rc_decode(c[10], &rc) == 0) {
-            char cl[640], w[300];
-            rc_line(&rc, cl, sizeof cl);
-            if (cl[0]) {
-                char ln[660];
-                snprintf(ln, sizeof ln, "    %s", cl);
-                so_t(o, C_GRAY, ln);
-                so_par(o);
-                if (rc_warning(&rc, w, sizeof w)) { snprintf(ln, sizeof ln, "    Warning: %s", w); so_t(o, C_ORANGE, ln); so_par(o); }
+            char cl[640], w[300], ln[660], older[400];
+            if (i > 0) hist_cond_of(lines[i - 1], older, sizeof older);
+            if (i == n - 1 || i == 0 || strcmp(older, c[10])) {
+                rc_line(&rc, cl, sizeof cl);
+                if (cl[0]) { snprintf(ln, sizeof ln, "    %s", cl); so_t(o, C_GRAY, ln); so_par(o); }
             }
+            if (rc_warning(&rc, w, sizeof w)) { snprintf(ln, sizeof ln, "    Warning: %s", w); so_t(o, C_ORANGE, ln); so_par(o); }
         }
     }
     so_par(o);
@@ -436,10 +443,12 @@ static void s_bench_history(srs_out *o)
                "of one core); \"-\" = not measured (runs before SRS 4.3). BUSY: another program used 10 % or more of the whole "
                "CPU, or one program 50 % or more of one core - that run's result is likely lower than this PC can do; run it "
                "again with the other program closed before you compare it.");
-    so_note(o, "Run conditions (the line under a run): the software settings it ran under - the CPU driver and governor, EPP, "
-               "boost, the CPU clock range, the tuned profile, the sched_ext scheduler, THP and, for a storage run, the drive's "
-               "I/O scheduler; none for runs before SRS 4.3. A warning under them: a setting that lowers results (boost off, "
-               "the powersave governor without EPP, the highest CPU clock capped).");
+    so_note(o, "Run conditions: the software settings a run ran under - the CPU driver and governor, EPP, boost, the CPU clock "
+               "range, the tuned profile, the sched_ext scheduler, THP and, for a storage run, the drive's I/O scheduler; none for "
+               "runs before SRS 4.3. They are shown where they change: in a line under the newest run and under each run whose "
+               "conditions differ from the run before it. A run without its own line ran under the conditions of the nearest "
+               "line below it. A warning under a run: a setting that lowered its results (boost off, the powersave governor "
+               "without EPP, the highest CPU clock capped).");
     free(txt);
     bench_history_newest(o);   /* 4.3 Task 20 */
 }

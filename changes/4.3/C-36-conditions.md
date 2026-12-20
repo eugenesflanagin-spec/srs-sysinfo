@@ -30,12 +30,16 @@ G-34-conditions.md: idea only, no code). Never a refusal: lines and notes only.
 - **History.** `~/.cache/srs/bench-history.tsv` has an 11th column, `conditions`: the conditions as one token
   (`gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-`),
   `-` when not known. A file from before 4.3 (5 columns) or from before this change (10) is appended to as it is and still
-  reads (a missing column is `-`). The Benchmark History item shows a run's conditions on a line under it
-  (`    Run conditions: EPP performance, boost off, CPU clock range 426-4200 MHz, ...`) and, when one lowers results, the
-  warning under that; runs without conditions have no such line. Its "Newest run of each test" part shows each test's
+  reads (a missing column is `-`). The Benchmark History item shows the conditions where they change: a line
+  (`    Run conditions: EPP performance, boost off, CPU clock range 426-4200 MHz, ...`) under the newest run and under each
+  run whose conditions differ from the run before it (a run without its own line ran under those of the nearest line
+  below it), and the warning under every run that one lowered; runs without conditions have no line. Its "Newest run of each test" part shows each test's
   "conditions differed" note, named (`prime: conditions differed: ...`).
 - **JSON** (`sysreport-search '-save=[bench-history:json]'`): each newest run has `"conditions"` (the token, `null` when
   not known) and each row `"cond_note"` (`""` = none), next to `"settings_note"`.
+- **CPU checks, Efficiency** (it saves a vs last / vs best row) takes its own run conditions when it starts
+  (`busy_cond_capture`, busy.c, declared in cpu_checks.h), so its row never carries a benchmark's earlier copy, and its
+  comparison text shows the "conditions differed" line after the settings note.
 - **Storage runs** record the tested drive's I/O scheduler: the Storage benchmark and the SLC cache test pass the drive
   (`nvme0n1`) when the folder's file system is on one known drive; on several drives (btrfs, md or dm over more than one)
   none is recorded rather than a guess.
@@ -50,6 +54,8 @@ G-34-conditions.md: idea only, no code). Never a refusal: lines and notes only.
   `bench_cmp_show` prints it after the settings note. `bench_cmp_row_now` gives the conditions note too (`cnote`).
 - The Benchmark History item reads `bench-rows.tsv` lines with 9 columns or (Task 35) 10 (the newest runs were missing
   from its comparison part and JSON since Task 35 added the `cond` column).
+- The Benchmark History item also reads a bench-history.tsv from 4.3 before this change (10 names, 10 columns) and
+  `bench-rows.tsv` from before Task 35 (9 columns).
 - Tests: under `SRS_TESTING=1` the conditions are read only from a made-up tree (`SRS_TEST_SYSFS_ROOT`, runcond.c's own
   rule); without one nothing is captured or read (no line, `-` in the history), so a test never sees the PC's settings.
 
@@ -73,6 +79,13 @@ G-34-conditions.md: idea only, no code). Never a refusal: lines and notes only.
   with `nvme0n1` writes `io=adios`; the tree changed between the start and the render gives `Run conditions changed
   during the run: tuned profile cachyos-gaming → none`.
 
+- Fix round 1: `tests/cpu_checks_unit.c` (`make test-cpu-see`): a benchmark's capture on the made-up `normal` tree
+  first, then Efficiency on the test's own tree: its saved row's `cond` is its own tree's token, never `normal`'s.
+  `tests/busy-bench-test.sh`: after four prime runs the view has conditions lines under runs 4, 2 and 1 only (run 3 is the
+  same as run 2), the warning under run 1; a 9-column `bench-rows.tsv` still reads (newest run compared, conditions
+  null). `tests/bench-history-cpu-test.sh`: a 10-column history file keeps its header and row, gets an 11-column row,
+  and the view reads it.
+
 ### Docs to fold
 
 - **docs/USER-GUIDE.md, the benchmarks chapter's shared part (where the "another program was busy" warning is
@@ -87,8 +100,10 @@ G-34-conditions.md: idea only, no code). Never a refusal: lines and notes only.
   "**conditions differed: ...** - the run it is compared with ran under other run conditions (for example `tuned profile
   powersave → throughput-performance; boost off → on`). It is a note: the cells keep their colours and the same runs are
   compared. A long list ends with `; ...`."
-- **docs/USER-GUIDE.md, "Benchmark History":** "Each run's conditions are on a line under it (none for runs before SRS
-  4.3), with the warning under them when one lowered the result. bench-history.tsv has an 11th column, `conditions`, one
+- **docs/USER-GUIDE.md, "Benchmark History":** "The run conditions are shown where they change: on a line under the
+  newest run and under each run whose conditions differ from the run before it; a run without its own line ran under
+  those of the nearest line below it (none for runs before SRS 4.3). A run whose result a setting lowered has the
+  warning under it. bench-history.tsv has an 11th column, `conditions`, one
   token such as `gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-`
   (`-` = not known). In JSON each newest run has `conditions` and each row `cond_note`."
 - **docs/CLI-REFERENCE.md, the benchmark commands' shared notes (prime, pi, crypto, bench, cachemem, storage, ...):**
