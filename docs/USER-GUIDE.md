@@ -6841,7 +6841,7 @@ be tied to a core (or came from cores not in this run), the wait for late errors
 CPU *interrupts* - short messages that stop whatever a core is doing for a moment. Linux sends each one to a chosen core.
 When the core under test also handled most of one device's interrupts during its turn (at least 1,000 a second, and at
 least half of that device's), a line under its row in the report (**Copy report**, the saved summary, `sysreport-search
-cycle`) says so, for example "Interrupts: core 3 also handled most of the NVMe interrupts during this test (41,000) -
+cycle`; in the tab it is the row's tooltip, and it stays with the saved run, so Resume shows it too) says so, for example "Interrupts: core 3 also handled most of the NVMe interrupts during this test (41,000) -
 results on this core can be a little lower". When the CPU is not the core's own number (a core's second thread), it says
 "core 1 (CPU 3) also handled ...". It is not an error and changes nothing: the core still passed or failed on its own.
 It means that core was interrupted often, so it spent a little less time under the load (and a disk or network job was

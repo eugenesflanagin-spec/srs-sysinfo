@@ -2225,8 +2225,8 @@ the CPU): ...` - the CO the cores still to run run at - and `CO changed since th
 recorded value changed), the status line, the table,
 the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
 says how to resume it. A grey "Interrupts: ..." line under a core (4.3): that core also handled most of one device's
-interrupts during its turn; informational, see the [User Guide 9.24](../USER-GUIDE.md#924-core-cycler). It is kept for the
-run in that SRS only, not in the run record.
+interrupts during its turn; informational, see the [User Guide 9.24](../USER-GUIDE.md#924-core-cycler). It is kept with
+its core in the run record (Resume and another SRS window show it); in the tab it is the row's tooltip.
 
 | Column | Meaning |
 |---|---|

@@ -155,9 +155,12 @@ here" on every PC. If you see something wrong, please report it on GitHub (issue
   stretch & frequency and V/F picture's one-core steps): "Interrupts: core 3 also handled most of the NVMe interrupts
   during this test (41,000) - results on this core can be a little lower", when the core under test handled at least
   1,000 of one device's interrupts a second and at least half of that device's during its turn. Information only: it
-  never changes a pass or fail, a verdict, a colour or the run record. It is in the report (`sysreport-search cycle`,
+  never changes a pass or fail, a verdict or a colour. It is in the report (`sysreport-search cycle`,
   **Copy report**, the saved summary; `sysreport-search cpu checks`, **Copy result**, **Save result**) and at the end of
-  the core's **Details** in the Checks tab.
+  the core's **Details** in the Checks tab. In the Core Cycler it stays with its core in the saved run, so Resume,
+  another SRS window and the Core Cycler report item show it too, and in the tab it is the row's tooltip. With
+  identifiers hidden, a network device named after its MAC address (`enx...`, `wlx...`) keeps only the maker's half, here
+  and in Where Interrupts Land.
 - **X3D V-Cache** (item `[x3d]`, a new tab of the Processor page after Processors): how many CCDs the CPU has, the cores
   and the L3 of each, which CCD has the stacked 3D V-Cache, and the kernel's cache preference switch (`amd_x3d_mode`)
   with what it means - including that it has no effect on a one-CCD chip, and the BIOS hint ("set CPPC Dynamic Preferred
@@ -221,6 +224,12 @@ here" on every PC. If you see something wrong, please report it on GitHub (issue
 
 - **`sysreport-search cpu checks` no longer prints a long warning again and again.** A joined warning of 200 characters
   or more was printed anew every 100 ms; the whole warning is now kept for the comparison.
+- **Start with the desktop works for unusual AppImage paths.** The tray's autostart entry (`srs-gui.desktop`) is now
+  written with the desktop-entry quoting the Boot Check entry uses, so an AppImage path with `$`, `"`, a backquote, `\`
+  or `%` in it, or a program path with a space, starts as it should.
+- **Compared with earlier runs:** a Cache & Memory result marked `RAM-NOT-VALID` in an older history is never used as a
+  past result, long GPU Compute option lists are no longer cut short when runs are matched, and a run that was not
+  saved is still compared with an equal last run.
 - **The 4.2.2 notes are corrected:** they said the NVMe power-state read had not run on a real drive; it has, on four
   NVMe drives on the author's PC.
 

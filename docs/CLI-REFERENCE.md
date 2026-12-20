@@ -2263,8 +2263,8 @@ closes (stop it then with `kill -TERM`).
 **Interrupt note (4.3).** Under a core's row the report can carry `Interrupts: core N also handled most of the <device>
 interrupts during this test (<count>) - results on this core can be a little lower` (or `core N (CPU M) ...` when the
 CPU is not the core's own number): the core handled at least 1,000 of one device's interrupts a second during its turn
-and at least half of that device's. Information only: no change to the verdict, the options, the run record or the exit
-codes ([User Guide 9.24](USER-GUIDE.md#924-core-cycler)).
+and at least half of that device's. Information only: no change to the verdict, the options or the exit
+codes; the run record keeps the note with its core (`irq_note`) ([User Guide 9.24](USER-GUIDE.md#924-core-cycler)).
 
 Exit codes, checked in this order: **1** = a core failed (also when the run was then stopped: a failed core is never
 hidden), **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run ended early - for example when its run record could
