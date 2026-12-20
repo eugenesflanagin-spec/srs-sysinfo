@@ -298,6 +298,26 @@ else
     echo "  skip  GLib check of the Exec line (no python3-gobject)"
 fi
 
+fresh optai3; af   # " ` \ % in the path: each escaped as the Desktop Entry spec says, read back by GLib
+AI3='/x/a"b`c\d%e.AppImage'
+gui optai3 SRS_TEST_BOOTCHECK_BOOTROOT=1 "APPIMAGE=$AI3"
+grep -qxF 'Exec="/x/a\\"b\\`c\\\\d%%e.AppImage" sysreport-search boot-check --notify' "$AF" && grep -qxF 'TryExec=/x/a"b`c\\d%e.AppImage' "$AF" \
+    && ok "AppImage path with \" \` \\ %: the Exec and TryExec lines (%%, backslashes doubled)" || bad "quoting: $(grep -E '^(Try)?Exec=' "$AF" 2>&1)"
+if python3 -c 'import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' 2>/dev/null; then
+    A0=$(python3 - "$AF" <<'PY'
+import sys
+from gi.repository import GLib
+k = GLib.KeyFile(); k.load_from_file(sys.argv[1], GLib.KeyFileFlags.NONE)
+ex = k.get_string("Desktop Entry", "Exec")
+ok, argv = GLib.shell_parse_argv(ex.replace("%%", "%"))
+print("|".join(argv) + "#" + k.get_string("Desktop Entry", "TryExec"))
+PY
+)
+    [ "$A0" = "$AI3|sysreport-search|boot-check|--notify#$AI3" ] && ok "GLib reads the path back exactly (Exec argv and TryExec)" || bad "GLib reads: '$A0'"
+else
+    echo "  skip  GLib check of the quoted path (no python3-gobject)"
+fi
+
 RE=$TMP/runenv-flatpak; rm -rf "$RE"; mkdir -p "$RE"
 printf '[Application]\nname=io.github.eugenesflanagin_spec.srs_sysinfo\n' >"$RE/.flatpak-info"; : >"$RE/environ"
 fresh optsb; af
@@ -318,9 +338,15 @@ entry_ok "key still absent, the boot unit on by the next start" 'Exec=sysreport-
 fresh optnoini; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install: no SRSDEF.ini at all
 gui optnoini SRS_TEST_BOOTCHECK_BOOTROOT=1
 entry_ok "no SRSDEF.ini yet, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
-[ "$(key)" = 1 ] && grep -qx 'Theme=System' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
-    && ok "the default saves SRSDEF.ini after the theme is decided (Theme=System: the new window still follows the desktop)" \
+[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "the default writes only its own key (no Theme: the window still follows the desktop)" \
     || bad "new install: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
+fresh optclassic; af; rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # a new install's first start from the Classic desktop action
+GUI_NEW=--gui-classic gui optclassic SRS_TEST_BOOTCHECK_BOOTROOT=1
+entry_ok "first start --gui-classic, boot unit on" 'Exec=sysreport-search boot-check --notify' 'TryExec=sysreport-search'
+[ "$(key)" = 1 ] && ! grep -q '^Theme=' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "--gui-classic first start: no Theme key stored (the classic window's Light is not saved as a choice)" \
+    || bad "--gui-classic: key '$(key)', $(grep '^Theme' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" 2>&1)"
 
 [ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 

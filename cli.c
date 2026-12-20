@@ -9106,7 +9106,10 @@ static int bcl_hand(const char *cache, const char *name, const bc_snap *now, con
     }
     fflush(stdout);
     fflush(stderr);
-    {
+    {   /* AppRun execs the command line BEFORE its linuxdeploy hooks, so $APPDIR/usr/bin/srs-gui starts here without their
+           GTK_PATH / GDK_PIXBUF_* / GSETTINGS_SCHEMA_DIR. That is safe: srs-gui --boot-check-notify opens no window and
+           uses only GDBus and g_spawn (bootcheck_notify_gui.c), and its "Open Boot Check" starts $APPIMAGE, i.e. the full
+           AppRun with its hooks */
         const char *ad = getenv("APPDIR"), *ai = getenv("APPIMAGE");
         char g[4200];
         if (ad && *ad && snprintf(g, sizeof g, "%s/usr/bin/srs-gui", ad) < (int)sizeof g && bcl_exe_ok(g))

@@ -6015,8 +6015,18 @@ static void bootcheck_login_default(void)
     if (g_opt_bootcheck >= 0 || srs_runenv_no_root()) return;
     if (t && !strcmp(t, "1") && !getenv("SRS_TEST_BOOTCHECK_BOOTROOT")) return;   /* a test decides nothing without the stand-in */
     if (bootcheck_login_on() || (bootroot_on() && bootcheck_login_set(1))) {
+        /* only this key is written: settings_save would also store choices nobody made yet (on a first start the theme
+           the window picked for itself, e.g. Light for --gui-classic, after which the new window would no longer follow
+           the desktop) */
+        GKeyFile *kf = g_key_file_new();
+        char *dir = g_path_get_dirname(g_ini);
         g_opt_bootcheck = 1;
-        settings_save();
+        g_mkdir_with_parents(dir, 0755);
+        g_free(dir);
+        g_key_file_load_from_file(kf, g_ini, G_KEY_FILE_KEEP_COMMENTS, NULL);
+        g_key_file_set_integer(kf, "SRSDEF", "Boot Check At Login", 1);
+        g_key_file_save_to_file(kf, g_ini, NULL);
+        g_key_file_free(kf);
     }
 }
 
@@ -10199,7 +10209,7 @@ int main(int argc, char **argv)
     }
     if (!g_theme_set) g_theme = g_classic_session ? TH_LIGHT : TH_SYSTEM;   /* no Theme= yet: classic stays light, new follows the desktop */
     bootcheck_login_default();   /* 4.3: Check each boot and tell me what changed, never set yet: on where the boot unit is on
-                                    (after the theme is decided: it may save SRSDEF.ini) */
+                                    (it writes its own SRSDEF.ini key only) */
     theme_apply();
     text_size_apply(0);   /* at start: nothing is shown yet, the reports' tab stops are made at this size */
     gdk_event_handler_set(text_size_events, NULL, NULL);   /* Ctrl + mouse wheel */
