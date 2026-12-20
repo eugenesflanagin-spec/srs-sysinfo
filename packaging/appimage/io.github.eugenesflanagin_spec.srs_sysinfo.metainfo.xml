@@ -83,6 +83,26 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.3.0" date="2026-12-20">
+      <description>
+        <p>New: Boot Check, on the Operating system page and as sysreport-search boot-check. Mark your settings as good
+        once; after a BIOS update, a CMOS reset or a restart you did not expect, each start-up is compared with them and
+        with the start-up before (memory speed and timings, FCLK, EXPO, Curve Optimizer, PBO limits, boost, EPP, the GPU's
+        offsets and power limit, the BIOS, board, CPU, memory modules and VBIOS), and one sentence says how the last
+        start-up ended. An Options switch runs it at login and shows at most one notification. Benchmarks now explain
+        their numbers: each result is compared with your last and best earlier run of the same test, warns when another
+        program was busy, names the run conditions (CPU driver, governor, EPP, boost, tuned profile and more), and Cache
+        and Memory says when RAM speed is much lower than your usual. On AMD CPUs with two CCDs the CPU Benchmark and
+        Cache and Memory can run on one CCD. The Processor page has two new tabs, X3D V-Cache and Where Interrupts Land,
+        and the Core Cycler and CPU checks note a core that also handled most of one device's interrupts. Also new:
+        amd-pstate's dynamic EPP and floor frequency, whether the board has AMD's overclocking interface, a PCIe
+        power-saving line and a laptop's battery charge limits. Reset history now tells a shutdown that did not finish
+        from one that ended abruptly. Changed: the GPU service denies nine more kernel calls it never uses.</p>
+        <p>Tested with automated tests on made-up hardware and on one PC with a single-CCD Ryzen 7 7800X3D; CPUs with two
+        CCDs, laptops, newer amd-pstate kernels, boards with the AMD overclocking interface and NVIDIA cards were not
+        available. Untested hardware may have bugs - please report them.</p>
+      </description>
+    </release>
     <release version="4.2.2" date="2026-12-18">
       <description>
         <p>New: The Big Top's Power Usage page shows each NVMe drive's current power state and the most power the drive

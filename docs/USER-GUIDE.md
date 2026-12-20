@@ -1,6 +1,6 @@
 # SRS System Information - User Guide
 
-Version 4.2.2. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+Version 4.3.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
 service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
@@ -8752,7 +8752,7 @@ the About tab (Tools page) or on the classic About panel. A short window comes f
   with **Options -> Redact** on (the default) hides serial numbers, MAC addresses and your PC's name. IP addresses,
   Wi-Fi names and folder paths (which can hold your user name) are not hidden, so check the file before you post it
   ([17](#17-privacy-before-you-share-a-report)).
-- It shows your version line (`sysreport-search 4.2.2 (...)`, the first line of `sysreport-search --version`).
+- It shows your version line (`sysreport-search 4.3.0 (...)`, the first line of `sysreport-search --version`).
   **Copy version** puts it on the clipboard (the window stays open), ready for the form's "SRS version" box.
 - **Open the report form** opens <https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose> in your web
   browser. **Cancel** opens nothing.
