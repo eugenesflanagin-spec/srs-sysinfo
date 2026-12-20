@@ -28,8 +28,9 @@
  * 4.3 Task 29: the interrupt note. Each step reads /proc/interrupts once per loaded CPU just before its load starts and once
  * just after it ends (irq_snap_take; never during the step); irq_core_note says when that CPU also handled most of one
  * device's interrupts ("core 3 also handled most of the NVMe interrupts during this test (41,000) - ..."). cc_render draws
- * it on its own line under the core's row. Informational only: never a row state, a verdict, a colour or the run record
- * (so never Resume or Boot Check). cycler.h has no row field for it, so it lives here, for this process's own run only.
+ * it on its own line under the core's row. Informational only: never a row state, a verdict or a colour. It is the row's
+ * irq_note (cycler.h), written to the run record as "irq_note", so Resume, another SRS window and the [core-cycler] item
+ * show it too (a record from before 4.3 has none: "").
  *
  * One run at a time on the PC: a run holds flock(LOCK_EX) on core-cycler.lock in the state folder for as long as it goes
  * (the lock = "its owner is alive", whatever happens to pid numbers). The record carries the pid, the boot_id and the
@@ -222,6 +223,8 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
                 r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late, r->aborts, r->co,
                 r->co_next);
         j_str(f, r->why);
+        fprintf(f, ",\"irq_note\":");
+        j_str(f, r->irq_note);
         fputc('}', f);
     }
     fprintf(f, "]}\n");
@@ -436,6 +439,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
             w->co_next = jnum(r, "co_next", CS_CO_NONE);
             if (w->co_next < CS_CO_MIN || w->co_next > CS_CO_MAX) w->co_next = CS_CO_NONE;
             tj_text(tj_key(r, "why"), w->why, sizeof w->why);
+            tj_text(tj_key(r, "irq_note"), w->irq_note, sizeof w->irq_note);   /* absent before 4.3: "" */
         }
         st->nrows = i;
         {
@@ -624,8 +628,6 @@ static int stopping(void) { return __atomic_load_n(&g.stop, __ATOMIC_ACQUIRE); }
 
 /* ---- 4.3 Task 29: the interrupt note (see the top of the file) ---- */
 #define IRQ_CPUS 4                      /* loaded CPUs of one step read at most (a core's threads) */
-static char g_irq[CT_MAX_CORES][240];   /* g_mu: row -> its note, "" = none; cleared when a run starts or resumes (begin) */
-static int g_irq_core[CT_MAX_CORES];    /* g_mu: the core of that row when its note was written */
 extern int cc_test_irq_reads;
 int cc_test_irq_reads;                  /* tests: /proc/interrupts snapshots taken */
 
@@ -743,11 +745,9 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
 
     pthread_mutex_lock(&g_mu);
     /* the note of a step whose load ran (a pass, a failure, Stop): the row's first note in this run is kept. Never a state */
-    if (inote[0] && ri >= 0 && ri < CT_MAX_CORES && !g_irq[ri][0] && out.verdict != CTEST_NOPIN && out.verdict != CTEST_NOLOAD &&
-        out.verdict != CTEST_NOTHREAD && out.verdict != CTEST_BADREQ) {
-        snprintf(g_irq[ri], sizeof g_irq[ri], "%s", inote);
-        g_irq_core[ri] = r->core;
-    }
+    if (inote[0] && !r->irq_note[0] && out.verdict != CTEST_NOPIN && out.verdict != CTEST_NOLOAD &&
+        out.verdict != CTEST_NOTHREAD && out.verdict != CTEST_BADREQ)
+        snprintf(r->irq_note, sizeof r->irq_note, "%s", inote);
     switch (out.verdict) {
     case CTEST_PASS: rc = 0; break;
     case CTEST_STOP: rc = 2; break;
@@ -1079,7 +1079,6 @@ static int begin(char *why, size_t n, int old_unchecked, const char *old_why, in
     g.st.stopped = 0;
     g.st.late_skipped = 0;
     g.st.rec_kind = CC_REC_NONE;
-    memset(g_irq, 0, sizeof g_irq);   /* 4.3 Task 29: a new (or resumed) run: no interrupt note yet */
     g.st.end_why[0] = 0;
     g.rec_err[0] = 0;
     g.st.step_left_s = g.st.late_left_s = 0;
@@ -1441,16 +1440,10 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         else snprintf(cc[7], sizeof cc[7], "-");
         so_row(o, 8, (const char *const[]){ cc[0], cc[1], cc[2], cc[3], cc[4], cc[5], cc[6], cc[7] },
                (const int[]){ C_VALUE, C_GRAY, C_GRAY, col, col == C_RED ? C_RED : C_GRAY, r->mce ? C_RED : C_BLACK, C_TEAL, C_BLACK });
-        if (st->rec_kind == CC_REC_NONE && i < CT_MAX_CORES) {   /* 4.3 Task 29: this process's own run (cc_tick), never a record */
-            char note[240];
-            pthread_mutex_lock(&g_mu);
-            snprintf(note, sizeof note, "%s", g_irq_core[i] == r->core ? g_irq[i] : "");
-            pthread_mutex_unlock(&g_mu);
-            if (note[0]) {
-                so_t(o, C_GRAY, "        Interrupts: ");
-                so_t(o, C_GRAY, note);
-                so_par(o);
-            }
+        if (r->irq_note[0]) {   /* 4.3 Task 29: the row's interrupt note (this run or its record) */
+            so_t(o, C_GRAY, "        Interrupts: ");
+            so_t(o, C_GRAY, r->irq_note);
+            so_par(o);
         }
     }
     so_par(o);

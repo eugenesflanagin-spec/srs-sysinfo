@@ -287,12 +287,15 @@ has "$TMP/c3" "verdict: Verdict  core 0 failed under Integer (crash)" "  ... the
 echo "== a record cut short on the LAST core (core 0 Pass, core 1 running; another boot): never \"every tested core passed\""
 cat >|"$REC" <<'J'
 {"srs_core_cycler":1,"state":"running","pid":999999,"boot_id":"00000000-0000-0000-0000-000000000000","btime":"1","end_why":"","preset":0,"minutes":10,"loads":1,"threads":0,"ncores":0,"cores":[],"round":1,"phase":0,"cur_core":1,"cur_load":0,"cur_thread_step":0,"shared_mce":0,"other_mce":0,"errors_checked":1,"late_skipped":0,"errors_why":"","rows":[
-{"core":0,"state":2,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":5000,"max_temp_c":60,"late":0,"aborts":0,"why":""},
+{"core":0,"state":2,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":5000,"max_temp_c":60,"late":0,"aborts":0,"why":"","irq_note":"core 0 also handled most of the <i>dev</i> & \"q\" interrupts during this test (41,000) - results on this core can be a little lower"},
 {"core":1,"state":1,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":4900,"max_temp_c":61,"late":0,"aborts":0,"why":""}]}
 J
 printf '%s\n' dump "press copy" dump quit >|"$TMP/script-last"
 gui last
 sect "$TMP/gui-last.log" 1 >"$TMP/t1"
+has "$TMP/t1" 'row 0 tip: Interrupts: core 0 also handled most of the &lt;i&gt;dev&lt;/i&gt; &amp; &quot;q&quot; interrupts during this test (41,000) - results on this core can be a little lower (markup ok)' \
+    "4.3: the record's interrupt note is row 0's tooltip, its device name escaped for the markup"
+has "$TMP/t1" "row 1 tip: none" "  ... a row without a note has no tooltip of its own"
 has "$TMP/t1" "banner-text: The last Core Cycler run ended while core 1 was running Integer - probably a crash" "the banner names core 1"
 has "$TMP/t1" "row 1: 1 | 1,3 | not read | interrupted |" "  ... row 1 interrupted (a record from before the CO read: its CO column says not read)"
 has "$TMP/t1" "verdict: Verdict  core 1: the PC went down during its turn - probably not stable; Resume marks it failed." "  ... the verdict names core 1"

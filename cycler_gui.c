@@ -35,7 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { COL_CORE, COL_CPUS, COL_CO, COL_RESULT, COL_FAILED, COL_MCE, COL_CLOCK, COL_TEMP, COL_COLOR, COL_N };
+enum { COL_CORE, COL_CPUS, COL_CO, COL_RESULT, COL_FAILED, COL_MCE, COL_CLOCK, COL_TEMP, COL_COLOR, COL_TIP, COL_N };   /* COL_TIP: markup, NULL = none */
 static const char *const col_title[8] = { "Core", "CPUs", "CO", "Result", "Failed load / after", "Errors (MCE)", "Top clock", "Max temp" };
 static const char *const load_tip[CL_N] = {
     "Whole-number arithmetic with answers known in advance, checked on every sweep",
@@ -247,10 +247,14 @@ static void table_fill(void)
     for (i = 0; G.have && i < G.st.nrows; i++) {
         char cc[8][160];
         const char *color = NULL;
+        /* 4.3: the row's interrupt note as its tooltip (device names come from /proc/interrupts: escaped for the markup);
+           a row without one shows the table's own tooltip */
+        char *tip = G.st.row[i].irq_note[0] ? g_markup_printf_escaped("Interrupts: %s", G.st.row[i].irq_note) : NULL;
         row_cells(&G.st.row[i], cc, &color);
         if (same) gtk_tree_model_iter_nth_child(m, &it, NULL, i); else gtk_list_store_append(G.store, &it);
         gtk_list_store_set(G.store, &it, COL_CORE, cc[0], COL_CPUS, cc[1], COL_CO, cc[2], COL_RESULT, cc[3], COL_FAILED, cc[4],
-                           COL_MCE, cc[5], COL_CLOCK, cc[6], COL_TEMP, cc[7], COL_COLOR, color, -1);
+                           COL_MCE, cc[5], COL_CLOCK, cc[6], COL_TEMP, cc[7], COL_COLOR, color, COL_TIP, tip, -1);
+        g_free(tip);
     }
     /* the verdict line is cc_render's own: one wording for the tab, Copy report, the summary file and the command line
        (not drawn while the run goes: the status line says what is going on, and the cores stay undisturbed) */
@@ -747,6 +751,13 @@ static void tdump(void)
             g_free(v);
         }
         fprintf(g_tlog, "\n");
+        {   /* its tooltip (the interrupt note), and whether Pango takes it as markup */
+            char *v = NULL;
+            gtk_tree_model_get(m, &it, COL_TIP, &v, -1);
+            if (v) fprintf(g_tlog, "row %d tip: %s (%s)\n", i, v, pango_parse_markup(v, -1, 0, NULL, NULL, NULL, NULL) ? "markup ok" : "BAD MARKUP");
+            else fprintf(g_tlog, "row %d tip: none\n", i);
+            g_free(v);
+        }
     }
     fprintf(g_tlog, "columns:");
     for (i = 0; i < 8; i++) {
@@ -1070,7 +1081,7 @@ GtkWidget *cycler_tab_build(void)
     gtk_box_pack_start(GTK_BOX(page), G.banner, FALSE, FALSE, 0);
 
     G.store = gtk_list_store_new(COL_N, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
-                                 G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+                                 G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
     tv = gtk_tree_view_new_with_model(GTK_TREE_MODEL(G.store));
     for (i = 0; i < 8; i++) {
         GtkCellRenderer *r = gtk_cell_renderer_text_new();
@@ -1086,6 +1097,7 @@ GtkWidget *cycler_tab_build(void)
                                     "may number them differently). CPUs: the Linux CPU numbers of its threads. Result: Pass, FAIL, "
                                     "testing... or waiting. Errors (MCE): machine-check errors the kernel logged for that core's CPUs. "
                                     "Top clock and Max temp: the highest seen during its turns.");
+    gtk_tree_view_set_tooltip_column(GTK_TREE_VIEW(tv), COL_TIP);   /* a row's interrupt note; else the text above */
     G.view = tv;
     sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);

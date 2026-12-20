@@ -51,6 +51,9 @@ typedef struct {
                                    start, or the reading at Resume for a turn after it), CS_CO_NONE = not read */
     int co_next;                /* Overnight + Resume: the CO read at Resume, taken as co when its next turn begins (a later
                                    round); CS_CO_NONE = none waiting */
+    char irq_note[240];         /* 4.3: "core 3 also handled most of the NVMe interrupts during this test (41,000) - ..."
+                                   (irq_map.c), the row's first note in the run; "" = none. Informational only: never a state
+                                   or a verdict. In the run record ("irq_note"), so Resume and another window keep it */
 } cc_row;
 
 typedef struct {

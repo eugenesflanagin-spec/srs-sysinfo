@@ -1271,9 +1271,12 @@ static char *irq_run(const char *after, int nosmt, int core, int threads, cc_sta
     return render(st, c);
 }
 
+static void rec_field(const char *key, const char *val);
+
 static void t_cycler_irq_note(void)
 {
     static cc_status st;
+    char why_buf[200] = "";
     cc_cfg c;
     char *rep, *quiet;
     const char *u;
@@ -1289,13 +1292,39 @@ static void t_cycler_irq_note(void)
           "the note is the line under Core 3's result");
     if (rep && !strstr(u, "core 3 also")) printf("%s\n", rep);
     CHECK(rep && strstr(verdict_of(rep), "every tested core passed") && !strstr(verdict_of(rep), "interrupt"), "the verdict is unchanged (never mentions it)");
-    {   /* the record on the disk (Boot Check and Resume read it) carries no note */
-        cc_status rs;
-        char *rrep;
-        CHECK(cc_record_get(&rs, NULL, NULL) == 1 && rs.row[0].state == CC_PASS, "the record: Core 3 Pass");
+    {   /* 4.3: the note travels with the row: the record on the disk carries it ("irq_note"), so another SRS window, the
+           [core-cycler] item and Resume show it; a record from before 4.3 (no such key) has none */
+        static cc_status rs;
+        char *rrep, path[400], *t, *k;
+        const char *want = "core 3 also handled most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower";
+        FILE *f;
+        CHECK(!strcmp(st.row[0].irq_note, want), "the row's irq_note is the note (cc_tick's copy)");
+        snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
+        t = slurp(path);
+        CHECK(t && strstr(t, "\"irq_note\":\"core 3 also handled most of the NVMe interrupts during this test (41,000)"), "the run record has the row's irq_note");
+        CHECK(cc_record_get(&rs, NULL, NULL) == 1 && rs.row[0].state == CC_PASS && !strcmp(rs.row[0].irq_note, want),
+              "the record read back: Core 3 Pass, the same note byte for byte");
         rrep = render(&rs, &c);
-        CHECK(rrep && !strstr(rrep, "interrupts during this test"), "a record read from the disk draws no note (only this process's own run)");
+        CHECK(rrep && strstr(under_row(rrep, 3), want), "a record read from the disk draws the note under Core 3's row");
         free(rrep);
+        /* Resume keeps it: the record made a run that ended without Stop (same boot), resumed with no interrupt snapshots */
+        rec_field("state", "running");
+        CHECK(cc_resume(why_buf, sizeof why_buf) == 0 && run_to_end(&rs, 20), "Resume of that record runs to the end");
+        CHECK(!strcmp(rs.row[0].irq_note, want), "after Resume the row still has its note");
+        CHECK(cc_record_get(&rs, NULL, NULL) == 1 && !strcmp(rs.row[0].irq_note, want), "  ... and so has the record Resume wrote");
+        /* a record from before 4.3: the key renamed away */
+        free(t);
+        t = slurp(path);
+        if (t && (k = strstr(t, "\"irq_note\":")) && (f = fopen(path, "w"))) {
+            memcpy(k, "\"irq_n0te\":", 11);
+            fputs(t, f);
+            fclose(f);
+        }
+        CHECK(cc_record_get(&rs, NULL, NULL) == 1 && rs.row[0].state == CC_PASS && !rs.row[0].irq_note[0], "a record without irq_note: no note");
+        rrep = render(&rs, &c);
+        CHECK(rrep && !strstr(rrep, "interrupts during this test"), "  ... and none drawn");
+        free(rrep);
+        free(t);
     }
     /* the quiet pair: the same 41,000 spread evenly over 8 queues on 8 CPUs (Core 3 had an eighth): no note */
     quiet = irq_run("tests/irq_fixtures/note/after-spread8", 1, 3, CC_T_ONE, &st, &c, &sw, &reads);
