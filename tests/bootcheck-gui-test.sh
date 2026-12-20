@@ -15,14 +15,15 @@
 # words; srs-root's data coming after the page was read (the button stores it; no note to press again); the last warnings
 # with their identifiers hidden (a made-up UUID and MAC, and this PC's own host name, written into the scratch fixture at
 # run time only); the classic view without --gui-new (what the notification starts); identifiers hidden (the command
-# line's UUID), never a boot ID.
+# line's UUID), never a boot ID. At the end it runs tests/bench-colour-gui-test.sh (4.3 Task 33b: a benchmark result keeps
+# its colours in the window; two short Cache & Memory runs).
 #
 # SAFETY: xvfb-run (its own X server), WAYLAND_DISPLAY unset, a PRIVATE session bus (tests/private-bus.sh) and runtime
 # folder (tests/private-runtime.sh: the real /run/user/UID/srs is checked untouched); a scratch HOME and all four XDG
 # folders per case; SRS_TESTING=1 with a made-up /proc (tests/bootcheck_fixtures/proc-amd), an empty made-up /sys and PM
 # table folder, a made-up boot ID and srs-root data (tests/bootcheck_fixtures/root-amd); SRS's GPU service socket points at
 # nothing; the journal is never read (SRS_TESTING=1 without a stand-in journalctl). No notification is sent, nothing is
-# marked as told. No load.
+# marked as told. The only load: short Cache & Memory runs (one thread, 0.2 s a test, nice 19; Task 33 and 33b).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -510,6 +511,11 @@ if python3 -I -c 'import os, sys; sys.exit(not {8,9,10,11,12,13,14,15,24,25,26,2
 else
     echo "  skip  this runner may not use any CPU of CCD 1 of the made-up tree (8-15,24-30)"
 fi
+
+echo "== Task 33b: a benchmark result keeps its colours in the window (tests/bench-colour-gui-test.sh)"
+if "$SRC/tests/bench-colour-gui-test.sh" "$GUI" >"$TMP/bench-colour.out" 2>&1; then ok "bench-colour-gui-test: $(tail -1 "$TMP/bench-colour.out")"
+else bad "bench-colour-gui-test: $(tail -1 "$TMP/bench-colour.out")"; fi
+sed 's/^/    /' "$TMP/bench-colour.out"
 
 [ "$(autostart_list)" = "$AS_BEFORE" ] && ok "the real ~/.config/autostart is unchanged (names, times, sizes)" || bad "the real ~/.config/autostart changed"
 

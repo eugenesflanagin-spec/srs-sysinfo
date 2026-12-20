@@ -214,6 +214,10 @@ typedef struct swin {
     int running;
     volatile int *cancelp;   /* the running job's cancel flag (SRS Pi, Prime sieve) */
     double run_t0;
+    /* 4.3 Task 33b (benchmark pages): the last run's result op by op with its colours, and its result name
+       ("cachemem", "storage-slc"): shown again when the Storage page switches back to it */
+    GArray *bm_rec;
+    char bm_rec_name[32];
     /* sortable tables (main-window tabs, 2.2): the last render op by op, replayed in the chosen order */
     GArray *rec;
     char *plain;             /* the text in the item's own order: what Copy copies, so it stays as before */
@@ -1447,6 +1451,7 @@ static void on_destroy(GtkWidget *wid, gpointer data)
     if (w->have_fr) srs_find_free(&w->fr);
     if (w->marks) g_ptr_array_free(w->marks, TRUE);
     if (w->rec) g_array_free(w->rec, TRUE);
+    if (w->bm_rec) g_array_free(w->bm_rec, TRUE);
     g_free(w->plain);
     { int b; for (b = 0; b < TS_MAXBLK; b++) g_free(w->blk_head[b]); }
     g_ptr_array_remove(g_wins, w);
@@ -3715,6 +3720,8 @@ typedef struct {
     size_t digits;
     char *dir, why[1024];   /* (fix round 3, F-2: the whole ROCm refusal) */
     volatile int cancel;
+    GArray *rec;            /* 4.3 Task 33b: what the engine rendered, op by op with its colours (rec_new; NULL for the
+                               GPU Compute comparison, whose engine runs in a child process); freed by bench_done */
 } benchjob;
 
 /* the result file (bench-<name>.txt), window title and guide item of each benchmark window */
@@ -3844,6 +3851,106 @@ static int load_lock_ok(GtkWindow *parent)
     return r == GTK_RESPONSE_YES;
 }
 
+/* 4.3 Task 33b: a recording's text with every space, tab and line end left out - the window's columns (tab stops) and
+   the file's (spaces) differ only there */
+static GString *rec_bare(GArray *rec)
+{
+    GString *t = g_string_new(NULL);
+    guint i;
+    for (i = 0; rec && i < rec->len; i++) {
+        const rop *x = &g_array_index(rec, rop, i);
+        const char *p;
+        if (x->kind != RO_TEXT || !x->s) continue;
+        for (p = x->s; *p; p++) if (!g_ascii_isspace(*p)) g_string_append_c(t, *p);
+    }
+    return t;
+}
+
+/* bench_show_last(name, o) in colour (4.3 Task 33b): when rec - what the engine rendered as the run ended, op by op -
+   holds the same text as bench-<name>.txt (spaces aside), rec is shown with the colours the engine gave it (in the
+   page's monospace font, as the file always was); otherwise the file, exactly as before. An engine that refused or
+   stopped before its result was saved left only a red line (or nothing) in rec, which never matches: the file's older
+   result shows, in black. *found = 0: no result file at all (nothing shown). Returns 1 = shown in colour */
+static int bench_show_rec(GArray *rec, const char *name, srs_out *o, int *found)
+{
+    GArray *f = rec_new();
+    srs_out fo;
+    int have, same = 0;
+    guint i;
+    memset(&fo, 0, sizeof fo);
+    fo.text = rc_text; fo.tab = rc_tab; fo.par = rc_par; fo.tabs = rc_tabs;
+    fo.ctx = f;
+    fo.gui = 1;
+    have = bench_show_last(name, &fo);   /* the file, recorded: compared, and shown as it is when rec does not match */
+    if (have && rec && rec->len) {
+        GString *a = rec_bare(rec), *b = rec_bare(f);
+        same = a->len > 0 && a->len == b->len && !memcmp(a->str, b->str, a->len);
+        g_string_free(a, TRUE);
+        g_string_free(b, TRUE);
+    }
+    if (same)
+        for (i = 0; i < rec->len; i++) {
+            rop x = g_array_index(rec, rop, i);   /* (a copy: the kept recording is shown again later) */
+            if (x.kind == RO_TEXT) x.m = 1;
+            replay_op(o, &x);
+        }
+    else for (i = 0; i < f->len; i++) replay_op(o, &g_array_index(f, rop, i));
+    g_array_free(f, TRUE);
+    if (found) *found = have;
+    return same;
+}
+
+/* the result of the run that just ended (bench_done): in colour when its recording matches the saved file; the page
+   keeps that recording (w->bm_rec) for the Storage page's switch between its two tests. 0 = no result file */
+static int bench_show_run(swin *w, benchjob *j, const char *name, srs_out *o)
+{
+    int found = 0, col = bench_show_rec(j->rec, name, o, &found);
+    if (col) {
+        if (w->bm_rec) g_array_free(w->bm_rec, TRUE);
+        w->bm_rec = j->rec;
+        j->rec = NULL;
+        snprintf(w->bm_rec_name, sizeof w->bm_rec_name, "%s", name);
+    }
+    if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: bench %s colours=%d\n", name, col);
+    return found;
+}
+
+/* tests (SRS_TESTING=1 and SRS_TEST_BENCH_VIEW_DUMP=FILE): a benchmark page's result view as text, each run of text
+   after its colour and style, "{teal,b,m}Compared with earlier runs" (b bold, m monospace); spaces, tabs and line ends
+   as they are */
+static void bench_view_dump(swin *w)
+{
+    static const char *const cn[C_NCOL] = { "def", "label", "value", "purple", "teal", "orange", "green", "red", "black", "gray" };
+    const char *t = getenv("SRS_TESTING"), *path = getenv("SRS_TEST_BENCH_VIEW_DUMP");
+    GtkTextIter it, nx, end;
+    FILE *f;
+    if (!t || strcmp(t, "1") || !path || !*path || !w->buf || !(f = fopen(path, "w"))) return;
+    gtk_text_buffer_get_bounds(w->buf, &it, &end);
+    while (gtk_text_iter_compare(&it, &end) < 0) {
+        GSList *tags = gtk_text_iter_get_tags(&it), *l;
+        int col = -1, b = 0, m = 0;
+        char *txt, *p;
+        for (l = tags; l; l = l->next) {
+            char *n = NULL;
+            g_object_get(l->data, "name", &n, NULL);
+            if (n && n[0] == 'c' && g_ascii_isdigit(n[1]) && !n[2]) col = n[1] - '0';
+            else if (n && !strcmp(n, "b")) b = 1;
+            else if (n && !strcmp(n, "m")) m = 1;
+            g_free(n);
+        }
+        g_slist_free(tags);
+        nx = it;
+        if (!gtk_text_iter_forward_to_tag_toggle(&nx, NULL) || gtk_text_iter_compare(&nx, &end) > 0) nx = end;
+        txt = gtk_text_buffer_get_text(w->buf, &it, &nx, FALSE);
+        for (p = txt; *p && g_ascii_isspace(*p); p++) ;
+        if (*p) fprintf(f, "{%s%s%s}", col >= 0 && col < C_NCOL ? cn[col] : "none", b ? ",b" : "", m ? ",m" : "");
+        fputs(txt, f);
+        g_free(txt);
+        it = nx;
+    }
+    fclose(f);
+}
+
 static gboolean bench_done(gpointer data)
 {
     benchjob *j = data;
@@ -3899,7 +4006,7 @@ static gboolean bench_done(gpointer data)
             if (!bench_show_last(name, &o)) so_note(&o, "No finished run yet.");
         } else if (j->sub == BK_STORAGE || j->sub == BK_NET || j->sub == BK_GPU ||
                    j->sub == BK_GPUCOMPARE) {
-            if (!bench_show_last(name, &o)) so_note(&o, "No result yet.");
+            if (!bench_show_run(w, j, name, &o)) so_note(&o, "No result yet.");
         } else if (j->rc == -4) {
             char b[1200];
             snprintf(b, sizeof b, "Not started: %s. The last finished result is below.", j->why);
@@ -3912,13 +4019,15 @@ static gboolean bench_done(gpointer data)
             so_par(&o);
             if (!bench_show_last(name, &o)) so_note(&o, "No finished run yet.");
         } else if (!strcmp(w->id, "numa-speeds")) srs_section_render(srs_section_find("numa-speeds"), &o);   /* the page with the new run */
-        else if (!bench_show_last(name, &o)) so_err(&o, "No result (nothing to run in this mode on this CPU)");
+        else if (!bench_show_run(w, j, name, &o)) so_err(&o, "No result (nothing to run in this mode on this CPU)");
         if (w->plot) gtk_widget_queue_draw(w->plot);
+        bench_view_dump(w);
         if (getenv("SRS_TEST_BENCH_AUTO"))
             fprintf(stderr, "SRS-TEST: bench %s done stopped=%d rc=%d run=%d status=%s\n", name, j->stopped, j->rc,
                     gtk_widget_get_sensitive(w->bm_run), gtk_label_get_text(GTK_LABEL(w->bm_status)));
     }
     load_ui_update();   /* the other pages' Run buttons come back */
+    if (j->rec) g_array_free(j->rec, TRUE);   /* (not kept by the page: no window any more, not shown in colour, or not used) */
     g_free(j->dir);
     g_free(j);
     return G_SOURCE_REMOVE;
@@ -4309,25 +4418,37 @@ static int runon_why(benchjob *j)
 static gpointer bench_worker(gpointer data)
 {
     benchjob *j = data;
+    srs_out ro, *o = NULL;
+    /* 4.3 Task 33b: the engine renders its result into a recording too (rc_*: GLib only, no GTK call on this thread), as
+       bench_save_render does into bench-<name>.txt; bench_done shows it with its colours. gui = 1: the window's output
+       (busy_cond_begin then prints no command-line warning). The GPU Compute comparison's engine runs in a child process */
+    if (j->sub != BK_GPUCOMPARE) {
+        j->rec = rec_new();
+        memset(&ro, 0, sizeof ro);
+        ro.text = rc_text; ro.tab = rc_tab; ro.par = rc_par; ro.tabs = rc_tabs;
+        ro.ctx = j->rec;
+        ro.gui = 1;
+        o = &ro;
+    }
     bench_set_cancel(&j->cancel);   /* CPU Benchmark, IPI Delay, Latency and Crypto take their Stop from here */
     if (j->sub == BK_IPI) {
-        if ((j->rc = bench_ipi(j->cpus, j->rounds, NULL)) == -2) ;   /* stopped: no result, the last one stays ("Stopped - no result") */
+        if ((j->rc = bench_ipi(j->cpus, j->rounds, o)) == -2) ;   /* stopped: no result, the last one stays ("Stopped - no result") */
         else if (j->rc < 0) {   /* not started: the last result stays */
             j->rc = -4;
             snprintf(j->why, sizeof j->why, "%s", j->cpus == 1 || burn_ncpu() < 2 ? "IPI Delay needs at least two CPU threads (one pair)" : "out of memory");
         }
     }
-    else if (j->sub == BK_LAT) { if (bench_latency(j->max, NULL) == 1) j->stopped = 1; }
-    else if (j->sub == BK_PI) j->rc = bench_pi(j->digits, j->threads, j->algo, NULL, &j->cancel, NULL);
-    else if (j->sub == BK_CRYPTO) { if ((j->rc = bench_crypto(j->threads, j->secs, j->all_only, NULL)) == 2) { j->rc = 0; j->stopped = 1; } }
-    else if (j->sub == BK_PRIME) j->rc = bench_prime((uint64_t)j->limit, j->threads, NULL, &j->cancel);
+    else if (j->sub == BK_LAT) { if (bench_latency(j->max, o) == 1) j->stopped = 1; }
+    else if (j->sub == BK_PI) j->rc = bench_pi(j->digits, j->threads, j->algo, o, &j->cancel, NULL);
+    else if (j->sub == BK_CRYPTO) { if ((j->rc = bench_crypto(j->threads, j->secs, j->all_only, o)) == 2) { j->rc = 0; j->stopped = 1; } }
+    else if (j->sub == BK_PRIME) j->rc = bench_prime((uint64_t)j->limit, j->threads, o, &j->cancel);
     else if (j->sub == BK_CACHEMEM) {
         cm_cfg c;
         cm_cfg_default(&c);
         c.threads = j->threads;
         c.seconds = j->secs;
         c.ccd = j->ccd;
-        j->rc = bench_cachemem(&c, NULL, &j->cancel);
+        j->rc = bench_cachemem(&c, o, &j->cancel);
         if (j->rc == 1) { j->rc = 0; j->stopped = 1; }   /* stopped: the partial result is shown, marked as stopped */
         else if (j->rc == 2 && !runon_why(j)) {   /* 4.3: not started - Run on refused (runon_why: the engine's sentence) */
             j->rc = -4;
@@ -4337,18 +4458,18 @@ static gpointer bench_worker(gpointer data)
         slc_cfg c;
         memset(&c, 0, sizeof c);
         c.dir = j->dir; c.allow_usb = j->allow_usb;
-        j->rc = bench_storage_slc(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_storage_slc(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_STORAGE) {
         storage_cfg c;
         memset(&c, 0, sizeof c);
         c.dir = j->dir; c.size_mb = j->size_mb; c.secs = j->secs; c.profile = j->profile; c.allow_usb = j->allow_usb;
-        j->rc = bench_storage(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_storage(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_OSLAT) {
         os_cfg c;
         os_cfg_default(&c);
         c.samples = j->max;
         c.jitter_secs = j->secs;
-        j->rc = bench_os(&c, NULL, NULL, &j->cancel);
+        j->rc = bench_os(&c, NULL, o, &j->cancel);
         if (j->rc == 1) { j->rc = 0; j->stopped = 1; }   /* stopped: the partial result is shown, marked as stopped */
         else if (j->rc < 0) { j->rc = -4; snprintf(j->why, sizeof j->why, "not available on this system, or out of memory"); }
     } else if (j->sub == BK_COMPUTE) {
@@ -4359,7 +4480,7 @@ static gpointer bench_worker(gpointer data)
         c.isa = j->isa;
         c.single_only = j->single;
         c.multi_only = j->all_only;
-        j->rc = bench_compute(&c, NULL, &j->cancel);
+        j->rc = bench_compute(&c, o, &j->cancel);
         if (j->rc == -2) { j->rc = 0; j->stopped = 1; }
         else if (j->rc == -1) { j->rc = -4; snprintf(j->why, sizeof j->why, "Stress & Burnin is running, or out of memory"); }
     } else if (j->sub == BK_WORK) {
@@ -4371,7 +4492,7 @@ static gpointer bench_worker(gpointer data)
         c.codec_mask = j->libs;
         c.single_only = j->single;
         c.multi_only = j->all_only;
-        j->rc = bench_work(&c, NULL, &j->cancel);
+        j->rc = bench_work(&c, o, &j->cancel);
         if (j->rc == -2) { j->rc = 0; j->stopped = 1; }
         else if (j->rc == -1) { j->rc = -4; snprintf(j->why, sizeof j->why, "Stress & Burnin is running, or out of memory"); }
     } else if (j->sub == BK_NET) {
@@ -4382,7 +4503,7 @@ static gpointer bench_worker(gpointer data)
         c.streams = j->threads;
         c.secs = j->secs;
         c.ipv = j->ipv;
-        j->rc = bench_net(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_net(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_GPU) {
         gpu_cfg c;
         gpu_cfg_default(&c);
@@ -4390,7 +4511,7 @@ static gpointer bench_worker(gpointer data)
         c.seconds = j->secs;
         c.mem_mib = j->size_mb;
         c.software_only = g_gpu_software_only;
-        j->rc = bench_gpu(&c, NULL, &j->cancel, j->why, sizeof j->why);
+        j->rc = bench_gpu(&c, o, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_GPUCOMPARE) {
         gpucmp_cfg c;
         gpucmp_cfg_default(&c);
@@ -4406,7 +4527,7 @@ static gpointer bench_worker(gpointer data)
         int rc;
         bench_cpu_cfg_default(&cfg);
         cfg.ccd = j->ccd;
-        rc = bench_run_cfg((bench_mode)j->mode, j->secs, &cfg, NULL);
+        rc = bench_run_cfg((bench_mode)j->mode, j->secs, &cfg, o);
         if (rc == 1) j->stopped = 1;
         else if (rc == -1 && j->ccd != X3D_RUN_ALL) runon_why(j);   /* refused on that CCD: not started (else: no E-cores, as before) */
     }
@@ -5051,7 +5172,11 @@ static void on_storage_mode(GtkWidget *x, gpointer data)
     if (w->st_profile) gtk_widget_set_sensitive(w->st_profile, speed);
     if (w->running || !w->buf) return;   /* a running test keeps its own page */
     out_begin(w, &o, &g, NULL);
-    if (!bench_show_last(st_result(w), &o)) so_note(&o, "Not run yet. Press Run.");
+    {   /* 4.3 Task 33b: the test this page last ran comes back in colour (while its file is still that run's) */
+        int found = 0;
+        bench_show_rec(w->bm_rec && !strcmp(w->bm_rec_name, st_result(w)) ? w->bm_rec : NULL, st_result(w), &o, &found);
+        if (!found) so_note(&o, "Not run yet. Press Run.");
+    }
 }
 
 /* Storage: show which drive the chosen folder is on (never the serial number) */
@@ -8062,6 +8187,7 @@ static void on_tab_destroy(GtkWidget *p, gpointer d)
     if (t->commit_id) g_source_remove(t->commit_id);
     if (t->scratch) g_object_unref(t->scratch);
     if (t->rec) g_array_free(t->rec, TRUE);
+    if (t->bm_rec) g_array_free(t->bm_rec, TRUE);
     g_free(t->plain);
     { int b; for (b = 0; b < TS_MAXBLK; b++) g_free(t->blk_head[b]); }
     g_ptr_array_remove(g_wins, t);

@@ -3157,6 +3157,14 @@ page shows it, newest first. Compare only lines with the same settings and the s
 package built for any x86-64 CPU (`-march=x86-64 -O2`) can score well below a build made for your
 own CPU (`-march=native -O3`) - for example SRS Pi 1 million digits 3.1 s vs 2.1 s on a 7800X3D.
 
+**Colours on the page (4.3).** When a run ends, its page shows the result in colour: the **Compared with
+earlier runs** title in teal; a **vs last** or **vs best** cell in green when this run is better, red when it
+is worse, and grey when the difference is within normal variation (marked `~`) or there is nothing to compare
+with (`-`); the notes about a busy PC, changed settings, run conditions or a RAM speed much lower than your
+usual in orange. The saved file (`~/.cache/srs/bench-NAME.txt`) is plain text, so a page you open later, a
+result from a command-line run, and the GPU Compute comparison and GPU Burnin results show it in black. The
+words say the same either way.
+
 **CPU Benchmark and CPU IPI Delay (4.2.2).** Both used to leave nothing in the history. A CPU Benchmark run
 now adds one line per run (the test is named after the mode, such as `benchmark-ac`; the settings are the mode,
 the seconds and the number of CPUs measured), with the totals and the slowest and fastest CPU, for example
