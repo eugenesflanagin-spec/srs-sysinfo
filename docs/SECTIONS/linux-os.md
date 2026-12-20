@@ -1100,14 +1100,16 @@ chipset's reset reason that the next start-up logged, machine checks and pstore 
 
 **What you see.**
 - `Start-ups shown` - how many rows, of how many start-ups the journal keeps.
-- `How they ended` - how many ended clean, abruptly, with a shutdown that ran on, or not known.
+- `How they ended` - how many ended clean, abruptly, with a shutdown that ran on, or a shutdown that did not finish (4.3: "N where a shutdown did not finish"), or not known.
 - `Reset reasons` - whether a logged reason points at a fault; "none logged" when the PC logs none (only AMD Ryzen PCs with Linux 6.16 or newer do).
 - `Machine checks` - in how many of these start-ups the kernel logged machine-check reports.
 - `pstore` - how many records, and whether each folder could be listed ("needs root").
 - `Note` lines - what could not be read and why.
 - The table, newest first: `Started`, `Ended` (the last line the journal kept; `running`), `How it ended` (`Clean restart`,
   `Clean power off`, `Clean halt`, `Clean restart (kexec)`, `Clean shutdown`, `Ended abruptly`, `Shutdown began, log ran on`,
-  `Not known`, `Still running`), `Reset reason` (the value the NEXT start-up logged, `-`, `none logged` or `not known`),
+  `Shutdown started but did not finish` (4.3; with "(waiting for <unit>)" when a system stop job timed out), `Not known`,
+  `Still running`; since 4.3 a clean kind can read "<kind> (no 'finished' line logged)" or "<kind> (no 'finished' line
+  logged; a stop job timed out: <unit>)"), `Reset reason` (the value the NEXT start-up logged, `-`, `none logged` or `not known`),
   `Machine checks` (`none`, `N corrected`, `N not corrected`, `not known`), `pstore` (`N records`, `none`, `needs root`).
   Under a row: the reset reason in the kernel's words (red for a fault), and when a shutdown began if the log went on after it.
 - The pstore records (date, path, size) and a "How to read this" block in plain words.
@@ -1124,11 +1126,28 @@ fabric or software sync flood, a parity error, the FCH / MP1 handshake): hardwar
 checks in the start-up that ended abruptly: look at that start-up's lines (`journalctl -k -b -N`). *Not known* on every
 row: this user cannot read the system journal (the `systemd-journal`, `adm` or `wheel` group, or root, can).
 
+- *Shutdown started but did not finish (waiting for X.service)* (4.3): the PC began to shut down and waited on X until its
+  stop timed out. Nothing finished after that, and what ended it is not in the log (often the power or reset button). X is
+  the place to look (a service that hangs on stop). This shows only on a PC whose earlier shutdowns logged their finishing
+  lines, so a missing one means something.
+- *Shutdown started but did not finish* without a unit: on such a PC, the shutdown was logged and then nothing more, so the
+  system froze while shutting down.
+- *Clean power off (no 'finished' line logged)*: the shutdown was logged, but no line after it says it finished. This PC's
+  earlier shutdowns never logged one either; many PCs log at a level that leaves those lines out. So it is still counted
+  as clean, only less certain.
+- "...; a stop job timed out: X" on such a PC: the timeout is logged, but a good unmount after it would not be, so it is no
+  proof of a hang. It is still worth a look at X.
+- A service timeout followed by an unmount line is a finished shutdown (it happened on the author's PC on 2026-12-19).
+
 **Where Linux gets it.** `journalctl --list-boots -o json` (the plain table on systemd older than 251); one query for the
 shutdown lines of every start-up by their message IDs (systemd-logind's shutdown line 98268866..., systemd's "Reached target"
-39f53479... with `UNIT=` shutdown / reboot / poweroff / halt / kexec / final.target, journald's "Journal stopped" d93fb3c9... and
-"Journal started" f77379a8...: a stop followed by a start - the initrd handing over, an update restarting journald - is not an
-end); `journalctl -k -b ID -o cat` per start-up (the kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
+39f53479... with `UNIT=` shutdown / reboot / poweroff / halt / kexec / final.target and (4.3) umount.target, journald's
+"Journal stopped" d93fb3c9... and "Journal started" f77379a8...: a stop followed by a start - the initrd handing over, an
+update restarting journald - is not an end; 4.3: systemd's "unit stopped" line 9d1aaa27... with `JOB_TYPE=stop`, counted only
+for `*.mount` / `*.swap` units, any result, and "unit failed" d9b373ed... with `UNIT_RESULT=timeout`, counted only with `UNIT=`,
+the system manager's - a user manager's unit (`USER_UNIT=`, such as a container scope at logout) never counts. Both count
+only at or after the shutdown line, so a USB stick unmounted during the session or a service that timed out earlier does
+not count. The PC's habit comes from start-ups -2 to -6: did any shutdown there log a finishing line?); `journalctl -k -b ID -o cat` per start-up (the kernel's "x86/amd: Previous system reset reason [0x...]: ..." lines,
 printed by `arch/x86/kernel/cpu/amd.c` from the FCH's S5 reset status register, and the machine-check lines, counted like the
 Machine Checks item; read newest start-up first, 30 s in all, so on a slow journal the oldest are the ones left out and a
 note names them); `/sys/fs/pstore` and `/var/lib/systemd/pstore` (listed only). A soft reboot ("System userspace is

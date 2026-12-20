@@ -1550,6 +1550,13 @@ every network adapter and every graphics card. Pick one for its big meter, graph
   a drive row reads `nvme0 Power State: PS0, up to 8.0 W · PCI D0 · APST off` (without the service:
   `nvme0 Power State: n/a (needs root) · PCI D0 · APST off`). The system report's NVMe list shows the same
   power state (see [13.1](#131-save-report-and-save-all-items-siv-format-text)).
+  Under the figures, one line sums up PCIe power saving (4.3), for example: "PCIe devices allowed to power down when
+  idle: 29 of 56 (runtime power management); kernel ASPM policy: default. The links show no ASPM files, which usually
+  means the BIOS kept ASPM control." Runtime power management lets the kernel power a device down when it is idle; ASPM
+  lets the PCIe link between devices nap. They are two different savers, and either can explain idle power. Where the
+  kernel shows each link's ASPM state, the line also says how many links use L1 (the deeper link nap). SRS only reads
+  these settings, when you open the page and at most once a minute after that. The **Power policy** report item shows
+  the same line.
 - **Thermals:** every temperature sensor: CPU, GPU hotspot and edge, NVMe drives, hard disks.
 - **Disks** (not loop, RAM, zram, device-mapper, RAID or optical devices, nor empty card readers):
   active time, average response, read / write speed, capacity, type, device and totals since start.
@@ -1990,17 +1997,25 @@ only)..." shows for a moment, then the table. Refresh reads it again.
 
 **What you see.**
 
-- A summary: how many start-ups are shown (of how many the journal keeps), how they ended, whether a logged reset reason
-  points at a fault, machine checks, and pstore.
+- A summary: how many start-ups are shown (of how many the journal keeps), how they ended (4.3: with "N where a shutdown
+  did not finish" when there are any), whether a logged reset reason points at a fault, machine checks, and pstore.
 - The table, newest first: **Started**, **Ended** (the last line the journal kept; *running* for this start-up), **How it
   ended**, **Reset reason**, **Machine checks**, **pstore**. Under a row, in grey (red for a fault), the reset reason in
   the kernel's words; and when a shutdown began but the log went on for minutes after it, when it began.
 - **How it ended:**
   - *Clean restart*, *Clean power off*, *Clean halt*, *Clean shutdown* - the PC logged that it was shutting down
     (systemd-logind's "System is rebooting." or "System is powering down.", systemd's shutdown targets, or the journal's
-    own "Journal stopped" at the end).
+    own "Journal stopped" at the end), and then (4.3) that it finished: a disk unmounted or swap turned off, a final
+    shutdown target, or the journal stopped. With no such line after it, on a PC whose earlier shutdowns never logged one
+    either, the row adds *(no 'finished' line logged)*, and names a service whose stop timed out if one did (*(no
+    'finished' line logged; a stop job timed out: X.service)*): still clean, only less certain (many PCs log at a level
+    that leaves those lines out).
   - *Ended abruptly* - the log just stops: nothing logged a shutdown.
   - *Shutdown began, log ran on* - a shutdown line, then more than 5 minutes of log (a shutdown that took long or stalled).
+  - *Shutdown started but did not finish* (4.3) - on a PC whose earlier shutdowns logged finishing lines, a shutdown line
+    with no finishing line after it. A system service whose stop timed out is named (*waiting for X.service*): X is the
+    place to look (a service that hangs on stop), and what ended the PC is not in the log (often the power or reset
+    button). With none named, the system froze while shutting down. A user session's own timeouts never count.
   - *Not known* - this user cannot read that start-up's system lines (see below), or the shutdown lines could not be read.
   - *Still running* - the start-up SRS runs in.
 - **Reset reason** - the value the kernel logged at the NEXT start-up ("x86/amd: Previous system reset reason
@@ -2127,7 +2142,33 @@ start-up".
 - **This start-up's settings**: everything read, and for what cannot be read, why ("not readable here (no srs-burnerd)"
   for the Curve Optimizer without SRS's GPU service, "card asleep" for a GPU that is sleeping; SRS does not wake it).
   Memory interleaving is always "not readable here": on these CPUs it can only be read by writing to the chip, and SRS
-  never does that. If it is off, the Cache & Memory benchmark's "much lower than usual" note is the sign to check.
+  never does that. If it is off, the Cache & Memory result's "much lower than your usual" line (for example "RAM copy
+  speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"; see
+  [9.11](#911-cache--memory)) is the sign to check.
+
+**How the last start-up ended.** Boot Check also says how the start-up before this one ended: one sentence at the top
+of the page, and the same sentence in the login notification when it is worth one. SRS reads the boot data that srs-root
+saved at this start-up (the boot unit, or "Run as root"), but only when that data belongs to this start-up. Otherwise SRS
+reads the journal itself, as you; that needs an account that may read the system journal (members of the
+systemd-journal, adm or wheel group, or root). Times are your local time: "08:37" for today, "Sat 08:37" for another
+day. SRS never claims more than the log shows.
+
+| What the sentence says | What it means | Notification at login |
+|---|---|---|
+| *The last start-up ended normally: Plasma's Shut Down at 08:37.* (or *Plasma's Restart*, *GNOME's Power Off*, *GNOME's Restart*, *systemctl*, *a program (name)*; or just *ended normally at 08:37*) | You (or a program) shut down or restarted the PC, and the log shows the shutdown finished. The name is the program that asked for it, when the log names one. | Only with **Also tell me after a normal shutdown** ticked |
+| *The last start-up ended normally at 08:37 (no 'finished' line was logged).* (may add *; a stop job timed out: X.service*) | A shutdown was asked for, but no line says it finished. This PC's earlier shutdowns never logged one either: many PCs log at a level that leaves those lines out. Counted as normal, only less certain. A named service timed out while stopping; worth a look, but not proof of a hang. | Only with **Also tell me after a normal shutdown** ticked |
+| *The last shutdown started at 08:37 but did not finish: the last thing it was waiting for was X.service (last entry 08:39:02).* | The PC began to shut down and the last thing it was waiting for was that service, whose stop timed out (the service may already have been killed when the PC stopped); nothing finished after that. Something else ended it, often the power or reset button. The service is the place to look. Shown only on a PC whose earlier shutdowns logged their finishing lines. | Yes |
+| *The last shutdown started at 08:37 but did not finish: the PC froze while shutting down (last entry 08:39:02).* | The same, but with no service named: the shutdown was logged and then nothing more. | Yes |
+| *The last start-up ended with a kernel panic at 08:37.* | The Linux kernel stopped itself after a serious error (a panic, an Oops or a BUG line near the end), or it left a crash record in pstore. | Yes |
+| *The last start-up ended with a hardware error: ...* | The CPU or chipset reported an uncorrected error near the end (a machine check, a rasdaemon record), or the chipset's reset reason names a fault such as a sync flood. The words after the colon are what the log said. | Yes |
+| *The graphics card reset at 09:31; settings on the card may be back to defaults.* | The graphics driver reset the card near the end of that start-up. A card reset can undo an overclock or undervolt, so check your GPU tool's settings. | Yes |
+| *The last start-up was reset by a watchdog.* | A watchdog restarted the PC: the kernel's hard-lockup watchdog, or the chipset's hardware watchdog timer. | Yes |
+| *The PC lost power or froze: no shutdown was recorded (last entry 14:49:08). A power cut, a tripped breaker, a freeze or a hard reset look the same from here.* | The log just stops, with no shutdown before it. SRS cannot tell which of these it was, so it does not guess. | Yes |
+| *How the last start-up ended is not known: ...* | SRS could not tell. The words after the colon say why: for example *your account cannot read the system journal*, *the journal keeps only this start-up*, or *boot data not collected*. | No |
+
+When srs-root's boot data is from an earlier start-up (the boot unit did not run this time), SRS does not use it and reads
+the journal as you instead. Reading the journal as you can take a while on a large journal. SRS reads each part with a
+time limit, and only the newest lines of the previous start-up.
 
 **The notification.** At most one per login, and each change is told only once. The title is *Settings changed since your
 good settings* (or *The last start-up did not end normally*), the text names the changes, settings first: "Changed since
@@ -2253,7 +2294,11 @@ to show, and until then it shows that one line. Boot Check records the switch wh
 USB, network, audio), the cores it may run on, the cores the kernel sends it to now, how many it has had and which core
 handled most of them. NVMe and network queues are shown as one row per device. The first line says whether irqbalance
 is running. The 10 busiest are listed; tick **Show all** on the tab for the rest (on the command line:
-`-save=[irqmap:all]`). Read-only: SRS never moves an interrupt or changes irqbalance.
+`-save=[irqmap:all]`). Read-only: SRS never moves an interrupt or changes irqbalance. The Core Cycler and the CPU checks
+look at /proc/interrupts before and after each step: when the core under test handled at least 1,000 of one device's
+interrupts a second over the step and at least half of that device's, the result gets a note such as "core 3 also handled
+most of the NVMe interrupts during this test (41,000) - results on this core can be a little lower" (information only,
+never a failure; timer and IPI interrupts never count; see [9.24](#924-core-cycler) and [9.27.3](#9273-checks)).
 
 **amd-pstate extras** (4.3, in **CPU Table**, item `cpu`): **Dynamic EPP (amd-pstate)** - on or off; when on, the
 amd-pstate driver picks the energy/performance preference by itself. **Floor frequency (amd-pstate)** - the floor clock
@@ -2791,7 +2836,10 @@ runs; nothing else on the PC is moved or changed. The result says "Ran on: CCD 0
 records `ccd=0` at the end of the settings. A CCD run is compared (vs last, vs best) only with earlier runs on the
 same CCD - never with a whole-CPU run or the other CCD. On one CCD the question before the run counts that CCD's CPU threads ("on 8 CPU threads of CCD 1"). The page remembers the choice (SRSDEF.ini "Benchmark Run On"). On a CPU
 with one CCD (for example a Ryzen 7 7800X3D), on Threadripper and EPYC, and on Intel or Arm CPUs the choice is not shown,
-and the benchmark always runs on the whole CPU. If the chosen CCD cannot be used when you press Run (SRS may not use its
+and the benchmark always runs on the whole CPU. SRS finds the CCDs by their L3 caches, so a chip with one CCD but two L3
+groups (two CCXs, such as a Ryzen 5 3600 or Ryzen 7 1700X) or a Strix Point laptop chip is offered "CCD 0" / "CCD 1"
+too: the benchmark then runs on one L3 group, which works, but the labels say CCD. Runs from before 4.3 are never
+compared with a CCD run, so its first comparison appears with the second run on that CCD. If the chosen CCD cannot be used when you press Run (SRS may not use its
 CPU threads: `taskset` or a cgroup keeps it off them), nothing starts and the status line says why ("Not started: ...").
 Command line: `--run-on all|ccd0|ccd1` ([CLI reference](CLI-REFERENCE.md#run-on-one-ccd---run-on)). Untested on the
 author's PC (one CCD; tested on made-up two-CCD CPUs): reports are welcome.
@@ -3152,7 +3200,8 @@ answer), **Stop**. On the command line it asks the same; `--yes` starts at once.
 
 Every CPU Benchmark (4.2.2), SRS Pi, Crypto, Prime Sieve, CPU IPI Delay (4.2.2), Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison run adds a line to
 `~/.cache/srs/bench-history.tsv`
-(time, test, settings, result, build). The **Benchmark History** tab on the Benchmarks & Stress
+(time, test, settings, result, build, and since 4.3 other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes,
+conditions). The **Benchmark History** tab on the Benchmarks & Stress
 page shows it, newest first. Compare only lines with the same settings and the same **Build**: a
 package built for any x86-64 CPU (`-march=x86-64 -O2`) can score well below a build made for your
 own CPU (`-march=native -O3`) - for example SRS Pi 1 million digits 3.1 s vs 2.1 s on a 7800X3D.
@@ -3165,6 +3214,30 @@ usual in orange. The saved file (`~/.cache/srs/bench-NAME.txt`) is plain text, s
 result from a command-line run, and the GPU Compute comparison and GPU Burnin results show it in black. The
 words say the same either way.
 
+**The 4.3 columns.** `other_cpu_pct` is the other programs' share of the whole CPU during the run (a whole number; `0`
+on a quiet PC), `busiest` the busiest other program's name and `busiest_core_pct` its share of one core (both shares are
+rounded down, so a stored 10 or 50 always means the result had the busy warning; see
+[9.10.2](#9102-another-program-was-busy-43)). `mem_mts` is the memory speed of a Cache & Memory run in MT/s and
+`mb_bytes` how many bytes one "MB" of its result is (`1000000`, or `1048576` with `--mib`); Cache & Memory uses them to
+find "your usual" ([9.11](#911-cache--memory)), and every other benchmark keeps `-` in both. `conditions` is the run
+conditions as one token, such as
+`gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-`
+([9.10.3](#9103-run-conditions-43)). `-` means not measured or not known: no field is ever empty, and a tab or line break
+inside a field is written as `?`, so the columns never shift. Cache & Memory's settings name `mw=stream` and
+`mem=<N>MiB` only when they are not the default, a run on one CCD ends its settings with ` ccd=0` or ` ccd=1`, and a
+result with a RAM value that is not valid ends with `RAM-NOT-VALID`. A history file written before 4.3 (five columns) keeps
+working: SRS goes on adding lines to it as it is (its first line is not rewritten), and a missing column reads `-`.
+
+**The view (4.3).** The **Other programs** column says how busy the PC was, for example "6 % of the CPU, amiberry 58 % of
+one core"; a run where another program was busy starts with **BUSY:** (in orange), and runs from before 4.3 show `-`. The
+run conditions are shown where they change: on a line under the newest run and under each run whose conditions differ
+from the run before it (a run without its own line ran under those of the nearest line below it; none for runs before
+SRS 4.3). A run whose result a setting lowered has the warning under it. The page ends with **Newest run of each test,
+compared with earlier runs**: each test's newest run, its **Options** (the settings the comparison matches on: the run's
+settings without `full=` and `max=`), and every row with its value, vs last and vs best, with its "conditions differed"
+note where there is one. `sysreport-search '-save=[bench-history:json]'` gives that part as JSON
+([CLI reference](CLI-REFERENCE.md#bench-history-as-json-43)).
+
 **CPU Benchmark and CPU IPI Delay (4.2.2).** Both used to leave nothing in the history. A CPU Benchmark run
 now adds one line per run (the test is named after the mode, such as `benchmark-ac`; the settings are the mode,
 the seconds and the number of CPUs measured), with the totals and the slowest and fastest CPU, for example
@@ -3175,6 +3248,96 @@ cross-core min/avg/max ... ns`. A PC without SMT has no sibling pair, so the lin
 `cross-core n/a` when only sibling pairs were measured). A CPU Benchmark you Stop gets its line marked
 `(partial)`; one stopped before it measured any CPU gets no line. A CPU IPI Delay you Stop, or one asked for
 a single CPU (it needs a pair), gets no line either - and no result changes.
+
+### 9.10.1 Compared with your last and best run (4.3)
+
+Every benchmark result ends with a **Compared with earlier runs** table: **Row**, **This run**, **vs last** and **vs
+best**, for example `+4.7 %` and `-2.1 %`. They compare this run with earlier runs of the same test that used the same
+options (the same number of threads, the same seconds per measurement, and so on) and the same build flavour of SRS
+(`x86-64-v4`, `x86-64-v3`, ...; a build without optimisation adds `-O0`). The percentage is (this run - that run) / that
+run x 100, so `+4.7 %` means this run's number is 4.7 % higher. Whether higher is better depends on the row: more MB/s is
+better, fewer nanoseconds is better. Green is better and red is worse; each row is named as in the result's own table,
+and a row the run did not measure is left out. The first run of a test with given options says "Nothing to compare with
+yet".
+
+- **vs last** is the newest earlier run. If another program was busy during that run, the cell says `(busy)` and a line
+  under the table says so in words.
+- **vs best** is the best earlier run where no other program was busy. A row with no "better" direction has no best.
+- **Within normal variation.** Every row has its own normal spread from run to run. Until a row has 5 earlier runs
+  (where no other program was busy) the band is +/- 3 %; from then on SRS works it out from the last 20 of those runs
+  (the median absolute deviation x 1.4826, as a percentage of the median). A change inside the band is grey, marked
+  `~`, and called "within normal variation"; a line under the table gives the band.
+- **Settings changed since that run: FCLK, CO - see Boot Check.** When Boot Check has a snapshot of the settings for the
+  start-up the compared run was made in and for the current one, and a setting differs (not software such as the
+  kernel), the comparison says which ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)). No snapshot, no
+  note.
+- **Conditions differed: tuned profile powersave → throughput-performance.** Every run also records the software
+  conditions it ran under ([9.10.3](#9103-run-conditions-43)). When the compared run's conditions differ from this run's,
+  a line under the table says which ones and how (a long list ends with `; ...`). It is a note: the cells keep their
+  colours and the same runs are compared. There is no note when either run's conditions are unknown, for example runs
+  saved before SRS 4.3 had this, or an "older run" from the Benchmark History. When both notes are there, the settings
+  note comes first.
+- **Older run.** Results saved before SRS 4.3 are only in the Benchmark History. When there is no newer run to compare
+  with, SRS uses those older lines of the same test and row, and the result says **older run**. A line is used only when
+  its settings are the same as this run's and it was made by the same build flavour (from its **Build** column); a very
+  old line that has no settings, or a Build text SRS does not know, is matched on what it does have. Lines of a run that
+  was stopped, or whose self-test failed, are never used. Only the CPU Benchmark totals, Crypto, CPU Compute, Cache &
+  Memory, SRS Pi and OS Latency have such older lines; every other test is first compared at its second 4.3 run.
+- **A run on one CCD** ([9.2](#92-benchmark-dhrystone-and-whetstone), [9.11](#911-cache--memory)) is compared only with
+  earlier runs on the same CCD. Runs from before 4.3 are never used for it, so its first comparison appears with the
+  second run on that CCD.
+- The run you just made is never compared with itself. A run that was stopped part-way, gave a wrong result or failed its
+  self-test is never kept for later comparisons. Old runs are never deleted.
+- **CPU Checks > Efficiency** shows the same two columns on its **Work per joule** row
+  ([9.27](#927-cpu-tuning)); an Efficiency check during which another program was busy is not kept for later
+  comparisons.
+
+Where the numbers are kept: `~/.cache/srs/bench-rows.tsv`, one line per row of a run: time (to the millisecond), test,
+options, build flavour, boot ID, busy (1 = another program was busy), row, value, direction (1 = higher is better, -1 =
+lower is better, 0 = neither) and the run conditions (a short token such as `gov=performance;epp=performance;boost=1;...`,
+`-` when not known). An empty field is written as `-`. A few hundred bytes per run. A file started before the conditions
+column was added keeps its first line and is only added to. The comparison only reads these files; it changes nothing on
+the hardware.
+
+### 9.10.2 Another program was busy (4.3)
+
+When another program was busy while a benchmark ran, the result has an orange line right under its title, before the
+figures: for example "Warning: another program was busy during this run: amiberry used 58 % of one core (4 % of the whole
+CPU): results will be lower", or "Warning: another program is using 12 % CPU (firefox 40 % of one core): results will be
+lower". The rule: other programs together used 10 % or more of the whole CPU, or one program used 50 % or more of one
+core. SRS's own programs and the kernel's own threads never count as "another program". It is the same rule, measured
+the same way, as the CPU checks use ([9.27](#927-cpu-tuning)). For the CPU and memory benchmarks the share of the whole
+CPU comes from the CPU's own busy time (twice a second); for the storage, network and GPU tests it is added up from what
+each program used.
+
+The line is in the window, on the command line and in the saved result (`~/.cache/srs/bench-<name>.txt`); a run on a
+quiet PC has no such line. Every benchmark does this: CPU Benchmark (every mode), CPU IPI Delay, Memory Latency, Cache &
+Memory, CPU Compute, Crypto, Prime Sieve, SRS Pi, OS Latency, Everyday Work, Storage, Storage SLC cache, Network, GPU
+Benchmark, GPU Burnin and GPU Compute comparison. **What to do:** close the other program and run the benchmark again
+before you compare results. A busy run is never counted as your best ([9.10.1](#9101-compared-with-your-last-and-best-run-43)),
+and the Benchmark History marks it **BUSY:**.
+
+### 9.10.3 Run conditions (4.3)
+
+Every benchmark result has one line `Run conditions: ...` under its title (and under the busy line when there is one):
+the software settings the run used, read when it starts. For example: `Run conditions: amd-pstate active, EPP
+performance on 16 of 16 CPUs, boost on, CPU clock range 426-5053 MHz, tuned cachyos-gaming, scheduler scx_lavd, THP
+always`. That is the CPU driver and governor, the EPP and on how many CPUs, boost, the CPU clock range, the tuned profile
+(while tuned runs), the sched_ext scheduler, THP and, for a storage run, the drive's I/O scheduler. Anything this PC does
+not have (no tuned, no sched_ext scheduler) is left out; when nothing can be read there is no line. Programs such as
+tuned, gamemode, power-profiles-daemon or SRS's own CPU Tuning change these settings, and they stay changed until
+something sets them back.
+
+When one of them lowers results, an orange warning follows: "Boost was off during this run", "The CPU governor was
+powersave during this run" (only where no EPP is in use: with amd-pstate active or intel_pstate, powersave is the stock
+governor and the EPP decides), or "The highest CPU clock was capped at 3000 of 5053 MHz during this run", each ending
+"- results are lower than this CPU can do." A clock pinned at full speed (the lowest raised to the highest, as some tuned
+profiles do) is shown in the line but is not a warning, because it does not lower results. On the command line the
+warning is also printed on standard error as the run starts, so you see it before a long run. If the settings changed
+while the run was going, a line `Run conditions changed during the run: ...` says what changed (then → now). It is a
+warning only; the benchmark still runs. Turn boost back on or raise the clock limit and run it again before you compare.
+SRS only reads these settings; it never changes them. The Benchmark History keeps them with each run, and vs last / vs
+best says which ones differed ([9.10.1](#9101-compared-with-your-last-and-best-run-43)).
 
 ### 9.11 Cache & Memory
 
@@ -3195,7 +3358,10 @@ runs; nothing else on the PC is moved or changed. The result says "Ran on: CCD 0
 records `ccd=0` at the end of the settings. A CCD run is compared (vs last, vs best, "your usual" RAM speed) only with earlier runs on the
 same CCD - never with a whole-CPU run or the other CCD. Cache & Memory sizes its cache tests by that CCD's own caches (on a 9950X3D: 96 MB of L3 on CCD 0, 32 MB on CCD 1), and **Threads** is cut to the CCD's CPU threads. The page remembers the choice (SRSDEF.ini "Cache Memory Run On"). On a CPU
 with one CCD (for example a Ryzen 7 7800X3D), on Threadripper and EPYC, and on Intel or Arm CPUs the choice is not shown,
-and the benchmark always runs on the whole CPU. If the chosen CCD cannot be used when you press Run (SRS may not use its
+and the benchmark always runs on the whole CPU. SRS finds the CCDs by their L3 caches, so a chip with one CCD but two L3
+groups (two CCXs, such as a Ryzen 5 3600 or Ryzen 7 1700X) or a Strix Point laptop chip is offered "CCD 0" / "CCD 1"
+too: the benchmark then runs on one L3 group, which works, but the labels say CCD. Runs from before 4.3 are never
+compared with a CCD run, so its first comparison appears with the second run on that CCD. If the chosen CCD cannot be used when you press Run (SRS may not use its
 CPU threads: `taskset` or a cgroup keeps it off them), nothing starts and the status line says why ("Not started: ...").
 Command line: `--run-on all|ccd0|ccd1` ([CLI reference](CLI-REFERENCE.md#run-on-one-ccd---run-on)). Untested on the
 author's PC (one CCD; tested on made-up two-CCD CPUs): reports are welcome.
@@ -3212,6 +3378,20 @@ example "RAM result faster than the memory can deliver (... MB/s at most) - run 
 probably merged (KSM)"). The most the memory can deliver is worked out from the speed, 8 bytes per
 transfer and the number of channels in the srs-root data; without that data, a read far above the
 copy speed is flagged.
+
+**Much lower than your usual (4.3).** When RAM write speed or RAM copy speed is more than 30 % below what this PC
+usually gets, the result has an orange **Check** line, for example "RAM copy speed is much lower than your usual 82 GB/s -
+check memory interleaving and channels in the BIOS" (one line for write, one for copy, or both). It often means memory
+interleaving or a memory channel is off in the BIOS. **What to do:** enter the BIOS, check memory interleaving and that
+every memory channel and stick is detected, then run the benchmark again. "Your usual" is the median of your last 5 good
+Cache & Memory runs measured alike: the same memory speed (MT/s), MB unit, number of threads, vector code (`--isa`), RAM
+write method (`--mem-write`), RAM block size (`--mem-mib`) and CCD (see **Run on** above); how long each
+test ran does not matter. A good run: no other program was busy ([9.10.2](#9102-another-program-was-busy-43)), it was not
+stopped early, it ran every test, and none of its RAM results was "not valid". At least 3 good runs are needed, so the
+first runs on a PC (or with new settings) never show the line. A run where another program was busy, or with a "not
+valid" RAM result, never shows the line and never counts. The line needs the memory speed from the root data (Tools >
+Collect root data); without it there is none. The usual is always in GB/s (1 GB = 1,000,000,000 bytes), also with
+`--mib`. The line is in the window, on the command line and in the saved result, never in the Boot Check notification.
 
 **What KSM is, in plain words.** Linux can look for pieces of memory (pages of 4 KB) that hold exactly
 the same bytes and keep only one copy of them: **KSM**, kernel same-page merging. It saves memory
@@ -4927,7 +5107,8 @@ at once. Removing the SRS package switches the service off (and removes the NVID
 in `/etc/srs-burner/` until you delete it. It never wakes a card the kernel has powered down - not to look at it, and not to change it (a change to a
 sleeping card is refused). It runs as root with **one capability**, `CAP_SYS_ADMIN` (since 4.2.2, only so that it can
 ask an NVMe drive which power state it is in). That is a wide power - see *NVIDIA cards* and *What this costs* below for
-what it would allow if someone broke into the service. Beyond it the service has a read-only `/dev` and a read-only view of the disk except the card's device files
+what it would allow if someone broke into the service (since 4.3 that part also says why it could freeze a file system,
+and why that is accepted). Beyond it the service has a read-only `/dev` and a read-only view of the disk except the card's device files
 and its own folder `/var/lib/srs-burnerd`, and no network (it only hears the kernel's own device messages, for the reset
 watch). On a PC with an NVIDIA card set-up adds the NVIDIA device files. If an NVMe drive hangs while the service asks it
 for its power state, stopping or restarting the service can take up to the kernel's limit for the drive's command (60
@@ -6275,10 +6456,23 @@ own code, which sends a drive only the two read commands of its allow-list (Iden
 every other part of the command fixed, refuses everything else before it reaches the drive, and has no code that writes
 to a drive; the list of users allowed to talk to the service; and the unit's other rules (no network, a read-only disk,
 a read-only `/dev` that nothing in it can run from, and a system call filter that blocks the mount calls - including
-`open_tree`, which could copy a part of the file tree without its read-only parts -, the key ring calls, loading modules
-and new namespaces). The service is still less tightly locked in than before:
+`open_tree`, which could copy a part of the file tree without its read-only parts -, the key ring calls, loading modules,
+new namespaces, and since 4.3 the io_uring, userfaultfd, cross-process memory and file-handle calls: `setns`, `unshare`,
+`io_uring_setup`, `io_uring_enter`, `io_uring_register`, `userfaultfd`, `process_vm_readv`, `process_vm_writev` and
+`name_to_handle_at`, none of which the service makes; a denied call fails with EPERM). The service is still less tightly
+locked in than before:
 `systemd-analyze security` gives the unit 1.6, with or without the drop-in. The service never drops the capability by
 itself any more, so a drop-in left from a card you took out does no harm and adds nothing.
+
+*Freezing a file system.* `CAP_SYS_ADMIN` would also let a broken-into service **freeze a file system** (FIFREEZE): every
+write to it then waits until it is thawed, so programs that write to that disk stop responding. That is a denial of
+service only - nothing is read or changed - and it is possible only after someone has already taken over the service. It
+is accepted because the NVMe power-state read needs the capability. The sandbox limits what else such an attacker could
+do: no mount calls, no new namespaces, read-only system folders, only the device files the service reads, and (since 4.3)
+the namespace, io_uring, userfaultfd, cross-process memory and file-handle calls denied. It cannot block the freeze itself,
+because that request goes through the same system call (`ioctl`) as the NVMe read; the service's own code never sends it.
+A restart of the PC ends a freeze.
+
 **NVIDIA PCs, plainly:** on a PC where the NVIDIA agreement has **not** been accepted, the service's own agreement check is now
 the only barrier to NVIDIA clock and power-limit writes (before 4.2.2 the missing capability blocked them too). The service
 makes no NVIDIA change without the accepted agreement and its own limits, but if you want the old double protection you
@@ -6642,6 +6836,25 @@ be tied to a core (or came from cores not in this run), the wait for late errors
 `--skip-late-wait`, or Stop - so an Overnight run, which ends only by Stop, always ends orange), a core was skipped
 ("1 core was skipped."), or the run went on after Resume from a crash (or an SRS stop) that no core was blamed for (see
 *When a run is cut short* below). Such a pass is shown **orange**; green only for a pass with none of these.
+
+**An interrupt note under a core (4.3).** Devices such as an NVMe drive, the network card or the graphics card send the
+CPU *interrupts* - short messages that stop whatever a core is doing for a moment. Linux sends each one to a chosen core.
+When the core under test also handled most of one device's interrupts during its turn (at least 1,000 a second, and at
+least half of that device's), a line under its row in the report (**Copy report**, the saved summary, `sysreport-search
+cycle`) says so, for example "Interrupts: core 3 also handled most of the NVMe interrupts during this test (41,000) -
+results on this core can be a little lower". When the CPU is not the core's own number (a core's second thread), it says
+"core 1 (CPU 3) also handled ...". It is not an error and changes nothing: the core still passed or failed on its own.
+It means that core was interrupted often, so it spent a little less time under the load (and a disk or network job was
+running during the test). What to do: usually nothing. For a strict test, run it again with the PC idle (no copying,
+downloads, updates or games). **NVMe drives** have one interrupt queue per core, and the kernel itself fixes which core
+each queue uses (irqbalance leaves them alone and they cannot be moved by hand): an NVMe note means disk work was going on
+during that core's turn, so the cure is an idle PC. For **other devices** (network card, USB, graphics card, sound), if
+the same core is named every time, that device's interrupts are fixed to it: **irqbalance** (a small service many
+distributions run) spreads them over the cores; or set the device's allowed cores yourself in
+`/proc/irq/N/smp_affinity_list` (as root; see *Where interrupts land* in [7.5](#75-processors) for the device's IRQ
+numbers and its current cores). SRS only reads this: it never moves an interrupt or changes irqbalance. The note is for
+the run in this window only; it is not kept in the run record, so a run read back later (another window, after a
+restart, Resume) has none.
 
 #### The CO read from the CPU
 
@@ -7470,8 +7683,27 @@ is running, SRS asks "... Start the check anyway?" and starts on Yes; it never j
 program that keeps the CPU busy is a warning, never a stop: "another program is using N % CPU: results will be lower". N is the
 share of all CPUs busy outside the check, without SRS's own helpers (the tray, the power recorder, a CPU monitor window or
 `sysreport-search cpu monitor`, SRS's GPU service), and the warning comes only when the median of the last 5 one-second readings
-is 10 % or more, so a moment's desktop work (a window opening, a page loading) does not raise it but a build or a game does. **Save result** writes
+is 10 % or more, so a moment's desktop work (a window opening, a page loading) does not raise it but a build or a game does.
+When the programs together stay under 10 % but one program keeps half a core or more busy for the whole check (a game, an
+emulator, a build using one thread), the warning names it instead (4.3), in the same words as a benchmark: "another
+program was busy during this run: amiberry used 58 % of one core (4 % of the whole CPU): results will be lower" - the same
+rule as the benchmarks ([9.10.2](#9102-another-program-was-busy-43)). It is measured from the check's start to the end of
+its last load, so it comes when the check ends; the result in plain words then says "amiberry kept one core 58 % busy
+during this check, so these numbers are lower than they should be. Run it again when the PC is idle." SRS's own programs
+and the kernel's own threads never count. Several warnings together are joined with "; ", each kept whole. **Save result** writes
 `~/.cache/srs/cpu-check-*.txt`; **Copy result** copies the table (masked by Options > Redact).
+
+Clock stretch & frequency and the V/F picture's one-core steps also look at the core's interrupts (4.3): when the loaded
+core handled most of one device's interrupts during its step (at least 1,000 a second and at least half of them), the
+report shows "Interrupts: core 3 also handled most of the NVMe interrupts during this test (41,000) - results on this core
+can be a little lower" under that core, and the Checks tab adds it at the end of the core's **Details**. Its clock and
+verdict may then read a little low: run the check again with the PC idle (for an NVMe drive that is the only cure: the
+kernel fixes its queues to the cores), or, for other devices, spread their interrupts over the cores (irqbalance, or
+`/proc/irq/N/smp_affinity_list` as root - see the Core Cycler's interrupt note in [9.24](#924-core-cycler)). It never
+changes the result, its colour or the exit status. Boost by core count and Efficiency load several cores at once and get
+no note. **Efficiency** shows **vs last** and **vs best** on its **Work per joule** row
+([9.10.1](#9101-compared-with-your-last-and-best-run-43)); the old line "Compared with the run before" is gone (the
+window's own **Compare with** stays).
 
 Nothing is green unless the result is measured, complete and clean with machine checks watched (only a "no stretching seen" row can
 be). A wrong result or a machine-check error is red; a stopped run, a step that did not run, a missing reading or machine checks that
@@ -7778,7 +8010,7 @@ tick box, the I ACCEPT field and the buttons stay below it, always in view (4.0.
 
 **The warnings and choices.** SRS warns and lets you decide. What it refuses: a CPU that is not the tested one, a missing agreement, a value outside the bounds below, a change while another SRS load runs (greyed in the window, with the reason; asked when another process holds the benchmark lock, where Yes goes on and No changes nothing; refused on the command line, or asked at a terminal), and anything that could not be put back. Another program that sends SMU
 commands (ZenTune, ZenSMU, RyzenAdj): for a limit change the warning says "a limit change while it runs can restart the PC at once", and
-it is asked again before every limit change. A program that changes the kernel's power settings (power-profiles-daemon, tuned, TLP).
+it is asked again before every limit change. A program that changes the kernel's power settings (power-profiles-daemon, tuned, TLP, archmode's background loops `scaling`, `automode` and `charger` (4.3); `archmode status` run by hand is not named).
 CoolerControl, when you raise a limit. Another program's benchmark. A machine-check error just before (the 15-second wait). Each
 choice is shown in the session bar and written in the report. **Stop it myself first** changes nothing; **Carry on anyway** carries on for
 the programs the warning named only.
@@ -8111,6 +8343,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/srs/SRSDEF.ini` | Settings (SRS's version of SIV's SIVDEF file). See below. |
 | `~/.config/autostart/srs-gui.desktop` | Only if "Start with the desktop" is on. |
 | `~/.config/autostart/srs-boot-check.desktop` | Only if "Check each boot and tell me what changed" is on (4.3): runs Boot Check's login check ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)). |
+| `~/.cache/srs/boot-check/`, `~/.local/share/srs/boot-check/`, `~/.config/srs/boot-check.conf` | (4.3) Boot Check: the stored start-ups (the last 30), your good settings, and the page's two notification options ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)). |
 | `~/.config/autostart/*.desktop` with `X-SRS-Added` / `X-SRS-Override` | Startup entries you added in Startup Apps (or with the old Startup manager), and your per-user copies that turn a system entry off (same name as the system file) ([6.14.4](#6144-startup-apps)). |
 | `~/.config/srs/startup-backup/` | Only if you used SRS 2.2-2.4: what the old Startup manager moved out of the way or changed (`NAME.desktop.YYYYMMDD-HHMMSS`, `NAME.desktop.orig`). Startup Apps' **Restore Removed...** lists these and brings them back as copies; nothing there is deleted. |
 | `~/.local/share/srs/autostart-removed/` | Entries removed in **Startup Apps** ([6.14.4](#6144-startup-apps)); **Restore Removed...** brings them back. Up to 2.7 they were in `~/.config/autostart/.srs-trash/`; SRS 3.0 moves them here the first time Startup Apps lists or changes them, and removes the old folder when it is empty. |
@@ -8153,7 +8386,8 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `/run/srs-ec-sys.loaded` | (4.0) Written by `srs-root --ec-sys load`: which `ec_sys` module SRS loaded, so that only that one is ever offered for unloading. Removed by `--ec-sys unload`. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
 | `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, (4.2) `bench-storage-slc.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (speed, and the SLC cache size), OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
-| `~/.cache/srs/bench-history.tsv` | One line per run of CPU Benchmark (4.2.2), CPU IPI Delay (4.2.2), SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (test `storage`; the SLC cache size test is `storage-slc`), OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
+| `~/.cache/srs/bench-history.tsv` | One line per run of CPU Benchmark (4.2.2), CPU IPI Delay (4.2.2), SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (test `storage`; the SLC cache size test is `storage-slc`), OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build; 4.3 adds other_cpu_pct, busiest, busiest_core_pct, mem_mts, mb_bytes and conditions - [9.10](#910-benchmark-history)). |
+| `~/.cache/srs/bench-rows.tsv` | (4.3) One line per measured row of each benchmark run (time, test, options, build flavour, boot ID, busy, row, value, direction, run conditions), read by vs last / vs best ([9.10.1](#9101-compared-with-your-last-and-best-run-43)). Only ever added to. |
 | `~/sysreports/sysreport-*/` | Full system reports. |
 | `/usr/share/hwdata/pci.ids`, `usb.ids`, `pnp.ids` | Device name lists (from the hwdata package, not part of SRS). |
 | `/usr/lib/systemd/system/srs-root@.service` | The boot-time collector unit. |
@@ -8179,6 +8413,8 @@ hand is fine while SRS is closed.
 | `Stress GPU Burnin`, `Stress GPU Minutes`, `Stress GPU Sync`, `Stress GPU Backend`, `Stress GPU Precision`, `Stress GPU Limit`, `Stress Until Stop`, `Stress GPU Options Open` | numbers | Stress & Burnin: GPU Burnin on, its minutes, Sync, back end (0 Auto, 1 Vulkan, 2 ROCm / HIP, 3 CUDA, 4 OpenCL), FP64, GPU limit C, Until Stop, GPU options open (2.3.1) |
 | `GPU Compare Large Matrices` | 0 to 3 | GPU Compute's **Large matrices**: 0 Off, 1 4096, 2 8192, 3 Auto (by video memory); another value reads as Off (4.1) |
 | `Stress CPU Load`, `Stress Memory Workers`, `Stress Memory MB`, `Stress Sync Workers`, `Stress Disk Workers`, `Stress Disk MB`, `Stress Disk Folder`, `Stress Side Loads Open` | numbers (the folder: text) | Stress & Burnin (2.7): the CPU load (0 Whetstone, 1 Matrix multiply, 2 SHA-256, 3 Square root), the memory, sync and disk loads, their folder (empty = `~/.cache/srs`), and whether their line is open |
+| `Boot Check At Login` | `1` / `0` | Options -> Check each boot and tell me what changed (4.3); not set = never chosen, so it comes on by itself where Refresh root data at boot is on ([6.19](#619-boot-check-what-changed-since-my-good-settings-43)) |
+| `Benchmark Run On`, `Cache Memory Run On` | `all`, `ccd0`, `ccd1` | **Run on** of the CPU Benchmark and Cache & Memory pages (4.3; written only once chosen; ignored where the choice is hidden) |
 | `Stress CPU Limit` | 50-110 | Stress & Burnin: the CPU temperature limit C, remembered (2.4) |
 | `Accepted High Temperature Limits` | `1` / `0` | Stop limits over 100 C accepted once ([9.1](#stop-limits-over-100-c)); without it a limit over 100 is read as 100 (2.4) |
 | `Read DIMM PMIC` | `1` / `0` | Options -> Read DIMM voltages from their PMIC chips (2.4) |
@@ -8259,7 +8495,10 @@ Environment variables:
   `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt`, so you can put two runs side by side
   (`meld old.txt new.txt`). Benchmarks keep only the last run of each mode
   (`~/.cache/srs/bench-<mode>.txt`): copy that file somewhere before you run the mode again if you
-  want to keep it.
+  want to keep it. Since 4.3 every benchmark result also compares itself with your last and best run of the same
+  test and options (**vs last** / **vs best**, with a grey `~` for a change inside the row's normal spread), says when
+  another program was busy, and names the run conditions it ran under
+  ([9.10.1](#9101-compared-with-your-last-and-best-run-43) to [9.10.3](#9103-run-conditions-43)).
 - **Watch the PCIe link** (the **PCI bus** tab of **USB & PCI devices**, or the classic PCI Bus
   panel): a graphics card should normally show its full width
   (x16) and speed under load; x4 or x8 can mean the wrong slot or a slot that shares lanes.

@@ -624,7 +624,14 @@ vary by a few % from run to run.
 - RAM latency well over 90 ns on DDR5: loose timings, or UCLK at half the memory clock.
 - Everything 10-50% low or jumping between runs: other programs are busy. Close them and run again;
   **never run another benchmark (or a second copy of SRS) at the same time** - both results are
-  spoiled.
+  spoiled. Since 4.3 the result says so in an orange line under its title ("Warning: another program was busy during
+  this run: ...").
+- An orange **Check** line "RAM write speed is much lower than your usual N GB/s - check memory interleaving and
+  channels in the BIOS" (or "RAM copy speed ...", 4.3): RAM write or copy is more than 30 % below the median of your last
+  5 good runs measured alike (the same memory speed, MB unit, threads, vector code, RAM write method, RAM block size and
+  CCD; at least 3 such runs, and the memory speed from the root data). Often memory interleaving or a memory channel
+  turned off in the BIOS. A run where another program was busy, or with a "not valid" RAM result, never shows it or
+  counts.
 
 **"not valid" and KSM (2.5).** Linux can merge memory pages that hold identical bytes into one
 copy (KSM, kernel same-page merging), and tools such as ksmtuned turn that on for every program. A
@@ -1813,12 +1820,68 @@ line `sysreport-search prime` asks the same; `--yes` starts at once.
 Crypto, Prime Sieve, the memory, storage, network and GPU tests - newest first, so you can
 compare before and after a change (BIOS setting, kernel, cooler).
 
-**What you see.** When, Test, Settings (digits, threads, method), Result, and Build. Results in red
-were wrong.
+**What you see.** When, Test, Settings (digits, threads, method), Result, Build, and (4.3) **Other programs** (how
+much of the whole CPU other programs used during the run, and the busiest one with its share of one core, for example
+"6 % of the CPU, amiberry 58 % of one core"; **BUSY:** in orange when another program was busy enough to lower the result;
+`-` for runs before 4.3). Results in red were wrong. The run conditions (4.3) are shown where they change: a line
+`Run conditions: EPP performance, boost off, CPU clock range 426-4200 MHz, ...` under the newest run and under each run
+whose conditions differ from the run before it (a run without its own line ran under those of the nearest line below
+it); the warning under every run that one lowered. Below the history table: **Newest run of each test, compared with
+earlier runs** (Test, Options, Row, Value, vs last, vs best), read from `~/.cache/srs/bench-rows.tsv`, with each test's
+"conditions differed" note, named (`prime: conditions differed: ...`). `[bench-history:json]` gives that part as JSON
+(see the [CLI reference](../CLI-REFERENCE.md#bench-history-as-json-43)).
 
 **Where Linux gets it.** `~/.cache/srs/bench-history.tsv`, a tab-separated text file (one line per
 run) that any spreadsheet opens. Only compare lines with the same settings and the same Build: a
-package built for every x86-64 CPU can be much slower than one built for this CPU.
+package built for every x86-64 CPU can be much slower than one built for this CPU. Its columns (4.3: eleven): time, test,
+settings, result, build, `other_cpu_pct` (the other programs' share of the whole CPU, a whole number), `busiest` (the
+busiest other program), `busiest_core_pct` (its share of one core; both shares rounded down, so a stored 10 or 50 always
+means the result had the busy warning), `mem_mts` (a Cache & Memory run's memory speed in MT/s), `mb_bytes` (the bytes
+in one "MB" of that run's result: `1000000`, or `1048576` with `--mib`; Cache & Memory uses both to find "your usual"),
+`conditions` (the run conditions as one token, such as
+`gov=performance;epp=performance;boost=1;min=426;max=5053;hwmax=5053;tuned=cachyos-gaming;sched=scx_lavd;thp=always;io=-`).
+`-` = not measured or not known; no field is ever empty. An older file (five columns, or ten from an early 4.3 build) is
+still read (missing columns = `-`) and added to as it is. Cache & Memory's settings gain `mw=stream` / `mem=<N>MiB` only
+when not the default, a run on one CCD ends its settings with ` ccd=0` / ` ccd=1`, and a result with a RAM value that
+was not valid ends with `RAM-NOT-VALID`.
+
+Since 4.3 each run also adds its rows to `~/.cache/srs/bench-rows.tsv` (time, test, options, flavour, boot_id, busy, row,
+value, dir, cond), which the "vs last" / "vs best" columns read. The options are the run's settings minus `full=` and
+`max=` (they change from run to run on their own), with a decimal comma read as a point (the window writes numbers the
+way your language does, the command line always with a point). `cond` is the run conditions the run was made under
+(governor, EPP, boost, clock range, tuned profile, sched_ext scheduler, THP, I/O scheduler), `-` when not known. Lines
+written before 4.3 added it have 9 columns and are still read. The comparison uses `cond` only for its "conditions
+differed" note, never to decide which runs match. The file is only ever added to. Old `bench-history.tsv` lines stay as
+they are and are used as "older run" when no newer run matches: they match on the test, the row, their settings (the same
+way) and the build flavour from their Build column. A run limited to one CCD is compared only with earlier runs on the
+same CCD; runs from before 4.3 are never used for it, so its first comparison appears with the second run on that CCD.
+
+**Row names in `bench-rows.tsv`.** The saved names are the keys in the file, in this item's view and in its JSON; the
+result's own table shows each row in the result's words instead. "Higher" = higher is better (dir 1), "lower" = lower is
+better (dir -1). A row that was not measured (0) is never saved, and no row of a Stopped run, a WRONG test or a failed
+self-test is saved.
+
+| Test | Row names | Unit | Better | Older (pre-4.3) rows from bench-history.tsv |
+|---|---|---|---|---|
+| `crypto` | `aes-hw 1 thread`, `aes-hw all threads`, and the same for `aes-c`, `sha-hw`, `sha-c` | MB/s | higher | yes |
+| `compute` | `<id> 1 thread`, `<id> all threads` for `sgemm`, `dgemm`, `fma-sp`, `fma-dp`, `fft-sp`, `fft-dp`, `nbody`, `mandelbrot`, `raytrace` | GFLOPS (`mandelbrot`, `raytrace`: Mpixels/s) | higher | yes |
+| `cachemem` | `mem read`, `mem write`, `mem copy`, `mem latency`, and the same for `L1`, `L2`, `L3` | read / write / copy: MB/s (a MiB/s run is converted); latency: ns | read / write / copy higher, latency lower | yes (taken as MB/s) |
+| `benchmark-ac`, `-as`, `-dd`, `-dw`, `-ec`, `-ep`, `-lc`, `-lp`, `-pc`, `-pp` | `total DMIPS`, `total MWIPS` | DMIPS, MWIPS | higher | yes (a `(partial)` line is skipped) |
+| `pi` | `time` | s | lower | yes |
+| `os-latency` | `getpid`, `sw-thr-same`, `sw-thr-diff`, `thread`, `fork`, `spawn`, `futex-diff`, `tick1ms p99`, `fault4k`, `fault2m`, `create` | ns (the median; `tick1ms p99`: the 99th percentile) | lower | yes |
+| `ipi-delay` | `sibling avg`, `cross-core avg` | ns | lower | no |
+| `latency` (Memory Latency; options `largest=<bytes>`) | `<N> KiB 4K pages`, `<N> KiB 2M pages` for each block size | ns | lower | no |
+| `prime` | `time` | s | lower | no |
+| `storage` | `seq read`, `seq write`, `4K queued read`, `4K queued write`, `4K Q1T1 read`, `4K Q1T1 write` | MB/s | higher | no |
+| `storage-slc` | `cache size`, `cache speed`, `after cache speed` (only when the drop was found) | GB; MB/s | higher | no |
+| `net` | `loopback TCP 1 stream`, `loopback TCP streams`, `loopback UDP`, `download 1 stream`, `download streams`, `upload 1 stream`, `upload streams` | Mbit/s | higher | no |
+| `net` | `loopback TCP round trip`, `loopback UDP round trip`, `connect`, `DNS first lookup` | ms | lower | no |
+| `gpu` | `fp32`, `fp16`, `fp64`, `fp16s` (GFLOPS), `int32` (GIOPS), `read`, `write`, `copy`, `upload`, `download` (GB/s); `latency` (µs) | as listed | higher; `latency` lower | no |
+| `gpuburn` (a PASS only) | `GFLOPS` (the compute load) or `VRAM bandwidth` (the VRAM load's probe) | GFLOPS; GB/s | higher | no |
+| `gpucompare` | `<column> gemm32`, `<column> fma32`, `<column> fma16`, `<column> gemm16lib`, `<column> gemm16mx`, `<column> gemm16ownmx`, the `large ...` rows with large matrices (GFLOPS), `<column> copy` (GB/s); `<column> latency` (µs) | as listed | higher; `latency` lower | no |
+| `work-compress` | `<codec>-c <k>`, `<codec>-d <k>` (zlib-1, zlib-6, zlib-9, zstd-1, zstd-3, zstd-19, lz4, xz-1, xz-6; k = `1 thread` or `all threads`) | MB/s | higher | no |
+| `work-sort`, `work-hash`, `work-text`, `work-interp` | `<id> 1 thread`, `<id> all threads` | Mkeys/s, GB/s, GB/s, Mops/s | higher | no |
+| `efficiency` (CPU Checks > Efficiency; options `seconds=<S> threads=<N>`) | `work per joule` | passes per joule | higher | no |
 
 **CPU Benchmark and CPU IPI Delay (4.2.2).** A CPU Benchmark run adds one line (the test is named after
 the mode, such as `benchmark-ac`; settings: mode, seconds, number of CPUs measured) with the DMIPS and
@@ -2161,7 +2224,9 @@ report**: the preset with its seconds per load, the Threads choice and the loads
 the CPU): ...` - the CO the cores still to run run at - and `CO changed since the run began: core 2 -25 -> -22.` when a
 recorded value changed), the status line, the table,
 the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
-says how to resume it.
+says how to resume it. A grey "Interrupts: ..." line under a core (4.3): that core also handled most of one device's
+interrupts during its turn; informational, see the [User Guide 9.24](../USER-GUIDE.md#924-core-cycler). It is kept for the
+run in that SRS only, not in the run record.
 
 | Column | Meaning |
 |---|---|

@@ -39,8 +39,8 @@ Every one of SIV64X 5.87's **538 report items** has a counterpart in SRS
 as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and **38**
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
-SRS adds 31 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, the CO Search, the Memory Test, the CPU Monitor, Machine Checks, UMC Registers, the MSR Viewer, EC Registers (live), Find,
-ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **573** in all.
+SRS adds 35 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, the CO Search, the Memory Test, the CPU Monitor, Machine Checks, UMC Registers, the MSR Viewer, EC Registers (live), Find,
+ID Lookup, IR Blaster, Problems and errors, Reset history, Boot Check, X3D V-Cache, Where Interrupts Land and a few more), so `sysreport-search --list` shows **573** in all.
 
 | Program | What |
 |---|---|
@@ -97,6 +97,22 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     every sensor to a CSV file every 0.5 to 60 s, with a column naming the SRS test that was running, each row saved
     to the disk at once (a log taken while chasing a random reset keeps everything up to it), and a summary with the
     minimum, average and maximum. Read only.
+  - **Boot Check** (4.3, Operating system page; `sysreport-search boot-check`): what changed since your good settings?
+    Mark your settings as good once (**Mark as my good settings?** or `--accept`); after a BIOS update, a CMOS reset or
+    a restart you did not expect, every start-up is compared with them and with the start-up before: memory speed and
+    timings, FCLK, EXPO, Curve Optimizer, PBO limits, boost, EPP, the GPU's offsets and power limit, and the BIOS, board,
+    AGESA, CPU, memory modules and VBIOS. **Keep** takes over one change, and one plain sentence says how the last
+    start-up ended (normally, a shutdown that did not finish, lost power or froze, a kernel panic, a hardware error, a
+    graphics card reset, a watchdog). **Options > Check each boot and tell me what changed** (on by itself where Refresh
+    root data at boot is on, also after an update) runs it at login and shows at most one notification, each change told
+    once. A line on the Overview. Read only; identifiers masked, boot IDs never shown.
+  - **X3D V-Cache** and **Where Interrupts Land** (4.3, two tabs of the Processor page; items `x3d`, `irqmap`): the CCDs,
+    the cores and L3 of each, which CCD has the 3D V-Cache, and the kernel's cache preference switch with what it means;
+    which cores handle each device's interrupts (NVMe and network queues folded into one row per device) and whether
+    irqbalance runs. The CPU section adds amd-pstate's dynamic EPP and floor frequency when the kernel offers them; the
+    CPU Tuning window says whether the board has AMD's overclocking interface (AOD); the Power Usage page and the Power
+    policy item sum up PCIe power saving (runtime power management and ASPM); the battery list shows a laptop's charge
+    limits. Read only.
   - **The Big Top** (2.5; the button between the search box and the menu, Ctrl+G, the Tools page,
     or Classic Menu -> The Big Top (Live GPU and System Activity)...): a live window for the whole PC and
     each graphics card.
@@ -434,6 +450,15 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     10^8 ... 10^11, checked against the known counts. Every run of the benchmarks above (all but
     Latency, which keeps its own last result; 4.2.2: the classic CPU Benchmark and IPI Delay are kept too) is kept in a
     **Benchmark History** (`~/.cache/srs/bench-history.tsv`) with a build tag, for fair compares.
+  - **Benchmarks that explain their numbers** (4.3): every result ends with **Compared with earlier runs** - **vs last**
+    and **vs best** against your earlier runs of the same test, options and build (green better, red worse, grey `~`
+    within the row's normal run-to-run spread; `~/.cache/srs/bench-rows.tsv`), with a note when a BIOS setting or a run
+    condition changed since that run. An orange warning says when another program was busy during the run (10 % of the
+    whole CPU, or 50 % of one core by one program); a **Run conditions** line names the CPU driver, governor, EPP, boost,
+    clock range, tuned profile, sched_ext scheduler and THP the run used, with a warning when one lowers results; Cache &
+    Memory says when RAM speed is "much lower than your usual" (often memory interleaving or a channel off in the BIOS).
+    On AMD CPUs with two CCDs the CPU Benchmark and Cache & Memory can **Run on** one CCD (`--run-on ccd0|ccd1`). The
+    Core Cycler and the CPU checks add a note under a core that also handled most of one device's interrupts.
   - Every benchmark asks before it starts (the command line too; `--yes` skips the question). **Tested on one PC** (Ryzen 7 7800X3D, Radeon RX 9070 XT,
     wired network): parts that need other hardware may have a bug or two - please report them on
     [GitHub Issues](https://github.com/eugenesflanagin-spec/srs-sysinfo/issues) with your hardware
@@ -927,6 +952,19 @@ window page has two entries with the same Alt+letter.
 | `cpu_pm.c`, `cpu_pm.h`, `cpu_mon.c`, `cpu_mon.h` | (4.0) the SMU PM table's checked map and its one reader (open / read, at most once a second; "not read" is never 0), and the CPU Monitor's sample, the limiter ("Held back by") and its report |
 | `mce_monitor.c`, `mce_monitor.h` | (4.0) machine checks since boot per core, bank and kind, from `/dev/kmsg` as the user; (4.0.1) a wrapped log is completed from the systemd journal (`journalctl -k -b 0`); lost, unreadable logs and a wrapped log the journal cannot fill are said |
 | `reset_hist.c`, `reset_hist.h`, `tests/reset_hist_unit.c`, `tests/reset-history-test.sh` | (4.2.1) Reset history (`resets`, `sysreport-search resets`): the start-ups from `journalctl --list-boots`, how each ended (the shutdown lines by message ID), the AMD reset reason the next start-up logged, machine checks and pstore records per start-up; read only. Tests: made-up journal text (clean, abrupt, a reason, a machine check) in `make test-reports` |
+| `bootcheck.h`, `bootcheck_collect.c`, `bootcheck_snap.c`, `bootcheck_state.c`, `bootcheck_render.c`, `bootcheck_share.h`, `bootcheck_il.c` | (4.3) Boot Check: the readers of this start-up's settings (the user part at login, srs-root's boot data), the snapshots and the comparison with your good settings and the start-up before (`~/.cache/srs/boot-check`, `~/.local/share/srs/boot-check`), when to notify (each change once), the page's text shared by `sysreport-search boot-check`, the `[bootcheck]` item and the window, and memory interleaving's "not readable here"; read only on the hardware |
+| `bootcheck_gui.c`, `bootcheck_gui.h`, `bootcheck_notify_gui.c`, `srs_notify.c`, `srs_notify.h` | (4.3) the Boot Check page of srs-gui (**These are my good settings**, **Keep**, **Show older boots...**, the two notification options), `srs-gui --boot-check-notify FILE` (the login notification with **Open Boot Check** and **Keep this change**), and desktop notifications with actions over D-Bus (power.c's notification moved here) |
+| `bootend.c`, `bootend.h` | (4.3) how the last start-up ended, in one sentence: from srs-root's boot data when it belongs to this start-up, else from the journal as the user; normal (with the program that asked), a shutdown that did not finish, a kernel panic, a hardware error, a graphics card reset, a watchdog, lost power or froze, or not known and why |
+| `busy.c`, `busy.h` | (4.3) "another program was busy": the other programs' share of the whole CPU and the busiest one during a benchmark or CPU check (SRS's own programs and kernel threads never count), and the run conditions captured when a run starts |
+| `bench_cmp.c`, `bench_cmp.h` | (4.3) vs last / vs best: every measured row of a run in `~/.cache/srs/bench-rows.tsv`, the last and best earlier run of the same test, options and build, the normal-variation band, the older-run fallback to `bench-history.tsv`, and the settings and conditions notes |
+| `runcond.c`, `runcond.h` | (4.3) the run conditions: CPU driver and governor, EPP, boost, clock range, tuned profile, sched_ext scheduler, THP and a drive's I/O scheduler, as a line, a warning, a history token and a then / now difference; read only (idea from archmode) |
+| `x3d_cache.c`, `x3d_cache.h`, `irq_map.c`, `irq_map.h`, `aod.c`, `aod.h`, `pstate_extra.c`, `pstate_extra.h`, `pcie_pm.c`, `pcie_pm.h` | (4.3) the X3D V-Cache panel (`[x3d]`) and Run on's CCD choices; Where Interrupts Land (`[irqmap]`) and the per-core interrupt note of the Core Cycler and the CPU checks; the AMD overclocking interface line; amd-pstate's dynamic EPP and floor frequency; the PCIe power-saving line. All read only (facts and patterns from x3d-toggle, ideas from archmode; no code copied) |
+| `tests/bootcheck_unit.c`, `tests/bootcheck-cli-test.sh`, `tests/srs-root-bootcheck-test.sh`, `tests/bootcheck-notify-test.sh`, `tests/bootcheck-gui-test.sh`, `tests/bench-colour-gui-test.sh`, `tests/fake_notifyd.c`, `tests/bootcheck_fixtures/` | `make test-bootcheck` (4.3): Boot Check on made-up start-ups, a made-up `/sys` and PM table and stand-in programs (the comparison, the once-per-value notification, the login check through a stand-in notification service, srs-root's boot-check block, the page and Options switch under Xvfb), the Processor page's two new tabs, the Run on drop-down, and benchmark results in colour |
+| `tests/bootend_unit.c`, `tests/bootend_fixtures/` | `make test-bootend` (4.3): how the last start-up ended, on made-up journal lines and boot data |
+| `tests/busy_unit.c`, `tests/busy-bench-test.sh`, `tests/busy_fixtures/` | `make test-busy` (4.3): the busy figures on a made-up `/proc`, short benchmark runs with the busy line, the run conditions, "much lower than your usual" and Run on one CCD of a made-up two-CCD CPU |
+| `tests/bench_cmp_unit.c`, `tests/bench_cmp_fixtures/` | `make test-bench-cmp` (4.3): vs last / vs best, the band, the older-run fallback and the conditions note on made-up rows files |
+| `tests/x3d_unit.c`, `tests/x3d_probe.c`, `tests/runcond_unit.c`, `tests/x3d_fixtures/`, `tests/irq_fixtures/`, `tests/aod_fixtures/`, `tests/runcond_fixtures/`, `tests/pcie_fixtures/`, `tests/battery_fixtures/` | `make test-x3d` (4.3): the X3D panel, Run on's helpers, the interrupt map and note, the AOD line, the amd-pstate extras, the run conditions, the PCIe line and the battery charge limits on made-up `/sys` and `/proc` trees, and archmode in the other-programs list (`cpu-tune-harness archmode`) |
+| `tests/run-on-cli-test.sh` | (4.3) `sysreport-search bench` / `cachemem` with `--run-on` on made-up one- and two-CCD CPUs: the refusals, the question and short runs pinned to one CCD |
 | `cpu_hwread.c`, `cpu_hwread.h`, `burnerd_hwread.c`, `burnerd_hwread.h` | (4.0) the client's side and the service's side of the four CPU reads (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`): the compiled lists (named UMC registers, allowed MSRs, no RAPL), the once-a-second limits, the one SMN function |
 | `cpu_checks.c`, `cpu_checks.h` | (4.0) the four CPU checks (boost by core count, clock stretch & frequency, V/F picture, efficiency), their run record and lock, and the verdict rules |
 | `cpu_tuning_gui.c`, `cpu_tuning_mon_gui.c`, `cpu_tuning_checks_gui.c`, `cpu_tuning_gui.h` | (4.0) the CPU Tuning window: the six tabs, the sampler thread, the Checks tab, the exit question for `ec_sys` |
@@ -1104,6 +1142,15 @@ the moving-inversions and bit-fade ideas as publicly described for memtest86 and
 the idea of heavy copy traffic with verification from stressapptest (Apache-2.0, idea only). The kernel's EDAC sysfs and
 memory-failure wording are facts; the data generator uses the public-domain MurmurHash3 `fmix64` by Austin Appleby.
 Details: [CREDITS.md](CREDITS.md).
+
+The X3D V-Cache panel, "Where interrupts land", Run on one CCD, the amd-pstate extras and the AMD overclocking interface
+line (4.3) are SRS's own C code and read-only. Facts and patterns from x3d-toggle (GPL-3.0-or-later,
+<https://github.com/X3D-Toggle/x3d-toggle-main>): ccd.sh's L3 rule, the amd_x3d_mode sysfs paths from sysfs.c / modes.c,
+irq.c's per-device grouping and aod.c's guard pattern, and the ideas of Run on one CCD and of showing amd-pstate's
+dynamic EPP and floor frequency; no code copied. The run conditions, the PCIe power-saving line, archmode in CPU Tuning's
+other-programs warning and the battery charge-limit line (4.3) take ideas only from archmode by the ArchMode Contributors
+(theofficalnoodles; MIT, <https://github.com/theofficalnoodles/ArchMode>); no code adapted. Details:
+[CREDITS.md](CREDITS.md).
 
 The Big Top (2.5) is SRS's own C code. Its GPU tabs and `sysreport-search gpu-top` reimplement
 amdgpu_top and the parts of libdrm_amdgpu_sys it uses, both by Umio Yasuno (MIT,

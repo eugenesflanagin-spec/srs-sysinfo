@@ -212,8 +212,12 @@ only the fields the driver provides:
 | voltage_now, current_now, power_now | Live V, A, W |
 | energy_now / energy_full / energy_full_design | Wh now, Wh when full today, Wh when new |
 | charge_now / charge_full / charge_full_design | the same in mAh, for drivers that report charge |
+| Charging starts below | The charge limit's start: below this %, charging begins (`charge_control_start_threshold`) |
+| Charging stops at | The charge limit's end: above this %, charging stops (`charge_control_end_threshold`) |
+| Charging behaviour | `auto` (charges normally), `inhibit-charge` (charging paused while plugged in) or `force-discharge` (runs on the battery while plugged in) (`charge_behaviour`; the kernel lists the choices with the one in use in brackets, and only that one is shown) |
 
-The serial number is never shown. A last line, Checked, says where SRS looked.
+The three charge-limit rows appear only when the laptop's driver provides them (4.3); vendor-specific older names
+(`charge_start_threshold`, `charge_stop_threshold`) are not read. The serial number is never shown. A last line, Checked, says where SRS looked.
 
 **Healthy / typical values.** The author's desktop has no system battery. It shows one Nintendo Switch
 controller battery: type Battery, scope Device, status Discharging, capacity_level Full.
@@ -570,7 +574,8 @@ readings from drivers such as the GPU, and any batteries or other power supplies
    value, then either total energy (J) or the sysfs file name. GPU power rows also show
    `cap` (current power limit), `max` (highest limit allowed) and `default` (factory limit).
 3. **Power supplies** - every entry in `/sys/class/power_supply`, with the same fields as
-   [Battery](#battery) (mains adapters too, not only batteries).
+   [Battery](#battery) (mains adapters too, not only batteries), including (4.3) the three charge-limit rows
+   (Charging starts below, Charging stops at, Charging behaviour) when the driver provides them.
 
 **Healthy / typical values.** On the author's 7800X3D near idle: package-0 52.77 W, core 1.91 W.
 zenergy shows each core at about 2-4 W and Esocket0 at 52.22 W. The Radeon shows `amdgpu PPT 35.00 W

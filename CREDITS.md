@@ -352,6 +352,21 @@ that prints it, and the entry's `sources:` lines name that file and quote the fe
 | The Linux man-pages project (<https://man7.org/linux/man-pages/>) and the Btrfs documentation (<https://btrfs.readthedocs.io/>) | error numbers, chmod and other commands named in "What you can do", Btrfs terms | the pages' own licences |
 | AMD, *Processor Programming Reference (PPR) for AMD Family 19h Model 61h, Revision B1 Processors* (document 56713, rev. 3.05) and *BIOS and Kernel Developer's Guide for AMD Family 15h Models 00h-0Fh* (42301, rev. 3.14) | the bit positions of the P-state fields in the MSRs item's decimal table (PstateMaxVal, CurPstateLimit, PstateCmd, CurPstate) | AMD's published documents (facts only) |
 
+## X3D V-Cache, interrupts, AOD, Run on, run conditions and power extras (4.3)
+
+The X3D V-Cache panel (`x3d_cache.c`), Where Interrupts Land and the per-core interrupt note (`irq_map.c`), the AMD
+overclocking interface line (`aod.c`), Run on one CCD, the amd-pstate extras (`pstate_extra.c`), the run conditions
+(`runcond.c`), the PCIe power-saving line (`pcie_pm.c`), archmode in the other-programs warning (`cpu_pstate.c`) and the
+battery charge limits (`sec_sensors.c`) are SRS's own C code, and all of them only read. **No code was copied or adapted**
+from the projects below; each new file names in its header what it took from them.
+
+| What | Used for | Licence / terms |
+|---|---|---|
+| x3d-toggle by the X3D-Toggle project (<https://github.com/X3D-Toggle/x3d-toggle-main>, 2.1.1) | facts and patterns only: `scripts/framework/ccd.sh`'s L3 rule (CCDs told apart by L3 size, equal L3 of 64 MB or more = V-Cache on all, the V-Cache CCD may be listed second), the `amd_x3d_mode` sysfs paths of `src/sysfs.c` and `src/daemon/modes.c`, `src/irq.c`'s per-device grouping by driver name (`irq_status()`; the current-cores column and the per-core note are SRS's own), `src/aod.c`'s guard pattern (`aod_probe_knob_bounds`, `aod_validate_guarded_knob`, `aod_apply_limits`, recorded as a comment for a later option; no write code exists in SRS); the idea of Run on one CCD (`src/stress.c` moves a load from one CCD to the other, `scripts/framework/ccd.sh` builds a CPU mask per CCD); and the idea of showing amd-pstate's `dynamic_epp` and `amd_pstate_floor_freq` (read in its `src/daemon/config.c`, `src/gtk4/pages/gui_cpu.c`, `src/gtk4/popups/popup_topology.c`; idea and file names only) | GPL-3.0-or-later (facts, patterns and ideas only, no code copied) |
+| archmode by the ArchMode Contributors (theofficalnoodles) (<https://github.com/theofficalnoodles/ArchMode>) | ideas only: recording the run conditions with benchmark results; the PCIe runtime power-management count; naming its background loops (`scaling`, `automode`, `charger`) in CPU Tuning's other-programs warning; the battery charge-limit line | MIT (idea only, no code adapted) |
+| The Linux kernel's public patch series for amd-pstate: "[PATCH v6 1/5] cpufreq/amd-pstate: Add dynamic energy performance preference" (Mario Limonciello, <https://lkml.iu.edu/hypermail/linux/kernel/2603.3/11247.html>), "[PATCH v3 5/9] cpufreq/amd-pstate: Remove amd_dynamic_epp cmdline and dynamic_epp sysfs" (K Prateek Nayak, <https://lkml.iu.edu/2607.3/04281.html>), "[PATCH v4 06/12] amd-pstate: Add sysfs support for floor_freq and floor_count" (Gautham R. Shenoy, <https://lkml.iu.edu/2603.3/06091.html>) and its documentation patch (<https://lkml.iu.edu/hypermail/linux/kernel/2603.2/11181.html>) | the file names and values the amd-pstate extras read (`dynamic_epp`, `energy_performance_preference` = `dynamic`, `amd_pstate_floor_freq`); not merged yet, so untested on a real kernel | facts (GPL-2.0 kernel patches; no code copied) |
+| The Linux kernel's documentation and ABI files (<https://docs.kernel.org/>) | `/proc/interrupts` and `/proc/irq/N/*_affinity_list`, the `amd_x3d_vcache` driver's `amd_x3d_mode`, the PCI `power/control` and `link/*aspm` files, `pcie_aspm`'s `policy`, the power-supply class's `charge_control_start_threshold`, `charge_control_end_threshold` and `charge_behaviour` | facts |
+
 ## Licence texts of the third-party parts
 
 The parts of SRS that follow or port other projects keep those projects' notices. The rest of SRS is

@@ -2062,6 +2062,29 @@ the temperature stop off, and `--seconds nan` never ended.
 
 **Live CPU settings (4.0).** When a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks while one of these commands runs (`cycle`, `memtest`, `cpu checks`, every benchmark and GPU command, `burner search`), its report ends with one extra line, `live CPU settings in effect: core 3 CO -28, PPT 120 W` (the values in effect); a green verdict (`cycle`, `memtest`) reads "... with the live CPU settings". With none the output is exactly as before. `co-search` never runs beside such a session, so it has no such line.
 
+**What every benchmark result adds (4.3).** No change to options or exit codes; the same lines are in the window and in
+the saved result (`~/.cache/srs/bench-<name>.txt`):
+
+- **Another program was busy:** right under the title, `Warning: another program was busy during this run: <program>
+  used N % of one core (M % of the whole CPU): results will be lower` (or `Warning: another program is using N % CPU
+  (...): results will be lower`) when other programs together used 10 % or more of the whole CPU, or one program 50 % or
+  more of one core. SRS's own programs and kernel threads never count.
+- **Run conditions:** `Run conditions: amd-pstate active, EPP performance on 16 of 16 CPUs, boost on, CPU clock range
+  426-5053 MHz, tuned cachyos-gaming, scheduler scx_lavd, THP always` (a storage run adds `, I/O scheduler adios`). When a
+  run condition lowers results (boost off, the powersave governor without EPP, the highest CPU clock capped), the
+  command prints `Warning: <what> during this run - results are lower than this CPU can do.` on standard error as the run
+  starts; the result repeats it under `Run conditions: ...`. The run still goes ahead. `Run conditions changed during the
+  run: ...` (then → now) when they changed while it ran.
+- **Compared with earlier runs:** each result ends with a table: **Row**, **This run**, **vs last**, **vs best**
+  (`+4.7 %`, `-2.1 %`; `-` = nothing to compare with; `~` = within the row's normal run-to-run spread; `(busy)` = the last
+  run was busy), with the lines `older run: ...`, `settings changed since that run: FCLK, CO - see Boot Check` and
+  `conditions differed: tuned profile powersave → throughput-performance` under it when they apply. It compares with the
+  last and the best earlier run of the same test, options and build flavour, read from `~/.cache/srs/bench-rows.tsv`
+  (new in 4.3, one line per row: time, test, options, flavour, boot_id, busy, row, value, dir, cond) and, for runs from
+  before 4.3, `~/.cache/srs/bench-history.tsv`. It changes nothing on the hardware. A benchmark's own `--json` is not
+  added in 4.3; the comparison's JSON is the Benchmark History item's
+  ([below](#bench-history-as-json-43)). [User Guide 9.10.1](USER-GUIDE.md#9101-compared-with-your-last-and-best-run-43).
+
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
 command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **While a Memory Test runs** (4.0), `burn`, every benchmark and the GPU commands (`bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`) do not start: they exit 2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.` (see `memtest`, "One load at a time"). `gpu --list`, `gpu-burn --list` and `<command> --help` still work when that is the **only** argument. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
@@ -2236,6 +2259,12 @@ for a core that passed turns it into FAIL ("error reported after its turn").
 **Ctrl+C** (also SIGTERM or SIGHUP) stops the run and keeps the results so far. A signal `cycle` was started with
 ignored stays ignored: `nohup sysreport-search cycle --preset overnight &` goes on when the terminal or SSH session
 closes (stop it then with `kill -TERM`).
+
+**Interrupt note (4.3).** Under a core's row the report can carry `Interrupts: core N also handled most of the <device>
+interrupts during this test (<count>) - results on this core can be a little lower` (or `core N (CPU M) ...` when the
+CPU is not the core's own number): the core handled at least 1,000 of one device's interrupts a second during its turn
+and at least half of that device's. Information only: no change to the verdict, the options, the run record or the exit
+codes ([User Guide 9.24](USER-GUIDE.md#924-core-cycler)).
 
 Exit codes, checked in this order: **1** = a core failed (also when the run was then stopped: a failed core is never
 hidden), **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run ended early - for example when its run record could
@@ -2532,7 +2561,14 @@ needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate 
 
 While it runs, each step is printed as it starts. `Warning: another program is using N % CPU: results will be lower` is printed
 when the median of the last 5 one-second readings of the CPU busy outside the check is 10 % or more; SRS's own processes
-(`srs-gui`, another `sysreport-search` such as `cpu monitor`, `srs-burnerd`) are not counted. It never stops the check. At the end the table is printed and saved to
+(`srs-gui`, another `sysreport-search` such as `cpu monitor`, `srs-burnerd`) are not counted. It never stops the check.
+4.3: when the programs together stay under 10 % but one of them kept 50 % or more of one core busy over the whole check,
+`Warning: another program was busy during this run: <program> used N % of one core (M % of the whole CPU): results will be
+lower` is printed when the check ends (several warnings are joined with "; ", each kept whole). `stretch` and `vf`'s
+one-core steps can add a line under a core: `Interrupts: core N also handled most of the <device> interrupts during this
+test (<count>) - results on this core can be a little lower` (at least 1,000 of one device's interrupts a second and at
+least half of them; information only, never in the exit status). `efficiency` shows vs last / vs best on its `Work per
+joule` row. No change to options or exit codes. At the end the table is printed and saved to
 `~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Under the table one line sums up the
 run's machine checks (4.0.1): "Machine checks: none during the run." when every reading was watched and none was logged,
 "Machine checks: not watched for all of the run, so SRS cannot say there were none." when part of the run was not watched;
@@ -2789,6 +2825,11 @@ Read / Write / Copy (MB/s, caches in GB/s) and Latency (ns) of the RAM and the L
 caches. It loads every CPU thread and the memory bus for about 20 seconds and **asks first**;
 `--yes` (`-y`) starts at once (scripts). Without a terminal and without `--yes` it does not start
 (exit code 2).
+
+4.3: the result can have a line `RAM write speed is much lower than your usual N GB/s - check memory interleaving and
+channels in the BIOS` (or `RAM copy speed ...`) when RAM write or copy is more than 30 % below the median of the last 5
+good runs measured alike (the same memory speed, MB unit, threads, `--isa`, `--mem-write`, `--mem-mib` and CCD; at least 3
+such runs, and the memory speed from the root data). No change to options or exit codes.
 
 | Option | Meaning |
 |---|---|
@@ -3461,7 +3502,10 @@ Exit status: 0 the list was read, or at least one `--line` was explained; 3 no l
 ### `resets` - Reset history (4.2.1)
 
 **In plain words.** Why did my PC restart? The last start-ups from the systemd journal: when each started and when its log
-ends, how it ended (a clean restart, power off or shutdown that the system logged, or a log that just stops), the AMD
+ends, how it ended (a clean restart, power off or shutdown that the system logged, or a log that just stops; 4.3: a
+shutdown that started but did not finish, "Shutdown started but did not finish (waiting for X.service)", on a PC whose
+earlier shutdowns logged their finishing lines, and "<kind> (no 'finished' line logged)" on a PC that never logs them;
+the summary then counts "N where a shutdown did not finish"), the AMD
 chipset's reset reason that the next start-up's kernel logged, machine checks and pstore crash records. Read only:
 nothing is changed and nothing is sent anywhere. The same as the `[resets]` item ([User Guide 6.18](USER-GUIDE.md#618-reset-history-why-did-my-pc-restart-421)).
 
@@ -3653,6 +3697,19 @@ Exit code 0: at least one list was updated or checked; 1: not downloaded (answer
 or every download failed); 2: a bad option. The window has the same on the Tools page (User Guide 9.21).
 
 Every `bench` (4.2.2; the test is named after the mode, such as `benchmark-ac`), `ipi` (4.2.2), `cachemem`, `storage` (the SLC cache size test as `storage-slc`), `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `pi`, `crypto` and `prime` run is added to `~/.cache/srs/bench-history.tsv`. A `bench` run that was stopped is marked `(partial)`; a `bench` stopped before any CPU was measured, a stopped `ipi` and `ipi` on one CPU add no line.
+Its columns (4.3: eleven): time, test, settings, result, build, other_cpu_pct, busiest, busiest_core_pct, mem_mts,
+mb_bytes, conditions (`-` = not measured or not known). An older file (five or ten columns) is added to as it is and still
+read. Each measured row also goes to `~/.cache/srs/bench-rows.tsv` (4.3), which vs last / vs best read.
+
+#### bench-history as JSON (4.3)
+
+`sysreport-search '-save=[bench-history:json]'` prints the Benchmark History item's comparison part as one JSON object:
+`{"newest_runs": [{"test", "options", "time", "busy", "conditions", "rows": [{"row", "value", "dir", "vs_last_pct",
+"vs_best_pct", "noise_pct", "in_noise_last", "in_noise_best", "last_busy", "older_run", "settings_note",
+"cond_note"}]}]}` for the newest run of each test. `vs_last_pct` / `vs_best_pct` are `null` when there is nothing to
+compare with; numbers always use a `.`; `conditions` is the run's conditions token (`null` when not known) and
+`cond_note` the "conditions differed: ..." note (`""` = none). Only the runs made by a build of the same flavour as the
+one asked are listed.
 
 ---
 
