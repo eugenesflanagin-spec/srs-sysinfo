@@ -938,6 +938,46 @@ static void ask_count(double v, char *b, size_t n)   /* 1e9 -> "1 billion" */
 
 static const char *const ask_oc = "An unstable overclock or undervolt can crash the PC under this load. ";
 
+/* 4.3 Task 33: the CPU Benchmark's question (BA_BENCH) for a run on one CCD (ccd_k > 0): the text above counts the whole
+   CPU's threads; on one CCD only k CPU threads (bench_ccd_cpus' count) take part, so the count and the time follow that
+   CCD: "on 8 CPU threads of CCD 1, ...". A mode that keeps only some CPUs (physical / logical cores) keeps the same share
+   of the CCD (two-CCD chips have the same CPUs on both CCDs). Changes body in place; a text this does not recognise gets
+   a sentence added instead. (Until 4.3's merge this was cli.c's srs_runon_ask_fix, called by the command line and the
+   window after bench_ask_text; the words are the same. tests/run-on-cli-test.sh checks them for modes as, pc and dd.) */
+static void ask_ccd(int mode, double secs, int k, const char *label, char *body, size_t bn)
+{
+    char out[2400], t[64], *p = body, *q, *e;
+    long nall = -1;
+    int ncpu = burn_ncpu(), nk, conc = mode == BM_AC || mode == BM_PC || mode == BM_LC || mode == BM_EC;
+    size_t l;
+    if (k <= 0 || !label || !label[0] || !bn) return;
+    if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
+    for (; (p = strstr(p, " on ")); p += 4)   /* " on <n> CPU thread" */
+        if (isdigit((unsigned char)p[4])) { nall = strtol(p + 4, &q, 10); if (!strncmp(q, " CPU thread", 11)) break; nall = -1; }
+    if (nall < 1) {
+        l = strlen(body);
+        snprintf(body + l, bn - l, "\n\nRun on %s: only its %d CPU thread%s take part.", label, k, k == 1 ? "" : "s");
+        return;
+    }
+    nk = nall >= ncpu ? k : (int)((nall * k + ncpu / 2) / ncpu);
+    if (nk < 1) nk = 1;
+    q += 11;
+    if (*q == 's') q++;
+    l = (size_t)(p - body);
+    snprintf(out, sizeof out, "%.*s on %d CPU thread%s of %s", (int)l, body, nk, nk == 1 ? "" : "s", label);
+    if (!conc && (e = strstr(q, "per measurement: ")) && strstr(e, ". ")) {   /* one CPU (or one core) at a time: the time follows */
+        double s = (mode == BM_DD || mode == BM_DW ? (strstr(body, "two halves of one core") ? (k + 1) / 2 : k) : nk) * 2 * secs + 0.5;
+        ask_time(s, t, sizeof t);
+        e += 17;
+        l = strlen(out);
+        snprintf(out + l, sizeof out - l, "%.*s%s%s", (int)(e - q), q, t, strstr(e, ". "));
+    } else {
+        l = strlen(out);
+        snprintf(out + l, sizeof out - l, "%s", q);
+    }
+    snprintf(body, bn, "%s", out);
+}
+
 int bench_ask_text(const bench_ask *a, char *title, size_t tn, char *body, size_t bn)
 {
     int ncpu = burn_ncpu(), heavy = 0;
@@ -971,6 +1011,7 @@ int bench_ask_text(const bench_ask *a, char *title, size_t tn, char *body, size_
                  conc ? (n == 1 ? "One CPU thread is busy." : "These CPU threads are 100% busy at the same time.") :
                  (m == BM_DD || m == BM_DW) && smt ? "Two CPU threads (the two halves of one core) are busy at a time." :
                  "Only one CPU thread is busy at a time (light load).", heavy ? ask_oc : "");
+        if (a->ccd_k > 0) ask_ccd(a->mode, a->secs, a->ccd_k, a->ccd_label, body, bn);   /* Run on one CCD: its threads */
         return heavy;
     }
     if (a->kind == BA_IPI) {

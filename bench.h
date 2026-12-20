@@ -96,6 +96,8 @@ typedef struct {
     double max_mb;            /* BA_LAT: largest block */
     double digits, limit;     /* BA_PI, BA_PRIME */
     int all_only;             /* BA_CRYPTO: only the all-threads pass (All Cores) */
+    int ccd_k;                /* BA_BENCH, 4.3 Run on one CCD: that CCD's CPU threads (bench_ccd_cpus' count); 0 = the whole CPU */
+    char ccd_label[48];       /* BA_BENCH with ccd_k: the CCD's name as bench_ccd_cpus gives it ("CCD 1", "CCD 0 (V-Cache)") */
 } bench_ask;
 /* title: "Start the ...?"; body: plain sentences (paragraphs split by a blank line) saying what runs,
    about how long, how many CPU threads are busy and (SRS Pi) the memory it needs.

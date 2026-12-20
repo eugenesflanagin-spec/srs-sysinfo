@@ -22,9 +22,6 @@
 #include "bench.h"
 #include "bench_cachemem.h"
 #include "x3d_cache.h"   /* 4.3 Task 33: Run on (x3d_read, x3d_run_choices) */
-/* cli.c (4.3 Task 33): the CPU Benchmark's start question for a run on one CCD - its thread count and time follow that CCD.
-   A stop-gap: this prototype and the function go away once stream C's bench_ask gets a CCD field (requested). */
-void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn);
 #include "bench_os.h"
 #include "bench_compute.h"
 #include "bench_work.h"
@@ -4830,8 +4827,11 @@ static void on_bench_run(GtkWidget *x, gpointer data)
                 q.limit = prime_limits[k < 0 ? 1 : k];
             }
         }
+        if (w->sub == BK_BENCH && ron_k > 0) {   /* Run on one CCD: the question counts that CCD's threads */
+            q.ccd_k = ron_k;
+            snprintf(q.ccd_label, sizeof q.ccd_label, "%s", ron_label);
+        }
         heavy = bench_ask_text(&q, title, sizeof title, body, sizeof body);
-        if (heavy >= 0 && w->sub == BK_BENCH && ron_k > 0) srs_runon_ask_fix(q.mode, q.secs, ron_k, ron_label, body, sizeof body);   /* that CCD's threads */
         if (heavy >= 0) {   /* -1: nothing would run in this mode (no efficiency cores): the run only says so */
             GtkWidget *d;
             int ok;

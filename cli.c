@@ -1692,64 +1692,13 @@ static int cli_run_on(const char *cmd, const char *v, int *ccd)
     return 2;
 }
 
-static void runon_time(double s, char *b, size_t n)   /* bench.c's ask_time: the same words */
-{
-    if (s < 1) snprintf(b, n, "under a second");
-    else if (s < 1.5) snprintf(b, n, "about a second");
-    else if (s < 90) snprintf(b, n, "about %.0f seconds", s);
-    else if (s < 5400) snprintf(b, n, "about %.0f minutes", s / 60);
-    else snprintf(b, n, "about %.1f hours", s / 3600);
-}
-
-/* The CPU Benchmark's start question (bench_ask_text, BA_BENCH) for a run on one CCD: bench_ask_text counts the whole
-   CPU's threads; on one CCD only k CPU threads (bench_ccd_cpus' count) take part, so the count and the time follow that
-   CCD: "on 8 CPU threads of CCD 1, ...". A mode that keeps only some CPUs (physical / logical cores) keeps the same share
-   of the CCD (two-CCD chips have the same CPUs on both CCDs). Changes body in place; a text this does not recognise gets
-   a sentence added instead. Shared with the window (gui_gtk.c). Stop-gap: this function (and its hand-written prototype in
-   gui_gtk.c) goes away once stream C's bench_ask gets a CCD field and bench_ask_text counts that CCD itself (requested,
-   Task 33); tests/run-on-cli-test.sh checks its result for modes as, pc and dd. */
-void srs_runon_ask_fix(int mode, double secs, int k, const char *label, char *body, size_t bn)
-{
-    char out[2400], t[64], *p = body, *q, *e;
-    long nall = -1;
-    int ncpu = burn_ncpu(), nk, conc = mode == BM_AC || mode == BM_PC || mode == BM_LC || mode == BM_EC;
-    size_t l;
-    if (k <= 0 || !label || !label[0] || !bn) return;
-    if (ncpu > BURN_MAXCPU) ncpu = BURN_MAXCPU;
-    for (; (p = strstr(p, " on ")); p += 4)   /* " on <n> CPU thread" */
-        if (isdigit((unsigned char)p[4])) { nall = strtol(p + 4, &q, 10); if (!strncmp(q, " CPU thread", 11)) break; nall = -1; }
-    if (nall < 1) {
-        l = strlen(body);
-        snprintf(body + l, bn - l, "\n\nRun on %s: only its %d CPU thread%s take part.", label, k, k == 1 ? "" : "s");
-        return;
-    }
-    nk = nall >= ncpu ? k : (int)((nall * k + ncpu / 2) / ncpu);
-    if (nk < 1) nk = 1;
-    q += 11;
-    if (*q == 's') q++;
-    l = (size_t)(p - body);
-    snprintf(out, sizeof out, "%.*s on %d CPU thread%s of %s", (int)l, body, nk, nk == 1 ? "" : "s", label);
-    if (!conc && (e = strstr(q, "per measurement: ")) && strstr(e, ". ")) {   /* one CPU (or one core) at a time: the time follows */
-        double s = (mode == BM_DD || mode == BM_DW ? (strstr(body, "two halves of one core") ? (k + 1) / 2 : k) : nk) * 2 * secs + 0.5;
-        runon_time(s, t, sizeof t);
-        e += 17;
-        l = strlen(out);
-        snprintf(out + l, sizeof out - l, "%.*s%s%s", (int)(e - q), q, t, strstr(e, ". "));
-    } else {
-        l = strlen(out);
-        snprintf(out + l, sizeof out - l, "%s", q);
-    }
-    snprintf(body, bn, "%s", out);
-}
-
-/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start. Run on one CCD: k of its CPU
-   threads (bench_ccd_cpus), label "CCD 1"; k 0 = the whole CPU */
-static int ask_bench_ccd(const char *cmd, const bench_ask *a, int k, const char *label)
+/* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start. Run on one CCD: the question
+   counts that CCD's threads (bench_ask's ccd_k / ccd_label) */
+static int ask_bench(const char *cmd, const bench_ask *a)
 {
     char title[200], body[2048], what[2400];
     size_t i, k2 = 0, col = strlen(cmd) + 16, last = 0;   /* the first line starts after "cmd: not started - " */
     if (bench_ask_text(a, title, sizeof title, body, sizeof body) < 0) return 1;   /* nothing would run: the run says so */
-    if (a->kind == BA_BENCH && k > 0) srs_runon_ask_fix(a->mode, a->secs, k, label, body, sizeof body);
     for (i = 0; body[i] && k2 + 2 < sizeof what; i++) {   /* wrap at about 100 columns on spaces */
         what[k2] = body[i];
         if (body[i] == '\n') col = last = 0;
@@ -1762,7 +1711,6 @@ static int ask_bench_ccd(const char *cmd, const bench_ask *a, int k, const char 
 }
 
 /* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
-static int ask_bench(const char *cmd, const bench_ask *a) { return ask_bench_ccd(cmd, a, 0, NULL); }
 
 /* bench MODE [--seconds S] [--run-on all|ccd0|ccd1] | ipi [--cpus N] [--rounds R] | latency [--max MB] - explicit runs
    only; asks first unless --yes */
@@ -1820,7 +1768,8 @@ static int cmd_bench(int argc, char **argv)
                     so_err(&o, why);
                     return 1;
                 }
-                if (!yes && !ask_bench_ccd("bench", &q, k, label)) return 2;
+                if (k > 0) { q.ccd_k = k; snprintf(q.ccd_label, sizeof q.ccd_label, "%s", label); }   /* the question counts that CCD */
+                if (!yes && !ask_bench("bench", &q)) return 2;
                 return bench_run_cfg((bench_mode)m, secs, &cfg, &o) ? 1 : 0;   /* -1 refused (Run on, no E-cores), 1 stopped */
             }
         return usage_error("bench: unknown mode");
