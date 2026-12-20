@@ -174,6 +174,8 @@ stop_daemon
 
 echo "== the ending alone (nothing due): Open only, the ending marked"
 fresh ending; daemon none
+# (4.3 final review, X6: the stored snapshot has the ending that is told; its class is recorded with the mark)
+sed -i 's/^parts 3$/parts 7/' "$C/boots/000001-$ID.snap"; printf 'end unfinished 0 2 1797000000000000 1797000000000000 -\n' >>"$C/boots/000001-$ID.snap"
 printf 'boot_id %s\ntitle The last start-up did not end normally (A&B <x>)\nbody The PC froze while shutting down.\nend 1\n' "$ID" >"$P"
 run 1
 [ $rc -eq 0 ] && ok "exit 0" || bad "exit $rc"
@@ -181,6 +183,7 @@ has "$LOG" "title The last start-up did not end normally (A&B <x>)" && ok "the t
 has "$LOG" "action open Open Boot Check" && ! grep -q '^action keep' "$LOG" && ok "Open only, no Keep for an ending alone" \
     || bad "actions: $(grep '^action' "$LOG")"
 has "$D/notified.txt" "end $ID" && ok "the ending is marked (end <boot id>)" || bad "the ending is not marked: $(cat "$D/notified.txt" 2>/dev/null)"
+has "$D/notified.txt" "end.class $ID unfinished" && ok "... with the class that was told (end.class <boot id> unfinished)" || bad "the told class is not recorded: $(cat "$D/notified.txt" 2>/dev/null)"
 grep -q '^v ' "$D/notified.txt" 2>/dev/null && bad "items were marked" || ok "no items marked"
 stop_daemon
 

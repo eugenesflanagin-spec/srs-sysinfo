@@ -111,11 +111,15 @@ case $b in
     # shutdown line is at S2 = ...2000000 in every start-up; "set two" (mode habit2) covers the cases five boots cannot hold
     C='"__CURSOR":"s=ab;i=1;b=cd;m=1;t=1;x=1"' B='"_BOOT_ID":"00000000000000000000000000000001"' MON='"__MONOTONIC_TIMESTAMP":"5"'
     S1=1766130001000000 S2=1766130002000000 S3=1766130003000000 S4=1766130004000000
-    st() { printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,%s,"MESSAGE_ID":"%s","UNIT":"%s","JOB_TYPE":"%s"}\n' "$C" "$1" "$MON" "$B" "$2" "$3" "$4"; }
-    st2() { printf '{"UNIT":"%s",%s,"JOB_TYPE":"%s",%s,"MESSAGE_ID":"%s","__REALTIME_TIMESTAMP":"%s",%s}\n' "$3" "$C" "$4" "$B" "$2" "$1" "$MON"; }
+    # st / st2 TIME ID UNIT JOB_TYPE [JOB_RESULT]: a job line (JOB_RESULT done unless given; "-" leaves the field out)
+    st() { local r=",\"JOB_RESULT\":\"${5:-done}\""; [ "${5:-}" = - ] && r=""; printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,%s,"MESSAGE_ID":"%s","UNIT":"%s","JOB_TYPE":"%s"%s}\n' "$C" "$1" "$MON" "$B" "$2" "$3" "$4" "$r"; }
+    st2() { local r="\"JOB_RESULT\":\"${5:-done}\","; [ "${5:-}" = - ] && r=""; printf '{"UNIT":"%s",%s,%s"JOB_TYPE":"%s",%s,"MESSAGE_ID":"%s","__REALTIME_TIMESTAMP":"%s",%s}\n' "$3" "$C" "$r" "$4" "$B" "$2" "$1" "$MON"; }
     js() { printf '{%s,"__REALTIME_TIMESTAMP":"%s",%s,"MESSAGE_ID":"%s"}\n' "$C" "$1" "$B" "$2"; }
     STOP=9d1aaa27d60140bd96365438aad20286 START=39f53479d3a045ac8e11786248231fbf JSTOP=d93fb3c9c24d451a97cea615ce59c00b JSTART=f77379a8490b408bbe5f6940505a777b
     set2=0; [ "$mode" = habit2 ] && set2=1
+    # 4.3 final review (B2): failmix = the last five start-ups logged 0, 0, 3, 4, 4 "Failed unmounting" lines after their shutdown
+    # lines and no line that proves a good shutdown is logged; onedone = the same, and -4 logged one good unmount too
+    [ "$mode" = failmix ] && set2=2; [ "$mode" = onedone ] && set2=3
     case $a in
       *MESSAGE_ID=f77379a8490b408bbe5f6940505a777b*)   # the completion query (the four IDs)
         case $set2$b in
@@ -132,6 +136,11 @@ case $b in
           1-5) st 001766130003000000 $STOP 'dev-disk-by\\x2duuid-1234.swap' stop ;;                            # leading zeros (base 10), escaped name: 1
           1-6) st $S3 $STOP home.mount start; st $S3 $START multi-user.target start; st $S3 $STOP 'x$(id).mount' stop
                st $S3 $STOP home.mount.bak stop ;;                                                               # not stop / not a final target / garbage unit: 0
+          [23]-6|[23]-5) ;;                                                                                      # no line after the shutdown line: 0
+          2-4|3-4) st $S3 $STOP home.mount stop failed; st2 $S3 $STOP var-lib-x.mount stop failed; st $S4 $STOP mnt-a.mount stop failed
+               [ $set2 = 3 ] && st2 $S4 $STOP boot-efi.mount stop done ;;                                         # 3 failed: 0 (onedone: + 1 done: 1)
+          [23]-3|[23]-2) st $S3 $STOP home.mount stop failed; st2 $S3 $STOP var-lib-x.mount stop failed; st $S4 $STOP mnt-a.mount stop failed
+               st $S4 $STOP mnt-b.mount stop timeout; st2 $S4 $STOP mnt-c.mount stop - ;;                          # 4 failed (and one with no JOB_RESULT): 0
           *) [ "$mode" = noentries ] && echo '-- No entries --' ;;
         esac ;;
       *MESSAGE_ID=98268866d1d54a499c4e98921d93bc40*)   # the request query: the newest shutdown line
@@ -159,6 +168,12 @@ run_case() {
     printf 'SECRET-PSTORE-CONTENT\n' >"$C/root/sys/fs/pstore/dmesg-efi_pstore-1766000000001"
     touch -d @1766000000 "$C/root/sys/fs/pstore/dmesg-efi_pstore-1766000000001"
     printf 'x\n' >"$C/root/sys/fs/pstore/bad name"; ln -s ../../proc/sys/kernel/random/boot_id "$C/root/sys/fs/pstore/a-link"
+    # 4.3 final review (B3): the records systemd-pstore moved to /var/lib/systemd/pstore (dated folders, one or two levels)
+    mkdir -p "$C/root/var/lib/systemd/pstore/1766000100" "$C/root/var/lib/systemd/pstore/1766000200/sub" "$C/root/var/lib/systemd/pstore/bad dir"
+    printf 'SECRET-PSTORE-CONTENT saved\n' >"$C/root/var/lib/systemd/pstore/1766000100/dmesg.txt"; touch -d @1766000101 "$C/root/var/lib/systemd/pstore/1766000100/dmesg.txt"
+    printf 'SECRET-PSTORE-CONTENT part\n' >"$C/root/var/lib/systemd/pstore/1766000200/sub/dmesg-efi_pstore-176600020001001"; touch -d @1766000201 "$C/root/var/lib/systemd/pstore/1766000200/sub/dmesg-efi_pstore-176600020001001"
+    printf 'x\n' >"$C/root/var/lib/systemd/pstore/bad dir/dmesg.txt"; ln -s ../1766000100/dmesg.txt "$C/root/var/lib/systemd/pstore/1766000200/a-link"
+    ln -s ../1766000100 "$C/root/var/lib/systemd/pstore/1766000200/linked-dir"; ln -s 1766000100 "$C/root/var/lib/systemd/pstore/1766000300"
     mkstandin "$C/jc"; printf '%s\n' "$mode" >"$C/jc/mode"
     NEW=$(mktemp -d "$C/run/srs-root.XXXXXX")
     { echo 'set -u'
@@ -212,7 +227,9 @@ grep -q FIXTURE-MARKER "$BC/prev-markers.json" 2>/dev/null && grep -q FIXTURE-KE
     && grep -q FIXTURE-LOGIND "$BC/prev-logind.json" 2>/dev/null && [ -f "$BC/prev-ras.json" ] && [ ! -s "$BC/prev-ras.json" ] \
     && ok "the prev-*.json files hold the stand-in's lines (the seam took effect); rasdaemon had none: an empty file" || bad "the prev-*.json contents"
 [ "$(cat "$BC/df.txt" 2>/dev/null)" = "not-read no read-only path on this CPU" ] && ok "df.txt: not-read, no read-only path (the register is never read)" || bad "df.txt: $(cat "$BC/df.txt" 2>&1)"
-[ "$(cat "$BC/pstore.txt" 2>/dev/null)" = "dmesg-efi_pstore-1766000000001 22 1766000000" ] && ok "pstore.txt: name size mtime of the record; the link and the odd name left out" || { bad "pstore.txt:"; sed 's/^/        /' "$BC/pstore.txt" 2>&1; }
+[ "$(cat "$BC/pstore.txt" 2>/dev/null)" = "dmesg-efi_pstore-1766000000001 22 1766000000
+1766000100/dmesg.txt 28 1766000101 var
+1766000200/sub/dmesg-efi_pstore-176600020001001 27 1766000201 var" ] && ok "pstore.txt: name size mtime of the firmware's record, then the records systemd-pstore saved under /var/lib/systemd/pstore, marked var (B3); links, linked folders and odd names left out" || { bad "pstore.txt:"; sed 's/^/        /' "$BC/pstore.txt" 2>&1; }
 ! grep -rq SECRET-PSTORE-CONTENT "$C/home" && ok "the pstore record's contents were never copied" || bad "the pstore contents reached the cache"
 [ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 1 request 1
 boot -3 completion 0 request 1
@@ -236,7 +253,7 @@ habit_argv() {
         exp="$exp
 ARGV --no-pager -b -$i -o json -n 1 MESSAGE_ID=$MARK1"
         case " $1 " in *" $i "*) exp="$exp
-ARGV --no-pager -b -$i -o json -n 50 --output-fields=MESSAGE_ID,UNIT,JOB_TYPE MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK6" ;; esac
+ARGV --no-pager -b -$i -o json -n 50 --output-fields=MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT MESSAGE_ID=$MARK4 + MESSAGE_ID=$MARK2 + MESSAGE_ID=$MARK3 + MESSAGE_ID=$MARK6" ;; esac
     done
 }
 habit_argv "2 3 5 6"
@@ -274,6 +291,20 @@ has_line "$BC/status.txt" 'habit.txt ok' && ok "habit2: habit.txt ok" || bad "ha
 [ ! -e "$C/jc/PWNED1" ] && [ ! -e "$C/jc/PWNED2" ] && ok "habit2: a time shaped like \$(command) never runs (journal text never becomes code)" || bad "habit2: a journal time ran as a command"
 exp=$(head -n 6 "$C/jc/argv.log"); habit_argv "2 4 5 6"
 [ "$(cat "$C/jc/argv.log" 2>/dev/null)" = "$exp" ] && ok "habit2: no completion query for the start-up whose shutdown line has a garbage time" || { bad "habit2: the argv differ:"; diff <(printf '%s\n' "$exp") "$C/jc/argv.log" 2>&1 | head -8 | sed 's/^/        /'; }
+
+echo "== B2: failed unmounts are no habit (0, 0, 3, 4, 4 in the last five start-ups); one good unmount is"
+run_case failmix failmix
+[ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 0 request 1
+boot -3 completion 0 request 1
+boot -4 completion 0 request 1
+boot -5 completion 0 request 1
+boot -6 completion 0 request 1' ] && ok "failmix: every start-up completion 0: a \"Failed unmounting\" line (JOB_RESULT failed, timeout or none) does not prove this PC logs a good shutdown" || { bad "failmix: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
+run_case onedone onedone
+[ "$(cat "$BC/habit.txt" 2>/dev/null)" = 'boot -2 completion 0 request 1
+boot -3 completion 0 request 1
+boot -4 completion 1 request 1
+boot -5 completion 0 request 1
+boot -6 completion 0 request 1' ] && ok "onedone: -4's one good unmount (JOB_RESULT done) after its shutdown line = 1" || { bad "onedone: habit.txt:"; sed 's/^/        /' "$BC/habit.txt" 2>&1; }
 
 echo "== a journalctl that hangs: its file says failed 124, the rest still ok"
 run_case hang hang

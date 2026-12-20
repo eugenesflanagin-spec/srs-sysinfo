@@ -56,6 +56,7 @@ cat >|"$TMP/markers.json" <<EOF
 {"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:50)","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40","MESSAGE":"System is powering down."}
 {"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:55)","MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","UNIT":"example-loader.service","UNIT_RESULT":"timeout","MESSAGE":"example-loader.service: Failed with result 'timeout'."}
 {"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:58)","MESSAGE_ID":"9d1aaa27d60140bd96365438aad20286","UNIT":"home.mount","JOB_TYPE":"stop","JOB_RESULT":"failed","MESSAGE":"Failed unmounting /home."}
+{"_BOOT_ID":"$A","__REALTIME_TIMESTAMP":"$(t 08:59:59)","MESSAGE_ID":"9d1aaa27d60140bd96365438aad20286","UNIT":"boot.mount","JOB_TYPE":"stop","JOB_RESULT":"done","MESSAGE":"Unmounted /boot."}
 {"_BOOT_ID":"$B","__REALTIME_TIMESTAMP":"$(t 09:05:03)","MESSAGE_ID":"d93fb3c9c24d451a97cea615ce59c00b","MESSAGE":"Journal stopped"}
 {"_BOOT_ID":"$B","__REALTIME_TIMESTAMP":"$(t 09:05:04)","MESSAGE_ID":"f77379a8490b408bbe5f6940505a777b","MESSAGE":"Journal started"}
 {"_BOOT_ID":"$C","__REALTIME_TIMESTAMP":"$(t 10:59:40)","MESSAGE_ID":"98268866d1d54a499c4e98921d93bc40","MESSAGE":"System is rebooting."}
@@ -71,6 +72,9 @@ grep -v "\"$C\".*d93fb3c9c24d451a97cea615ce59c00b" "$TMP/markers.json" >|"$TMP/m
 } >|"$TMP/markers-hang.json"
 # hang0: the hang's timeout on a PC that never logs completion lines (A's request only): not proof of a hang there
 { grep -v "\"$C\".*d93fb3c9c24d451a97cea615ce59c00b" "$TMP/markers-notice.json"; grep "example-hang" "$TMP/markers-hang.json"; } >|"$TMP/markers-hang0.json"
+# 4.3 final review (B2): failmix = frozen, but A's only line after its request is the FAILED unmount of a busy /home (no good
+# unmount): that does not prove this PC logs a finished shutdown, so C's request with nothing after it is not "did not finish"
+grep -v '"UNIT":"boot.mount"' "$TMP/markers-frozen.json" >|"$TMP/markers-failmix.json"
 printf 'Linux version 6.99.0 (made-up)\nACPI: made-up line\n' >|"$TMP/k-$A.txt"
 printf 'Linux version 6.99.0 (made-up)\nx86/amd: Previous system reset reason [0x00200800]: ACPI power state transition occurred\n' >|"$TMP/k-$B.txt"
 cat >|"$TMP/k-$C.txt" <<'EOF'
@@ -101,7 +105,8 @@ mkstand() {   # mkstand FILE [no-json|json-ignored|missing|slow|list-fails] [MAR
         else echo "    case \" \$* \" in *\" -o json \"*) cat \"$TMP/boots.json\" ;; *) cat \"$TMP/boots.txt\" ;; esac ;;"; fi
         [ "${2:-}" = slow ] && echo "  *\" -k -b \"*) sleep 2; for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
         echo "  *\" -k -b \"*) for a in \"\$@\"; do [ \${#a} = 32 ] && cat \"$TMP/k-\$a.txt\" 2>/dev/null; done ;;"
-        echo "  *MESSAGE_ID=*) cat \"$TMP/markers${3:-}.json\" ;;"
+        if [ "${2:-}" = markers-fail ]; then echo "  *MESSAGE_ID=*) cat \"$TMP/markers${3:-}.json\"; exit 1 ;;"   # the lines, then an error status
+        else echo "  *MESSAGE_ID=*) cat \"$TMP/markers${3:-}.json\" ;;"; fi
         echo 'esac'
         echo 'exit 0'
     } >|"$1"
@@ -117,6 +122,8 @@ mkstand "$TMP/journalctl-notice" "" -notice
 mkstand "$TMP/journalctl-hang" "" -hang
 mkstand "$TMP/journalctl-frozen" "" -frozen
 mkstand "$TMP/journalctl-hang0" "" -hang0
+mkstand "$TMP/journalctl-failmix" "" -failmix
+mkstand "$TMP/journalctl-markersfail" markers-fail
 mkdir -p "$TMP/pstore/sys" "$TMP/pstore/var"
 echo made-up >|"$TMP/pstore/sys/dmesg-efi-177235380000001"; touch -d "2026-03-01 09:30:00 UTC" "$TMP/pstore/sys/dmesg-efi-177235380000001"
 
@@ -229,6 +236,14 @@ SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-hang0 SRS_TEST_RESETS_PSTORE=$TMP/pst
 grep -E "^2026-03-01 10:05 +2026-03-01 11:00 +Clean restart \(no 'finished' line logged; a stop job timed out: example-hang\.service\) +0x00300800 " "$TMP/out13" >/dev/null \
     && ok "hang, notice level (no completion line in any earlier shutdown): clean restart, less certain, the timeout shown (exit $rc)" || bad "hang0, C's row: $(grep '^2026-03-01 10:05' "$TMP/out13")"
 has "$TMP/out13" "How they ended  2 clean, 1 ended abruptly" "  ... counted as clean"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-failmix SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out14" 2>&1; rc=$?
+grep -E "^2026-03-01 10:05 +2026-03-01 11:00 +Clean restart \(no 'finished' line logged\) +0x00300800 " "$TMP/out14" >/dev/null \
+    && ok "B2: the earlier shutdown logged only a FAILED unmount (no proof a good shutdown is logged): C's request alone is a clean restart, less certain (exit $rc)" || bad "B2 failmix, C's row: $(grep '^2026-03-01 10:05' "$TMP/out14")"
+grep -q 'did not finish' <(grep '^2026-03-01 ' "$TMP/out14") && bad "  ... a row says 'did not finish'" || ok "  ... no row says 'did not finish'"
+grep -E '^2026-03-01 08:00 +2026-03-01 09:00 +Clean power off +0x00200800 ' "$TMP/out14" >/dev/null \
+    && ok "  ... and A itself stays a finished power off (its failed unmount shows the system manager was still at work)" || bad "B2 failmix, A's row: $(grep '^2026-03-01 08:00' "$TMP/out14")"
+SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl-markersfail SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" resets >|"$TMP/out15" 2>&1
+has "$TMP/out15" 'so a start-up may show "Ended abruptly" or "did not finish" though it was shut down cleanly.' "B11: the 'shutdown lines may be incomplete' note names both wrong rows"
 
 echo "== a saved report"
 SRS_TEST_RESETS_JOURNALCTL=$TMP/journalctl SRS_TEST_RESETS_PSTORE=$TMP/pstore "$BIN" '-save=[resets]' >|"$TMP/out7" 2>&1

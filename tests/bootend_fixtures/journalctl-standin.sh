@@ -18,6 +18,17 @@ answer() {   # answer FILE: D/live/FILE, else D/case/boot-check/FILE (dmesg.txt:
     echo "Data from the specified boot is not available: $1" >&2
     exit 1
 }
+# the marker queries: only the lines whose MESSAGE_ID was asked for, as journalctl matches the field itself (4.3 final review,
+# B6: a query that leaves an ID out does not get that ID's lines)
+ids() { for a in "$@"; do case $a in MESSAGE_ID=*) printf '"MESSAGE_ID":"%s"\n' "${a#MESSAGE_ID=}" ;; esac; done; }
+PAT=$(ids "$@")
+answer_ids() {
+    for f in "$D/live/$1" "$D/case/boot-check/$1"; do
+        if [ -f "$f" ]; then printf '%s\n' "$PAT" | grep -F -f - "$f"; exit 0; fi
+    done
+    echo "Data from the specified boot is not available: $1" >&2
+    exit 1
+}
 has() { case " $A " in *" $1 "*) return 0 ;; esac; return 1; }   # has WORD: one of the arguments is WORD
 A="$*"
 if has --list-boots; then answer list.txt; fi
@@ -27,10 +38,10 @@ if has "-b -1"; then
     if has "-p warning"; then answer prev-tail.json; fi
     if has SYSLOG_IDENTIFIER=systemd-logind; then answer prev-logind.json; fi
     if has SYSLOG_IDENTIFIER=rasdaemon; then answer prev-ras.json; fi
-    if has MESSAGE_ID=98268866d1d54a499c4e98921d93bc40; then answer prev-markers.json; fi
+    if has MESSAGE_ID=98268866d1d54a499c4e98921d93bc40; then answer_ids prev-markers.json; fi
 fi
 for i in 2 3 4 5 6; do
-    if has "-b -$i" && has MESSAGE_ID=98268866d1d54a499c4e98921d93bc40; then answer "markers-$i.json"; fi
+    if has "-b -$i" && has MESSAGE_ID=98268866d1d54a499c4e98921d93bc40; then answer_ids "markers-$i.json"; fi
 done
 echo "journalctl stand-in: no answer for: $*" >&2
 exit 1

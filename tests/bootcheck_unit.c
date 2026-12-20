@@ -99,6 +99,34 @@ static void path_of(char *out, size_t n, const char *name) { snprintf(out, n, "%
 static void put_file(const char *path, const char *text) { FILE *f = fopen(path, "w"); if (f) { fputs(text, f); fclose(f); } }
 static bc_snap *newsnap(void) { bc_snap *s = calloc(1, sizeof *s); if (!s) exit(2); s->format = BC_FORMAT; return s; }
 
+/* 4.3 final review: what the ending gained goes to the boot's file and comes back (the late watch, Refresh and the next
+   process read it from there): the kind of a GPU-reset ending (B5), quiet_boots (B14), whole 255-character unit names */
+static void t_snap_end_roundtrip(void)
+{
+    bc_snap *a = newsnap(), *b = newsnap();
+    char p[512], s1[600], s2[600];
+    snprintf(a->boot_id, sizeof a->boot_id, "0123456789abcdef0123456789abcdef");
+    a->parts = BC_PART_END;
+    be_result *e = &a->end;
+    e->cls = BE_NO_SHUTDOWN; e->last_us = 1797590000000000LL; e->quiet_boots = 5;
+    path_of(p, sizeof p, "snap-end.txt");
+    CHECK(bc_snap_write(p, a) == 0 && bc_snap_read(p, b) == 0, "B14: write and read back");
+    CHECK(b->end.cls == BE_NO_SHUTDOWN && b->end.quiet_boots == 5 && !b->end.from_root && !b->end.pstore, "B14: quiet_boots read back (%d)", b->end.quiet_boots);
+    CHECK(be_notifies(&b->end, 0) == 0, "B14: ... and still does not notify");
+    be_sentence(&a->end, s1, sizeof s1); be_sentence(&b->end, s2, sizeof s2);
+    CHECK(!strcmp(s1, s2) && strstr(s2, "for the last 5 start-ups either"), "B14: the same sentence after the round trip");
+    memset(e, 0, sizeof *e);
+    e->cls = BE_GPU_RESET; e->kind = RH_RESTART; e->event_us = 1797589990000000LL; e->last_us = 1797590000000000LL; e->from_root = 1;
+    memset(e->waiting, 'w', sizeof e->waiting - 1); memset(e->detail, 'd', sizeof e->detail - 1);
+    CHECK(bc_snap_write(p, a) == 0 && bc_snap_read(p, b) == 0, "B5: write and read back");
+    CHECK(b->end.cls == BE_GPU_RESET && b->end.kind == RH_RESTART && b->end.quiet_boots == 0, "B5: the kind of a GPU-reset ending read back (%d)", b->end.kind);
+    be_sentence(&a->end, s1, sizeof s1); be_sentence(&b->end, s2, sizeof s2);
+    CHECK(!strcmp(s1, s2) && !strstr(s2, "No shutdown was recorded"), "B5: the same sentence after the round trip (no \"No shutdown was recorded\")");
+    CHECK(strlen(b->end.waiting) == 255 && strlen(b->end.detail) == 255 && !strcmp(a->end.waiting, b->end.waiting) && !strcmp(a->end.detail, b->end.detail),
+          "a 255-character unit name comes back whole (%zu, %zu)", strlen(b->end.waiting), strlen(b->end.detail));
+    free(a); free(b);
+}
+
 static void t_snap_roundtrip(void)
 {
     bc_snap *a = newsnap(), *b = newsnap();
@@ -1017,12 +1045,18 @@ static void t_update_incomplete_not_stored(void)
     t->end.cls = BE_UNFINISHED; t->end.from_root = 0; t->parts |= BC_PART_END;
     CHECK(bc_update(t, BC_PART_ROOT | BC_PART_USER | BC_PART_END, why, sizeof why) == (BC_PART_ROOT | BC_PART_USER | BC_PART_END), "the real ones later are stored");
     CHECK(bc_snap_for_boot(c, f) == 0 && (f->parts & BC_PART_END) && f->end.cls == BE_UNFINISHED && bc_snap_get(f, "bios.version"), "stored end and root");
-    /* the root's "not known" is final */
+    /* 4.3 final review (B1): the root's "not known" is not final (its journal queries may have timed out at boot: a later
+       reading can still answer), so it is not stored ... */
     bc_snap *u = boot_snap(d, BC_PART_ROOT);
-    u->end.cls = BE_NOT_KNOWN; u->end.from_root = 1; snprintf(u->end.why, sizeof u->end.why, "no previous start-up in the journal");
+    u->end.cls = BE_NOT_KNOWN; u->end.from_root = 1; snprintf(u->end.why, sizeof u->end.why, "journal not readable");
     u->parts |= BC_PART_END;
-    CHECK(bc_update(u, BC_PART_ROOT | BC_PART_END, why, sizeof why) == (BC_PART_ROOT | BC_PART_END), "root's not-known end stored");
-    CHECK(bc_snap_for_boot(d, f) == 0 && f->end.cls == BE_NOT_KNOWN && f->end.from_root == 1 && !strcmp(f->end.why, "no previous start-up in the journal"),
+    CHECK(bc_update(u, BC_PART_ROOT | BC_PART_END, why, sizeof why) == BC_PART_ROOT, "B1: root's not-known end (journal not readable) is not stored");
+    CHECK(bc_snap_for_boot(d, f) == 0 && !(f->parts & BC_PART_END), "B1: ... no ending on disk, so a later reading can answer");
+    /* ... but "the journal keeps only this start-up" is: no later reading will find a start-up before this one */
+    snprintf(u->end.why, sizeof u->end.why, "the journal keeps only this start-up");
+    u->parts |= BC_PART_END;
+    CHECK(bc_update(u, BC_PART_ROOT | BC_PART_END, why, sizeof why) == (BC_PART_ROOT | BC_PART_END), "root's \"the journal keeps only this start-up\" is stored");
+    CHECK(bc_snap_for_boot(d, f) == 0 && f->end.cls == BE_NOT_KNOWN && f->end.from_root == 1 && !strcmp(f->end.why, "the journal keeps only this start-up"),
           "root's end read back");
     /* a part the caller does not want yet (settle not over) */
     bc_snap *v = boot_snap(e, BC_PART_USER);
@@ -1320,6 +1354,119 @@ static void t_end_due_once(void)
     t->parts |= BC_PART_END; t->end.cls = BE_NOT_KNOWN;
     CHECK(bc_end_due(t, &OPTS0) == 0, "not known: never due");
     free(s); free(t);
+}
+
+/* 4.3 final review (X6): an ending read as the user is stored (the login step cannot wait for ever), but srs-root's ending of
+   the same start-up, which has more evidence (the pstore records, the whole journal), replaces it when it comes; srs-root's
+   own is final. Told again only when the class changed to one that notifies; the same class is never told twice */
+static void t_end_root_replaces_live(void)
+{
+    fresh_state("endx6");
+    char a[33], b[33], c[33], d[33], why[200], line[120];
+    id_of(0xf1, a); id_of(0xf2, b); id_of(0xf3, c); id_of(0xf4, d);
+    const bc_opts clean_too = { 1, 0 };
+    bc_snap *f = newsnap();
+    /* a: read as the user "no shutdown" and told; srs-root's data then shows a kernel error (a pstore record) */
+    bc_snap *s = boot_snap(a, BC_PART_USER);
+    s->end.cls = BE_NO_SHUTDOWN; s->end.from_root = 0; s->end.last_us = 5; s->parts |= BC_PART_END;
+    CHECK(bc_update(s, BC_PART_USER | BC_PART_END, why, sizeof why) == (BC_PART_USER | BC_PART_END), "X6: the ending read as the user is stored");
+    CHECK(bc_end_due(s, &OPTS0) == 1, "X6: ... and due");
+    CHECK(bc_mark_notified(s, NULL, 1) == 0 && bc_end_due(s, &OPTS0) == 0, "X6: told once");
+    bc_snap *t = boot_snap(a, BC_PART_ROOT);
+    t->end.cls = BE_PANIC; t->end.from_root = 1; t->end.pstore = 1; t->end.last_us = 5; t->parts |= BC_PART_END;
+    bc_update(t, BC_PART_ROOT | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(a, f) == 0 && (f->parts & BC_PART_END) && f->end.cls == BE_PANIC && f->end.from_root == 1 && f->end.pstore == 1,
+          "X6: srs-root's ending replaced the one read as the user (on disk: %s, from_root %d)", be_class_key(f->end.cls), f->end.from_root);
+    CHECK(t->end.cls == BE_PANIC && t->end.from_root == 1, "X6: ... and the caller's view shows it");
+    CHECK(bc_end_due(f, &OPTS0) == 1, "X6: the class changed to one that notifies and was not told: due again");
+    CHECK(bc_mark_notified(f, NULL, 1) == 0 && bc_end_due(f, &OPTS0) == 0, "X6: told, then not again");
+    snprintf(line, sizeof line, "end %s", a);
+    CHECK(notified_has(line), "X6: notified.txt keeps its \"end <bootid>\" line");
+    snprintf(line, sizeof line, "end.class %s panic", a);
+    CHECK(notified_has(line), "X6: ... and the class told (\"end.class <bootid> panic\")");
+    /* srs-root's ending is final: neither a later reading as the user nor another root reading replaces it */
+    bc_snap *u = boot_snap(a, BC_PART_USER);
+    u->end.cls = BE_UNFINISHED; u->end.from_root = 0; u->parts |= BC_PART_END;
+    bc_update(u, BC_PART_USER | BC_PART_END, why, sizeof why);
+    u->end.cls = BE_GPU_RESET; u->end.from_root = 1; u->parts |= BC_PART_END;
+    bc_update(u, BC_PART_USER | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(a, f) == 0 && f->end.cls == BE_PANIC && f->end.from_root == 1, "X6: srs-root's ending is final (on disk: %s)", be_class_key(f->end.cls));
+    free(s); free(t); free(u);
+    /* b: the same class from srs-root: replaced (its evidence is kept), never told twice */
+    s = boot_snap(b, BC_PART_USER);
+    s->end.cls = BE_NO_SHUTDOWN; s->end.from_root = 0; s->parts |= BC_PART_END;
+    bc_update(s, BC_PART_USER | BC_PART_END, why, sizeof why);
+    bc_mark_notified(s, NULL, 1);
+    t = boot_snap(b, BC_PART_ROOT);
+    t->end.cls = BE_NO_SHUTDOWN; t->end.from_root = 1; t->end.gpu_resets = 2; t->parts |= BC_PART_END;
+    bc_update(t, BC_PART_ROOT | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(b, f) == 0 && f->end.from_root == 1 && f->end.gpu_resets == 2, "X6: the same class from srs-root: stored in its place");
+    CHECK(bc_end_due(f, &OPTS0) == 0, "X6: ... the same class is never told twice");
+    free(s); free(t);
+    /* c: told "no shutdown"; srs-root's files then show a finished shutdown: told only when clean endings are asked for */
+    s = boot_snap(c, BC_PART_USER);
+    s->end.cls = BE_NO_SHUTDOWN; s->end.from_root = 0; s->parts |= BC_PART_END;
+    bc_update(s, BC_PART_USER | BC_PART_END, why, sizeof why);
+    bc_mark_notified(s, NULL, 1);
+    t = boot_snap(c, BC_PART_ROOT);
+    t->end.cls = BE_CLEAN; t->end.certain = 1; t->end.from_root = 1; t->parts |= BC_PART_END;
+    bc_update(t, BC_PART_ROOT | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(c, f) == 0 && f->end.cls == BE_CLEAN, "X6: srs-root says clean: stored");
+    CHECK(bc_end_due(f, &OPTS0) == 0, "X6: ... a clean ending does not notify: not due");
+    CHECK(bc_end_due(f, &clean_too) == 1, "X6: ... due when the user asked to be told about clean endings too");
+    free(s); free(t);
+    /* d: srs-root's "not known" never replaces a class read as the user */
+    s = boot_snap(d, BC_PART_USER);
+    s->end.cls = BE_UNFINISHED; s->end.from_root = 0; s->parts |= BC_PART_END;
+    bc_update(s, BC_PART_USER | BC_PART_END, why, sizeof why);
+    t = boot_snap(d, BC_PART_ROOT);
+    t->end.cls = BE_NOT_KNOWN; t->end.from_root = 1; snprintf(t->end.why, sizeof t->end.why, "the journal keeps only this start-up"); t->parts |= BC_PART_END;
+    bc_update(t, BC_PART_ROOT | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(d, f) == 0 && f->end.cls == BE_UNFINISHED && f->end.from_root == 0, "X6: srs-root's \"not known\" never replaces a class read as the user (on disk: %s)", be_class_key(f->end.cls));
+    /* a notified.txt line without its class (written before this rule): told, whatever the class is now */
+    {
+        char p[800]; snprintf(p, sizeof p, "%s/notified.txt", g_data);
+        snprintf(line, sizeof line, "end %s\n", d);
+        put_file(p, line);
+        t->end.cls = BE_PANIC; t->parts |= BC_PART_END;
+        CHECK(bc_end_due(t, &OPTS0) == 0, "X6: an \"end <bootid>\" line with no class: not told again");
+    }
+    free(s); free(t); free(f);
+}
+
+/* X6 and B1 through bc_read_now (the window's Refresh, the command line): with an ending stored as the user read it, only
+   srs-root's files are asked (never the journal again), and their answer takes its place; once srs-root's is stored it is
+   not read again. A class srs-root could not finish (a query failed at boot) is no answer when the journal is not read */
+static void t_read_now_root_replaces(void)
+{
+    static const char ID[] = "9a8b7c6d5e4f30211203f4e5d6c7b8a9";   /* (the made-up boot ID of the bootend fixtures) */
+    char rc[500], cmd[1400], why[200];
+    fresh_state("readx6");
+    env_amd("proc-amd");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", ID, 1);
+    snprintf(rc, sizeof rc, "%s/readx6-root", scratch()); mkp(rc);
+    snprintf(cmd, sizeof cmd, "cp -r tests/bootend_fixtures/unfinished_frozen_pid1/boot-check tests/bootend_fixtures/unfinished_frozen_pid1/dmesg.txt '%s/'", rc);
+    CHECK(system(cmd) == 0, "X6: the made-up srs-root data copied");
+    bc_snap *s = boot_snap(ID, BC_PART_USER), *now = newsnap(), *f = newsnap();
+    s->end.cls = BE_NO_SHUTDOWN; s->end.from_root = 0; s->parts |= BC_PART_END;
+    bc_update(s, BC_PART_USER | BC_PART_END, why, sizeof why);
+    CHECK(bc_read_now(now, ID, rc, 0, 1) == 0 && (now->parts & BC_PART_END) && now->end.from_root == 1 && now->end.cls == BE_UNFINISHED,
+          "X6: bc_read_now, an ending stored as the user read it: srs-root's files are read (parts %d, %s, from_root %d)",
+          now->parts, be_class_key(now->end.cls), now->end.from_root);
+    bc_update(now, BC_PART_ROOT | BC_PART_USER | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(ID, f) == 0 && f->end.cls == BE_UNFINISHED && f->end.from_root == 1, "X6: ... and stored in its place (%s)", be_class_key(f->end.cls));
+    CHECK(now->end.cls == BE_UNFINISHED && now->end.from_root == 1, "X6: ... and shown");
+    CHECK(bc_read_now(now, ID, rc, 0, 1) == 0 && !(now->parts & BC_PART_END), "X6: srs-root's ending is stored: not read again");
+    /* B1: prev-kernel.json failed at boot: the class is not final; with no journal reading here it is "not known", not stored */
+    fresh_state("readb1");
+    snprintf(cmd, sizeof cmd, "sed -i 's/^prev-kernel.json ok$/prev-kernel.json failed 124/' '%s/boot-check/status.txt' && grep -qx 'prev-kernel.json failed 124' '%s/boot-check/status.txt'", rc, rc);
+    CHECK(system(cmd) == 0, "B1: status.txt says prev-kernel.json failed");
+    CHECK(bc_read_now(now, ID, rc, 0, 1) == 0 && (now->parts & BC_PART_END) && now->end.cls == BE_NOT_KNOWN && now->end.why[0],
+          "B1: bc_read_now without the journal: srs-root's unfinished class is \"not known\" (%s: %s)", be_class_key(now->end.cls), now->end.why);
+    bc_update(now, BC_PART_ROOT | BC_PART_USER | BC_PART_END, why, sizeof why);
+    CHECK(bc_snap_for_boot(ID, f) == 0 && !(f->parts & BC_PART_END), "B1: ... and not stored");
+    setenv("SRS_TEST_BOOTCHECK_BOOT_ID", FIX_BOOT_ID, 1);
+    free(s); free(now); free(f);
 }
 
 static double mono2(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -1915,6 +2062,7 @@ int main(void)
     t_short_prefix();
     t_short_other();
     t_snap_roundtrip();
+    t_snap_end_roundtrip();
     t_snap_read_rejects();
     t_cmp_eclk_tolerance();
     t_cmp_unreadable_never_changes();
@@ -1970,6 +2118,8 @@ int main(void)
     t_history_order_by_seq();
     t_history_cap();
     t_end_due_once();
+    t_end_root_replaces_live();
+    t_read_now_root_replaces();
     t_locks_separate();
     t_setting_changes();
     t_opts();

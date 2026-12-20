@@ -189,7 +189,7 @@ static int ends_with(const char *s, const char *tail)
 void rh_marker(rh_report *r, const char *json)
 {
     /* (unit: room for a long escaped mount unit name, so its ".mount" end is still read) */
-    char id[64] = "", mid[64] = "", unit[512] = "", msg[200] = "", ts[32] = "", jtype[32] = "", uresult[32] = "";
+    char id[64] = "", mid[64] = "", unit[512] = "", msg[200] = "", ts[32] = "", jtype[32] = "", uresult[32] = "", jresult[32] = "";
     const char *v;
     rh_boot *b;
     long long t;
@@ -202,6 +202,7 @@ void rh_marker(rh_report *r, const char *json)
     if ((v = tj_key(json, "__REALTIME_TIMESTAMP"))) tj_text(v, ts, sizeof ts);
     if ((v = tj_key(json, "JOB_TYPE"))) tj_text(v, jtype, sizeof jtype);
     if ((v = tj_key(json, "UNIT_RESULT"))) tj_text(v, uresult, sizeof uresult);
+    if ((v = tj_key(json, "JOB_RESULT"))) tj_text(v, jresult, sizeof jresult);
     if (!(b = find_boot(r, id))) return;
     t = strtoll(ts, NULL, 10);   /* (saturates on an absurd value instead of overflowing) */
     if (!strcmp(mid, ID_JOURNAL_STOP)) { if (t > b->jstop_us) b->jstop_us = t; return; }
@@ -210,7 +211,12 @@ void rh_marker(rh_report *r, const char *json)
        shutdown line (a USB stick unmounted during the session, a service that timed out at start: no shutdown). The fields
        are checked here, not only in the query: srs-root's dump (Task 12) comes unfiltered */
     if (!strcmp(mid, ID_UNIT_STOPPED)) {   /* an unmount or swapoff stop job, whatever its JOB_RESULT ("Failed unmounting" too) */
-        if (!strcmp(jtype, "stop") && (ends_with(unit, ".mount") || ends_with(unit, ".swap")) && t > b->done_us) b->done_us = t;
+        if (!strcmp(jtype, "stop") && (ends_with(unit, ".mount") || ends_with(unit, ".swap"))) {
+            if (t > b->done_us) b->done_us = t;
+            /* 4.3 final review (B2): only a job that succeeded proves that this PC stores a good shutdown's lines (a PC that
+               logs at notice level stores "Failed unmounting /home." and never "Unmounted /home.") */
+            if (!strcmp(jresult, "done") && t > b->proof_us) b->proof_us = t;
+        }
         return;
     }
     if (!strcmp(mid, ID_UNIT_RESULT)) {   /* a unit that failed because it timed out (a stop job that hung) */
@@ -218,13 +224,15 @@ void rh_marker(rh_report *r, const char *json)
            does not hold the shutdown up (the author's PC: a libpod scope after the unmounts, then a clean restart) */
         if (!strcmp(uresult, "timeout") && unit[0] && t > 0 && t >= b->hang_us) {
             b->hang_us = t;
-            snprintf(b->hang_unit, sizeof b->hang_unit, "%s", unit);
+            /* (4.3 final review: whole or not at all - a name cut in the middle can leave half a UUID, which no redaction knows) */
+            snprintf(b->hang_unit, sizeof b->hang_unit, "%s", strlen(unit) < sizeof b->hang_unit ? unit : RH_UNIT_TOO_LONG);
         }
         return;
     }
     if (!strcmp(mid, ID_LOGIND_SHUTDOWN)) kind = kind_of_message(msg);
     else if (!strcmp(mid, ID_UNIT_STARTED)) {
         if (done_target(unit) && t > b->done_us) b->done_us = t;   /* (also the shutdown line when it names a kind: see below) */
+        if (done_target(unit) && t > b->proof_us) b->proof_us = t;
         kind = kind_of_unit(unit);
     }
     if (!kind) return;
@@ -370,6 +378,13 @@ static long long completion_us(const rh_boot *b)
     return d;
 }
 
+int rh_habit_proof(const rh_boot *b)
+{
+    if (!b || !b->shut_kind) return 0;
+    if (b->proof_us > 0 && b->proof_us >= b->shut_us) return 1;
+    return journal_stop_ends(b) && b->jstop_us >= b->shut_us;
+}
+
 void rh_classify(rh_report *r)
 {
     int i, j;
@@ -386,13 +401,15 @@ void rh_classify(rh_report *r)
         b->certain = 0;
         if (b->index == 0) b->end = RH_RUNNING;
         else if (!r->markers_read) b->end = RH_UNKNOWN;
-        else if (b->shut_kind && b->last_us > 0 && b->shut_us > 0 && b->last_us - b->shut_us > (long long)RH_BEGAN_SECS * 1000000LL) b->end = RH_BEGAN;
         /* (4.3) a shutdown line: certain only when it finished - a completion at or after the last stop-job timeout (the
-           author's 12-19 power off: a timeout, then /home's unmount). Without one, this PC's habit decides: if its earlier
-           shutdowns logged completion lines, it did not finish (a timeout named the unit; with none PID 1 froze and wrote
-           nothing more); if they never did (notice level: a timeout is logged, a good unmount is not), it is clean, less
-           certain, and a timeout is kept to show */
+           author's 12-19 power off: a timeout, then /home's unmount). Tested before "began" (4.3 final review, B13): a
+           shutdown that took longer than RH_BEGAN_SECS and then finished is a finished shutdown, as Boot Check says.
+           Without one, this PC's habit decides: if its earlier shutdowns logged lines that prove a good shutdown is logged
+           here, it did not finish (a timeout named the unit; with none PID 1 froze and wrote nothing more); if they never
+           did (notice level: a timeout is logged, a good unmount is not), it is clean, less certain, and a timeout is kept
+           to show */
         else if (b->shut_kind && b->done_us > 0 && b->done_us >= b->hang_us) { b->end = b->shut_kind; b->certain = 1; }
+        else if (b->shut_kind && b->last_us > 0 && b->shut_us > 0 && b->last_us - b->shut_us > (long long)RH_BEGAN_SECS * 1000000LL) b->end = RH_BEGAN;
         else if (b->shut_kind && r->habit_completion) b->end = RH_UNFINISHED;
         else if (b->shut_kind) b->end = b->shut_kind;
         else if (b->journal_stopped) { b->end = RH_CLEAN; b->certain = 1; }
@@ -578,7 +595,15 @@ int rh_journal_lines(const char *const *argv, char *out, size_t n)
     jlbuf j = { out, n, 0, 0, 0 };
     if (!argv || !argv[0] || !out || !n) return -1;
     out[0] = 0;
-    if (run_journal(argv, jl_line, &j, RH_JOURNAL_SECS, why, sizeof why) != 1) { out[0] = 0; return -1; }
+    if (run_journal(argv, jl_line, &j, RH_JOURNAL_SECS, why, sizeof why) != 1) {
+        /* 4.3 final review (B8): a query with no -n asks for the OLDEST lines (this start-up's kernel lines, where the reset
+           reason is): when it was stopped by the size or time limit, the first lines that fitted are still those lines, so
+           they are kept. A query with -n asks for the newest, and the boot list ends with the newest start-ups: a run cut
+           short is missing just them, and stays a failure */
+        int bounded = 0;
+        for (int i = 1; argv[i]; i++) bounded |= !strcmp(argv[i], "-n") || !strcmp(argv[i], "--list-boots");
+        if (bounded || !j.lines) { out[0] = 0; return -1; }
+    }
     return j.lines;
 }
 
@@ -671,12 +696,12 @@ void rh_collect(rh_report *r, int nboots)
                completion line? Then a request with nothing after it is a shutdown that did not finish */
             for (i = 0; i < r->nboot; i++) {
                 const rh_boot *b = &r->boot[i];
-                if (b->index <= -2 && b->index >= -6 && b->shut_kind && completion_us(b) > 0) r->habit_completion = 1;
+                if (b->index <= -2 && b->index >= -6 && rh_habit_proof(b)) r->habit_completion = 1;   /* (B2: never a failed unmount) */
             }
             if (why[0]) {
                 char b[300];
                 snprintf(b, sizeof b, "The shutdown lines may be incomplete (%s), so a start-up may show \"Ended abruptly\" "
-                         "though it was shut down cleanly.", why);
+                         "or \"did not finish\" though it was shut down cleanly.", why);
                 note(r, b);
             }
         } else {
@@ -822,7 +847,7 @@ void rh_render(srs_out *o, const rh_report *r)
     so_row(o, 6, head, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = 0; i < r->nboot; i++) {
         const rh_boot *x = &r->boot[i], *nx = i > 0 ? &r->boot[i - 1] : NULL;   /* the start-up after this one logged its reset reason */
-        char st[32], en[32], rs[40], mc[80], ps[40], how[200];
+        char st[32], en[32], rs[40], mc[80], ps[40], how[120 + sizeof x->hang_unit];   /* (room for a whole unit name) */
         const char *cells[6];
         int rcol = C_GRAY;
         when(x->first_us, st, sizeof st);

@@ -9238,7 +9238,8 @@ static int bcl_late(const char *cache, const char *id, const char *root_cache)
         if (!(s->parts & BC_PART_ROOT)) continue;
         {
             bc_snap *st = calloc(1, sizeof *st);
-            if (st && (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_END)) && be_from_root(root_cache, e) == 0) {
+            /* (4.3 final review, X6: also when the ending stored is the one read as the user - srs-root's takes its place) */
+            if (st && (bc_snap_for_boot(id, st) || !(st->parts & BC_PART_END) || !st->end.from_root) && be_from_root(root_cache, e) == 0) {
                 s->end = *e;
                 s->parts |= BC_PART_END;
             }

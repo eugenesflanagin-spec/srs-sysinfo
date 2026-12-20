@@ -361,14 +361,49 @@ static void t_rh_completion_lines(rh_report *r)
     marker2(r, B2, UNITSTOP, longunit, "stop", NULL, "Unmounted /aaa.", END(1) - 10);
     rh_classify(r);
     CHECK(by_id(r, B2)->end == RH_POWEROFF && by_id(r, B2)->certain == 1, "completion: a 156-character mount unit name still ends in .mount");
-    /* a long hang unit name: cut to fit, never past hang_unit */
+    /* 4.3 final review (the unit buffers): a hang unit name is kept whole (a unit name is 255 characters at most), so the UUID
+       in an escaped one is never left as a fragment the redaction cannot know; a longer text is no unit name and is not shown */
     three(r, 1);
     marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
     memset(longunit, 'b', 150); snprintf(longunit + 150, sizeof longunit - 150, ".service");
     marker2(r, B2, UNITRESULT, longunit, NULL, "timeout", "Failed with result 'timeout'.", END(1) - 10);
     rh_classify(r);
     b = by_id(r, B2);
-    CHECK(b->end == RH_UNFINISHED && strlen(b->hang_unit) == sizeof b->hang_unit - 1, "a 158-character hang unit: kept, cut to %zu (got %zu)", sizeof b->hang_unit - 1, strlen(b->hang_unit));
+    CHECK(b->end == RH_UNFINISHED && !strcmp(b->hang_unit, longunit), "a 158-character hang unit: kept whole (got %zu characters)", strlen(b->hang_unit));
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+    marker2(r, B2, UNITRESULT, "systemd-hibernate-resume@dev-disk-by\\\\x2duuid-1a2b3c4d\\\\x2d5e6f\\\\x2d4a1b\\\\x2d8c9d\\\\x2d0123456789ab.service", NULL, "timeout",
+            "Failed with result 'timeout'.", END(1) - 10);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_UNFINISHED && !strcmp(b->hang_unit, "systemd-hibernate-resume@dev-disk-by\\x2duuid-1a2b3c4d\\x2d5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab.service"),
+          "an escaped unit name with a UUID (100 characters): whole (got '%s')", b->hang_unit);
+    {
+        char *pg = page(r);
+        CHECK(row_has(pg, "(waiting for systemd-hibernate-resume@dev-disk-by\\x2duuid-1a2b3c4d\\x2d5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab.service)"),
+              "  ... and whole in its row on the page");
+        free(pg);
+        three(r, 0);
+        marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+        marker2(r, B2, UNITRESULT, "systemd-hibernate-resume@dev-disk-by\\\\x2duuid-1a2b3c4d\\\\x2d5e6f\\\\x2d4a1b\\\\x2d8c9d\\\\x2d0123456789ab.service", NULL, "timeout",
+                "Failed with result 'timeout'.", END(1) - 10);
+        rh_classify(r);
+        pg = page(r);
+        CHECK(row_has(pg, "a stop job timed out: systemd-hibernate-resume@dev-disk-by\\x2duuid-1a2b3c4d\\x2d5e6f\\x2d4a1b\\x2d8c9d\\x2d0123456789ab.service)"),
+              "  ... habit 0: whole in the 'a stop job timed out' form too");
+        free(pg);
+    }
+    {
+        char huge[400];
+        three(r, 1);
+        marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 20);
+        memset(huge, 'c', 300); snprintf(huge + 300, sizeof huge - 300, ".service");
+        marker2(r, B2, UNITRESULT, huge, NULL, "timeout", "Failed with result 'timeout'.", END(1) - 10);
+        rh_classify(r);
+        b = by_id(r, B2);
+        CHECK(b->end == RH_UNFINISHED && b->hang_us == US(END(1) - 10) && !strstr(b->hang_unit, "ccc") && b->hang_unit[0] == '(',
+              "a 308-character 'unit' (no unit name is that long): the timeout counts, no part of the text is kept (got '%s')", b->hang_unit);
+    }
     /* "Reached target reboot.target" is the shutdown line and the completion at once */
     three(r, 1);
     marker2(r, B2, UNITSTART, "reboot.target", NULL, NULL, "Reached target System Reboot.", END(1) - 2);
@@ -380,6 +415,21 @@ static void t_rh_completion_lines(rh_report *r)
     marker2(r, B2, UNITRESULT, "slow.service", NULL, "timeout", "slow.service: Failed with result 'timeout'.", END(1) - 1100);
     rh_classify(r);
     CHECK(by_id(r, B2)->end == RH_BEGAN, "a request 20 minutes before the log ends: still 'began' (got %d)", by_id(r, B2)->end);
+    /* 4.3 final review (B13): ... but a long shutdown that then finished (several stop jobs at 90 s each, then the unmounts) is a
+       finished shutdown, as Boot Check says for the same start-up */
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 1200);
+    marker2(r, B2, UNITRESULT, "slow.service", NULL, "timeout", "slow.service: Failed with result 'timeout'.", END(1) - 1100);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 2);
+    rh_classify(r);
+    b = by_id(r, B2);
+    CHECK(b->end == RH_POWEROFF && b->certain == 1, "B13: a 20-minute shutdown that finished (an unmount after the last timeout): clean power off, certain (got %d, %d)", b->end, b->certain);
+    three(r, 1);
+    marker(r, B2, LOGIND, NULL, "System is powering down.", END(1) - 1200);
+    marker2(r, B2, UNITSTOP, "home.mount", "stop", NULL, "Unmounted /home.", END(1) - 1150);
+    marker2(r, B2, UNITRESULT, "slow.service", NULL, "timeout", "slow.service: Failed with result 'timeout'.", END(1) - 1100);
+    rh_classify(r);
+    CHECK(by_id(r, B2)->end == RH_BEGAN, "B13: ... the completion before the last timeout does not finish it: still 'began' (got %d)", by_id(r, B2)->end);
     /* no shutdown line at all, a timeout and an unmount: still abrupt (only a shutdown line starts a shutdown) */
     three(r, 1);
     marker2(r, B2, UNITRESULT, "x.service", NULL, "timeout", "x.service: Failed with result 'timeout'.", END(1) - 10);
@@ -410,6 +460,22 @@ static void t_rh_journal_lines(void)
     k = rh_journal_lines(argv, out, sizeof out);
     CHECK(k == 3 && !strcmp(out, "one -b -1 -o cat\ntwo\nthree\n"), "rh_journal_lines: the lines that fit, whole, with the fixed argv (got %d '%s')", k, out);
     CHECK(rh_journal_lines(argv, NULL, 10) == -1 && rh_journal_lines(argv, out, 0) == -1, "rh_journal_lines: no buffer: -1");
+    /* 4.3 final review (B8): more than run_journal's 64 MB. A query without -n (this start-up's kernel lines: the oldest are the
+       ones wanted) keeps the first lines that fit; a query with -n (the newest lines of an earlier start-up) is missing its
+       end and stays a failure */
+    if ((f = fopen(path, "w"))) {
+        const char *first[] = { "journalctl", "-b", "0", "-k", "-o", "cat", NULL };
+        const char *newest[] = { "journalctl", "-b", "-1", "-k", "-o", "json", "-n", "20000", NULL };
+        char big[200];
+        fprintf(f, "#!/bin/sh\nprintf 'x86/amd: Previous system reset reason [0x08000800]: made-up\\n'\nyes 'made-up-firewall: a chatty kernel line, repeated' | head -c 70000000\n");
+        fclose(f);
+        chmod(path, 0700);
+        k = rh_journal_lines(first, big, sizeof big);
+        CHECK(k >= 1 && !strncmp(big, "x86/amd: Previous system reset reason [0x08000800]: made-up\n", 60),
+              "B8: past 64 MB without -n: the first lines that fit are kept (got %d '%.70s')", k, k > 0 ? big : "");
+        k = rh_journal_lines(newest, big, sizeof big);
+        CHECK(k == -1 && big[0] == 0, "B8: past 64 MB with -n (the newest lines were wanted): still -1, nothing kept (got %d)", k);
+    }
     unsetenv("SRS_TEST_RESETS_JOURNALCTL");
     unsetenv("SRS_TESTING");
     unlink(path);

@@ -9,9 +9,10 @@
  *   be_from_live  the same queries through rh_journal_lines as the user (a fixed argument list, a small fixed environment, a
  *                 time limit per run), each bounded with -n so the newest lines are the ones read (this start-up's kernel
  *                 lines: no -n, the first that fit, where the reset reason is), this PC's habit from its start-ups -2 .. -6 by Reset
- *                 history's own rule (rh_marker + rh_classify: a completion line at or after the shutdown line), and the
- *                 firmware's pstore folder listed (names and dates; usually only root may list it);
- *   be_sentence   one plain sentence in local time ("%H:%M" today, "%a %H:%M" another day).
+ *                 history's own rule (rh_marker + rh_habit_proof: a line at or after the shutdown line that proves a good
+ *                 shutdown is logged here), and the two pstore folders listed (names and dates; the firmware's own usually
+ *                 only root may list);
+ *   be_sentence   one plain sentence in local time ("08:37" today, "Sat 08:37" another day; the weekday always in English).
  * Thread use: be_from_root / be_from_live may run in a worker thread. The one shared state they touch is explain's built-in
  * list (ex_builtin, a lazy unlocked load): bootend loads it once through pthread_once, so two bootend callers never race;
  * a first use from explain's own page at the same moment is not covered here (see ex_builtin).
@@ -40,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -127,11 +129,17 @@ static int status_of(const char *status, const char *file)
     return c.st;
 }
 
-/* habit.txt: "boot <index> completion <0|1> request <0|1>"; 1 = an earlier shutdown logged a completion line */
+/* habit.txt: "boot <index> completion <0|1> request <0|1>"; completion = an earlier shutdown logged a line that proves this PC
+   logs a good shutdown; listed / requested = how many start-ups it has, and how many of them have a shutdown line (B14) */
+typedef struct { int completion, listed, requested; } habit_ctx;
 static void habit_line(void *ctx, const char *line)
 {
+    habit_ctx *h = ctx;
     int idx, comp, req;
-    if (sscanf(line, "boot %d completion %d request %d", &idx, &comp, &req) == 3 && comp == 1 && req == 1) *(int *)ctx = 1;
+    if (sscanf(line, "boot %d completion %d request %d", &idx, &comp, &req) != 3) return;
+    h->listed++;
+    if (req == 1) h->requested++;
+    if (comp == 1 && req == 1) h->completion = 1;
 }
 
 /* the previous start-up being read: its report, the newest time seen in its files, its kernel messages */
@@ -179,13 +187,15 @@ static void kjoin_line(void *ctx, const char *line)
     c->k[c->kused] = 0;
 }
 
-/* pstore.txt: "name size mtime" per file in /sys/fs/pstore (the firmware's own store: dated when it was written) */
+/* pstore.txt: "name size mtime" per file in /sys/fs/pstore (the firmware's own store: dated when it was written), and
+   "name size mtime var" per file under /var/lib/systemd/pstore (4.3 final review, B3: where systemd-pstore.service runs, the
+   records were moved there before srs-root looked; those are dated when they were saved, at the next start-up) */
 static void pstore_line(void *ctx, const char *line)
 {
     prev_ctx *c = ctx;
-    char name[160];
+    char name[160], word[8] = "";
     long long size, t;
-    if (sscanf(line, "%159s %lld %lld", name, &size, &t) == 3 && t > 0) rh_pstore_add(c->rep, name, t, size, 0);
+    if (sscanf(line, "%159s %lld %lld %7s", name, &size, &t, word) >= 3 && t > 0) rh_pstore_add(c->rep, name, t, size, !strcmp(word, "var"));
 }
 
 /* ---- the kernel lines near the end ---- */
@@ -198,15 +208,18 @@ static int gpu_line(const char *m)
     return strstr(m, "GPU reset begin") || strstr(m, "MODE1 reset");
 }
 
+/* a kernel error line: a panic, an Oops or a "BUG:" report. "BUG:" counts only at the start of the message or after ": "
+   ("watchdog: BUG: soft lockup" too), never inside a word ("DEBUG:") or a sentence (4.3 final review, B4) */
 static int panic_line(const char *m)
 {
     if (strstr(m, "Kernel panic")) return 1;
-    if (strstr(m, "BUG:")) return 1;   /* (the plan's list: "watchdog: BUG: soft lockup" too) */
+    for (const char *p = m; (p = strstr(p, "BUG:")); p += 4)
+        if (p == m || (p - m >= 2 && p[-1] == ' ' && p[-2] == ':')) return 1;
     return !strncmp(m, "Oops", 4) || strstr(m, "Oops:") != NULL;
 }
 
 /* the kernel's hard-lockup watchdog firing (not "watchdog did not stop!" at a shutdown, not "NMI watchdog: Enabled"; a soft
-   lockup's line says "BUG:", a panic line in the plan's list, which comes first) */
+   lockup's line says "BUG:", a kernel error line, which comes first) */
 static const char *watchdog_line(const char *m)
 {
     return strstr(m, "hard LOCKUP") ? "the kernel's hard-lockup watchdog" : NULL;
@@ -293,17 +306,26 @@ static void ras_line(void *ctx, const char *line)
     snprintf(s->msg, sizeof s->msg, "%s", msg);
 }
 
-/* logind's "<what> requested from client PID N ('comm') ...": comm, 1-15 printable ASCII characters, else "" */
+/* logind's "<what> requested from client PID N ('comm') ...": comm, 1-15 printable ASCII characters, else "". logind writes
+   this one line shape for every action (its format string is "%s requested from client PID ..."), a suspend or hibernate
+   too: only a line that starts with a shutdown's own word names who ended the start-up (4.3 final review, B9; "soft-reboot"
+   is not one: it does not end the start-up) */
 static void client_line(void *ctx, const char *line)
 {
+    static const char *const act[] = { "poweroff", "power-off", "reboot", "halt", "kexec" };
+    static const char mid[] = " requested from client PID ";
     char *out = ctx, msg[EX_MAXLINE + 1], unit[64];
-    const char *p, *q;
+    const char *p = NULL, *q;
     long long t;
     int prio;
     size_t n, i;
-    if (!j_line(line, msg, sizeof msg, &t, &prio, unit, sizeof unit) || !(p = strstr(msg, "requested from client PID "))) return;
+    if (!j_line(line, msg, sizeof msg, &t, &prio, unit, sizeof unit)) return;
+    for (i = 0; i < sizeof act / sizeof *act && !p; i++) {
+        size_t l = strlen(act[i]);
+        if (!strncasecmp(msg, act[i], l) && !strncmp(msg + l, mid, sizeof mid - 1)) p = msg + l + sizeof mid - 1;
+    }
+    if (!p) return;
     out[0] = 0;   /* the newest such line decides, named or not */
-    p += strlen("requested from client PID ");
     if (!isdigit((unsigned char)*p)) return;
     while (isdigit((unsigned char)*p)) p++;
     if (strncmp(p, " ('", 3)) return;
@@ -411,8 +433,9 @@ int be_classify(const be_input *in, be_result *r)
     prev_ctx pc;
     kscan ks;
     rscan rs;
-    long long b_first = 0, next_first = 0;
-    int st, req, hw_mce = 0;
+    long long b_first = 0, next_first = 0, ps_t = 0;
+    habit_ctx hc = { 0, 0, 0 };
+    int st, req, hw_mce = 0, ps_near = 0;
     char mce_detail[sizeof r->detail] = "";
     unsigned fch;
     if (!r) return -1;
@@ -424,13 +447,14 @@ int be_classify(const be_input *in, be_result *r)
     if (st == -2 || !in->list) return not_known(r, "boot data not collected");
     if (!(rep = calloc(1, sizeof *rep))) return not_known(r, "boot data not collected");
     if (rh_parse_boots(rep, in->list, RH_MAX_BOOTS) < 0) { free(rep); return not_known(r, "journal not readable"); }
-    if (!boot_at(rep, -1)) { free(rep); return not_known(r, "the journal keeps only this start-up"); }
+    if (!boot_at(rep, -1)) { free(rep); return not_known(r, BE_WHY_ONLY_THIS); }
     if ((st = status_of(in->status, "prev-markers.json")) == -1) { free(rep); return not_known(r, "journal not readable"); }
     if (st == -2 || !in->markers) { free(rep); return not_known(r, "boot data not collected"); }
 
     /* the previous start-up as Reset history reads it: rh_classify once, after every line is in */
     rep->ok = 1; rep->wanted = rep->nboot; rep->markers_read = 1;
-    each_line(in->habit, habit_line, &rep->habit_completion);
+    each_line(in->habit, habit_line, &hc);
+    rep->habit_completion = hc.completion;
     memset(&pc, 0, sizeof pc);
     pc.rep = rep;
     each_line(in->markers, marker_line, &pc);
@@ -454,6 +478,17 @@ int be_classify(const be_input *in, be_result *r)
     r->mce_corr = b->mce_corr;
     r->mce_other = b->mce_other;
     r->pstore = b->pstore;
+    /* 4.3 final review (B3): a pstore record decides only when it is of the end of that start-up: written from BE_NEAR_END_S
+       before its last journal line up to the next start-up's first line (the journal's last lines can be minutes older than
+       the crash), or, a record systemd-pstore saved (var), saved in this start-up's first BE_NEAR_END_S seconds. An Oops
+       from hours earlier, after which the PC ran on, stays on the page (r->pstore) and decides nothing */
+    for (int i = 0; i < rep->npstore; i++) {
+        long long t = rep->ps[i].t * US, from = b->last_us > 0 ? b->last_us - (long long)BE_NEAR_END_S * US : b_first;
+        if (!rep->ps[i].t) continue;
+        if (from < b_first) from = b_first;
+        if (t >= from && (!next_first || t < next_first)) { ps_near = 1; if (t > ps_t) ps_t = t; }
+        else if (rep->ps[i].var && next_first && t >= next_first && t - next_first <= (long long)BE_NEAR_END_S * US) ps_near = 1;
+    }
 
     /* this start-up's kernel: the chipset's reset reason about the previous start-up */
     if (in->cur_kernel && (cur = calloc(1, sizeof *cur))) {
@@ -485,9 +520,9 @@ int be_classify(const be_input *in, be_result *r)
     fill_tail(r, in->tail);
 
     /* the shutdown as rh_classify judged it (a log that ran on after its shutdown line, RH_BEGAN, by the same rules). A
-       "Journal stopped" with no shutdown line counts as an end only when the data has "Journal started" lines too: srs-root's
-       markers query (Task 3) does not ask for them, and without them the initrd's stop, a few seconds into a start-up that
-       crashed within RH_BEGAN_SECS, looks like the last one */
+       "Journal stopped" with no shutdown line counts as an end only when the data has "Journal started" lines too (srs-root's
+       markers query and the one here both ask for them; data from elsewhere may not): without them the initrd's stop, a few
+       seconds into a start-up that crashed within RH_BEGAN_SECS, looks like the last one */
     if (clean_kind(b->end) && !b->shut_kind && b->jstart_us <= 0) req = REQ_NONE;
     else if (clean_kind(b->end)) req = b->certain ? REQ_DONE : REQ_LESS;
     else if (b->end == RH_UNFINISHED) req = REQ_UNFINISHED;
@@ -499,16 +534,14 @@ int be_classify(const be_input *in, be_result *r)
         r->cls = BE_CLEAN; r->certain = 1;
         r->kind = b->shut_kind ? b->shut_kind : RH_CLEAN;
         r->event_us = b->done_us;
-    } else if (b->pstore > 0 || ks.panic_near) {
+    } else if (ps_near || ks.panic_near) {
         r->cls = BE_PANIC;
+        r->kind = b->shut_kind;   /* (B5: 0 = no shutdown line, which the sentence then says) */
         if (ks.panic_near) { r->event_us = ks.panic_t; snprintf(r->detail, sizeof r->detail, "%s", ks.panic_msg); }
-        else
-            for (int i = 0; i < rep->npstore; i++) {   /* the newest record of that start-up */
-                long long t = rep->ps[i].t * US;
-                if (!rep->ps[i].var && rep->ps[i].t && t >= b_first && (!next_first || t < next_first) && t > r->event_us) r->event_us = t;
-            }
+        else r->event_us = ps_t;   /* the newest record written at that start-up's end (0: only saved copies, dated later) */
     } else if (hw_mce || rs.hit || (fch & FCH_HWERR)) {
         r->cls = BE_HWERR;
+        r->kind = b->shut_kind;
         if (hw_mce) { r->event_us = ks.mce_t; snprintf(r->detail, sizeof r->detail, "%s", mce_detail); }
         else if (rs.hit) { r->event_us = rs.t; snprintf(r->detail, sizeof r->detail, "%s", rs.msg); }
         else snprintf(r->detail, sizeof r->detail, "%s", r->fch_text);
@@ -519,10 +552,12 @@ int be_classify(const be_input *in, be_result *r)
         r->event_us = b->shut_us;   /* (Task 13: the sentence says when the shutdown started) */
     } else if (ks.gpu_near) {
         r->cls = BE_GPU_RESET;
+        r->kind = b->shut_kind;
         snprintf(r->detail, sizeof r->detail, "%s", ks.card);
         r->event_us = ks.gpu_t;
     } else if (ks.wd || (fch & FCH_WATCHDOG)) {
         r->cls = BE_WATCHDOG;
+        r->kind = b->shut_kind;
         snprintf(r->detail, sizeof r->detail, "%s", ks.wd ? ks.wd : "the chipset's hardware watchdog timer");
         r->event_us = ks.wd ? ks.wd_t : 0;
     } else if (req == REQ_UNFINISHED) {
@@ -536,7 +571,12 @@ int be_classify(const be_input *in, be_result *r)
         r->kind = b->shut_kind;
         snprintf(r->detail, sizeof r->detail, "%s", b->hang_unit);
         r->event_us = b->shut_us;
-    } else r->cls = BE_NO_SHUTDOWN;
+    } else {
+        r->cls = BE_NO_SHUTDOWN;
+        /* 4.3 final review (B14): a journal that stores no shutdown line at all (MaxLevelStore=warning) reads like this at
+           every start-up: when none of BE_QUIET_MIN or more earlier start-ups has one either, say so and do not notify */
+        if (hc.listed >= BE_QUIET_MIN && !hc.requested) r->quiet_boots = hc.listed;
+    }
     free(rep);
     return 0;
 }
@@ -544,6 +584,7 @@ int be_classify(const be_input *in, be_result *r)
 int be_notifies(const be_result *r, int notify_clean)
 {
     if (!r) return 0;
+    if (r->cls == BE_NO_SHUTDOWN && r->quiet_boots >= BE_QUIET_MIN) return 0;   /* (B14: this journal may record no shutdown at all) */
     if (r->cls >= BE_UNFINISHED && r->cls <= BE_NO_SHUTDOWN) return 1;
     return r->cls == BE_CLEAN ? notify_clean != 0 : 0;
 }
@@ -687,15 +728,26 @@ int be_from_root(const char *root_cache, be_result *r)
     in.pstore = pstore; in.habit = habit; in.cur_kernel = dmesg; in.status = status;
     rc = be_classify(&in, r);
     r->from_root = 1;
+    /* 4.3 final review (B1): srs-root runs at boot at the lowest CPU and I/O priority with a time limit per query and for
+       the whole step; on a slow disk a query fails (124) or is skipped. Its "not known" is then not the last word, and
+       neither is a class decided without the previous start-up's kernel lines (no GPU reset, machine check or panic line
+       could be seen): -1, the class and why kept, and the caller reads the journal as the user. Only "the journal keeps only
+       this start-up" is final: no later reading finds an earlier start-up */
+    if (!rc) {
+        if (r->cls == BE_NOT_KNOWN) rc = strcmp(r->why, BE_WHY_ONLY_THIS) ? -1 : 0;
+        else if (status_of(status, "prev-kernel.json") < 0) rc = -1;
+    }
     free(list); free(markers); free(kernel); free(tail); free(logind); free(ras); free(pstore); free(habit); free(status); free(dmesg);
     return rc;
 }
 
 /* ---- be_from_live: the journal read as the user ---- */
 
+/* (the six IDs of srs-root's markers query, "Journal started" f77379a8... too: 4.3 final review, B6 - without it a start-up that
+   ended with the final "Journal stopped" alone read "no shutdown" here and "clean" from srs-root's files) */
 #define ID_LIST "MESSAGE_ID=98268866d1d54a499c4e98921d93bc40", "+", "MESSAGE_ID=39f53479d3a045ac8e11786248231fbf", "+", \
                 "MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b", "+", "MESSAGE_ID=9d1aaa27d60140bd96365438aad20286", "+", \
-                "MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c"
+                "MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c", "+", "MESSAGE_ID=f77379a8490b408bbe5f6940505a777b"
 #define MARKER_FIELDS "--output-fields=MESSAGE,MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT,UNIT_RESULT,SYSLOG_IDENTIFIER,_SOURCE_REALTIME_TIMESTAMP"
 #define JQ_LINE_MAX MIB   /* run_journal leaves out a line longer than this */
 #define LIVE_N_MARKERS 2000
@@ -734,40 +786,56 @@ static char *jq(const char *const *argv, char *nbuf, size_t nsz, int want, size_
     return out;
 }
 
-/* the firmware's own pstore folder (/sys/fs/pstore; test mode: SRS_TEST_RESETS_PSTORE/sys only), as pstore.txt has it:
-   "name size mtime" per file; names and dates only, never the contents. NULL = not listed (usually: only root may) */
+/* one pstore folder's files as pstore.txt has them: "name size mtime" (var: "name size mtime var", the name with its dated
+   folders, two levels at most); names and dates only, never the contents; a link or an odd name is left out. 1 = listed */
+typedef struct { char *out; size_t used, cap; int n; } pslist;
+static int pstore_dir(pslist *l, const char *dir, const char *rel, int var, int depth)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    if (!d) return 0;
+    while ((e = readdir(d)) && l->n < RH_MAX_PSTORE) {
+        char path[900], name[160];
+        struct stat sb;
+        int w;
+        size_t k = strlen(e->d_name), i;
+        if (e->d_name[0] == '.' || strlen(rel) + k > 150) continue;
+        for (i = 0; i < k; i++) if ((unsigned char)e->d_name[i] <= ' ' || (unsigned char)e->d_name[i] >= 0x7f) break;
+        if (i < k) continue;
+        if (snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path) continue;
+        snprintf(name, sizeof name, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
+        if (lstat(path, &sb)) continue;
+        if (S_ISDIR(sb.st_mode)) { if (var && depth < 2) pstore_dir(l, path, name, var, depth + 1); continue; }
+        if (!S_ISREG(sb.st_mode)) continue;
+        w = snprintf(l->out + l->used, l->cap - l->used, "%s %lld %lld%s\n", name, (long long)sb.st_size, (long long)sb.st_mtime, var ? " var" : "");
+        if (w < 0 || (size_t)w >= l->cap - l->used) { l->out[l->used] = 0; break; }
+        l->used += (size_t)w;
+        l->n++;
+    }
+    closedir(d);
+    return 1;
+}
+
+/* the firmware's own pstore folder (/sys/fs/pstore, usually only root may list it) and the folder systemd-pstore.service moves
+   its records to at the next start-up (/var/lib/systemd/pstore: 4.3 final review, B3); test mode: SRS_TEST_RESETS_PSTORE/sys
+   and /var only. NULL = neither could be listed */
 static char *pstore_list(void)
 {
-    char dir[600] = "/sys/fs/pstore", *out;
-    size_t used = 0, cap = 32 * KIB;
-    DIR *d;
-    struct dirent *e;
-    int n = 0;
+    char sys[600] = "/sys/fs/pstore", var[600] = "/var/lib/systemd/pstore";
+    pslist l = { NULL, 0, 48 * KIB, 0 };
+    int any;
     if (testing()) {
         const char *t = getenv("SRS_TEST_RESETS_PSTORE");
         if (!t || t[0] != '/') return NULL;
-        snprintf(dir, sizeof dir, "%s/sys", t);
+        snprintf(sys, sizeof sys, "%s/sys", t);
+        snprintf(var, sizeof var, "%s/var", t);
     }
-    if (!(d = opendir(dir))) return NULL;
-    if (!(out = malloc(cap))) { closedir(d); return NULL; }
-    out[0] = 0;
-    while ((e = readdir(d)) && n < RH_MAX_PSTORE) {
-        char path[900];
-        struct stat sb;
-        int w;
-        size_t l = strlen(e->d_name), i;
-        if (e->d_name[0] == '.' || l > 150) continue;
-        for (i = 0; i < l; i++) if ((unsigned char)e->d_name[i] <= ' ' || (unsigned char)e->d_name[i] >= 0x7f) break;
-        if (i < l) continue;
-        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-        if (lstat(path, &sb) || !S_ISREG(sb.st_mode)) continue;
-        w = snprintf(out + used, cap - used, "%s %lld %lld\n", e->d_name, (long long)sb.st_size, (long long)sb.st_mtime);
-        if (w < 0 || (size_t)w >= cap - used) break;
-        used += (size_t)w;
-        n++;
-    }
-    closedir(d);
-    return out;
+    if (!(l.out = malloc(l.cap))) return NULL;
+    l.out[0] = 0;
+    any = pstore_dir(&l, sys, "", 0, 0);
+    any |= pstore_dir(&l, var, "", 1, 0);
+    if (!any) { free(l.out); return NULL; }
+    return l.out;
 }
 
 static void st_add(char *st, size_t n, const char *file, int lines, int ran)
@@ -779,8 +847,10 @@ static void st_add(char *st, size_t n, const char *file, int lines, int ran)
 }
 
 /* this PC's habit (Task 3's habit.txt, "boot <index> completion <0|1> request <0|1>") from its start-ups -2 .. -6 in the list:
-   each one's shutdown lines (the -1 query's, with -b <index>), then Reset history's own rule: rh_classify keeps a completion
-   line only at or after the shutdown line; completion = such a line, request = a shutdown line */
+   each one's shutdown lines (the -1 query's, with -b <index>), then Reset history's own rule (rh_habit_proof): completion =
+   a line at or after the shutdown line that proves a good shutdown is logged here (an unmount or swapoff with
+   JOB_RESULT=done, a "Reached target" completion, the final "Journal stopped"; never a failed unmount: 4.3 final review,
+   B2), request = a shutdown line */
 static char *live_habit(const char *list, long long deadline, int *ran)
 {
     rh_report *rep = calloc(1, sizeof *rep);
@@ -821,7 +891,7 @@ static char *live_habit(const char *list, long long deadline, int *ran)
                     const rh_boot *bt = &rep->boot[i];
                     size_t l = strlen(out);
                     if (bt->index > -2 || bt->index < -6 || !asked[-bt->index - 2]) continue;
-                    snprintf(out + l, 512 - l, "boot %d completion %d request %d\n", bt->index, bt->shut_kind && bt->done_us > 0, bt->shut_kind != 0);
+                    snprintf(out + l, 512 - l, "boot %d completion %d request %d\n", bt->index, rh_habit_proof(bt), bt->shut_kind != 0);
                 }
             }
         }
@@ -927,15 +997,18 @@ static time_t be_now(void)
     return t && *t ? (time_t)strtoll(t, NULL, 10) : time(NULL);
 }
 
-/* local time: "08:37" today, "Sat 08:37" another day; secs: with seconds */
+/* local time: "08:37" today, "Sat 08:37" another day; secs: with seconds. The weekday from a fixed table, not strftime's
+   "%a": srs-gui runs in the user's locale and the command line in "C", and the sentence is English (4.3 final review, B10) */
 static void be_when(long long us, int secs, char *b, size_t n)
 {
+    static const char *const wd[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     time_t t = (time_t)(us / 1000000), now = be_now();
     struct tm tm, tn;
-    int today;
+    char day[8] = "", sec[8] = "";
     if (!localtime_r(&t, &tm) || !localtime_r(&now, &tn)) { snprintf(b, n, "?"); return; }
-    today = tm.tm_year == tn.tm_year && tm.tm_yday == tn.tm_yday;
-    if (!strftime(b, n, today ? (secs ? "%H:%M:%S" : "%H:%M") : (secs ? "%a %H:%M:%S" : "%a %H:%M"), &tm)) snprintf(b, n, "?");
+    if ((tm.tm_year != tn.tm_year || tm.tm_yday != tn.tm_yday) && tm.tm_wday >= 0 && tm.tm_wday < 7) snprintf(day, sizeof day, "%s ", wd[tm.tm_wday]);
+    if (secs) snprintf(sec, sizeof sec, ":%02d", tm.tm_sec % 100);
+    snprintf(b, n, "%s%02d:%02d%s", day, tm.tm_hour % 100, tm.tm_min % 100, sec);
 }
 
 /* journal text for a sentence: control characters as spaces, without a closing full stop (the sentence has its own) */
@@ -962,7 +1035,8 @@ static void client_words(const be_result *r, char *b, size_t n)
 
 void be_sentence(const be_result *r, char *out, size_t n)
 {
-    char t[48] = "", last[48] = "", who[80], d[sizeof r->detail + 8], at[64] = "";
+    char t[48] = "", last[48] = "", who[80], d[(sizeof r->detail > sizeof r->waiting ? sizeof r->detail : sizeof r->waiting) + 8], at[64] = "";
+    char nosd[96] = "";   /* (B5) "No shutdown was recorded after it (last entry 08:37:58)." when the start-up has no shutdown line */
     long long ev;
     if (!out || !n) return;
     out[0] = 0;
@@ -976,6 +1050,10 @@ void be_sentence(const be_result *r, char *out, size_t n)
     ev = r->event_us > 0 ? r->event_us : r->last_us;   /* (no deciding line with a time: the last entry; neither: no time) */
     if (ev > 0) { be_when(ev, 0, t, sizeof t); snprintf(at, sizeof at, " at %s", t); }
     if (r->last_us > 0) be_when(r->last_us, 1, last, sizeof last);
+    /* 4.3 final review (B5): a kernel error, a hardware error, a graphics-card reset or a watchdog is not yet the end: say
+       that the log then stopped without a shutdown, and when (spec section 6: each result shows the last journal time) */
+    if (!r->kind && last[0]) snprintf(nosd, sizeof nosd, " No shutdown was recorded after it (last entry %s).", last);
+    else if (!r->kind) snprintf(nosd, sizeof nosd, " No shutdown was recorded after it.");
     switch (r->cls) {
     case BE_CLEAN:
         if (r->certain && r->client[0]) {
@@ -997,25 +1075,35 @@ void be_sentence(const be_result *r, char *out, size_t n)
         else snprintf(out, n, "The last shutdown%s %sdid not finish: the PC froze while shutting down%s.", started, started[0] ? "but " : "", lastp);
         break;
     }
-    case BE_PANIC:
-        snprintf(out, n, "The last start-up ended with a kernel panic%s.", at);
+    case BE_PANIC:   /* (B4: what the log shows - a panic, an Oops or a BUG report; after the last two the kernel may have run on) */
+        snprintf(out, n, "The last start-up ended after a kernel error (panic, Oops or BUG)%s.%s", at, nosd);
         break;
     case BE_HWERR:
         plain(r->detail, d, sizeof d);
-        if (d[0]) snprintf(out, n, "The last start-up ended with a hardware error: %s.", d);
-        else snprintf(out, n, "The last start-up ended with a hardware error.");
+        if (d[0]) snprintf(out, n, "The last start-up ended with a hardware error: %s.%s", d, nosd);
+        else snprintf(out, n, "The last start-up ended with a hardware error.%s", nosd);
         break;
     case BE_GPU_RESET:
-        snprintf(out, n, "The graphics card reset%s; settings on the card may be back to defaults.", at);
+        snprintf(out, n, "The graphics card reset%s; settings on the card may be back to defaults.%s", at, nosd);
         break;
-    case BE_WATCHDOG:
-        snprintf(out, n, "The last start-up was reset by a watchdog.");
+    case BE_WATCHDOG:   /* (B5: "fired", not "reset the PC": the log shows the watchdog, not what reset the PC) */
+        plain(r->detail, d, sizeof d);
+        if (r->event_us > 0) { be_when(r->event_us, 0, t, sizeof t); snprintf(at, sizeof at, " at %s", t); }
+        else at[0] = 0;   /* (the chipset's watchdog bit has no time of its own: never the last entry's) */
+        if (d[0]) snprintf(out, n, "The last start-up ended after a watchdog fired%s (%s).%s", at, d, nosd);
+        else snprintf(out, n, "The last start-up ended after a watchdog fired%s.%s", at, nosd);
         break;
-    default:   /* BE_NO_SHUTDOWN: never which of them (spec section 6) */
+    default: {   /* BE_NO_SHUTDOWN: never which of them (spec section 6) */
+        char quiet[160] = "";
+        /* (B14) a journal that may not record shutdowns at all: said, and not notified (be_notifies) */
+        if (r->quiet_boots >= BE_QUIET_MIN)
+            snprintf(quiet, sizeof quiet, " This PC's journal recorded no shutdown for the last %d start-ups either, so it may not record "
+                                          "them at all.", r->quiet_boots);
         if (last[0]) snprintf(out, n, "The PC lost power or froze: no shutdown was recorded (last entry %s). A power cut, a tripped "
-                                     "breaker, a freeze or a hard reset look the same from here.", last);
+                                     "breaker, a freeze or a hard reset look the same from here.%s", last, quiet);
         else snprintf(out, n, "The PC lost power or froze: no shutdown was recorded. A power cut, a tripped breaker, a freeze or a "
-                              "hard reset look the same from here.");
+                              "hard reset look the same from here.%s", quiet);
         break;
+    }
     }
 }

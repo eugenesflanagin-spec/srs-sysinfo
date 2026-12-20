@@ -9,8 +9,8 @@
 # unreadable key and a key with nothing to keep get a sentence; a key that is no item is exit 2); --notify hands what is due
 # to srs-gui once, and a second --notify is silent; srs-gui missing (exit 3, the text printed, nothing marked); srs-root's
 # boot data late (the login step tells the desktop items, a child of it tells only the boot items once the data comes);
-# --accept while a --notify is settling (returns at once); srs-root's boot data whose journal read ran out of time (the ending
-# "not known", nothing told) and a shutdown that did not finish (the ending's title); no service and an Intel CPU (the items
+# --accept while a --notify is settling (returns at once); srs-root's boot data whose journal read ran out of time (its "not
+# known" is not used or stored, nothing told) and a shutdown that did not finish (the ending's title); no service and an Intel CPU (the items
 # "not readable here", never a change); hidden identifiers (the command line's UUID; --no-redact shows it), never a boot ID,
 # never the host name, never a serial number of the made-up machine.
 #
@@ -123,7 +123,12 @@ for k in $(sed -n 's/^due //p' "$f"); do
     v=$(awk -v k="$k" '$1 == "item" && $4 == k { sub(/^item [a-z]+ [01] [^ ]+ ?/, ""); print; exit }' "$snap")
     printf 'v %s %s\n' "$k" "$v" >>"$N"
 done
-grep -qx 'end 1' "$f" && printf 'end %s\n' "$id" >>"$N"
+# (4.3 final review, X6: with the class that was told, as srs-gui records it from the stored snapshot)
+if grep -qx 'end 1' "$f"; then
+    printf 'end %s\n' "$id" >>"$N"
+    cls=$(awk '$1 == "end" { print $2; exit }' "$snap")
+    [ -n "$cls" ] && printf 'end.class %s %s\n' "$id" "$cls" >>"$N"
+fi
 rm -f "$f"
 # GUI_STAY=S: the login step's srs-gui stays S seconds (the real one shows the notification for up to 30 minutes), without
 # the caller's output, so a late watch that is its child would show as one
@@ -199,7 +204,8 @@ has "How the last start-up ended is not known" && ok "the ending: not known (no 
 has "root=UUID=$UUID" && bad "the command line's UUID is shown by default" || { has "root=UUID=XXXXXXXX-XXXX" && ok "the command line's UUID is hidden by default" || bad "no hidden UUID: $(printf '%s\n' "$out" | grep -i cmdline -A0)"; }
 private "first run"
 ls "$C"/boots/*-$ID1.snap >/dev/null 2>&1 && ok "this start-up is stored in the scratch home's ~/.cache/srs/boot-check" || bad "nothing stored in $C/boots"
-grep -qx 'parts 7' "$C"/boots/*-$ID1.snap 2>/dev/null && ok "all three parts stored (no login step at work)" || bad "stored parts: $(grep '^parts' "$C"/boots/*-$ID1.snap 2>/dev/null)"
+# (4.3 final review, B1: a "not known" ending is not stored, srs-root's neither - a later reading may still answer; was "parts 7")
+grep -qx 'parts 3' "$C"/boots/*-$ID1.snap 2>/dev/null && ! grep -q '^end ' "$C"/boots/*-$ID1.snap && ok "the boot and desktop parts stored (no login step at work); the \"not known\" ending is not" || bad "stored parts: $(grep '^parts' "$C"/boots/*-$ID1.snap 2>/dev/null)"
 [ -e "$DATA/good.snap" ] && bad "good settings made without --accept" || ok "no good settings made"
 run --no-redact; has "root=UUID=$UUID" && ok "--no-redact shows the UUID" || bad "--no-redact: the UUID is not shown"
 private "--no-redact"
@@ -332,7 +338,7 @@ P2=$GUI_DIR/pending-3.txt P3=$GUI_DIR/pending-4.txt
 grep -qx "due gpu1.power_cap_w" "$P2" && ! grep -q "^due bios" "$P2" && ok "first: the desktop item (gpu1.power_cap_w), no boot item" || bad "the login step's pending file: $(grep '^due' "$P2" 2>/dev/null)"
 grep -qx "due bios.version" "$P3" && ! grep -q "^due gpu" "$P3" && ok "then: only the boot item (bios.version)" || bad "the late pending file: $(grep '^due' "$P3" 2>/dev/null)"
 [ "$(sed -n 4p "$GUI_DIR/argv")" = "--boot-check-notify $C/notify-pending-late.txt" ] && ok "the late one has its own pending file" || bad "late argv: $(sed -n 4p "$GUI_DIR/argv")"
-grep -qx 'parts 7' "$C"/boots/*-$ID5.snap 2>/dev/null && ok "the boot part (and srs-root's ending) stored when it came" || bad "late: stored parts $(grep '^parts' "$C"/boots/*-$ID5.snap 2>/dev/null)"
+grep -qx 'parts 3' "$C"/boots/*-$ID5.snap 2>/dev/null && ok "the boot part stored when it came (its \"not known\" ending is not final: B1)" || bad "late: stored parts $(grep '^parts' "$C"/boots/*-$ID5.snap 2>/dev/null)"
 [ $secs -le 15 ] && ok "done in ${secs} s (the late watch ended)" || bad "late: ${secs} s"
 export SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_LATE_S=2 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.3
 
@@ -353,21 +359,54 @@ has "The login step is still reading this start-up's desktop settings" && ok "it
 kill -0 $NPID 2>/dev/null && ok "the --notify was still settling meanwhile" || bad "the --notify had already ended"
 wait $NPID; nrc=$?
 [ $nrc = 0 ] && ok "the --notify: exit 0" || bad "--notify: exit $nrc: $(cat "$TMP/err.n")"
-grep -qx 'parts 7' "$C"/boots/*-$ID6.snap 2>/dev/null && ok "the login step stored its settled desktop part afterwards" || bad "stored parts: $(grep '^parts' "$C"/boots/*-$ID6.snap 2>/dev/null)"
+grep -qx 'parts 3' "$C"/boots/*-$ID6.snap 2>/dev/null && ok "the login step stored its settled desktop part afterwards" || bad "stored parts: $(grep '^parts' "$C"/boots/*-$ID6.snap 2>/dev/null)"
 wait_late "accept during --notify"
 export SRS_TEST_BOOTCHECK_SETTLE_S=1 SRS_TEST_BOOTCHECK_SETTLE_STEP_S=0.2
 
-echo "== srs-root's journal read ran out of time: the ending is not known, nothing told"
+# (4.3 final review, B1: srs-root's "not known" after a query that ran out of time is not final any more - SRS reads the journal
+# as the user instead (here: no journal in the test, so still not known), and nothing is stored, so a later reading can answer.
+# Was: "not known: boot data not collected." stored for the whole start-up)
+echo "== srs-root's journal read ran out of time: the journal is read as the user instead; not known is never stored, nothing told"
 fresh budget; export SRS_TEST_BOOTCHECK_BOOT_ID=$UNF
 root $UNF; cp -r "$BEFIX/unfinished_frozen_pid1/boot-check/." "$R/boot-check/"; cp "$BEFIX/unfinished_frozen_pid1/dmesg.txt" "$R/"
 sed -i 's/^prev-markers.json ok$/prev-markers.json skipped time budget/' "$R/boot-check/status.txt"
 grep -qx 'prev-markers.json skipped time budget' "$R/boot-check/status.txt" || bad "the fixture's status.txt was not changed"
 G0=$(gui_calls)
 run; clean_err "budget"
-[ $rc = 0 ] && has "How the last start-up ended is not known: boot data not collected." && ok "exit 0, the ending not known (boot data not collected)" || bad "budget: exit $rc: $(printf '%s\n' "$out" | grep -A1 'How the last')"
+[ $rc = 0 ] && has "How the last start-up ended is not known: journal not readable." && has "(from the system journal, read as you)" && ok "exit 0, srs-root's unfinished answer is not used: the journal is read as the user (none in this test: not known)" || bad "budget: exit $rc: $(printf '%s\n' "$out" | grep -A1 'How the last')"
 run --notify; [ $rc = 0 ] && [ "$(gui_calls)" = "$G0" ] && ok "--notify: nothing told" || bad "budget --notify: exit $rc, srs-gui called $(( $(gui_calls) - G0 )) times"
-grep -q '^end not-known ' "$C"/boots/*-$UNF.snap && ok "stored as not known (srs-root's data: never replaced by a guess)" || bad "budget: stored end: $(grep '^end ' "$C"/boots/*-$UNF.snap)"
+ls "$C"/boots/*-$UNF.snap >/dev/null 2>&1 && ! grep -q '^end ' "$C"/boots/*-$UNF.snap && ok "the \"not known\" is not stored: a later reading can still answer" || bad "budget: stored end: $(grep '^end ' "$C"/boots/*-$UNF.snap)"
 wait_late "budget"
+
+# 4.3 final review (X6): the login step read the ending as the user (no srs-root data yet; as a user the firmware's pstore
+# folder cannot be listed, so a crash reads "lost power or froze") and told it. srs-root's data then comes with the crash
+# record: the late watch stores srs-root's ending in its place and tells it once more, because the class changed
+echo "== srs-root's ending comes late and differs from the one read as the user: stored in its place, told once more"
+fresh x6late; export SRS_TEST_BOOTCHECK_BOOT_ID=$UNF SRS_TEST_BOOTCHECK_LATE_S=14 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.5
+JC=$TMP/x6jc; mkdir -p "$JC"; ln -s "$BEFIX/journalctl-standin.sh" "$JC/journalctl"; ln -s "$BEFIX/panic_pstore" "$JC/case"
+export SRS_TEST_RESETS_JOURNALCTL=$JC/journalctl
+G0=$(gui_calls)
+run --notify; clean_err "x6late"
+PF=$GUI_DIR/pending-$(gui_calls).txt
+[ $rc = 0 ] && [ "$(gui_calls)" = $((G0 + 1)) ] && grep -q "^body .*lost power or froze" "$PF" && ok "the login step, no srs-root data: read as the user (lost power or froze), told" \
+    || bad "x6late: exit $rc, srs-gui called $(( $(gui_calls) - G0 )) times: $(grep '^body' "$PF" 2>/dev/null)"
+grep -q '^end no-shutdown ' "$C"/boots/*-$UNF.snap && grep -qx "end.class $UNF no-shutdown" "$DATA/notified.txt" && ok "stored as read (no-shutdown); notified.txt has the class told" \
+    || bad "x6late: $(grep '^end' "$C"/boots/*-$UNF.snap "$DATA/notified.txt" 2>&1)"
+# srs-root's data comes now (made aside, moved in whole)
+mkdir -p "$TMP/x6root"; cp -r "$FIX/root-amd/." "$TMP/x6root/"; cp -r "$BEFIX/panic_pstore/boot-check/." "$TMP/x6root/boot-check/"; cp "$BEFIX/panic_pstore/dmesg.txt" "$TMP/x6root/"
+rm -rf "$R"; mv "$TMP/x6root" "$R"
+wait_late "x6late"
+for t in $(seq 50); do [ "$(gui_calls)" -ge $((G0 + 2)) ] && break; sleep 0.1; done
+PF=$GUI_DIR/pending-$(gui_calls).txt
+[ "$(gui_calls)" = $((G0 + 2)) ] && grep -qx "end 1" "$PF" && grep -q "^body .*ended after a kernel error" "$PF" && ok "the late watch told srs-root's ending (a kernel error: the crash record only root can list)" \
+    || bad "x6late: srs-gui called $(( $(gui_calls) - G0 )) times in all (want 2): $(grep '^body' "$PF" 2>/dev/null)"
+grep -q '^end panic ' "$C"/boots/*-$UNF.snap && grep -qx "end.class $UNF panic" "$DATA/notified.txt" && ok "srs-root's ending is stored in its place; notified.txt has the new class" \
+    || bad "x6late: $(grep '^end' "$C"/boots/*-$UNF.snap "$DATA/notified.txt" 2>&1)"
+run --notify; wait_late "x6late again"
+[ "$(gui_calls)" = $((G0 + 2)) ] && ok "not told a third time" || bad "x6late: told again ($(( $(gui_calls) - G0 )) calls)"
+run; has "ended after a kernel error" && ok "the page shows srs-root's ending" || bad "x6late page: $(printf '%s\n' "$out" | grep -A1 'How the last')"
+unset SRS_TEST_RESETS_JOURNALCTL
+export SRS_TEST_BOOTCHECK_LATE_S=2 SRS_TEST_BOOTCHECK_LATE_STEP_S=0.3
 
 echo "== a shutdown that did not finish: the ending's title"
 fresh unfinished; export SRS_TEST_BOOTCHECK_BOOT_ID=$UNF

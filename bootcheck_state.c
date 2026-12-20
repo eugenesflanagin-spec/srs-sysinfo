@@ -2,9 +2,10 @@
  *
  * Storage (Task 6): <cache>/boots/NNNNNN-<boot id>.snap, one per start-up (seq zero-padded, taken with O_EXCL; at most
  * BC_HISTORY_MAX kept, the lowest seq removed; ordered by seq, never by time), <data>/good.snap (the good settings),
- * <data>/notified.txt ("v <key> <value>" per item told, "end <boot id>" for the ending told), <data>/state.lock (flock).
+ * <data>/notified.txt ("v <key> <value>" per item told, "end <boot id>" for the ending told and "end.class <boot id> <class>"
+ * for the class that was told), <data>/state.lock (flock).
  * <cache> = $XDG_CACHE_HOME/srs/boot-check, <data> = $XDG_DATA_HOME/srs/boot-check (not the cache, so cleaners keep the
- * good settings). The first complete part of a start-up is the one kept; a stored part is never replaced. Told once per
+ * good settings). The first complete part of a start-up is the one kept; a stored part is never replaced (but the ending read as the user, by srs-root's: X6). Told once per
  * change: an item is due when it differs from good and from the value last told (by more than its tolerance); a value
  * back to good drops its line (a measured one only within half its tolerance); an unreadable item never touches it.
  *
@@ -319,12 +320,14 @@ static int unreadable_in(const bc_snap *s, const char *key, int part)
 }
 
 /* the part of now that is complete enough to store (Task 6): root only with this boot's boot.txt (the collector sets the bit
-   only then), the user part when the caller says the settle is over (want), the end unless it is a "not known" read as
-   the user (the root's answer is final) */
+   only then), the user part when the caller says the settle is over (want), the end unless it is "not known" - whoever
+   read it (4.3 final review, B1: srs-root's journal queries can time out at boot, and a later reading may still answer);
+   the one "not known" that is stored is "the journal keeps only this start-up", which no later reading changes */
 static int complete_parts(const bc_snap *now, int want)
 {
     int p = now->parts & want & (BC_PART_ROOT | BC_PART_USER);
-    if ((want & BC_PART_END) && (now->parts & BC_PART_END) && (now->end.cls != BE_NOT_KNOWN || now->end.from_root)) p |= BC_PART_END;
+    if ((want & BC_PART_END) && (now->parts & BC_PART_END) && (now->end.cls != BE_NOT_KNOWN || !strcmp(now->end.why, BE_WHY_ONLY_THIS)))
+        p |= BC_PART_END;
     return p;
 }
 
@@ -392,8 +395,15 @@ int bc_update(bc_snap *now, int want, char *why, size_t wn)
     }
     st->seq = seq;
 
-    /* add the complete parts not stored yet; a stored part is never replaced */
-    int add = complete_parts(now, want) & ~st->parts;
+    /* add the complete parts not stored yet; a stored part is never replaced, but for one case (4.3 final review, X6): the
+       ending read as the user (the login step cannot wait for srs-root) gives way to srs-root's own, which has more to go on
+       (the pstore records, journal lines a user may not read). srs-root's ending is final, and its "not known" replaces
+       nothing */
+    int full = complete_parts(now, want), add = full & ~st->parts;
+    if ((full & st->parts & BC_PART_END) && now->end.from_root && !st->end.from_root && now->end.cls != BE_NOT_KNOWN) {
+        st->end = now->end;
+        dirty = 1;
+    }
     for (int part = BC_PART_ROOT; part <= BC_PART_USER; part <<= 1) {
         if (!(add & part)) continue;
         for (int i = st->n - 1; i >= 0; i--)   /* nothing of that part should be there; never let it mix */
@@ -450,9 +460,11 @@ int bc_good(bc_snap *good)
 }
 
 /* ---- notified.txt: "v <key> <value>" per item told, "end <boot id>" per ending told --------------------------------- */
+/* (4.3 final review, X6: "end.class <boot id> <class key>" after an "end" line = the class that was told, so that an ending
+   srs-root later corrects to another class can be told once more; an "end" line without one is told for good) */
 typedef struct {
     int n; struct { char key[BC_KEY], val[BC_VAL]; } v[BC_MAX_ITEMS];
-    int ne; char end[8][33];
+    int ne; char end[8][33], cls[8][24];
 } bc_told;
 
 static void told_read(const char *data, bc_told *t)
@@ -482,6 +494,11 @@ static void told_read(const char *data, bc_told *t)
             snprintf(t->v[i].val, sizeof t->v[i].val, "%s", val);
         } else if (!strncmp(buf, "end ", 4) && is_id(buf + 4) && t->ne < 8) {
             snprintf(t->end[t->ne++], 33, "%s", buf + 4);
+        } else if (!strncmp(buf, "end.class ", 10) && l > 43 && buf[42] == ' ') {
+            buf[42] = 0;
+            if (is_id(buf + 10) && be_class_of_key(buf + 43) >= 0)
+                for (int i = 0; i < t->ne; i++)
+                    if (!strcmp(t->end[i], buf + 10)) snprintf(t->cls[i], sizeof t->cls[i], "%s", buf + 43);
         }
     }
     free(buf);
@@ -492,7 +509,7 @@ static int told_write(const char *data, const bc_told *t)
 {
     char p[PATH_MAX];
     if (path_in(p, sizeof p, data, "notified.txt")) return -1;
-    size_t cap = 128 + (size_t)t->n * (BC_KEY + BC_VAL + 16) + (size_t)t->ne * 48, o = 0;
+    size_t cap = 128 + (size_t)t->n * (BC_KEY + BC_VAL + 16) + (size_t)t->ne * 128, o = 0;
     char *b = malloc(cap);
     if (!b) return -1;
     o += (size_t)snprintf(b + o, cap - o, "# SRS Boot Check: what was already told (once per change)\n");
@@ -502,7 +519,10 @@ static int told_write(const char *data, const bc_told *t)
         b[o++] = '\n';
         b[o] = 0;
     }
-    for (int i = 0; i < t->ne; i++) o += (size_t)snprintf(b + o, cap - o, "end %s\n", t->end[i]);
+    for (int i = 0; i < t->ne; i++) {
+        o += (size_t)snprintf(b + o, cap - o, "end %s\n", t->end[i]);
+        if (t->cls[i][0]) o += (size_t)snprintf(b + o, cap - o, "end.class %s %s\n", t->end[i], t->cls[i]);
+    }
     int r = write_atomic(p, b);
     free(b);
     return r;
@@ -614,9 +634,11 @@ int bc_end_due(const bc_snap *now, const bc_opts *o)
     bc_told *t = calloc(1, sizeof *t);
     if (!t) return 0;
     told_read(data, t);
+    /* once per start-up; again only when the class is no longer the one that was told (X6: srs-root's ending replaced the
+       one read as the user) - the same class is never told twice, and a line with no class recorded is told for good */
     int due = 1;
     for (int i = 0; i < t->ne; i++)
-        if (!strcmp(t->end[i], now->boot_id)) due = 0;
+        if (!strcmp(t->end[i], now->boot_id)) due = t->cls[i][0] && strcmp(t->cls[i], be_class_key(now->end.cls));
     free(t);
     return due;
 }
@@ -647,6 +669,7 @@ int bc_mark_notified(const bc_snap *now, const bc_diffs *due, int end)
     if (end && is_id(now->boot_id)) {   /* only this boot's ending is remembered */
         t->ne = 1;
         snprintf(t->end[0], 33, "%s", now->boot_id);
+        snprintf(t->cls[0], sizeof t->cls[0], "%s", now->parts & BC_PART_END ? be_class_key(now->end.cls) : "");
     }
     int r = told_write(data, t);
     unlock_state(lk);
@@ -909,11 +932,26 @@ int bc_read_now(bc_snap *now, const char *id, const char *root_cache, int live_e
     if (!have || !(st->parts & BC_PART_END)) {
         be_result *e = calloc(1, sizeof *e);
         if (e) {
-            if (be_from_root(root_cache ? root_cache : "", e) < 0 && live_end) be_from_live(e);
+            if (be_from_root(root_cache ? root_cache : "", e) < 0) {
+                if (live_end) be_from_live(e);
+                else if (e->cls != BE_NOT_KNOWN) {   /* (B1) a class srs-root could not finish, and the journal is not read here */
+                    memset(e, 0, sizeof *e);
+                    e->cls = BE_NOT_KNOWN;
+                    e->from_root = 1;
+                    snprintf(e->why, sizeof e->why, "srs-root could not read all of the last start-up's journal lines");
+                }
+            }
             now->end = *e;   /* (be_from_root's "not known" with why when it is not there and the journal is not read) */
             now->parts |= BC_PART_END;
             free(e);
         }
+    } else if (!st->end.from_root) {   /* (X6) stored as the user read it: srs-root's own, once it is there, takes its place */
+        be_result *e = calloc(1, sizeof *e);
+        if (e && be_from_root(root_cache ? root_cache : "", e) == 0) {
+            now->end = *e;
+            now->parts |= BC_PART_END;
+        }
+        free(e);
     }
     free(st);
     pthread_mutex_unlock(&read_mx);

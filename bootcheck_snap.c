@@ -5,7 +5,8 @@
  * An item that could not be read (ok 0), or whose part (root/user) the other snapshot does not have, or that is missing on one
  * side while that side holds an unread group over it (an ok=0 "cpu.co" for "cpu.co.3"), is never a change.
  * File lines: header, seq, boot_id, t_root, t_user, parts, item, end, end.why/waiting/detail/fch/tail, and end.counts
- * ("end.counts <mce_corr> <mce_other> <pstore> <gpu_resets> <from_root>", written only when one is nonzero). Pure: no hardware, only the snapshot file it is given.
+ * ("end.counts <mce_corr> <mce_other> <pstore> <gpu_resets> <from_root> [<quiet_boots>]", written only when one is nonzero; the
+ * sixth number only when it is not 0). Pure: no hardware, only the snapshot file it is given.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -188,7 +189,9 @@ static void write_body(FILE *f, const bc_snap *s)
             put_clean(f, e->fch_text);
             fputc('\n', f);
         }
-        if (e->mce_corr || e->mce_other || e->pstore || e->gpu_resets || e->from_root)
+        if (e->quiet_boots > 0)   /* (4.3 final review, B14: a sixth number, which a reader of five ignores) */
+            fprintf(f, "end.counts %d %d %d %d %d %d\n", e->mce_corr, e->mce_other, e->pstore, e->gpu_resets, e->from_root, e->quiet_boots);
+        else if (e->mce_corr || e->mce_other || e->pstore || e->gpu_resets || e->from_root)
             fprintf(f, "end.counts %d %d %d %d %d\n", e->mce_corr, e->mce_other, e->pstore, e->gpu_resets, e->from_root);
         int nt = e->ntail < 0 ? 0 : e->ntail > BE_TAIL ? BE_TAIL : e->ntail;
         for (int i = 0; i < nt; i++)
@@ -316,10 +319,13 @@ int bc_snap_read(const char *path, bc_snap *s)
             }
         }
         else if (have_end && !strcmp(w, "end.counts")) {
-            int a[5] = { 0 }, i = 0;
+            int a[6] = { 0 }, i = 0;
             char *x;
-            while (i < 5 && (x = tok(&p)) && !to_ll(x, &v) && v >= 0 && v <= INT_MAX) a[i++] = (int)v;
-            if (i == 5) { t->end.mce_corr = a[0]; t->end.mce_other = a[1]; t->end.pstore = a[2]; t->end.gpu_resets = a[3]; t->end.from_root = a[4]; }
+            while (i < 6 && (x = tok(&p)) && !to_ll(x, &v) && v >= 0 && v <= INT_MAX) a[i++] = (int)v;
+            if (i >= 5) {
+                t->end.mce_corr = a[0]; t->end.mce_other = a[1]; t->end.pstore = a[2]; t->end.gpu_resets = a[3]; t->end.from_root = a[4];
+                t->end.quiet_boots = a[5];
+            }
         }
         else if (have_end && !strcmp(w, "end.tail")) {
             if (t->end.ntail < BE_TAIL) cpy(t->end.tail[t->end.ntail++], sizeof t->end.tail[0], p);

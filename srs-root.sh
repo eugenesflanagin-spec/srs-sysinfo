@@ -50,7 +50,7 @@ me=$(id -u)
 # 4.0: SRS_ROOT_TEST_ROOT stands in for / where --ec-sys looks (sys/module/ec_sys, run/srs-ec-sys.loaded); the dry run of --ec-sys
 # reads only there and says what it would do.
 # 4.3: SRS_ROOT_TEST_JOURNALCTL names a stand-in journalctl for the boot-check step, and SRS_ROOT_TEST_ROOT stands in for / where
-# that step reads the boot ID and /sys/fs/pstore (tests/srs-root-bootcheck-test.sh runs the step's block on its own; as a user
+# that step reads the boot ID, /sys/fs/pstore and /var/lib/systemd/pstore (tests/srs-root-bootcheck-test.sh runs the step's block on its own; as a user
 # srs-root itself still stops at the dry run before collecting). SRS_ROOT_TEST_BC_BUDGET_S replaces that step's 60 s time budget.
 test_home="" dry="" test_root="" test_jc="" test_bcb=""
 if [ "$me" != 0 ]; then
@@ -528,7 +528,7 @@ rm -f gpio.txt
 [ -r /sys/kernel/debug/gpio ] && { cat /sys/kernel/debug/gpio > gpio.txt 2>&1; log gpio; }
 # 4.3 Boot Check: how the previous start-up ended, read only, into boot-check/ (read by sysreport-search boot-check as the user):
 # this start-up's ID, the previous start-up's journal lines that matter (never its full log), the name, size and time of each
-# crash record in /sys/fs/pstore (never their contents) and, for start-ups -2 to -6, whether a shutdown was asked for and
+# crash record in /sys/fs/pstore and /var/lib/systemd/pstore (never their contents) and, for start-ups -2 to -6, whether a shutdown was asked for and
 # finished (this PC's own habit). Every journal query has a fixed argument list, a clean environment, a 20 s time limit and a
 # line cap; one that fails writes its line in status.txt and the rest go on. The whole step has a 60 s budget: once it is spent,
 # every journal query not yet run is skipped ("skipped time budget"; a query already running may still take its 20 s).
@@ -575,22 +575,40 @@ bc_prev prev-kernel.json 20000 -b -1 -k -o json -n 20000 --output-fields=MESSAGE
 bc_prev prev-tail.json 300 -b -1 -o json -n 300 -p warning --output-fields=MESSAGE,SYSLOG_IDENTIFIER,PRIORITY
 bc_prev prev-logind.json 50 -b -1 -o json -n 50 SYSLOG_IDENTIFIER=systemd-logind --output-fields=MESSAGE
 bc_prev prev-ras.json 200 -b -1 -o json -n 200 SYSLOG_IDENTIFIER=rasdaemon --output-fields=MESSAGE
-# pstore: names, sizes and times only (stat); a link or an odd name is left out
-bc_ps=$bc_pre/sys/fs/pstore
+# pstore: names, sizes and times only (stat); a link or an odd name is left out. "name size mtime" for the firmware's own
+# folder; "name size mtime var" for /var/lib/systemd/pstore, where systemd-pstore.service has already moved the records by the
+# time this runs (4.3 final review, B3; its dated folders, two levels at most, the name with its folders). Never the contents
+bc_ps=$bc_pre/sys/fs/pstore bc_pv=$bc_pre/var/lib/systemd/pstore
 : > boot-check/pstore.txt
 if [ "$me" != 0 ] && [ -z "$bc_pre" ]; then bc_st "pstore.txt skipped no made-up root (a test)"
-elif [ -d "$bc_ps" ]; then
-  for bc_p in "$bc_ps"/*; do
-    [ -f "$bc_p" ] && [ ! -L "$bc_p" ] || continue
-    case ${bc_p##*/} in *[!A-Za-z0-9._-]*) continue ;; esac
-    printf '%s %s\n' "${bc_p##*/}" "$(stat -c '%s %Y' -- "$bc_p")"
-  done >> boot-check/pstore.txt
+elif [ -d "$bc_ps" ] || [ -d "$bc_pv" ]; then
+  {
+    for bc_p in "$bc_ps"/*; do
+      [ -f "$bc_p" ] && [ ! -L "$bc_p" ] || continue
+      case ${bc_p##*/} in *[!A-Za-z0-9._-]*) continue ;; esac
+      printf '%s %s\n' "${bc_p##*/}" "$(stat -c '%s %Y' -- "$bc_p")"
+    done
+    bc_n=0
+    for bc_p in "$bc_pv"/* "$bc_pv"/*/* "$bc_pv"/*/*/*; do
+      [ -f "$bc_p" ] && [ ! -L "$bc_p" ] || continue
+      bc_v=${bc_p#"$bc_pv"/}
+      case $bc_v in *[!A-Za-z0-9._/-]*) continue ;; esac
+      [ ${#bc_v} -le 150 ] || continue
+      case /${bc_v%/*}/ in */../*|*/./*) continue ;; esac
+      bc_d=${bc_p%/*}; while [ "$bc_d" != "$bc_pv" ] && [ ! -L "$bc_d" ]; do bc_d=${bc_d%/*}; done
+      [ "$bc_d" = "$bc_pv" ] || continue   # (a linked folder is not followed)
+      bc_n=$((bc_n + 1)); [ "$bc_n" -le 64 ] || break
+      printf '%s %s var\n' "$bc_v" "$(stat -c '%s %Y' -- "$bc_p")"
+    done
+  } >> boot-check/pstore.txt
   bc_st "pstore.txt ok"
 else bc_st "pstore.txt skipped /sys/fs/pstore is not there"; fi
 # habit: for start-ups -2 to -6 that list.txt has, "boot -N completion 0|1 request 0|1". request 1: the start-up has logind's
-# shutdown-initiated line (98268866...); the newest one is asked for (-n 1). completion 1: request is 1 and a completion line is
-# NEWER than that shutdown line (__REALTIME_TIMESTAMP, which -o json always prints): a stop job finished (9d1aaa27...) with
-# JOB_TYPE stop for a .mount or .swap unit, a start job finished (39f53479...) for shutdown.target, umount.target, final.target,
+# shutdown-initiated line (98268866...); the newest one is asked for (-n 1). completion 1: request is 1 and a line that proves
+# this PC logs a good shutdown is NEWER than that shutdown line (__REALTIME_TIMESTAMP, which -o json always prints): a stop
+# job finished (9d1aaa27...) with JOB_TYPE stop and JOB_RESULT done for a .mount or .swap unit (4.3 final review, B2: never a
+# "Failed unmounting" line - a PC that logs at notice level stores those and no good unmount, so they prove nothing about a
+# shutdown with no line after it), a start job finished (39f53479...) for shutdown.target, umount.target, final.target,
 # poweroff.target, reboot.target, halt.target or kexec.target, or "Journal stopped" (d93fb3c9...) with no "Journal started"
 # (f77379a8...) after it; the newest 50 of these four are asked for. A hit is a JSON line ("{"), so an older journalctl's
 # "-- No entries --" is none. Fields are matched with fixed patterns; a time counts only when it is 1 to 18 digits and is
@@ -598,7 +616,7 @@ else bc_st "pstore.txt skipped /sys/fs/pstore is not there"; fi
 bc_f() { local re="\"$1\":\"([^\"]*)\""; bc_v=""; [[ $2 =~ $re ]] && bc_v=${BASH_REMATCH[1]}; }   # bc_f KEY LINE: bc_v = KEY's string value
 bc_dre='^[0-9]{1,18}$' bc_ure='^[-A-Za-z0-9@._:\]+\.(mount|swap)$'   # a time; a .mount or .swap unit (escaped names keep their \)
 bc_ts() { bc_f __REALTIME_TIMESTAMP "$1"; [[ $bc_v =~ $bc_dre ]] || bc_v=""; }   # bc_v = the line's time, digits only, or ""
-# bc_done SHUTDOWN-TIME: bc_c = 1 when boot-check/habit.q has a completion line newer than SHUTDOWN-TIME (digits)
+# bc_done SHUTDOWN-TIME: bc_c = 1 when boot-check/habit.q has such a line newer than SHUTDOWN-TIME (digits)
 bc_done() {
   local l id u t js=0
   bc_c=0
@@ -612,8 +630,8 @@ bc_done() {
     case $id in
       d93fb3c9c24d451a97cea615ce59c00b) js=1 ;;
       9d1aaa27d60140bd96365438aad20286)
-        bc_f JOB_TYPE "$l"
-        [ "$bc_v" = stop ] && [[ $u =~ $bc_ure ]] && bc_c=1 ;;
+        bc_f JOB_TYPE "$l"; [ "$bc_v" = stop ] && [[ $u =~ $bc_ure ]] || continue
+        bc_f JOB_RESULT "$l"; [ "$bc_v" = done ] && bc_c=1 ;;
       39f53479d3a045ac8e11786248231fbf)
         case $u in shutdown.target|umount.target|final.target|poweroff.target|reboot.target|halt.target|kexec.target) bc_c=1 ;; esac ;;
     esac
@@ -634,7 +652,7 @@ else
     if read -r bc_l < boot-check/habit.q && [[ $bc_l == "{"* ]]; then bc_r=1; bc_ts "$bc_l"; bc_sd=$bc_v; fi
     if [ -n "$bc_sd" ]; then
       bc_late && { bc_hlate=1; break; }
-      bc_q habit.q 50 -b "-$bc_i" -o json -n 50 --output-fields=MESSAGE_ID,UNIT,JOB_TYPE MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + \
+      bc_q habit.q 50 -b "-$bc_i" -o json -n 50 --output-fields=MESSAGE_ID,UNIT,JOB_TYPE,JOB_RESULT MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 + \
         MESSAGE_ID=39f53479d3a045ac8e11786248231fbf + MESSAGE_ID=d93fb3c9c24d451a97cea615ce59c00b + MESSAGE_ID=f77379a8490b408bbe5f6940505a777b ||
         { bc_hrc=$bc_rc; continue; }
       bc_done "$bc_sd"
