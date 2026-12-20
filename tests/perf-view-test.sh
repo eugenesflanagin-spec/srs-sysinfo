@@ -341,10 +341,12 @@ else
         done
         [ -s "$TMP/pkexec.log" ] && bad "pkexec was asked for" || ok "no pkexec for the user's own process"
         # Users > Disconnect with the question left open while the session list is read again (every 5 s): the fake
-        # loginctl must get the id that was asked about (3), after "--"; nothing else is ever terminated
+        # loginctl must get the id that was asked about (t77), after "--"; nothing else is ever terminated. The id is one no
+        # real session can have: the process rows come from the real /proc, and with the id "3" a real session 3 on the PC
+        # put its programs under the made-up row, End then chose a program and Disconnect stayed grey ("not called")
         cp -r "$TMP/fake" "$TMP/fake3"; : >"$TMP/fake3/log"
-        printf '      3 1000 user -     4242  user    pts/9 no   -\n' >>"$TMP/fake3/sessions.txt"
-        printf '\nId=3\nName=user\nUser=1000\nState=online\nActive=no\nType=tty\nClass=user\nSeat=\nTTY=pts/9\nRemote=yes\nRemoteHost=test\nService=sshd\nDesktop=\nLeader=4242\n' >>"$TMP/fake3/show-sessions.txt"
+        printf '    t77 1000 user -     4242  user    pts/9 no   -\n' >>"$TMP/fake3/sessions.txt"
+        printf '\nId=t77\nName=user\nUser=1000\nState=online\nActive=no\nType=tty\nClass=user\nSeat=\nTTY=pts/9\nRemote=yes\nRemoteHost=test\nService=sshd\nDesktop=\nLeader=4242\n' >>"$TMP/fake3/show-sessions.txt"
         env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 NO_AT_BRIDGE=1 GTK_THEME=Adwaita HOME="$H" XDG_CONFIG_HOME="$H/.config" \
             XDG_CACHE_HOME="$H/.cache" XDG_DATA_HOME="$H/.local/share" XDG_STATE_HOME="$H/.local/state" XDG_SESSION_ID=1 \
             SRS_TEST_SYSTEMCTL="$PWD/tests/fake-systemctl.sh" SRS_TEST_LOGINCTL="$PWD/tests/fake-systemctl.sh" \
@@ -354,8 +356,8 @@ else
                 xdotool mousemove 700 165 click 1; sleep 0.3; xdotool key End; sleep 0.5; xdotool key alt+o; sleep 12
                 xdotool key alt+d; sleep 1.5; kill \$P; wait \$P" >/dev/null 2>&1
         T3=$(grep -c 'terminate-session' "$TMP/fake3/log")
-        grep -q 'terminate-session -- 3$' "$TMP/fake3/log" && [ "$T3" = 1 ] \
-            && ok "Disconnect after a 12 s question (the list was re-read twice): loginctl terminate-session -- 3 (fake)" \
+        grep -q 'terminate-session -- t77$' "$TMP/fake3/log" && [ "$T3" = 1 ] \
+            && ok "Disconnect after a 12 s question (the list was re-read twice): loginctl terminate-session -- t77 (fake)" \
             || bad "Disconnect: $(grep terminate "$TMP/fake3/log" || echo 'not called')"
     else
         echo "  skip  End Task through the window (no xdotool)"

@@ -443,8 +443,7 @@ one run lists every problem; the job then fails and names each failed gate. A ga
 a line starting with `  skip  `) is not counted as passed: the summary names it as SKIPPED (`15 gates passed, 1 skipped:
 make test-bench-colour (1 skipped: no xvfb-run)` instead of `all 16 gates passed`), and when the skipped gate is
 `test-bench-colour` the run fails (`make test-bench-colour did not run: the gates are not passed`), because without
-xvfb-run the colour test would not have run at all. Known test debt, not a gate: the "Disconnect" check of
-`tests/perf-view-test.sh` fails since 4.2.2.
+xvfb-run the colour test would not have run at all.
 
 **What the tests use.** They run on made-up hardware: `fake-sysfs.so`, made-up `/sys` folders and stand-in programs, with
 `SRS_TESTING=1`. Windows open under Xvfb on a private D-Bus bus. A runner has no graphics card, so the Vulkan driver is
