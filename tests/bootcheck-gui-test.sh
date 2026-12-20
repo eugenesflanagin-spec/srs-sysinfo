@@ -589,10 +589,10 @@ fi
 
 echo "== Task 28: the Processor page's tabs (Enthusiast lineup): X3D V-Cache and Where Interrupts Land after Processors"
 # tabdump TAG ITEM [VAR=VALUE ...]: srs-gui --gui-new --gui-open=ITEM; SRS_TEST_TAB_DUMP writes the page, the tab, the tab
-# before it, its buttons and its text, then srs-gui ends
+# before it, its buttons and its text, then srs-gui ends. TAB_PRE: a function run in the new scratch home first (what is stored)
 tabdump() {
     local tag=$1 item=$2; shift 2
-    fresh "tab-$tag"; printf '[SRSDEF]\nTheme=Light\n%s[Tabs]\nLineup=Enthusiast\n' "${TAB_INI:-}" >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # TAB_INI: more [SRSDEF] lines (Task 33)
+    fresh "tab-$tag"; ${TAB_PRE:-:}; printf '[SRSDEF]\nTheme=Light\n%s[Tabs]\nLineup=Enthusiast\n' "${TAB_INI:-}" >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # TAB_INI: more [SRSDEF] lines (Task 33)
     DUMP=$TMP/tab-$tag; rm -f "$DUMP"
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 SRS_TEST_TAB_DUMP="$DUMP" "$@" \
         timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" nice -n 19 "$GUI" --gui-new "--gui-open=$item" >"$TMP/gui-tab-$tag.out" 2>&1
@@ -647,6 +647,42 @@ grep -qF 'enx02005eXXXXXX' "$TMP/x2-copy-on" && grep -qF 'wlx02005eXXXXXX' "$TMP
 TAB_INI=$'Redact Reports=0\nRedact Reports Default=3\n' tabdump x2off irqmap SRS_TEST_SYSFS_ROOT="$XFIX/2ccd-9950x3d" $X2ENV SRS_TEST_TAB_COPY="$TMP/x2-copy-off"
 grep -qF 'enx02005e123456' "$TMP/x2-copy-off" && grep -qF 'wlx02005e654321' "$TMP/x2-copy-off" \
     && ok "Redact off: the tab's Copy has the full names (the user decides)" || bad "x2 Copy, Redact off: $(grep -E 'enx|wlx' "$TMP/x2-copy-off" 2>/dev/null)"
+
+echo "== 4.3 re-review: Copy on the Boot Check tab hides IP addresses and the user's name in the journal lines it quotes, and follows Redact"
+# the stored start-up: no shutdown, three lines of last warnings (an IPv4 address and the user's name, an IPv6 address, a
+# made-up MAC) and an AGESA version that changed since the good settings - a dotted version is an item's value, never masked
+x3copy_store() {
+    stored "$END_LOST"; good
+    printf 'item root 1 bios.agesa ComboAm5PI 1.3.0.1\n' >>"$C/boots/000002-$ID.snap"
+    printf 'item root 1 bios.agesa ComboAm5PI 1.2.0.3\n' >>"$D/good.snap"
+    { printf 'end.tail sshd: Failed password for MYUSER from 192.0.2.44 port 22 ssh2\n'
+      printf 'end.tail mount: /home/MYUSER/nas: connection to 2001:db8::17 timed out\n'
+      printf 'end.tail kernel: r8169 eth0: link down on 0a:1b:2c:3d:4e:5f\n'; } >>"$C/boots/000002-$ID.snap"
+}
+TAB_PRE=x3copy_store tabdump x3copy-on bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_TAB_COPY="$TMP/x3-copy-on"   # (no Redact line in the settings: on, the default)
+has 'page=Operating system' && has 'tab=Boot Check' && ok "the Boot Check tab of Operating system (its Report is what Copy gives)" || bad "x3copy tab: $(head -4 "$DUMP")"
+CP=$TMP/x3-copy-on
+grep -qF 'sshd: Failed password for XXXXXX from XXX.X.X.XX port 22 ssh2' "$CP" && ! grep -qE 'MYUSER|192\.0\.2\.' "$CP" \
+    && ok "Redact on: Copy hides the IPv4 address and the user's name in the quoted journal line" || bad "x3 Copy, IPv4 and user name: $(grep -E 'sshd|MYUSER' "$CP" 2>/dev/null)"
+grep -qF 'mount: /home/XXXXXX/nas: connection to ' "$CP" && ! grep -qiF '2001:db8' "$CP" \
+    && ok "Redact on: Copy hides the IPv6 address too" || bad "x3 Copy, IPv6: $(grep -E 'mount:' "$CP" 2>/dev/null)"
+grep -qF 'link down on 0a:1b:2c:XX:XX:XX' "$CP" && ok "Redact on: the MAC address keeps only the maker's half, as before" || bad "x3 Copy, MAC: $(grep -F 'link down' "$CP" 2>/dev/null)"
+grep -qF 'ComboAm5PI 1.3.0.1' "$CP" && grep -qF 'ComboAm5PI 1.2.0.3' "$CP" && ok "Redact on: the AGESA version 1.3.0.1 (an item's value, not journal text) is not masked" || bad "x3 Copy, the dotted version: $(grep -iE 'agesa|ComboAm5PI' "$CP" 2>/dev/null)"
+grep -qF 'The last warnings it logged:' "$CP" && grep -qF 'How the last start-up ended' "$CP" && [ "$(grep -c . "$CP")" -ge 8 ] && ok "  ... and it is the whole item's text" || bad "x3 Copy text: $(head -12 "$CP" 2>/dev/null)"
+TAB_INI=$'Redact Reports=0\nRedact Reports Default=3\n' TAB_PRE=x3copy_store tabdump x3copy-off bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_TAB_COPY="$TMP/x3-copy-off"
+CP=$TMP/x3-copy-off
+grep -qF 'sshd: Failed password for MYUSER from 192.0.2.44 port 22 ssh2' "$CP" && grep -qF 'connection to 2001:db8::17 timed out' "$CP" && grep -qF '0a:1b:2c:3d:4e:5f' "$CP" \
+    && grep -qF 'ComboAm5PI 1.3.0.1' "$CP" && ok "Redact off: Copy has the full text (the user decides)" || bad "x3 Copy, Redact off: $(grep -E 'sshd|mount:|link down|ComboAm5PI' "$CP" 2>/dev/null)"
+# masking changes characters only: with every masked line taken out, the two copies are the same text, line for line
+[ "$(wc -l <"$TMP/x3-copy-on")" = "$(wc -l <"$TMP/x3-copy-off")" ] && diff <(grep -vE 'sshd:|mount:|link down|root=UUID' "$TMP/x3-copy-on") <(grep -vE 'sshd:|mount:|link down|root=UUID' "$TMP/x3-copy-off") >/dev/null \
+    && ok "  ... and apart from the masked lines the two copies are the same text" || bad "x3 Copy: Redact on and off differ outside the masked lines: $(diff <(grep -vE 'sshd:|mount:|link down|root=UUID' "$TMP/x3-copy-on") <(grep -vE 'sshd:|mount:|link down|root=UUID' "$TMP/x3-copy-off") | head -4)"
+
+# the tab's text has two sources (Options > Sortable tables on: the item's own order; off: the view): both give the same copy,
+# so the masked copy (drawn in the item's own order) is the tab's text whichever is set
+TAB_INI=$'Redact Reports=0\nRedact Reports Default=3\nSortable Tables=0\n' TAB_PRE=x3copy_store tabdump x3copy-off-plain bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_TAB_COPY="$TMP/x3-copy-off-plain"
+cmp -s "$TMP/x3-copy-off" "$TMP/x3-copy-off-plain" && [ -s "$TMP/x3-copy-off-plain" ] && ok "  ... with Sortable tables off the copied text is the same" || bad "x3 Copy: Sortable tables off gives another text: $(diff "$TMP/x3-copy-off" "$TMP/x3-copy-off-plain" | head -4)"
+TAB_INI=$'Sortable Tables=0\n' TAB_PRE=x3copy_store tabdump x3copy-on-plain bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_TAB_COPY="$TMP/x3-copy-on-plain"
+cmp -s "$TMP/x3-copy-on" "$TMP/x3-copy-on-plain" && [ -s "$TMP/x3-copy-on-plain" ] && ok "  ... and the masked copy too" || bad "x3 Copy, Redact on: Sortable tables off gives another text: $(diff "$TMP/x3-copy-on" "$TMP/x3-copy-on-plain" | head -4)"
 
 echo "== Task 28: the CPU Tuning window's AOD line"
 # ctw TAG ROOT: srs-gui --gui-open=cputune with a made-up /sys; its test script dumps the window once the first reading is in

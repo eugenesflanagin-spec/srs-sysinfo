@@ -1532,11 +1532,46 @@ static void clip_redacted(const char *txt)
 {
     if (clip_redacted_rc(txt)) copy_failed_notice();
 }
+/* 4.3 re-review: Copy on the Boot Check tab. The tab shows the item unmasked, and the masking a copy gets (clip_redacted)
+   knows serials, MAC addresses, UUIDs and the host name only - so an IP address or the user's name in a journal line Boot
+   Check quotes (the ending's sentence, the last warnings) stayed in the copied text, while the page, the command, a saved
+   report and the notification hide them (4.3 final review, X3). With Options > Redact on, the item is drawn once more for
+   the copy as a saved report draws it (srs_redact on: bc_render masks exactly its journal text, bc_redact_journal), into a
+   record, never the view; an item's value (a dotted version such as 1.3.0.1) is not journal text and stays. With Redact
+   off the tab's own text is copied, as before. This tab only: no IP rule for every Copy. NULL = copy the tab's text */
+static char *bootcheck_copy_text(swin *w)
+{
+    const srs_item *it;
+    GArray *rec;
+    GString *plain;
+    srs_out o;
+    guint i;
+    int was = srs_redact;
+    if (!g_opt_redact || w->kind != W_SECTION || strcmp(w->id, "bootcheck") || !(it = srs_section_find(w->id))) return NULL;
+    rec = rec_new();
+    memset(&o, 0, sizeof o);
+    o.text = rc_text; o.tab = rc_tab; o.par = rc_par; o.tabs = rc_tabs;
+    o.ctx = rec;
+    o.gui = 1;
+    srs_redact = 1;
+    srs_section_render(it, &o);
+    srs_redact = was;
+    plain = g_string_new(NULL);
+    for (i = 0; i < rec->len; i++) {   /* (the text as a tab's Copy has it: tbl_replay) */
+        rop *x = &g_array_index(rec, rop, i);
+        if (x->kind == RO_TEXT) { char *c = clean(x->s, -1); g_string_append(plain, c); g_free(c); }
+        else if (x->kind == RO_TAB) g_string_append_c(plain, '\t');
+        else if (x->kind == RO_PAR) g_string_append_c(plain, '\n');
+    }
+    g_array_free(rec, TRUE);
+    return g_string_free(plain, FALSE);
+}
 static void copy_all(swin *w)
 {
     GtkTextIter s, e;
     char *txt;
     if (!w->buf) return;
+    if ((txt = bootcheck_copy_text(w))) { clip_redacted(txt); g_free(txt); return; }
     gtk_text_buffer_get_bounds(w->buf, &s, &e);
     /* a sorted tab copies the item's own order: the same text as before sorting existed */
     txt = w->plain ? g_strdup(w->plain) : text_full(w->buf, &s, &e);
@@ -10332,11 +10367,12 @@ static gboolean tab_dump(gpointer d)
     }
     fclose(f);
     {   /* 4.3 final review X2 (tests, SRS_TESTING=1): SRS_TEST_TAB_COPY=<file> - the tab's Copy, as its button does it
-           (copy_all: Options > Redact), then what is on the clipboard (this process owns it) into the file */
+           (on_tab_btn: tab_copy draws a tab not drawn yet - Boot Check opens on its page, not its Report - then copy_all:
+           Options > Redact), then what is on the clipboard (this process owns it) into the file */
         const char *ts = getenv("SRS_TESTING"), *cp = getenv("SRS_TEST_TAB_COPY");
         if (ts && !strcmp(ts, "1") && cp && (f = fopen(cp, "w"))) {
             char *c;
-            copy_all(t);
+            tab_copy(t);
             c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
             fprintf(f, "%s\n", c ? c : "(empty)");
             g_free(c);
