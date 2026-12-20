@@ -1206,6 +1206,80 @@ static void t_cond_mixed_file(void)
     CHECK(c.have_last && NEAR(c.vs_last_pct, (3100.0 - 3000) / 3000 * 100, 1e-9) && c.cond_note[0] == 0);
 }
 
+/* ------------------------------------------------------------------ 4.3 Task 23 follow-ups */
+/* a result marked "NOT-VALID" (Cache & Memory's " RAM-NOT-VALID", before or without " STOPPED") is no whole result: no
+   legacy rows, so an old line like that is never a last or a best */
+static void t_legacy_not_valid(void)
+{
+    bcmp_row rows[64], r = mkrow("mem write", 30000, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    char line[400];
+    fresh("legacy_not_valid");
+    CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns | L1 2000000 1000000 900000 0.8ns RAM-NOT-VALID", rows, 64) == 0);
+    CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns RAM-NOT-VALID STOPPED", rows, 64) == 0);
+    CHECK(bcmp_legacy_rows("cachemem", "mem 60000 30000 35000 80.5ns", rows, 64) == 4);   /* the control */
+    /* two old lines of the same settings: 29000 (whole) and 90000 (not valid, newer): only 29000 counts */
+    snprintf(line, sizeof line, "2020-01-01 10:00:00\tcachemem\tthreads=1\tmem 50000 29000 31000 80.0ns\t-\n"
+                                "2020-01-02 10:00:00\tcachemem\tthreads=1\tmem 99000 90000 95000 70.0ns RAM-NOT-VALID\t-\n");
+    append_file("bench-history.tsv", line);
+    CHECK(bcmp_compare("cachemem", "threads=1", &r, &c) == 1);
+    CHECK(c.legacy && c.have_last && c.have_best);
+    CHECK(NEAR(c.vs_last_pct, (30000.0 - 29000) / 29000 * 100, 1e-9));
+    CHECK(NEAR(c.vs_best_pct, (30000.0 - 29000) / 29000 * 100, 1e-9));
+}
+
+/* options longer than the old 512-byte key (gpucompare's params run up to 4 KB): a difference after byte 511 is another
+   key, saved and read back whole; a short key is written exactly as before */
+static void t_long_options_key(void)
+{
+    static char o1[3200], o2[3200];
+    static char buf[16384];
+    bcmp_row r = mkrow("gemm32 GFLOPS", 100, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    size_t i;
+    fresh("long_options_key");
+    for (i = 0; i + 1 < sizeof o1; i++) o1[i] = (char)('a' + i % 26);
+    o1[sizeof o1 - 1] = 0;
+    for (i = 63; i + 1 < sizeof o1; i += 64) o1[i] = ' ';   /* words of 63 characters */
+    memcpy(o2, o1, sizeof o1);
+    o2[3000] = o2[3000] == 'z' ? 'y' : 'z';                 /* differs after byte 511 only */
+    bcmp_save("gpucompare", o1, &r, 1);
+    CHECK(read_file("bench-rows.tsv", buf, sizeof buf) > 0);
+    CHECK(strstr(buf, o1) != NULL);                         /* the whole options key is written */
+    nap_ms(5);
+    r.v = 110;
+    CHECK(bcmp_compare("gpucompare", o2, &r, &c) == 0);    /* another key: nothing to compare with */
+    CHECK(!c.have_last && !c.have_best);
+    CHECK(bcmp_compare("gpucompare", o1, &r, &c) == 1);    /* the same key: the saved run */
+    CHECK(c.have_last && NEAR(c.vs_last_pct, 10.0, 1e-9));
+}
+
+/* a run that is NOT saved (Stopped; a busy Efficiency check) whose value equals the last saved run's exactly: that run is
+   still its last (the newest group in the file is not this run, so it is never dropped as "the run itself") */
+static void t_unsaved_equal_to_last(void)
+{
+    bcmp_row r = mkrow("aes-hw all threads", 100, BCMP_HIGHER_BETTER);
+    bcmp_cmp c;
+    fresh("unsaved_equal_to_last");
+    bcmp_save("crypto", OPT, &r, 1);
+    nap_ms(5);
+    r.v = 90;
+    bcmp_save("crypto", OPT, &r, 1);
+    nap_ms(5);
+    r.v = 90;                                              /* the new run, the same value, not saved */
+    CHECK(bcmp_compare_run("crypto", OPT, &r, 0, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, 0, 1e-12));
+    CHECK(c.have_best && NEAR(c.vs_best_pct, -10.0, 1e-9));
+    /* a saved run (bcmp_compare = saved 1) still drops itself: the newest group is this run, the one before is its last */
+    CHECK(bcmp_compare("crypto", OPT, &r, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, -10.0, 1e-9));
+    /* not saved, nothing in the file but other values: the same answer as a saved compare of a value not in the file */
+    r.v = 95;
+    CHECK(bcmp_compare_run("crypto", OPT, &r, 0, &c) == 1);
+    CHECK(c.have_last && NEAR(c.vs_last_pct, (95.0 - 90) / 90 * 100, 1e-9));
+    CHECK(c.have_best && NEAR(c.vs_best_pct, -5.0, 1e-9));
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -1257,6 +1331,9 @@ int main(void)
     t_cond_does_not_split_matches();
     t_cond_save_roundtrip();
     t_cond_mixed_file();
+    t_legacy_not_valid();
+    t_long_options_key();
+    t_unsaved_equal_to_last();
 
     bcmp_set_hooks(NULL);
     printf("bench-cmp-unit: %d checks, %d failed\n", g_checks, g_fail);

@@ -629,7 +629,8 @@ int mtest_child_mem(int pid, long *swap_kb, long *lck_kb, int *huge_pct)
 
 int mtest_ref_bw(double *bytes_s)
 {
-    char p[1100], l[2048];
+    char p[1100], *l = NULL;
+    size_t cap = 0;
     const char *h = getenv("HOME");
     FILE *f;
     double best = -1;
@@ -637,7 +638,7 @@ int mtest_ref_bw(double *bytes_s)
        XDG_CACHE_HOME is not used there, so it is not used here */
     snprintf(p, sizeof p, "%s/.cache/srs/bench-history.tsv", h ? h : "/tmp");
     if (!(f = fopen(p, "r"))) return -1;
-    while (fgets(l, sizeof l, f)) {
+    while (getline(&l, &cap, f) >= 0) {   /* a whole line however long (4.3 lines carry up to 11 columns) */
         char *col[5] = { l, NULL, NULL, NULL, NULL }, *t = l;
         double r, w, c;
         int k = 0;
@@ -645,9 +646,11 @@ int mtest_ref_bw(double *bytes_s)
         if (k < 3 || strcmp(col[1], "cachemem")) continue;
         t = col[3];
         t[strcspn(t, "\t\r\n")] = 0;
-        if (strncmp(t, "mem ", 4) || strstr(t, "STOPPED")) continue;
+        /* a Stopped run, and one whose RAM figures are not valid (4.3's " RAM-NOT-VALID"), is no reference */
+        if (strncmp(t, "mem ", 4) || strstr(t, "STOPPED") || strstr(t, "NOT-VALID")) continue;
         if (sscanf(t + 4, "%lf %lf %lf", &r, &w, &c) == 3 && c > 0) best = c * 1e6;   /* later rows win: the file is appended to */
     }
+    free(l);
     fclose(f);
     if (best <= 0) return -1;
     if (bytes_s) *bytes_s = best;

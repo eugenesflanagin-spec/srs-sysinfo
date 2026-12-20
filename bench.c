@@ -503,7 +503,7 @@ void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save)
         bcmp_cmp k;
         if (r->done) continue;   /* (keep_out rows were marked done above) */
         r->done = 1;
-        r->have = bcmp_compare(test, params ? params : "", &rows[n++], &k) == 1;
+        r->have = bcmp_compare_run(test, params ? params : "", &rows[n++], save, &k) == 1;   /* not saved: nothing to drop */
         if (!r->have) continue;
         cmp_fill(r, &k);
         if (!c->note[0] && k.settings_note[0]) snprintf(c->note, sizeof c->note, "%s - see Boot Check", k.settings_note);

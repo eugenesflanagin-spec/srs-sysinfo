@@ -1442,7 +1442,7 @@ static void eff_compare(void)
     busy = g.other_max >= CPK_OTHER_WARN_PCT || g.busy_warn[0];
     pthread_mutex_unlock(&g.mu);
     if (!busy) bcmp_save("efficiency", opts, &row, 1);
-    have = bcmp_compare("efficiency", opts, &row, &k) == 1;
+    have = bcmp_compare_run("efficiency", opts, &row, !busy, &k) == 1;   /* a busy check was not saved: nothing to drop */
     if (have) {
         bcmp_cells(&k, last, sizeof last, best, sizeof best);
         if (k.have_last && k.in_noise_last) strncat(last, " ~", sizeof last - strlen(last) - 1);

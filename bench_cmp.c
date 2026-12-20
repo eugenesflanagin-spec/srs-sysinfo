@@ -219,7 +219,8 @@ static int has_ccd_token(const char *opts)
 /* ------------------------------------------------------------------ saving */
 void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n)
 {
-    char dir[1024], path[1100], stamp[40], key[512], ft[128], fo[512], fb[40], fr[64], val[40], id[33], tok[COND_MAX], fc[COND_MAX];
+    char dir[1024], path[1100], stamp[40], *key, ft[128], *fo, fb[40], fr[64], val[40], id[33], tok[COND_MAX], fc[COND_MAX];
+    size_t ol;
     struct timespec ts;
     struct tm tm;
     busy_result br;
@@ -228,9 +229,15 @@ void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int 
     FILE *f;
     int i, busy;
     if (!test || !rows || n <= 0) return;
+    /* the options key whole, however long (gpucompare's params run up to 4 KB): never cut, so two keys that differ late
+       never become one; the key and its field are never longer than the options (or "-") */
+    ol = (options ? strlen(options) : 0) + 2;
+    key = malloc(ol);
+    fo = malloc(ol);
+    if (!key || !fo) { free(key); free(fo); return; }
     srs_dir(dir, sizeof dir, 1);
     snprintf(path, sizeof path, "%s/bench-rows.tsv", dir);
-    if (!(f = fopen(path, "a"))) return;
+    if (!(f = fopen(path, "a"))) { free(key); free(fo); return; }
     fseek(f, 0, SEEK_END);
     if (ftell(f) == 0) fputs(ROWS_HEADER, f);
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -243,8 +250,8 @@ void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int 
     id[32] = 0;
     field(fb, sizeof fb, id);
     field(ft, sizeof ft, test);
-    bcmp_options_key(test, options, key, sizeof key);
-    field(fo, sizeof fo, key);
+    bcmp_options_key(test, options, key, ol);
+    field(fo, ol, key);
     /* the run conditions: the copy taken at the run's start, else what is set now; "-" when nothing is known */
     if (!rc_last(&rc)) rc_read(&rc, NULL);
     rc_encode(&rc, tok, sizeof tok);
@@ -260,6 +267,8 @@ void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int 
     }
     num_back(&nl);
     fclose(f);
+    free(key);
+    free(fo);
 }
 
 /* ------------------------------------------------------------------ comparing */
@@ -338,7 +347,8 @@ static int build_flavour(const char *build, char *out, size_t n)
 static void read_legacy(const char *path, const char *test, const char *opts, const char *row, const char *before, cands *out)
 {
     FILE *f = fopen(path, "r");
-    char *line = NULL, *fl[6], key[512], fk[512], flav[32];
+    char *line = NULL, *fl[6], *key = NULL, *fk = NULL, flav[32];
+    size_t kcap = 0;
     size_t cap = 0;
     bcmp_row rows[64];
     if (!f) return;
@@ -348,8 +358,17 @@ static void read_legacy(const char *path, const char *test, const char *opts, co
         nf = split_tabs(line, fl, 5);
         if (nf < 4 || nf > 5 || strcmp(fl[1], test)) continue;   /* the header's test column is "test" */
         if (fl[2][0] && strcmp(fl[2], "-")) {
-            bcmp_options_key(test, fl[2], key, sizeof key);
-            field(fk, sizeof fk, key);
+            size_t need = strlen(fl[2]) + 2;   /* the key whole, as bcmp_save writes it */
+            if (need > kcap) {
+                char *k2 = realloc(key, need), *f2;
+                if (!k2) break;
+                key = k2;
+                if (!(f2 = realloc(fk, need))) break;
+                fk = f2;
+                kcap = need;
+            }
+            bcmp_options_key(test, fl[2], key, kcap);
+            field(fk, kcap, key);
             if (strcmp(fk, opts)) continue;
         }
         if (nf == 5 && build_flavour(fl[4], flav, sizeof flav) && strcmp(flav, bcmp_flavour())) continue;
@@ -358,6 +377,8 @@ static void read_legacy(const char *path, const char *test, const char *opts, co
             if (!strcmp(rows[i].row, row)) { cands_add(out, fl[0], rows[i].v, 0, "-", "-"); break; }
     }
     free(line);
+    free(key);
+    free(fk);
     fclose(f);
 }
 
@@ -451,7 +472,13 @@ static void cond_note(const char *then_tok, const char *self, bcmp_cmp *c)
 
 int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c)
 {
-    char dir[1024], path[1100], key[512], ft[128], fo[512], fr[64], first[24];
+    return bcmp_compare_run(test, options, row, 1, c);
+}
+
+int bcmp_compare_run(const char *test, const char *options, const bcmp_row *row, int saved, bcmp_cmp *c)
+{
+    char dir[1024], path[1100], *key = NULL, ft[128], *fo = NULL, fr[64], first[24];
+    size_t ol;
     cands a = { NULL, 0, 0 };
     unsigned char *skip = NULL;
     numloc nl;
@@ -463,16 +490,21 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
     }
     if (!test || !row || !c) return -1;
     if (!isfinite(row->v) || row->v <= 0) return 0;   /* a row that was not measured: nothing to compare */
+    ol = (options ? strlen(options) : 0) + 2;          /* the options key whole, as bcmp_save writes it */
+    key = malloc(ol);
+    fo = malloc(ol);
+    if (!key || !fo) { free(key); free(fo); return 0; }
     field(ft, sizeof ft, test);
-    bcmp_options_key(test, options, key, sizeof key);
-    field(fo, sizeof fo, key);
+    bcmp_options_key(test, options, key, ol);
+    field(fo, ol, key);
     field(fr, sizeof fr, row->row);
     srs_dir(dir, sizeof dir, 0);
     snprintf(path, sizeof path, "%s/bench-rows.tsv", dir);
     num_c(&nl);
     read_rows(path, ft, fo, fr, &a, first, sizeof first);
-    if (a.n) {
-        /* the run itself: the newest group, when it holds this row with this value */
+    if (a.n && saved) {
+        /* the run itself: the newest group, when it holds this row with this value (a run that was not saved is not in
+           the file: nothing is dropped, so a last run of exactly the same value stays its last) */
         const char *newest = a.c[a.n - 1].time;
         skip = calloc((size_t)a.n, 1);
         if (!skip) goto out;
@@ -485,6 +517,7 @@ int bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcm
         for (i = 0; i < a.n; i++) if (!skip[i]) break;
         if (i == a.n) { a.n = 0; free(skip); skip = NULL; }   /* only the run itself: as if there were none */
     }
+    if (a.n && !skip && !(skip = calloc((size_t)a.n, 1))) goto out;   /* not saved: nothing skipped */
     if (a.n) {
         c->noise_pct = noise_of(&a, skip);
     } else {
@@ -525,6 +558,8 @@ out:
     num_back(&nl);
     free(skip);
     free(a.c);
+    free(key);
+    free(fo);
     return c->have_last || c->have_best;
 }
 
@@ -671,7 +706,8 @@ int bcmp_legacy_rows(const char *test, const char *result, bcmp_row *rows, int m
     int n = 0;
     size_t k;
     if (!test || !result || !rows || max <= 0) return 0;
-    if (strstr(result, "STOPPED") || strstr(result, "SELFTEST-FAILED")) return 0;   /* not a whole result */
+    /* not a whole result; "NOT-VALID" (Cache & Memory's " RAM-NOT-VALID", 4.3) is no measurement either */
+    if (strstr(result, "STOPPED") || strstr(result, "SELFTEST-FAILED") || strstr(result, "NOT-VALID")) return 0;
     num_c(&nl);
     if (!strcmp(test, "crypto")) n = legacy_pairs(result, crypto, 4, rows, max);
     else if (!strcmp(test, "compute")) n = legacy_pairs(result, compute, 9, rows, max);

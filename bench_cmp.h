@@ -42,6 +42,9 @@ typedef struct {
 void bcmp_save(const char *test, const char *options, const bcmp_row *rows, int n);
 /* the comparison of one row of the run just measured (reads the file; excludes the run itself) */
 int  bcmp_compare(const char *test, const char *options, const bcmp_row *row, bcmp_cmp *c);
+/* the same for a run that bcmp_save did or did not write: saved 0 (a Stopped run, a busy Efficiency check) drops nothing
+   as "the run itself", so a last run of exactly the same value stays its last. bcmp_compare = saved 1 */
+int  bcmp_compare_run(const char *test, const char *options, const bcmp_row *row, int saved, bcmp_cmp *c);
 void bcmp_cells(const bcmp_cmp *c, char *last, size_t ln, char *best, size_t bn);   /* "+4.7 %", "-2.1 %", "-" */
 const char *bcmp_flavour(void);       /* "x86-64-v4" ... from bench_build_tag() */
 void bcmp_options_key(const char *test, const char *params, char *out, size_t n);   /* params minus run-to-run noise (full=, max=) */

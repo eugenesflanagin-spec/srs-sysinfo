@@ -588,6 +588,22 @@ static void t_ref_bw(void)
        "2026-12-03 10:00:00\tcachemem\tx\tmem 71000 94000 68000 70.0ns | L1 1 2 3 4.0ns\tgcc\n"
        "2026-12-04 10:00:00\tcachemem\tx\tL1 1 2 3 4.0ns\tgcc\n");
     CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);                         /* the newest usable row, not the newest row */
+    /* 4.3 (Task 23): a "RAM-NOT-VALID" row is no reference either (before " STOPPED" or alone), and a line longer than
+       2047 bytes is read whole (its tail is never taken for a row of its own) */
+    {
+        static char big[6000];
+        char longset[2022];   /* "time\tsrspi\t" (26) + 2021 = 2047: the old fgets(2048) cut the line right before "tail" */
+        memset(longset, 'x', sizeof longset - 1);
+        longset[sizeof longset - 1] = 0;
+        snprintf(big, sizeof big,
+                 "time\ttest\tsettings\tresult\tbuild\tother_cpu_pct\tbusiest\tbusiest_core_pct\tmem_mts\tmb_bytes\tconditions\n"
+                 "2026-12-02 10:00:00\tcachemem\tx\tmem 71000 94000 68000 70.0ns | L1 1 2 3 4.0ns\tgcc\t-\t-\t-\t6000\t1000000\t-\n"
+                 "2026-12-03 10:00:00\tcachemem\tx\tmem 99000 99000 99000 60.0ns RAM-NOT-VALID\tgcc\t-\t-\t-\t6000\t1000000\t-\n"
+                 "2026-12-04 10:00:00\tcachemem\tx\tmem 99000 99000 98000 60.0ns RAM-NOT-VALID STOPPED\tgcc\t-\t-\t-\t6000\t1000000\t-\n"
+                 "2026-12-05 10:00:00\tsrspi\t%stail\tcachemem\tq\tmem 1 2 77777 1.0ns\tgcc\n", longset);
+        wr("xdg/.cache/srs/bench-history.tsv", big);
+        CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);                     /* not 99000 / 98000, not the long line's tail */
+    }
     wr("xdg/.cache/srs/bench-history.tsv", "time\ttest\tsettings\tresult\tbuild\n2026-12-01 10:00:00\tsrspi\tx\t3.2 s\tgcc\n");
     CHECK_EQ(mtest_ref_bw(&bw), -1);                                              /* no cachemem row */
     unsetenv("XDG_CACHE_HOME");
