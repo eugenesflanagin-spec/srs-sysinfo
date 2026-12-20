@@ -12723,25 +12723,26 @@ for a moment. Linux sends each one to a chosen core. When the core under
 test also handled most of one device's interrupts during its turn (at
 least 1,000 a second, and at least half of that device's), a line under
 its row in the report (<strong>Copy report</strong>, the saved summary,
-<code>sysreport-search cycle</code>) says so, for example "Interrupts:
-core 3 also handled most of the NVMe interrupts during this test
-(41,000) - results on this core can be a little lower". When the CPU is
-not the core's own number (a core's second thread), it says "core 1 (CPU
-3) also handled ...". It is not an error and changes nothing: the core
-still passed or failed on its own. It means that core was interrupted
-often, so it spent a little less time under the load (and a disk or
-network job was running during the test). What to do: usually nothing.
-For a strict test, run it again with the PC idle (no copying, downloads,
-updates or games). <strong>NVMe drives</strong> have one interrupt queue
-per core, and the kernel itself fixes which core each queue uses
-(irqbalance leaves them alone and they cannot be moved by hand): an NVMe
-note means disk work was going on during that core's turn, so the cure
-is an idle PC. For <strong>other devices</strong> (network card, USB,
-graphics card, sound), if the same core is named every time, that
-device's interrupts are fixed to it: <strong>irqbalance</strong> (a
-small service many distributions run) spreads them over the cores; or
-set the device's allowed cores yourself in
-<code>/proc/irq/N/smp_affinity_list</code> (as root; see <em>Where
+<code>sysreport-search cycle</code>; in the tab it is the row's tooltip,
+and it stays with the saved run, so Resume shows it too) says so, for
+example "Interrupts: core 3 also handled most of the NVMe interrupts
+during this test (41,000) - results on this core can be a little lower".
+When the CPU is not the core's own number (a core's second thread), it
+says "core 1 (CPU 3) also handled ...". It is not an error and changes
+nothing: the core still passed or failed on its own. It means that core
+was interrupted often, so it spent a little less time under the load
+(and a disk or network job was running during the test). What to do:
+usually nothing. For a strict test, run it again with the PC idle (no
+copying, downloads, updates or games). <strong>NVMe drives</strong> have
+one interrupt queue per core, and the kernel itself fixes which core
+each queue uses (irqbalance leaves them alone and they cannot be moved
+by hand): an NVMe note means disk work was going on during that core's
+turn, so the cure is an idle PC. For <strong>other devices</strong>
+(network card, USB, graphics card, sound), if the same core is named
+every time, that device's interrupts are fixed to it:
+<strong>irqbalance</strong> (a small service many distributions run)
+spreads them over the cores; or set the device's allowed cores yourself
+in <code>/proc/irq/N/smp_affinity_list</code> (as root; see <em>Where
 interrupts land</em> in <a href="#user-guide--75-processors">7.5</a> for the
 device's IRQ numbers and its current cores). SRS only reads this: it
 never moves an interrupt or changes irqbalance. The note is for the run
@@ -14397,9 +14398,10 @@ the benchmarks (<a href="#user-guide--9102-another-program-was-busy-43">9.10.2</
 It is measured from the check's start to the end of its last load, so it
 comes when the check ends; the result in plain words then says "amiberry
 kept one core 58 % busy during this check, so these numbers are lower
-than they should be. Run it again when the PC is idle." SRS's own
-programs and the kernel's own threads never count. Several warnings
-together are joined with "; ", each kept whole. <strong>Save
+than they should be. Run it again when the PC is idle." (a program whose
+threads together used more than one core reads "kept 1.8 cores busy").
+SRS's own programs and the kernel's own threads never count. Several
+warnings together are joined with "; ", each kept whole. <strong>Save
 result</strong> writes <code>~/.cache/srs/cpu-check-*.txt</code>;
 <strong>Copy result</strong> copies the table (masked by Options &gt;
 Redact).</p>
@@ -47646,7 +47648,8 @@ stopped without Stop) a note says how to resume it. A grey "Interrupts:
 ..." line under a core (4.3): that core also handled most of one
 device's interrupts during its turn; informational, see the <a
 href="#user-guide--924-core-cycler">User Guide 9.24</a>. It is kept
-for the run in that SRS only, not in the run record.</p>
+with its core in the run record (Resume and another SRS window show it);
+in the tab it is the row's tooltip.</p>
 <table>
 <thead>
 <tr>
@@ -54896,8 +54899,9 @@ can carry
 (or <code>core N (CPU M) ...</code> when the CPU is not the core's own
 number): the core handled at least 1,000 of one device's interrupts a
 second during its turn and at least half of that device's. Information
-only: no change to the verdict, the options, the run record or the exit
-codes (<a href="#user-guide--924-core-cycler">User Guide 9.24</a>).</p>
+only: no change to the verdict, the options or the exit codes; the run
+record keeps the note with its core (<code>irq_note</code>) (<a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>).</p>
 <p>Exit codes, checked in this order: <strong>1</strong> = a core failed
 (also when the run was then stopped: a failed core is never hidden),
 <strong>130</strong> = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run
