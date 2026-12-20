@@ -57,6 +57,11 @@ void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ct
 static char last_hist[600];   /* the last history line (3.0 RTM L55) */
 void bench_history_add(const char *test, const char *params, const char *result) { (void)test; (void)params; snprintf(last_hist, sizeof last_hist, "%s", result); }
 const char *bench_build_tag(void) { return "test"; }
+/* 4.3: the busy note and the comparison are stood in (busy.c itself is linked; main sets SRS_TESTING=1 and a quiet made-up /proc) */
+void bench_busy_note(srs_out *o) { (void)o; }
+bench_cmp_row *bench_cmp_add(bench_cmp *c, const char *row, const char *label, double v, int dir, const char *fmt, ...) { (void)c; (void)row; (void)label; (void)v; (void)dir; (void)fmt; return NULL; }
+void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save) { (void)c; (void)test; (void)params; (void)save; }
+void bench_cmp_show(srs_out *o, const bench_cmp *c) { (void)o; (void)c; }
 int burn_active(void) { return 0; }
 int burn_gpu_pid_set(void) { return 0; }
 int gpu_claim(const char *name, const char **who) { (void)name; (void)who; return 1; }
@@ -298,6 +303,8 @@ int main(int argc, char **argv)
     double t0;
     const char *src = argc > 1 ? argv[1] : ".";
     unsetenv("SRS_TEST_SYSFS_ROOT");
+    setenv("SRS_TESTING", "1", 1);   /* 4.3: under test the busy sampler and the run conditions read nothing of this PC */
+    unsetenv("SRS_TEST_BUSY_PROC");
 
     puts("== a whole run (fake back end: 8 parts of 8 KiB, 0.5 ms each, 2 s)");
     reset(8, 0.5);

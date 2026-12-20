@@ -25,6 +25,13 @@ int gb_rt_bind_check(int cuda, char *d, size_t n) { (void)cuda; (void)d; (void)n
 const char *bench_build_tag(void) { return ""; }
 void bench_history_add(const char *a, const char *b, const char *c) { (void)a; (void)b; (void)c; }
 void bench_no_page_merge(void) {}
+/* 4.3: the busy sampler, the run conditions and the comparison are stood in (no /proc, no /sys, no saved rows) */
+void busy_begin(int k) { (void)k; }
+void busy_cond_begin(srs_out *o, const char *blockdev) { (void)o; (void)blockdev; }
+void bench_busy_note(srs_out *o) { (void)o; }
+bench_cmp_row *bench_cmp_add(bench_cmp *c, const char *row, const char *label, double v, int dir, const char *fmt, ...) { (void)c; (void)row; (void)label; (void)v; (void)dir; (void)fmt; return NULL; }
+void bench_cmp_run(bench_cmp *c, const char *test, const char *params, int save) { (void)c; (void)test; (void)params; (void)save; }
+void bench_cmp_show(srs_out *o, const bench_cmp *c) { (void)o; (void)c; }
 void bench_save_render(const char *n, void (*fn)(srs_out *, void *), void *c, srs_out *o) { (void)n; (void)fn; (void)c; (void)o; }
 int burn_active(void) { return 0; }
 int burn_gpu_pid_set(void) { return 0; }

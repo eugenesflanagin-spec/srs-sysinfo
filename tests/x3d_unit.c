@@ -1454,7 +1454,10 @@ static void t_pcie_link_files(void)   /* per-link L1 counted; an empty link/ fol
 static void t_pcie_no_policy(void)   /* no pcie_aspm folder, no link/ folders, one device without power/control */
 {
     pcie_pm p;
-    char l[400];
+    char l[400], d[PATH_MAX + 200];
+    /* git keeps no empty folder: the third device is a folder with nothing in it, made here and removed again */
+    snprintf(d, sizeof d, "%s/sys/bus/pci/devices/0000:00:02.0", pciefix("no-policy"));
+    if (mkdir(d, 0755) && errno != EEXIST) { nfail++; printf("FAIL t_pcie_no_policy: mkdir %s\n", d); }
     CHECK_INT(pcie_at("no-policy", &p), 3);
     CHECK_INT(p.ndev, 3);
     CHECK_INT(p.auto_pm, 1);
@@ -1465,6 +1468,7 @@ static void t_pcie_no_policy(void)   /* no pcie_aspm folder, no link/ folders, o
     pcie_pm_line(&p, l, sizeof l);
     CHECK_STR(l, "PCIe devices allowed to power down when idle: 1 of 3 (runtime power management).");
     CHECK_LACKS(l, "ASPM");
+    rmdir(d);
 }
 
 static void t_pcie_no_root(void)   /* nothing readable under the test root: -1, nothing shown (this PC is never read) */
