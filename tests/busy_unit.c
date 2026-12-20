@@ -2,6 +2,7 @@
  * tests/busy_fixtures (see its README); the real /proc is never read. Build and run: make test-busy
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE          /* sched_getaffinity / CPU_ISSET (Task 31: which CPUs this runner may use) */
 #include "../busy.h"
 #include "../cpu_checks.h"   /* busy_win_begin / busy_win_end (Task 17) */
 #include "../bench.h"        /* bench_mem_usual / bench_mem_low (Task 18); bench_cmp_* (Task 20) */
@@ -10,6 +11,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -462,6 +464,12 @@ static void t_bench_ccd_params(void)
     CHECK(bench_params_ccd(small, sizeof small, 1) == 0 && !strcmp(small, "threads=16 xx"), "no room: 0 and unchanged, '%s'", small);
 }
 
+static int may_use(int cpu)   /* this process may run on that CPU (the engine leaves out the others: taskset, a cgroup) */
+{
+    cpu_set_t s;
+    return !sched_getaffinity(0, sizeof s, &s) && CPU_ISSET(cpu, &s);
+}
+
 /* the check before the run (on the made-up trees of tests/x3d_fixtures): whole CPU = 0 (pin nothing); a CCD of a two-CCD AMD
    chip = its CPUs that this process may use, with the label; a CCD that is not there, or any CCD on a one-CCD / Intel CPU
    (settings copied from another PC) = -1 and the plain sentence */
@@ -475,7 +483,7 @@ static void t_bench_ccd_cpus(void)
     n = bench_ccd_cpus(0, cpus, 64, lab, sizeof lab, why, sizeof why);
     for (i = 0, in = 1; i < n; i++) if (!(cpus[i] <= 7 || (cpus[i] >= 16 && cpus[i] <= 23))) in = 0;
     CHECK(n > 0 && in && !strcmp(lab, "CCD 0 (V-Cache)"), "2ccd-9950x3d CCD 0: %d CPUs, all of 0-7,16-23 %d, '%s' (%s)", n, in, lab, why);
-    if (sysconf(_SC_NPROCESSORS_ONLN) < 16) printf("skip: CCD 1 of 2ccd-9950x3d (CPUs 8-15) - this runner has %ld CPUs\n", sysconf(_SC_NPROCESSORS_ONLN));
+    if (!may_use(8) || !may_use(9)) printf("skip: CCD 1 of 2ccd-9950x3d (CPUs 8-15) - this runner may not use CPUs 8 and 9\n");
     else {
         n = bench_ccd_cpus(1, cpus, 64, lab, sizeof lab, why, sizeof why);
         for (i = 0, in = 1; i < n; i++) if (!((cpus[i] >= 8 && cpus[i] <= 15) || (cpus[i] >= 24 && cpus[i] <= 30))) in = 0;

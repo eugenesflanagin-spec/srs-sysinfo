@@ -170,9 +170,11 @@ X3D=$SRC/tests/x3d_fixtures
 DUMP=$TMP/affinity
 if ! grep -q SRS_TEST_BENCH_CCD "$BIN"; then
     bad "the binary has no Run on test hook (SRS_TEST_BENCH_CCD) - nothing run"   # never a real whole-CPU run in its place
-elif [ ! -d /sys/devices/system/cpu/cpu8 ] || [ ! -d /sys/devices/system/cpu/cpu9 ]; then
-    echo "  skip  CCD 1 of the made-up 2ccd-9950x3d is CPUs 8-15: this runner has $(nproc) CPUs"
 else
+  # the CCD 1 run needs CPUs 8 and 9 that this process may use (the engine leaves out CPUs taskset / a cgroup forbid)
+  if ! python3 -I -c 'import os, sys; sys.exit(not {8, 9} <= os.sched_getaffinity(0))'; then
+    echo "  skip  CCD 1 of the made-up 2ccd-9950x3d is CPUs 8-15: this runner may not use CPUs 8 and 9 ($(nproc) CPUs allowed)"
+  else
     nh=$(grep -vc '^time' "$H")
     SRS_TESTING=1 SRS_TEST_BUSY_PROC=$FX/quiet SRS_TEST_SYSFS_ROOT=$X3D/2ccd-9950x3d SRS_TEST_BENCH_CCD=1 SRS_TEST_BENCH_AFFINITY_DUMP=$DUMP \
         "$BIN" cachemem --only l1 --seconds 0.1 --threads 2 --mem-mib 1 --yes >|"$TMP/ccd1" 2>&1
@@ -195,7 +197,9 @@ else
         grep -q '^Cpus_allowed_list:[[:space:]]*8$' "$DUMP" && grep -q '^Cpus_allowed_list:[[:space:]]*9$' "$DUMP" \
             && ok "2 threads (--threads 2) on CCD 1's first two CPUs, 8 and 9" || bad "not on CPUs 8 and 9: $cpus"
     else bad "no pinned thread wrote its affinity to $DUMP"; fi
+  fi
 
+    # needs no particular CPUs: runs on every runner
     echo "== Run on a CCD the CPU does not have (one-CCD 7800X3D tree): refused before it starts"
     for k in 1 0; do
         nh=$(grep -vc '^time' "$H"); rm -f "$DUMP"; nr=$(grep -c . "$R")
