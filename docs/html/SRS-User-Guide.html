@@ -4346,6 +4346,10 @@ line) is cut at a space and ends "... (cut, check 1a2b3c4d)". Everything
 stays on your PC: <code>~/.cache/srs/boot-check</code> (the last 30
 start-ups) and <code>~/.local/share/srs/boot-check</code> (your good
 settings).</p>
+<p>How a start-up ended is read from the journal's shutdown lines, and
+any account on the PC can write such lines. Another account that does so
+on purpose can make a crash read as a normal restart here and in Reset
+history; kernel lines and crash records cannot be written that way.</p>
 <p><strong>Words used here.</strong></p>
 <ul>
 <li><strong>Good settings</strong> - the settings you marked as right
