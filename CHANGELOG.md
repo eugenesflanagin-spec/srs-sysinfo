@@ -319,13 +319,18 @@ limits). If you see something wrong, please report it on GitHub (issues), with a
   the plain form.
 - **The 4.2.2 notes are corrected:** they said the NVMe power-state read had not run on a real drive; it has, on four
   NVMe drives on the author's PC.
+- **Reset history** (`sysreport-search resets`) and Boot Check keep the newest crash records when the pstore folders
+  hold more than they list (32); the first ones met were kept before, so a new crash's record could be left out.
+
+### Known limits
 
 - **Copy on the Problems and errors tab** (Operating system) hides serials, MAC addresses, UUIDs and the host name,
   but not IP addresses or your user name in the log lines it quotes; a saved report hides them. Copy on the Boot Check
   tab (Operating system > All N items) does hide them in the journal lines it quotes while Options > Redact is on, as a
   saved report, the Boot Check page, `sysreport-search boot-check` and the notification do.
-### Known limits
-
+- **How a start-up ended is read from the journal's shutdown lines, which any account on the PC can write.** Another
+  account that logs such lines on purpose can make a crash read as a normal restart in Boot Check and Reset history.
+  Kernel lines and crash records cannot be written that way.
 - **Memory interleaving, the Mesa version and the boost clock limit (Fmax) are not read in 4.3.** Their rows in Boot
   Check say "not readable here" on every PC, and a change in them is never reported. (Memory interleaving cannot be read
   on AMD Ryzen without writing to the chip; Cache & Memory's "much lower than your usual" line is the sign instead.)

@@ -9907,12 +9907,23 @@ static GtkWidget *build_search(void)
 }
 
 /* ---- header menu ---- */
+/* Menu > Copy This Tab. A tab not drawn yet goes through tab_copy, as its own Copy button does: Boot Check opens on
+   its page, so its Report may never have come on screen, and copy_all alone then copied an empty text (Redact off). */
+static void hmenu_copy(swin *tab)
+{
+    if (!tab) return;
+    if (tab->kind == W_CYCLER) cycler_tab_copy();
+    else if (tab->kind == W_COSEARCH) co_search_tab_copy();
+    else if (tab->kind == W_MEMTEST) memtest_tab_copy();
+    else if (pr_is(tab) || !tab->rendered) tab_copy(tab);
+    else copy_all(tab);
+}
 static void on_hmenu(GtkMenuItem *mi, gpointer d)
 {
     const char *t = d;
     swin *tab = home_cur_tab();
     (void)mi;
-    if (!strcmp(t, "copy")) { if (tab && tab->kind == W_CYCLER) cycler_tab_copy(); else if (tab && tab->kind == W_COSEARCH) co_search_tab_copy(); else if (tab && tab->kind == W_MEMTEST) memtest_tab_copy(); else if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
+    if (!strcmp(t, "copy")) hmenu_copy(tab);
     else if (!strcmp(t, "quit")) { if (g_main && srs_quit_ok()) gtk_widget_destroy(g_main->win); }
     else if (!strcmp(t, "about")) open_item("about");
     else if (!strcmp(t, "guide")) open_guide(tab);
@@ -10373,6 +10384,16 @@ static gboolean tab_dump(gpointer d)
         if (ts && !strcmp(ts, "1") && cp && (f = fopen(cp, "w"))) {
             char *c;
             tab_copy(t);
+            c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+            fprintf(f, "%s\n", c ? c : "(empty)");
+            g_free(c);
+            fclose(f);
+        }
+        /* 4.3 release check I-1 (tests): SRS_TEST_MENU_COPY=<file> - Menu > Copy This Tab on this tab, then the clipboard */
+        cp = getenv("SRS_TEST_MENU_COPY");
+        if (ts && !strcmp(ts, "1") && cp && (f = fopen(cp, "w"))) {
+            char *c;
+            hmenu_copy(t);
             c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
             fprintf(f, "%s\n", c ? c : "(empty)");
             g_free(c);

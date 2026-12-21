@@ -683,6 +683,12 @@ TAB_INI=$'Redact Reports=0\nRedact Reports Default=3\nSortable Tables=0\n' TAB_P
 cmp -s "$TMP/x3-copy-off" "$TMP/x3-copy-off-plain" && [ -s "$TMP/x3-copy-off-plain" ] && ok "  ... with Sortable tables off the copied text is the same" || bad "x3 Copy: Sortable tables off gives another text: $(diff "$TMP/x3-copy-off" "$TMP/x3-copy-off-plain" | head -4)"
 TAB_INI=$'Sortable Tables=0\n' TAB_PRE=x3copy_store tabdump x3copy-on-plain bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_TAB_COPY="$TMP/x3-copy-on-plain"
 cmp -s "$TMP/x3-copy-on" "$TMP/x3-copy-on-plain" && [ -s "$TMP/x3-copy-on-plain" ] && ok "  ... and the masked copy too" || bad "x3 Copy, Redact on: Sortable tables off gives another text: $(diff "$TMP/x3-copy-on" "$TMP/x3-copy-on-plain" | head -4)"
+# 4.3 release check I-1: Menu > Copy This Tab on a Boot Check tab still on its page (the Report never shown) gives the
+# same text as the tab's Copy button, with Redact off and on (it copied an empty text with Redact off)
+TAB_INI=$'Redact Reports=0\nRedact Reports Default=3\n' TAB_PRE=x3copy_store tabdump i1menu-off bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_MENU_COPY="$TMP/i1-menu-off"
+cmp -s "$TMP/x3-copy-off" "$TMP/i1-menu-off" && [ "$(grep -c . "$TMP/i1-menu-off")" -ge 8 ] && ok "Menu > Copy This Tab, Redact off, Report never shown: the same text as the Copy button" || bad "I-1 menu Copy, Redact off: $(head -3 "$TMP/i1-menu-off" 2>/dev/null)"
+TAB_PRE=x3copy_store tabdump i1menu-on bootcheck SRS_TEST_EXPLAIN_USER=MYUSER SRS_TEST_MENU_COPY="$TMP/i1-menu-on"
+cmp -s "$TMP/x3-copy-on" "$TMP/i1-menu-on" && [ -s "$TMP/i1-menu-on" ] && ok "  ... and with Redact on" || bad "I-1 menu Copy, Redact on: $(diff "$TMP/x3-copy-on" "$TMP/i1-menu-on" | head -4)"
 
 echo "== Task 28: the CPU Tuning window's AOD line"
 # ctw TAG ROOT: srs-gui --gui-open=cputune with a made-up /sys; its test script dumps the window once the first reading is in

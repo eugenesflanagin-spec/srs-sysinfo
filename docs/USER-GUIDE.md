@@ -2220,6 +2220,10 @@ the host name, but not IP addresses or your user name in the log lines it quotes
 kernel command line) is cut at a space and ends "... (cut, check 1a2b3c4d)". Everything stays on your PC: `~/.cache/srs/boot-check` (the last 30 start-ups) and
 `~/.local/share/srs/boot-check` (your good settings).
 
+How a start-up ended is read from the journal's shutdown lines, and any account on the PC can write such lines. Another
+account that does so on purpose can make a crash read as a normal restart here and in Reset history; kernel lines and
+crash records cannot be written that way.
+
 **Words used here.**
 
 - **Good settings** - the settings you marked as right for this PC; changes are measured against them.
