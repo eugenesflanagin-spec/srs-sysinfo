@@ -553,7 +553,7 @@ void bench_cmp_show(srs_out *o, const bench_cmp *c)
     if (!o || !c || c->n <= 0) return;
     for (i = 0; i < c->n; i++) if (strlen(c->r[i].label) > w) w = strlen(c->r[i].label);   /* the first column fits the longest label */
     tabs[0] = w * 7 + 21 > 250 ? (int)(w * 7 + 21) : 250;
-    if (tabs[0] > 560) tabs[0] = 560;
+    if (tabs[0] > (int)(sizeof c->r[0].label - 1) * 7 + 21) tabs[0] = (int)(sizeof c->r[0].label - 1) * 7 + 21;   /* the longest label a row can hold (560 cut GPU Compute's 80-character rows out of line) */
     tabs[1] = tabs[0] + 180;
     tabs[2] = tabs[1] + 140;
     so_par(o);

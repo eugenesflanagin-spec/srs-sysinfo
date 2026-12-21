@@ -710,6 +710,39 @@ static void t_cmp_rows(void)
     free(old);
 }
 
+/* the first column fits the longest label the table can hold (95 characters: GPU Compute's "CUDA (ZLUDA): FP16 matrix
+   multiply, vendor library, matrix units, large matrices" is 80): in the text every row's "This run" value starts in the
+   header's column (a label past 77 characters pushed its own row's cells out of line) */
+static void t_cmp_long_label(void)
+{
+    static bench_cmp c;
+    static const char *const lab[3] = { "CUDA (ZLUDA): FP16 matrix multiply, vendor library, matrix units, large matrices", "Short",
+        "A label of ninety-five characters, the longest one a row of the table can hold, 123456789012345" };
+    char home[] = "/tmp/busy-unit-lbl-XXXXXX", *old = getenv("HOME") ? strdup(getenv("HOME")) : NULL, *txt = NULL, *l, *sv = NULL, *p;
+    size_t tl = 0;
+    long col = -1, at[3] = { -1, -1, -1 };
+    FILE *f;
+    srs_out o;
+    int i;
+    if (!mkdtemp(home)) { CHECK(0, "mkdtemp"); free(old); return; }
+    setenv("HOME", home, 1);
+    memset(&c, 0, sizeof c);
+    for (i = 0; i < 3; i++) { char nm[16]; snprintf(nm, sizeof nm, "r%d", i); bench_cmp_add(&c, nm, lab[i], 100 + i, BENCH_HIGHER, "VAL%d GFLOPS", i); }
+    bench_cmp_run(&c, "unit-test-label", "k=1", 0);
+    if ((f = open_memstream(&txt, &tl))) { so_text_init(&o, f); bench_cmp_show(&o, &c); fclose(f); }
+    for (l = txt ? strtok_r(txt, "\n", &sv) : NULL; l; l = strtok_r(NULL, "\n", &sv)) {
+        if (!strncmp(l, "Row ", 4) && (p = strstr(l, "This run"))) col = p - l;
+        for (i = 0; i < 3; i++) { char v[16]; snprintf(v, sizeof v, "VAL%d GFLOPS", i); if (!strncmp(l, lab[i], strlen(lab[i])) && (p = strstr(l, v))) at[i] = p - l; }
+    }
+    CHECK(strlen(lab[2]) == 95 && col > 95 && at[0] == col && at[1] == col && at[2] == col,
+          "cmp: every row's value starts in the header's column, whatever the label's length (header %ld; 80, 5 and 95 characters: %ld, %ld, %ld)", col, at[0], at[1], at[2]);
+    free(txt);
+    { char d[PATH_MAX]; snprintf(d, sizeof d, "%s/.cache/srs", home); rmdir(d); snprintf(d, sizeof d, "%s/.cache", home); rmdir(d); }
+    rmdir(home);
+    if (old) setenv("HOME", old, 1); else unsetenv("HOME");
+    free(old);
+}
+
 /* two SRS processes that end a run at the same moment (two windows, or the window and a terminal: bench.lock only asks)
    both add a line to bench-history.tsv. A line can be longer than stdio's buffer (GPU Compute's settings name every model),
    and a line written in pieces let the other process's line land inside it. Each line is one write on an O_APPEND file:
@@ -798,6 +831,7 @@ int main(void)
     t_bench_ccd_cpus();
     t_bench_test_ccd();
     t_cmp_rows();
+    t_cmp_long_label();
     t_history_two_writers();
     hook(NULL);
     printf("busy-unit: %s (%d of %d checks failed)\n", g_fail ? "FAILED" : "all ok", g_fail, g_n);

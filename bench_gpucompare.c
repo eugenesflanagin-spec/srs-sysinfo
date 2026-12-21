@@ -757,7 +757,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
         for (c = 0; c < r->ncol; c++) {
             static const struct { int row; const char *id, *unit; int dir, large; } hr[] = {
                 { GC_GEMM32_OWN, "gemm32", "GFLOPS", BENCH_HIGHER, 0 }, { GC_FMA32, "fma32", "GFLOPS", BENCH_HIGHER, 0 },
-                { GC_COPY, "copy", "GB/s", BENCH_HIGHER, 0 }, { GC_LATENCY, "latency", "us", BENCH_LOWER, 0 },
+                { GC_COPY, "copy", "GB/s", BENCH_HIGHER, 0 }, { GC_LATENCY, "latency", "\xc2\xb5s", BENCH_LOWER, 0 },
                 { GC_FMA16, "fma16", "GFLOPS", BENCH_HIGHER, 0 }, { GC_GEMM16_LIB, "gemm16lib", "GFLOPS", BENCH_HIGHER, 0 },
                 { GC_GEMM16_MX, "gemm16mx", "GFLOPS", BENCH_HIGHER, 0 }, { GC_GEMM16_OWNMX, "gemm16ownmx", "GFLOPS", BENCH_HIGHER, 0 },
                 { GC_GEMM32_OWN_L, "large gemm32", "GFLOPS", BENCH_HIGHER, 1 }, { GC_GEMM32_LIB_L, "large gemm32lib", "GFLOPS", BENCH_HIGHER, 1 },
