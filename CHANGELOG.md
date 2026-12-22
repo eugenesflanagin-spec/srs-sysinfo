@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.3.0 - 2026-12-20
+## 4.3.0 - 2026-12-22
 
 An update to SRS 4.2.2 with two themes. **Boot Check** tells you, after each start-up, which settings are not what they
 were (after a BIOS update, a CMOS reset or a restart you did not expect: memory speed, timings, FCLK, EXPO, Curve

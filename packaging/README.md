@@ -141,9 +141,9 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    forms; the snap comment; `packaging/release-notes/v4.2.2.md`; `make guide`. After the v4.2.2 tag the Flatpak manifest
    names the v4.2.2 tarball and its sum, and the AUR files go to 4.2.2-1.
 
-   **For 4.3.0** (2026-12-20, in the 4.3.0 version commit; local only until the author pushes; the date is the planned
+   **For 4.3.0** (2026-12-22, in the 4.3.0 version commit; local only until the author pushes; the date is the planned
    release day and moves with it) the same list applied, from 4.2.2: `srs.h`; a new CHANGELOG heading (`4.3.0 -
-   2026-12-20`); the places in `docs/CLI-REFERENCE.md` (the `--version` lines,
+   2026-12-22`); the places in `docs/CLI-REFERENCE.md` (the `--version` lines,
    the saved-report title and the `gpu-tune status --json` example); the GPU Service row in `docs/SECTIONS/tools.md`; the
    guide's "Version" line and its Report a Problem example; a 4.3.0 `<release>` in the metainfo; the `.TH` lines; the
    issue forms; the snap comment; `packaging/release-notes/v4.3.0.md`; `make guide`. After the v4.3.0 tag the Flatpak
