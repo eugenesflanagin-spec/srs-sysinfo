@@ -393,7 +393,7 @@ runs the network items or Ping.
 ### `--version`
 
 ```
-sysreport-search 4.3.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -418,7 +418,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.3.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC's name:
@@ -510,7 +510,7 @@ sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything, for y
 Output starts with a header and then each item:
 
 ```
-srs-gui - System Report Search V4.3.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+srs-gui - System Report Search V4.3.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -876,7 +876,7 @@ The JSON object (one line; shown wrapped here, with example values):
  "limits":{"voltage_floor_mv":-110,"voltage_floor_source":"default","suggest_floor_mv":-110,
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "nvidia":null,
- "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.3.0","build":"4.3.0",
+ "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.3.1","build":"4.3.1",
             "mode":"read-only","protocol":"1.9","message":null,"code":null,"test_build":false,"serves_this_card":true,
             "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",
@@ -3601,8 +3601,9 @@ previous start-up's shutdown lines; written by *Run as root* or by the boot unit
 the modules' SPD (spd5118 driver, for EXPO/XMP), the PM table (ryzen_smu, when loaded), the Curve Optimizer through SRS's GPU service
 (`srs-burnerd`'s `cpu_co_read`), and the amdgpu tuning files of each awake card. A card that is asleep is not woken
 ("card asleep"). Memory interleaving cannot be read on AMD Ryzen CPUs without writing to the chip, so it is always "not
-readable here"; the Mesa version and the boost clock limit (Fmax) are not read in 4.3 either and say the same. None of
-the three is ever reported as changed. Items that need srs-root's data say "not read yet for this start-up" until it is
+readable here"; the boost clock limit (Fmax) is not read either and says the same. Neither is ever reported as changed.
+The Mesa version (4.3.1) is the installed driver library's version and, for a build from git, its commit; it is "not
+readable here" with Mesa older than 24.2, with two versions installed side by side and inside a Flatpak or snap. Items that need srs-root's data say "not read yet for this start-up" until it is
 there. When srs-root's boot data has no ending, or srs-root could not read the journal in time, it reads the journal
 itself (`journalctl -b -1`, about a minute at most); only "the journal keeps only this start-up" is kept as srs-root's
 final answer. A crash record in pstore counts for the ending only when it was written at the end of that start-up (within

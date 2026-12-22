@@ -106,8 +106,8 @@ ID Lookup, IR Blaster, Problems and errors, Reset history, Boot Check, X3D V-Cac
     graphics card reset, a watchdog). **Options > Check each boot and tell me what changed** runs it at login and shows
     at most one notification, each change told once. On a new install it comes on by itself the first time srs-gui
     starts with Refresh root data at boot on; after an update it stays off, and the Boot Check page offers **Turn it
-    on** once. A line on the Overview. Read only; identifiers masked, boot IDs never shown. Memory interleaving, the Mesa
-    version and the boost clock limit (Fmax) are not read in 4.3.
+    on** once. A line on the Overview. Read only; identifiers masked, boot IDs never shown. Memory interleaving and the boost
+    clock limit (Fmax) are not read; the Mesa version is read from its driver library (4.3.1).
   - **X3D V-Cache** and **Where Interrupts Land** (4.3, two tabs of the Processor page; items `x3d`, `irqmap`): the CCDs,
     the cores and L3 of each, which CCD has the 3D V-Cache, and the kernel's cache preference switch with what it means
     (the tab is not shown on a CPU without 3D V-Cache);

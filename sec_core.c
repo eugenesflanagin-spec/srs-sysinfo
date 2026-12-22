@@ -355,6 +355,57 @@ static int known_guid(const char *c)
     return 0;
 }
 
+/* 4.3.1: SRS's own words are not identifiers. A value is masked wherever it stands as a whole word, so an identifier
+   of the PC (a name, a serial, an asset tag) that is also a word of one of SRS's own names was blanked inside SRS's
+   labels, tab titles and notes. A match that is a proper part of one of these fixed terms, with the whole term standing
+   as words of its own (nothing alphanumeric right before or after it), stays; everywhere else (a host column, "\\NAME",
+   journal text) the value is masked as before, and a value that is a whole term by itself is always masked.
+   The last rule is the CPU's brand string cut into register-sized pieces (the CPUID page), where the end of the model
+   name can stand alone: "<value> <digits>-Core Proc" */
+/* t stands right after a log line's time stamp: "08:40:44 " (journalctl's short form, syslog) or a zone as short-iso
+   writes it, "+0100 " / "-05:00 ". What follows such a stamp is the host column */
+static int after_stamp(const char *c, const char *t)
+{
+#define DG(i) isdigit((unsigned char)t[i])
+    size_t n = (size_t)(t - c);
+    if (n < 6 || t[-1] != ' ') return 0;
+    if (n >= 9 && DG(-2) && DG(-3) && t[-4] == ':' && DG(-5) && DG(-6) && t[-7] == ':' && DG(-8)) return 1;
+    if (DG(-2) && DG(-3) && DG(-4) && DG(-5) && (t[-6] == '+' || t[-6] == '-')) return 1;
+    if (n >= 7 && DG(-2) && DG(-3) && t[-4] == ':' && DG(-5) && DG(-6) && (t[-7] == '+' || t[-7] == '-')) return 1;
+    return 0;
+#undef DG
+}
+static int own_term(const char *c, const char *p, size_t vl)
+{
+    static const char *const own[] = {
+        "Boot Check", "Core Cycler", "Curve Optimizer", "Cache & Memory", "Where Interrupts Land", "Benchmark History",
+        "Power Usage", "Power & Cost", "GPU Compute", "GPU Service", "SRS Burner", "System Report Search", "Run on",
+        "X3D V-Cache", "X3D cache", "X3D switch", "X3D chip", "X3D chips", "X3D CPU", "X3D CPUs", "X3D parts", "X3D-Toggle",
+        "non-X3D", "not X3D", NULL };
+    int k;
+    for (k = 0; own[k]; k++) {
+        size_t tl = strlen(own[k]), off;
+        if (vl >= tl) continue;                                                   /* a whole term is no part of one */
+        for (off = 0; off + vl <= tl; off++) {
+            const char *t;
+            if (strncmp(own[k] + off, p, vl)) continue;                          /* the value at this place of the term ... */
+            if ((off && an(own[k][off - 1])) || an(own[k][off + vl])) continue;   /* ... as a whole word of it */
+            if ((size_t)(p - c) < off) continue;
+            t = p - off;
+            if (strncmp(t, own[k], tl)) continue;                                /* ... and the whole term is in the text ... */
+            if ((t > c && an(t[-1])) || an(t[tl])) continue;                      /* ... as words of its own */
+            if (!off && after_stamp(c, t)) continue;                             /* a log line's host column: masked */
+            return 1;
+        }
+    }
+    if (p[vl] == ' ' && isdigit((unsigned char)p[vl + 1])) {
+        const char *q = p + vl + 1;
+        while (isdigit((unsigned char)*q)) q++;
+        if (!strncmp(q, "-Core Proc", 10)) return 1;
+    }
+    return 0;
+}
+
 /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_OOM=1 makes redact_dup run "out of memory" */
 static int redact_oom_test(void)
 {
@@ -393,7 +444,7 @@ static char *redact_dup(const char *s)
             /* a "0x" / "0X" right in front is a hex prefix, not part of the value ("(numeric 0x1A2B3C4D)", the
                monitor's EDID serial): it counts as a boundary too */
             int hexpre = p - c >= 2 && (p[-1] == 'x' || p[-1] == 'X') && p[-2] == '0' && (p - c == 2 || !an(p[-3]));
-            if ((p == c || !an(p[-1]) || hexpre) && !an(p[vl])) { mask(p, vl); hit = 1; }
+            if ((p == c || !an(p[-1]) || hexpre) && !an(p[vl]) && !own_term(c, p, vl)) { mask(p, vl); hit = 1; }
             p += vl;
         }
     }

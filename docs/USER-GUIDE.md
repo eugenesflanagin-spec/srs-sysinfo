@@ -1,6 +1,6 @@
 # SRS System Information - User Guide
 
-Version 4.3.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+Version 4.3.1. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
 service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
@@ -2157,8 +2157,10 @@ start-up".
 - **Changed since the previous start-up**: the same against the start-up before.
 - **This start-up's settings**: everything read, and for what cannot be read, why ("not readable here (no srs-burnerd)"
   for the Curve Optimizer without SRS's GPU service, "card asleep" for a GPU that is sleeping; SRS does not wake it).
-  Three rows say "not readable here" on every PC, because 4.3 does not read them, and a change in them is never
-  reported: memory interleaving, the Mesa version and the boost clock limit (Fmax). On AMD Ryzen CPUs memory
+  Two rows say "not readable here" on every PC, because SRS does not read them, and a change in them is never
+  reported: memory interleaving and the boost clock limit (Fmax). **Mesa** (4.3.1) shows the installed driver library's
+  version and, for a build from git, its commit (`27.0.0-devel (git-0123abcd45)`); it says "not readable here" with Mesa
+  older than 24.2, with two versions installed side by side, and inside a Flatpak or snap. On AMD Ryzen CPUs memory
   interleaving can only be read by writing to the chip, and SRS never does that. If it is off, the Cache & Memory result's "much lower than your usual" line (for example "RAM copy
   speed is much lower than your usual 82 GB/s - check memory interleaving and channels in the BIOS"; see
   [9.11](#911-cache--memory)) is the sign to check.
@@ -8825,7 +8827,7 @@ the About tab (Tools page) or on the classic About panel. A short window comes f
   with **Options -> Redact** on (the default) hides serial numbers, MAC addresses and your PC's name. IP addresses,
   Wi-Fi names and folder paths (which can hold your user name) are not hidden, so check the file before you post it
   ([17](#17-privacy-before-you-share-a-report)).
-- It shows your version line (`sysreport-search 4.3.0 (...)`, the first line of `sysreport-search --version`).
+- It shows your version line (`sysreport-search 4.3.1 (...)`, the first line of `sysreport-search --version`).
   **Copy version** puts it on the clipboard (the window stays open), ready for the form's "SRS version" box.
 - **Open the report form** opens <https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose> in your web
   browser. **Cancel** opens nothing.

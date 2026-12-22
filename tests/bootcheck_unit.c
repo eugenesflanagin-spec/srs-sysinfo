@@ -698,6 +698,69 @@ static void t_collect_cmdline_cut(void)
     env_amd("proc-amd");
 }
 
+/* 4.3.1: the Mesa version from the driver library's name (libgallium-<version>.so) and, for a build from git, the commit
+   Mesa keeps as text in it; every case that is not one clear version stays "not readable here" */
+static void mesa_is(int ok, const char *want, const char *what)
+{
+    bc_snap *s = newsnap();
+    bc_collect_user(s);
+    const bc_item *it = bc_snap_get(s, "os.mesa");
+    CHECK(it && it->ok == ok && it->part == BC_PART_USER && !strcmp(it->val, want), "%s: ok %d \"%s\", want ok %d \"%s\"",
+          what, it ? it->ok : -9, it ? it->val : "(absent)", ok, want);
+    free(s);
+}
+static void t_collect_mesa(void)
+{
+    env_amd("proc-amd");
+    char a[700], b[700], c[700], d[700], e[700];
+    snprintf(a, sizeof a, "%s/usr/lib/libgallium-9.9.9-devel.so", sysroot());
+    snprintf(b, sizeof b, "%s/usr/lib32/libgallium-9.9.9-devel.so", sysroot());
+    snprintf(c, sizeof c, "%s/usr/lib64/libgallium-8.1.2.so", sysroot());
+    snprintf(d, sizeof d, "%s/usr/lib/libgallium-.so", sysroot());
+    snprintf(e, sizeof e, "%s/usr/lib/libgallium-drv.so", sysroot());
+    mesa_is(0, "not readable here", "no Mesa library");
+    putf(sysroot(), "usr/lib/libgallium-.so", "x");
+    putf(sysroot(), "usr/lib/libgallium-drv.so", "9.9.9-devel (git-0123abcd45)");
+    mesa_is(0, "not readable here", "names that hold no version are not Mesa's library");
+    putf(sysroot(), "usr/lib/libgallium-9.9.9-devel.so", "ELF..llvmpipe (git-0123abcd45)..9.9.9-devel (git-0123abcd45)..Mesa 9.9.9-devel implementation error");
+    mesa_is(1, "9.9.9-devel (git-0123abcd45)", "a build from git: the version and the commit");
+    putf(sysroot(), "usr/lib32/libgallium-9.9.9-devel.so", "another build of the same version");
+    mesa_is(1, "9.9.9-devel (git-0123abcd45)", "a 32-bit copy of the same version changes nothing");
+    putf(sysroot(), "usr/lib/libgallium-9.9.9-devel.so", "Mesa 9.9.9-devel (git-12) and 9.9.9-devel (git-0123abcd45");
+    mesa_is(1, "9.9.9-devel", "no whole commit id in the library: the version alone");
+    putf(sysroot(), "usr/lib64/libgallium-8.1.2.so", "Mesa 8.1.2");
+    mesa_is(0, "not readable here (more than one Mesa version is installed)", "two versions side by side");
+    unlink(a); unlink(b);
+    mesa_is(1, "8.1.2", "a release: the version");
+    {   /* 4.3.1 review: the library is read in 1 MiB blocks; a commit text across a block border is found, one cut off
+           at the end of the file is no commit, and a library that cannot be read is "not readable", not the version alone */
+        static const char txt[] = "8.1.2 (git-0123abcd45)";
+        const size_t at[] = { (1u << 20) - 9, (1u << 20) - 1, (1u << 20), (2u << 20) - 21, 5 };
+        for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
+            FILE *f = fopen(c, "w");
+            for (size_t k = 0; f && k < at[i]; k++) fputc(k % 97 ? 'a' : 0, f);
+            if (f) { fputs(txt, f); for (int k = 0; k < 3000; k++) fputc('z', f); fclose(f); }
+            char why[96];
+            snprintf(why, sizeof why, "the commit text at offset %zu is found", at[i]);
+            mesa_is(1, "8.1.2 (git-0123abcd45)", why);
+        }
+        FILE *f = fopen(c, "w");
+        for (size_t k = 0; f && k < (1u << 20) + 77; k++) fputc('a', f);
+        if (f) { fputs("8.1.2 (git-0123abcd45", f); fclose(f); }
+        mesa_is(1, "8.1.2", "a commit text cut off at the end of the file: the version alone");
+        f = fopen(c, "w");
+        for (size_t k = 0; f && k < (1u << 20) + 77; k++) fputc('a', f);
+        if (f) { fputs("8.1.2 (git-0123abcd45)", f); fclose(f); }
+        mesa_is(1, "8.1.2 (git-0123abcd45)", "a whole commit text as the file's last bytes is found");
+        f = fopen(c, "w");
+        if (f) fclose(f);
+        mesa_is(0, "not readable here (the Mesa library could not be read)", "an empty library file: not readable, never the version alone");
+        putf(sysroot(), "usr/lib64/libgallium-8.1.2.so", "Mesa 8.1.2");
+    }
+    unlink(c); unlink(d); unlink(e);
+    mesa_is(0, "not readable here", "the made-up root is as it was");
+}
+
 static void t_collect_user_no_service(void)
 {
     env_amd("proc-amd");
@@ -2254,6 +2317,7 @@ int main(void)
     t_collect_root_expo_unread();
     t_collect_user_live();
     t_collect_cmdline_cut();
+    t_collect_mesa();
     t_journal_text_masked();   /* (after SRS_TESTING=1: the user's name is the made-up one) */
     t_collect_user_no_service();
     t_collect_user_intel();

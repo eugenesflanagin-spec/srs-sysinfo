@@ -83,6 +83,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.3.1" date="2026-12-23">
+      <description>
+        <p>Fixed: with Redact identifiers on, an identifier of the PC that is also an ordinary word of one of the
+        program's own names was masked inside the program's labels; a list of those names now stays readable and the value is
+        still masked everywhere else. Changed: Boot Check now reads the Mesa version (and, for a build from git, its commit) from the
+        installed driver library; nothing is run and no GPU is touched.</p>
+        <p>Tested with automated tests and on one PC. Untested hardware and systems may have bugs - please report
+        them.</p>
+      </description>
+    </release>
     <release version="4.3.0" date="2026-12-22">
       <description>
         <p>New: Boot Check, on the Operating system page and as sysreport-search boot-check. Mark your settings as good

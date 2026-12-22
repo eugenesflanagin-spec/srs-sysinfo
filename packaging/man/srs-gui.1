@@ -1,4 +1,4 @@
-.TH SRS-GUI 1 "December 2026" "srs-sysinfo 4.3.0" "User Commands"
+.TH SRS-GUI 1 "December 2026" "srs-sysinfo 4.3.1" "User Commands"
 .SH NAME
 srs-gui \- SRS system information viewer (GTK 3)
 .SH SYNOPSIS
@@ -298,8 +298,8 @@ notification's "Open Boot Check") shows how the last start-up ended, what change
 buttons: \fBThese are my good settings\fR ("Mark as my good settings?" while there are none), \fBKeep\fR on a row,
 \fBShow older boots...\fR and \fBRead again\fR; its two options: \fBAlso tell me after a normal shutdown\fR and
 \fBAlso tell me about kernel and boot-option changes\fR (both off). After an update from an older SRS it shows
-"Check at login is off." once, with \fBTurn it on\fR. It only reads: no setting is ever changed. Memory interleaving, the
-Mesa version and the boost clock limit (Fmax) are not read in 4.3 ("not readable here").
+"Check at login is off." once, with \fBTurn it on\fR. It only reads: no setting is ever changed. Memory interleaving and
+the boost clock limit (Fmax) are not read ("not readable here"); the Mesa version is read from its driver library (4.3.1).
 .PP
 \fBThe Processor page\fR has two new tabs in 4.3: \fBX3D V-Cache\fR (\fB\-\-gui\-open=x3d\fR; not shown on a CPU without
 3D V-Cache) and \fBWhere Interrupts Land\fR (\fB\-\-gui\-open=irqmap\fR, with a Show all check box). The CPU Benchmark and

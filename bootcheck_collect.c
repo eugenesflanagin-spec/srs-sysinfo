@@ -14,8 +14,8 @@
  * only through cpu_pm.c's limiter), eCLK (cpu_clock.c), Curve Optimizer per core (srs-burnerd's cpu_co_read through
  * gtune_cpu_co; one "cpu.co" item with the reason when it cannot be read), boost / EPP / CPU driver (cpu_pstate.c), the
  * scheduler (sched_ext), and per AMD card the OverDrive offsets, power limit and VBIOS (gtune_read(st, 0): a sleeping card
- * is never woken; its items say "card asleep") plus the amdgpu firmware versions. Mesa's version needs a GPU context (or
- * a package query), which the login step never makes: "not readable here".
+ * is never woken; its items say "card asleep") plus the amdgpu firmware versions. Mesa's version (4.3.1) is read with no GPU context
+ * and no package query: from the driver library's file name and the commit text in it (user_mesa).
  *
  * Decisions where the plan's item list met the code (controller-accepted, 4.3 Task 5):
  *   - the root part is 14 items: 8 fixed ones and the 6 "Primary" timings of mt_defs (tCL tRCDRD tRCDWR tRP tRAS tRC);
@@ -25,7 +25,7 @@
  *   - mem.expo is "not read" unless the speed, tCL and tRCD were all read: a missing register never looks like "off";
  *   - mem.expo is a ROOT item (it compares umc.txt's live speed and timings) whose profiles come from the modules' SPD
  *     images, read as the user like the Memory Timings page (spd5118's world-readable eeprom files, opened read-only);
- *   - os.mesa is always "not readable here": its sources need a GPU context or a package query;
+ *   - os.mesa was always "not readable here" in 4.3.0; 4.3.1 reads it from Mesa's driver library (user_mesa);
  *   - "cpu.co" (ok 0) stands for the whole Curve Optimizer group when it cannot be read; bc_compare treats such an unread
  *     group as covering its members (cpu.co.N), so a missing service is never "CO removed";
  *   - GPU items are numbered by PCI address among AMD cards (DRM card numbers can swap between start-ups).
@@ -58,6 +58,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -604,6 +605,87 @@ static void user_pstate(bc_snap *s, const char *sr)
     free(ps);
 }
 
+/* 4.3.1: the Mesa version, with no GPU context and no package query: Mesa 24.2 and newer install one driver library
+   named after the version (libgallium-<version>.so), and a build from git also holds "<version> (git-<commit>)" as text.
+   Read-only: the folder names are listed and the one library is read and searched. Looked for in the system's library
+   folders; "not readable here" stays for an older Mesa (no such file), for a PC with no Mesa, for two different versions
+   side by side, and inside a sandbox whose own Mesa lies elsewhere. A 32-bit copy of the same version is the same answer */
+#define MESA_LIB_MAX (512u << 20)
+static int mesa_ver_ok(const char *v, size_t l)
+{
+    if (!l || l >= 48 || !isdigit((unsigned char)v[0])) return 0;
+    for (size_t i = 0; i < l; i++) if (!isalnum((unsigned char)v[i]) && !strchr(".-_+~", v[i])) return 0;
+    return 1;
+}
+static void mesa_scan_dir(const char *dir, char *ver, size_t nv, char *file, size_t nf, int *clash)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    if (!d) return;
+    while ((e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        if (l <= 15 || strncmp(e->d_name, "libgallium-", 11) || strcmp(e->d_name + l - 3, ".so")) continue;
+        if (!mesa_ver_ok(e->d_name + 11, l - 14)) continue;
+        if (!ver[0]) {
+            snprintf(ver, nv, "%.*s", (int)(l - 14), e->d_name + 11);
+            snprintf(file, nf, "%s/%s", dir, e->d_name);
+        } else if (strlen(ver) != l - 14 || strncmp(ver, e->d_name + 11, l - 14)) *clash = 1;
+    }
+    closedir(d);
+}
+/* the commit of a build from git: "<version> (git-<7 or more hex digits>)" somewhere in the library. Read in blocks
+   (never mapped: a file cut short under a mapping would end the program), each block starting with the tail of the one
+   before so a text across the border is found. 1 = searched to the end (git "" when there is none), 0 = not readable */
+static int mesa_git(const char *file, const char *ver, char *git, size_t ng)
+{
+    enum { BLK = 1 << 20, KEEP = 128 };
+    char pat[64], *buf;
+    int pl = snprintf(pat, sizeof pat, "%s (git-", ver), fd, ok = 0;
+    size_t have = 0;
+    unsigned long long total = 0;
+    struct stat st;
+    git[0] = 0;
+    if ((fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)) < 0) return 0;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (unsigned long long)st.st_size > MESA_LIB_MAX ||
+        !(buf = malloc(BLK + KEEP))) { close(fd); return 0; }
+    for (;;) {
+        ssize_t r = read(fd, buf + have, BLK);
+        const char *h, *end;
+        if (r < 0) { if (errno == EINTR) continue; break; }
+        if (r > 0) { total += (unsigned long long)r; if (total > MESA_LIB_MAX) break; have += (size_t)r; }
+        end = buf + have;
+        h = memmem(buf, have, pat, (size_t)pl);
+        if (!r && !h) { ok = 1; break; }
+        if (h && (!r || end - h >= pl + (int)ng + 1)) {    /* the whole id is inside this block, or the file ends here */
+            size_t k = 0;
+            for (h += pl; h < end && isxdigit((unsigned char)*h) && k + 1 < ng; h++) git[k++] = *h;
+            git[k] = 0;
+            if (k < 7 || h >= end || *h != ')') git[0] = 0;            /* not a commit id as Mesa writes it: the version alone */
+            ok = 1;
+            break;
+        }
+        if (have > KEEP) { memmove(buf, end - KEEP, KEEP); have = KEEP; }
+    }
+    free(buf);
+    close(fd);
+    if (!ok) git[0] = 0;
+    return ok;
+}
+static void user_mesa(bc_snap *s, const char *sr)
+{
+    static const char *const dirs[] = { "/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu",
+                                        "/usr/lib32", "/usr/lib/i386-linux-gnu", NULL };
+    char ver[48] = "", file[700] = "", p[640], git[24] = "";
+    int clash = 0;
+    if (!sr) { put(s, "os.mesa", BC_PART_USER, 0, TEST_NOT_READ); return; }
+    for (int i = 0; dirs[i]; i++) { snprintf(p, sizeof p, "%s%s", sr, dirs[i]); mesa_scan_dir(p, ver, sizeof ver, file, sizeof file, &clash); }
+    if (!ver[0] || clash) { put(s, "os.mesa", BC_PART_USER, 0, clash ? "not readable here (more than one Mesa version is installed)" : "not readable here"); return; }
+    /* a library that cannot be read is "not readable", never the version alone: a git build must not look changed */
+    if (!mesa_git(file, ver, git, sizeof git)) { put(s, "os.mesa", BC_PART_USER, 0, "not readable here (the Mesa library could not be read)"); return; }
+    if (git[0]) putf(s, "os.mesa", BC_PART_USER, "%s (git-%s)", ver, git);
+    else put(s, "os.mesa", BC_PART_USER, 1, ver);
+}
+
 static void user_sched(bc_snap *s, const char *sr)
 {
     char p[600], v[96];
@@ -756,7 +838,7 @@ void bc_collect_user(bc_snap *s)
         }
     }
     user_gpu(s, sr);
-    put(s, "os.mesa", BC_PART_USER, 0, "not readable here");     /* needs a GPU context (or a package query) */
+    user_mesa(s, sr);
     s->parts |= BC_PART_USER;
     s->t_user = (long long)time(NULL);
 }

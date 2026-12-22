@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 4.3.0. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 4.3.1. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -4158,15 +4158,19 @@ against the start-up before.</li>
 <li><strong>This start-up's settings</strong>: everything read, and for
 what cannot be read, why ("not readable here (no srs-burnerd)" for the
 Curve Optimizer without SRS's GPU service, "card asleep" for a GPU that
-is sleeping; SRS does not wake it). Three rows say "not readable here"
-on every PC, because 4.3 does not read them, and a change in them is
-never reported: memory interleaving, the Mesa version and the boost
-clock limit (Fmax). On AMD Ryzen CPUs memory interleaving can only be
-read by writing to the chip, and SRS never does that. If it is off, the
-Cache &amp; Memory result's "much lower than your usual" line (for
-example "RAM copy speed is much lower than your usual 82 GB/s - check
-memory interleaving and channels in the BIOS"; see <a
-href="#user-guide--911-cache--memory">9.11</a>) is the sign to check.</li>
+is sleeping; SRS does not wake it). Two rows say "not readable here" on
+every PC, because SRS does not read them, and a change in them is never
+reported: memory interleaving and the boost clock limit (Fmax).
+<strong>Mesa</strong> (4.3.1) shows the installed driver library's
+version and, for a build from git, its commit
+(<code>27.0.0-devel (git-0123abcd45)</code>); it says "not readable
+here" with Mesa older than 24.2, with two versions installed side by
+side, and inside a Flatpak or snap. On AMD Ryzen CPUs memory
+interleaving can only be read by writing to the chip, and SRS never does
+that. If it is off, the Cache &amp; Memory result's "much lower than
+your usual" line (for example "RAM copy speed is much lower than your
+usual 82 GB/s - check memory interleaving and channels in the BIOS"; see
+<a href="#user-guide--911-cache--memory">9.11</a>) is the sign to check.</li>
 </ul>
 <p><strong>How the last start-up ended.</strong> Boot Check also says
 how the start-up before this one ended: one sentence at the top of the
@@ -17610,7 +17614,7 @@ addresses, Wi-Fi names and folder paths (which can hold your user name)
 are not hidden, so check the file before you post it (<a
 href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
 <li>It shows your version line
-(<code>sysreport-search 4.3.0 (...)</code>, the first line of
+(<code>sysreport-search 4.3.1 (...)</code>, the first line of
 <code>sysreport-search --version</code>). <strong>Copy version</strong>
 puts it on the clipboard (the window stays open), ready for the form's
 "SRS version" box.</li>
@@ -35237,10 +35241,15 @@ your good settings." and an ending that is a clean restart or power off.
 A new BIOS shows as changed BIOS version and date; memory and CO rows
 that are back to factory after a flash are the thing to look at. Memory
 interleaving is always "not readable here (no read-only path on this
-CPU)"; the Mesa version and the boost clock limit (Fmax) are "not
-readable here" too, and none of the three is ever reported as changed.
-The base clock reads "about 104 MHz" (it is measured; differences under
-0.5 MHz are ignored).</p>
+CPU)" and the boost clock limit (Fmax) is "not readable here" too;
+neither is ever reported as changed. <strong>Mesa</strong> shows the
+installed driver library's version and, for a build from git, its commit
+(<code>27.0.0-devel (git-0123abcd45)</code>); it is "not readable here"
+with Mesa older than 24.2, with two versions side by side, and inside a
+Flatpak or snap, and "not readable here (the Mesa library could not be
+read)" when the library is a symbolic link, empty or unreadable. The
+base clock reads "about 104 MHz" (it is measured; differences under 0.5
+MHz are ignored).</p>
 <p><strong>Unusual values and what they suggest.</strong> Memory speed,
 FCLK or timings back at default after a restart you did not start: the
 BIOS reset its settings (a failed memory training, a CMOS reset, a dead
@@ -35268,13 +35277,15 @@ card; the modules' SPD through the spd5118 driver (which EXPO / XMP
 profile matches the live speed and timings);
 <code>/proc/sys/kernel/osrelease</code>, the running sched_ext
 scheduler, and the amdgpu firmware versions. The boost clock limit
-(Fmax) and the Mesa version are not read in 4.3 ("not readable here"). A
-crash record in pstore (<code>/sys/fs/pstore</code>, or one that
-systemd-pstore saved to <code>/var/lib/systemd/pstore</code>: names,
-sizes and dates only) counts for the ending only when it was written at
-the end of that start-up or saved in the first minutes of this one. The
-stored start-ups and good settings are in
-<code>~/.cache/srs/boot-check</code> and
+(Fmax) is not read ("not readable here"). The Mesa version (4.3.1) comes
+from the driver library in the system's library folders: the version in
+its file name (<code>libgallium-&lt;version&gt;.so</code>) and the
+commit Mesa keeps as text in it; nothing is run. A crash record in
+pstore (<code>/sys/fs/pstore</code>, or one that systemd-pstore saved to
+<code>/var/lib/systemd/pstore</code>: names, sizes and dates only)
+counts for the ending only when it was written at the end of that
+start-up or saved in the first minutes of this one. The stored start-ups
+and good settings are in <code>~/.cache/srs/boot-check</code> and
 <code>~/.local/share/srs/boot-check</code>. Nothing is written by the
 item, and it makes no folder (a report run as root leaves nothing behind
 in the user's home). Boot IDs are used for matching and never shown.</p>
@@ -45726,7 +45737,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-4.3.0 running (changes allowed, inside its limits)</em> / <em>...
+4.3.1 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -51108,7 +51119,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 4.3.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -51130,7 +51141,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.3.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC&#39;s name:
@@ -51286,7 +51297,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V4.3.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V4.3.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -51929,7 +51940,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb18-7"><a href="#cli-reference--cb18-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-8"><a href="#cli-reference--cb18-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-9"><a href="#cli-reference--cb18-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.1&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-11"><a href="#cli-reference--cb18-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-12"><a href="#cli-reference--cb18-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-13"><a href="#cli-reference--cb18-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
@@ -58072,19 +58083,22 @@ through SRS's GPU service (<code>srs-burnerd</code>'s
 <code>cpu_co_read</code>), and the amdgpu tuning files of each awake
 card. A card that is asleep is not woken ("card asleep"). Memory
 interleaving cannot be read on AMD Ryzen CPUs without writing to the
-chip, so it is always "not readable here"; the Mesa version and the
-boost clock limit (Fmax) are not read in 4.3 either and say the same.
-None of the three is ever reported as changed. Items that need
-srs-root's data say "not read yet for this start-up" until it is there.
-When srs-root's boot data has no ending, or srs-root could not read the
-journal in time, it reads the journal itself
-(<code>journalctl -b -1</code>, about a minute at most); only "the
-journal keeps only this start-up" is kept as srs-root's final answer. A
-crash record in pstore counts for the ending only when it was written at
-the end of that start-up (within 5 minutes before its last journal line)
-or saved by systemd-pstore to <code>/var/lib/systemd/pstore</code> in
-the first 5 minutes of this one. An over-long value (the kernel command
-line, a long list of memory modules) is cut at a space and ends
+chip, so it is always "not readable here"; the boost clock limit (Fmax)
+is not read either and says the same. Neither is ever reported as
+changed. The Mesa version (4.3.1) is the installed driver library's
+version and, for a build from git, its commit; it is "not readable here"
+with Mesa older than 24.2, with two versions installed side by side and
+inside a Flatpak or snap. Items that need srs-root's data say "not read
+yet for this start-up" until it is there. When srs-root's boot data has
+no ending, or srs-root could not read the journal in time, it reads the
+journal itself (<code>journalctl -b -1</code>, about a minute at most);
+only "the journal keeps only this start-up" is kept as srs-root's final
+answer. A crash record in pstore counts for the ending only when it was
+written at the end of that start-up (within 5 minutes before its last
+journal line) or saved by systemd-pstore to
+<code>/var/lib/systemd/pstore</code> in the first 5 minutes of this one.
+An over-long value (the kernel command line, a long list of memory
+modules) is cut at a space and ends
 <code>... (cut, check 1a2b3c4d)</code>.</p>
 <p><strong>What it stores.</strong>
 <code>~/.cache/srs/boot-check/</code> (each start-up's settings, the

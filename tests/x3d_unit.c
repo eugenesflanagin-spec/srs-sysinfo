@@ -2335,6 +2335,34 @@ static void t_redact_rules(void)
         { "link down on 02:00:5e:12:34:56 and 02-00-5e-12-34-56", "link down on 02:00:5e:XX:XX:XX and 02-00-5e-XX-XX-XX" },
         { "02\\x2d00\\x2d5e\\x2d12\\x2d34\\x2d56\\x2d78 is seven pairs", NULL },
         { "02\\x2d00:5e\\x2d12:34\\x2d56 mixes the separators", NULL },
+        /* 4.3.1: an identifier that is also a word of one of SRS's own terms ("Toggle" is on main()'s made-up list of
+           identifiers): the term stays readable, the identifier is masked everywhere else */
+        { "see github.com/x/X3D-Toggle for the daemon", NULL },
+        { "the X3D-Toggle daemon on \\\\Toggle", "the X3D-Toggle daemon on \\\\XXXXXX" },
+        { "Hostname Toggle", "Hostname XXXXXX" },
+        { "Dec 22 08:40:44 Toggle kernel: X3D-Toggle: ready", "Dec 22 08:40:44 XXXXXX kernel: X3D-Toggle: ready" },
+        { "Toggle-X3D is not a term of SRS", "XXXXXX-X3D is not a term of SRS" },
+        { "X3D-Toggles is another word", NULL },                     /* not a whole word: never a match at all */
+        { "65636F72     Toggle 8-Core Proce", NULL },                /* the brand string in register-sized pieces */
+        { "Toggle 8 cores, Toggle -Core", "XXXXXX 8 cores, XXXXXX -Core" },
+        { "node Toggle 16-Core server", "node XXXXXX 16-Core server" },   /* only before "-Core Proc", the brand string */
+        /* the first word of a term ("Curve" is on the list too) */
+        { "Curve Optimizer -20 on core 1", NULL },
+        { "(Curve Optimizer)", NULL },
+        { "host Curve, Curve.", "host XXXXX, XXXXX." },
+        /* the term must stand as words of its own: a longer word after or before it is other text */
+        { "the Curve Optimizers", "the XXXXX Optimizers" },
+        { "Dec 22 08:40:44 Curve Optimizerd[900]: started", "Dec 22 08:40:44 XXXXX Optimizerd[900]: started" },
+        { "preCurve Optimizer", NULL },                              /* not a whole word: never a match at all */
+        /* right after a clock time it is a log line's host column, whatever follows */
+        { "Dec 22 08:40:44 Curve Optimizer[900]: started", "Dec 22 08:40:44 XXXXX Optimizer[900]: started" },
+        { "2026-12-22T08:40:44+0100 Curve Optimizer[900]: started", "2026-12-22T08:40:44+0100 XXXXX Optimizer[900]: started" },
+        { "2026-12-22T08:40:44-05:00 Curve Optimizer[900]: started", "2026-12-22T08:40:44-05:00 XXXXX Optimizer[900]: started" },
+        { "at 08:40:44 the Curve Optimizer changed", NULL },
+        { "core 6 Curve Optimizer -15", NULL },
+        /* an identifier that is a whole term by itself ("non-X3D" is on the list) is masked everywhere */
+        { "a non-X3D CPU", "a XXX-XXX CPU" },
+        { "\\\\non-X3D", "\\\\XXX-XXX" },
     };
     int keep = srs_redact;
     char one[64];
@@ -2359,6 +2387,11 @@ static void t_redact_rules(void)
 
 int main(void)
 {
+    /* the redaction list is built once, at the first masked text: a made-up one (one identifier, nothing of this PC), so
+       no result depends on the PC the test runs on (t_redact_rules) */
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_REDACT_IDS", "Toggle,Curve,non-X3D", 1);
+    setenv("SRS_TEST_REDACT_ROOT", "/nonexistent-srs-test-root", 1);
     if (!realpath("tests/x3d_fixtures", fixdir)) { puts("x3d-unit: run from the source folder (tests/x3d_fixtures not found)"); return 1; }
     if (strlen(fixdir) + sizeof "/2ccd-vcache-second" > 200) {   /* the test-root rule ignores longer roots: this PC would be read */
         printf("x3d-unit: the source folder's path is too long for SRS_TEST_SYSFS_ROOT (under 200 characters): %s\n", fixdir);
@@ -2443,7 +2476,7 @@ int main(void)
         printf("x3d-unit: the source folder's path is too long for SRS_TEST_SYSFS_ROOT (under 200 characters): %s\n", battdir);
         return 1;
     }
-    srs_redact = 1;   /* the item's header names the host: masked */
+    srs_redact = 1;   /* redaction on, with main()'s made-up list (this PC's own name is not on it) */
     t_battery_charge_limits();
     t_battery_desktop();
     t_irqmap_redacted();

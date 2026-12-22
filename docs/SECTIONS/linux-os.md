@@ -1213,8 +1213,11 @@ nothing and tells nothing. See [User Guide 6.19](../USER-GUIDE.md#619-boot-check
 
 **Healthy / typical values.** "Nothing changed since your good settings." and an ending that is a clean restart or power
 off. A new BIOS shows as changed BIOS version and date; memory and CO rows that are back to factory after a flash are the
-thing to look at. Memory interleaving is always "not readable here (no read-only path on this CPU)"; the Mesa version
-and the boost clock limit (Fmax) are "not readable here" too, and none of the three is ever reported as changed. The base
+thing to look at. Memory interleaving is always "not readable here (no read-only path on this CPU)" and the boost clock
+limit (Fmax) is "not readable here" too; neither is ever reported as changed. **Mesa** shows the installed driver
+library's version and, for a build from git, its commit (`27.0.0-devel (git-0123abcd45)`); it is "not readable here"
+with Mesa older than 24.2, with two versions side by side, and inside a Flatpak or snap, and "not readable here (the Mesa
+library could not be read)" when the library is a symbolic link, empty or unreadable. The base
 clock reads "about 104 MHz" (it is measured; differences under 0.5 MHz are ignored).
 
 **Unusual values and what they suggest.** Memory speed, FCLK or timings back at default after a restart you did not
@@ -1232,7 +1235,8 @@ ryzen_smu (PBO limits, FCLK/UCLK/MCLK); the base clock (eCLK) measured against C
 (`srs-burnerd`, `cpu_co_read`); amdgpu's `pp_od_clk_voltage`, `power1_cap` and `vbios_version` of each awake card;
 the modules' SPD through the spd5118 driver (which EXPO / XMP profile matches the live speed and timings);
 `/proc/sys/kernel/osrelease`, the running sched_ext scheduler, and the amdgpu firmware versions. The boost clock limit (Fmax)
-and the Mesa version are not read in 4.3 ("not readable here"). A crash record in pstore (`/sys/fs/pstore`, or one that
+is not read ("not readable here"). The Mesa version (4.3.1) comes from the driver library in the system's library folders:
+the version in its file name (`libgallium-<version>.so`) and the commit Mesa keeps as text in it; nothing is run. A crash record in pstore (`/sys/fs/pstore`, or one that
 systemd-pstore saved to `/var/lib/systemd/pstore`: names, sizes and dates only) counts for the ending only when it was
 written at the end of that start-up or saved in the first minutes of this one. The stored start-ups and good settings are
 in `~/.cache/srs/boot-check` and `~/.local/share/srs/boot-check`. Nothing is written by the item, and it makes no folder

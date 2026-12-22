@@ -4,6 +4,37 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.3.1 - 2026-12-23
+
+A small update to SRS 4.3.0: one fix and one row that is now read.
+
+### Fixed
+
+- **Redaction keeps SRS's own names readable.** With **Redact identifiers** on, every identifier of the PC (its name,
+  serial numbers, asset tags) is masked wherever it stands as a whole word. When such a value was also an ordinary word
+  of one of SRS's own names (a page, a tab, a feature), that word was masked inside SRS's labels too, and the label
+  could not be read. A list of SRS's own names (among them Boot Check, Core Cycler, Curve Optimizer, Cache & Memory and
+  the X3D V-Cache names) now stays as it is; other labels are masked as before. The value is still masked everywhere
+  else (the host name rows, `\\NAME` in titles, journal lines), and a value that is a whole name by itself is always
+  masked. The CPUID page's brand-string pieces are covered too.
+
+### Changed
+
+- **Boot Check reads the Mesa version.** The **Mesa** row said "not readable here" on every PC. It now shows the version
+  of the installed Mesa driver library and, for a build from git, its commit, for example `27.0.0-devel (git-0123abcd45)`.
+  Nothing is run and no GPU is touched: the library's file name is read and its text is searched. It stays "not readable
+  here" with Mesa older than 24.2, with no Mesa, with two different versions installed side by side, and inside a Flatpak
+  or snap, whose own Mesa lies elsewhere; it says "not readable here (the Mesa library could not be read)" when the
+  library is a symbolic link, empty or cannot be read. The row is read once per start-up, at the first login, so it appears from the first
+  start-up after this update. Good settings marked with 4.3.0 hold no Mesa version: mark them again to have a Mesa
+  change compared with them. Against the previous start-up it is compared from the second start-up after the update.
+
+### Known limits
+
+- Tested with automated tests on made-up data and on one PC (Arch-based, Mesa built from git). Other distributions' library
+  folders are listed in the code but were not tried on a real PC. Untested hardware and systems may have bugs - please
+  report them on GitHub (issues), with a saved (redacted) report.
+
 ## 4.3.0 - 2026-12-22
 
 An update to SRS 4.2.2 with two themes. **Boot Check** tells you, after each start-up, which settings are not what they
