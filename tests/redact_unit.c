@@ -75,12 +75,15 @@ int main(void)
     is("BlueZ device path", "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF", "/org/bluez/hci0/dev_AA_BB_CC_XX_XX_XX");
     is("PCIe Device Serial Number", "Device Serial Number a0-36-9f-ff-ff-12-34-56", "Device Serial Number a0-36-9f-XX-XX-XX-XX-XX");
     is("firewall log, 14 pairs", "MAC=aa:bb:cc:dd:ee:ff:11:22:33:44:55:66:08:00 SRC", "MAC=aa:bb:cc:XX:XX:XX:XX:XX:XX:XX:XX:XX:XX:XX SRC");
+    is("DHCPv6 DUID, 10 pairs", "00:03:00:01:aa:bb:cc:dd:ee:ff", "00:03:00:XX:XX:XX:XX:XX:XX:XX");
+    is("an MD5 sum stays", "00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff", "00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff");
     is("a time and a date stay", "2026-12-24 08:26:02", "2026-12-24 08:26:02");
     is("a PCI address stays", "0000:03:00.0", "0000:03:00.0");
 
     puts("== NVMe subsystem names");
     is("made by the kernel", "nqn.2014.08.org.nvmexpress:144d144dS5GXNX0T123456A     Samsung SSD 980",
        "nqn.2014.08.org.nvmexpress:XXXXXXXXXXXXXXXXXXXXXXX     Samsung SSD 980");
+    is("cut text: the next line stays", "nqn.2014.08.org.nvmexpress:144d144dS5\nNext Line", "nqn.2014.08.org.nvmexpress:XXXXXXXXXX\nNext Line");
     is("a maker's own", "nqn.1994-11.com.example:nvme:MODEL:M.2:S69ENX0T123456 end", "nqn.1994-11.com.example:nvme:MODEL:M.2:XXXXXXXXXXXXXX end");
     is("the discovery name stays", "nqn.2014-08.org.nvmexpress.discovery", "nqn.2014-08.org.nvmexpress.discovery");
 
@@ -94,6 +97,53 @@ int main(void)
     ui("sshfs source stays", "user@host:/path", "user@host:/path");
     ui("nothing to hide", "http://proxy:3128", "http://proxy:3128");
     ui("empty", "", "");
+    ui("an apostrophe", "http://joe:pa'ss@proxy:3128", "http://****@proxy:3128");
+    ui("a quote", "http://joe:pa\"ss@proxy:3128", "http://****@proxy:3128");
+    ui("a slash", "http://joe:pa/ss@proxy:3128", "http://****@proxy:3128");
+    ui("a space", "http://joe:pa ss@proxy:3128", "http://****@proxy:3128");
+    ui("no scheme, an apostrophe", "joe:pa'ss@proxy:3128", "****@proxy:3128");
+    is("an apostrophe, in any text", "x http://joe:pa'ss@proxy y", "x http://XXXXXXXXX@proxy y");
+    is("a slash, in any text", "x http://joe:pa/ss@proxy y", "x http://XXXXXXXXX@proxy y");
+    is("a token alone", "https://madeuptoken1@example.org/r.git", "https://XXXXXXXXXXXX@example.org/r.git");
+    is("host and port, then an e-mail address", "http://host:3128/ mail joe@example.net", "http://host:3128/ mail joe@example.net");
+    {   /* a long value takes no long time (it was quadratic) */
+        char *big = malloc(400001), *r;
+        int i;
+        for (i = 0; i < 400000; i++) big[i] = ",a"[i & 1];
+        big[399999] = '@'; big[400000] = 0;
+        r = srs_hide_userinfo(big);
+        checks++;
+        if (!r || strcmp(r, big)) { fails++; puts("  FAIL  long value"); } else puts("  ok    a 400 KB value (a time limit would show here)");
+        free(r); free(big);
+    }
+
+    puts("== DNS Names as the window's Copy has it, smartctl's serial");
+    is("names", "NetBIOS Name\tPC1\tPC1\nLegacy Account Name\tPC1\\alex\nFull Name (GECOS)\tJos\xc3\xa9 Doe\nUser ID\t1000",
+       "NetBIOS Name\tXXX\tXXX\nLegacy Account Name\tXXX\\alex\nFull Name (GECOS)\tXXXXX XXX\nUser ID\t1000");
+    is("descriptive name and place", "PrettyHostname\tAlex's Laptop\nChassis\tlaptop\nLocation (hostnamectl)\tAttic", "PrettyHostname\tXXXX'X XXXXXX\nChassis\tlaptop\nLocation (hostnamectl)\tXXXXX");
+    is("smartctl serial", "Serial Number:    ZX9MADEUP\nFirmware Version: 1.0", "Serial Number:    XXXXXXXXX\nFirmware Version: 1.0");
+
+    puts("== reading the list again leaves the path of another item alone");
+    {
+        char dir[] = "/tmp/srs-redact-unit.XXXXXX", p[200];
+        const char *held;
+        FILE *f;
+        if (!mkdtemp(dir)) return 2;
+        snprintf(p, sizeof p, "mkdir -p %s/.cache/srs/root", dir);
+        if (system(p)) return 2;
+        snprintf(p, sizeof p, "%s/.cache/srs/root/msrs.txt", dir); if ((f = fopen(p, "w"))) fclose(f);
+        snprintf(p, sizeof p, "%s/.cache/srs/root/dmidecode.txt", dir); if ((f = fopen(p, "w"))) { fputs("\tSerial Number: B0ARDMADEUP7\n", f); fclose(f); }
+        setenv("HOME", dir, 1);
+        setenv("SRS_TEST_REDACT_DMI", "1", 1);
+        held = so_root_file("msrs.txt");
+        srs_redact_refresh();
+        is("the board serial that came with Run as root", "board B0ARDMADEUP7", "board XXXXXXXXXXXX");
+        checks++;
+        if (!held || !strstr(held, "/msrs.txt")) { fails++; puts("  FAIL  the held path changed"); } else puts("  ok    the held path is unchanged");
+        unsetenv("SRS_TEST_REDACT_DMI");
+        snprintf(p, sizeof p, "rm -rf %s", dir);
+        if (system(p)) return 2;
+    }
 
     puts("== the list is read again (a drive plugged in, Run as root)");
     is("not known yet", "NEWDR1VE77", "NEWDR1VE77");

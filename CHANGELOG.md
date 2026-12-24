@@ -10,7 +10,7 @@ A privacy update to SRS 4.3.1: please update before you share a report.
 
 ### Fixed
 
-- **Redacted reports hide identifiers in every form SRS prints them.** With **Redact identifiers** on (the default),
+- **Redacted reports hide identifiers in the other forms found in a review of the program.** With **Redact identifiers** on (the default),
   some values were still readable because a program prints them in another form than the one SRS looked for. Now masked
   too: the PC's name in capitals (its NetBIOS name on **DNS Names**) and without its domain, the PC's descriptive name
   and location and your full name on that page, the short serial of an NTFS volume, a drive's WWN or EUI-64 as
@@ -21,7 +21,7 @@ A privacy update to SRS 4.3.1: please update before you share a report.
   PWD (`MYSQL_PWD`) were shown on the **Environment** and **Proxy** pages and in saved reports, redacted or not.
 - **The window looks for identifiers again at every save and copy.** It read them once, so the serial number of a drive
   plugged in later, or one that came with **Run as root**, was not masked until SRS was started again.
-- **Explain an Error and Boot Check hide your login name under `sudo` and `pkexec`** (`sysreport-search explain`,
+- **Explain an Error and Boot Check hide your login name under `sudo`, `pkexec` and `doas`** (`sysreport-search explain`,
   `boot-check`): they looked for root's name instead.
 - **A report that could not be written is no longer passed off as saved.** Save Report now shows an error that names the
   file and the reason, and `-save` ends with exit code 2, also when the disk fills up while the report is written.

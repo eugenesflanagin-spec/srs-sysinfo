@@ -1766,8 +1766,10 @@ static void save_dialog(int all)
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
     if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
         char *f = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
+        gtk_widget_destroy(d);   /* first, or an error box would open behind it */
         save_report(all, f);
         g_free(f);
+        return;
     }
     gtk_widget_destroy(d);
 }

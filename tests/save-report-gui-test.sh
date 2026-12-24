@@ -73,6 +73,14 @@ if [ -c /dev/full ]; then
     run full /dev/full
     grep -q '^SRS-TEST: save failed: The report was not saved | /dev/full .*No space left on device.*not complete' "$TMP/gui-full.out" && ok "a full disk: the box says so, and that the file is not complete" || bad "full disk: $(grep -c 'save failed' "$TMP/gui-full.out") boxes"
 fi
+echo "== DNS Names: the tab's Copy hides the names too"
+env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_TAB_DUMP="$TMP/dump.txt" SRS_TEST_TAB_COPY="$TMP/copy.txt" \
+    timeout 120 nice -n 19 "$GUI" --gui-new --gui-open=dns-names >"$TMP/gui-copy.out" 2>&1 & GPID=$!
+wait "$GPID"; GPID=
+H=$(cat /proc/sys/kernel/hostname); H=${H%%.*}; FULLN=$(getent passwd "$(id -u)" | cut -d: -f5 | cut -d, -f1)
+grep -q '^NetBIOS Name' "$TMP/copy.txt" 2>/dev/null && ok "the page was copied" || bad "no DNS Names text on the clipboard"
+[ "$(grep -ciF -- "$H" "$TMP/copy.txt")" = 0 ] && ok "the PC's name is in no line" || bad "the PC's name is in $(grep -ciF -- "$H" "$TMP/copy.txt") lines"
+[ ${#FULLN} -lt 3 ] || { [ "$(grep -ciF -- "$FULLN" "$TMP/copy.txt")" = 0 ] && ok "the full name is hidden" || bad "the full name is there"; }
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

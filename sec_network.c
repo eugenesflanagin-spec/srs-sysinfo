@@ -1393,7 +1393,7 @@ static void s_dns_names(srs_out *o)
         for (i = 0; keys[i]; i++) {
             char k[64], *p, v[128];
             snprintf(k, sizeof k, "\"%s\":\"", keys[i]);
-            if ((p = strstr(tp, k))) { snprintf(v, sizeof v, "%.*s", (int)strcspn(p + strlen(k), "\""), p + strlen(k)); if (srs_redact && i != 2 && i != 3) hide_word(v); so_kv(o, keys[i], C_GRAY, v); }   /* names and the place; not Chassis, Deployment */
+            if ((p = strstr(tp, k))) { snprintf(v, sizeof v, "%.*s", (int)strcspn(p + strlen(k), "\""), p + strlen(k)); if (srs_redact && i != 2 && i != 3) hide_word(v); so_kv(o, i == 4 ? "Location (hostnamectl)" : keys[i], C_GRAY, v); }   /* names and the place; not Chassis, Deployment */
         }
     }
     free(tp);

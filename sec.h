@@ -120,6 +120,7 @@ int  run_out(char **out, const char *const argv[]);      /* run command, capture
 int  dir_list(const char *dir, char ***names);           /* sorted; returns count or -1; free with dir_free */
 void dir_free(char **names, int n);
 int  path_exists(const char *path);
+int so_root_path(const char *name, char *p, size_t sz);   /* the same into the caller's buffer: 1 = found */
 const char *so_root_file(const char *name);              /* cached root data from srs-root, NULL if absent */
 void fmt_bytes(double v, char *buf, size_t sz);          /* 1.23GB style (base 1024) */
 void fmt_hz(double hz, char *buf, size_t sz);            /* 4.41GHz style */

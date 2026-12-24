@@ -1219,8 +1219,9 @@ void ex_redact_more(char *s)
     }
     mask_name(s, user);
     if (!strcmp(user, "root")) {   /* 4.3.2: started with sudo or pkexec: the name of the person who did */
-        const char *su = getenv("SUDO_USER"), *pu = getenv("PKEXEC_UID");
+        const char *su = getenv("SUDO_USER"), *pu = getenv("PKEXEC_UID"), *du = getenv("DOAS_USER");
         if (su) mask_name(s, su);
+        if (du) mask_name(s, du);
         if (pu && isdigit((unsigned char)*pu) && (pw = getpwuid((uid_t)strtoul(pu, NULL, 10))) && pw->pw_name) mask_name(s, pw->pw_name);
     }
 }

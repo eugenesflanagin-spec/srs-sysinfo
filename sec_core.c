@@ -171,9 +171,9 @@ static void rx_udev(void)
 /* root cache: dmidecode "Serial Number:" / "UUID:" / "Asset Tag:" lines */
 static void rx_dmidecode(void)
 {
-    const char *p = so_root_file("dmidecode.txt");
+    char p[1200];   /* not so_root_file: its one buffer may hold the path of the item being written right now */
     char *t, *l, *save = NULL;
-    if (!p || rd_all(p, &t) < 0) return;
+    if (!so_root_path("dmidecode.txt", p, sizeof p) || rd_all(p, &t) < 0) return;
     for (l = strtok_r(t, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         char *c = strchr(l, ':');
         while (*l == ' ' || *l == '\t') l++;
@@ -205,6 +205,9 @@ static void rx_host(const char *host)
         up[i] = 0;
         if (pass) up[15] = 0;
         if (i >= 4 && (!pass || i > 15)) rx_push(up);
+        for (i = 0; s[i]; i++) up[i] = (char)tolower((unsigned char)s[i]);
+        up[i] = 0;
+        if (i >= 4) rx_push(up);
     }
 }
 
@@ -241,6 +244,7 @@ static void rx_build(void)
             snprintf(p, sizeof p, "%s/sys/class/drm", root);
             rx_edid(p);
             if (th) rx_host(th);
+            if (getenv("SRS_TEST_REDACT_DMI")) rx_dmidecode();   /* and the made-up root cache under $HOME */
             if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
             return;
         }
@@ -276,7 +280,8 @@ static void rx_build(void)
 
 static int hx(char c) { return isxdigit((unsigned char)c) != 0; }
 static int an(char c) { return isalnum((unsigned char)c) != 0; }
-static void mask(char *p, size_t n) { size_t i; for (i = 0; i < n; i++) if (an(p[i])) p[i] = 'X'; }
+/* letters and digits, and every byte of a letter outside ASCII, become X */
+static void mask(char *p, size_t n) { size_t i; for (i = 0; i < n; i++) if (an(p[i]) || (unsigned char)p[i] >= 0x80) p[i] = 'X'; }
 
 /* 4.3 final review (X8): systemd writes a '-' inside a unit name as the four characters \x2d ("luks\x2d<UUID>", a MAC in a
    device unit); the journal's JSON doubles that backslash and tj_text gives it back as one, so this is what the text holds.
@@ -317,9 +322,9 @@ static size_t is_mac(const char *c, size_t i, size_t l, size_t *sl)
     return k - i;
 }
 
-/* 4.3.2: longer runs of pairs that hold a MAC address: 7 (a DHCP client ID), 8 (a PCIe Device Serial Number, a Fibre
-   Channel or InfiniBand name), 14 (MAC= of a firewall log line: both addresses and the type) and 20 (an InfiniBand
-   address). Returns the number of pairs, 0 = none here; other lengths (a SHA-256 fingerprint) are left alone */
+/* 4.3.2: longer runs of pairs that hold a MAC address: a DHCP client ID or DUID (7, 10, 15, 19), a PCIe Device Serial
+   Number or a Fibre Channel name (8), MAC= of a firewall log line (14), an InfiniBand address (20). Returns the number of
+   pairs, 0 = none here; 16 (an MD5 sum) and more than 20 (a SHA-256 fingerprint) are left alone */
 static int pair_run(const char *c, size_t i, size_t l)
 {
     size_t k = i;
@@ -335,7 +340,7 @@ static int pair_run(const char *c, size_t i, size_t l)
         k++;
     }
     if (k < l && an(c[k])) return 0;
-    return n == 7 || n == 8 || n == 14 || n == 20 ? n : 0;
+    return n >= 7 && n <= 20 && n != 16 ? n : 0;
 }
 
 /* 4.3.2: identifiers known by the text in front of them, because what follows has no shape of its own */
@@ -353,6 +358,19 @@ static int mask_labelled(char *c)
             p += n;
             hit = 1;
         }
+    /* rows as the window's Copy has them ("label<tab>value"): the names on DNS Names, hidden there in a saved report
+       (s_dns_names); the drive's serial in smartctl's text, which may differ from the one a USB bridge gives */
+    for (p = c; p && *p; p = (p = strchr(p, '\n')) ? p + 1 : NULL) {
+        static const char *const row[] = { "NetBIOS Name\t", "Legacy Account Name\t", "Full Name (GECOS)\t", "/etc/hostname\t", "StaticHostname\t",
+                                           "PrettyHostname\t", "Location (hostnamectl)\t", "Serial Number:", "Serial number:", NULL };
+        for (k = 0; row[k]; k++)
+            if (!strncmp(p, row[k], strlen(row[k]))) {
+                char *v = p + strlen(row[k]);
+                mask(v, strcspn(v, k == 1 ? "\\\n" : "\n"));   /* NAME\login: the login name stays */
+                hit = 1;
+                break;
+            }
+    }
     /* device-mapper: CRYPT-<type>-<the LUKS UUID without dashes>-<name>, LVM-<the group's and the volume's ID> */
     for (p = c; (p = strstr(p, "CRYPT-")); ) {
         size_t n;
@@ -374,7 +392,7 @@ static int mask_labelled(char *c)
     for (p = c; (p = strstr(p, "nqn.")); ) {
         static const char kern[] = "nqn.2014.08.org.nvmexpress:";
         size_t n = strcspn(p, " \t\n\""), a, m;
-        if (!strncmp(p, kern, sizeof kern - 1)) { a = sizeof kern - 1; m = strnlen(p + a, 28); }
+        if (!strncmp(p, kern, sizeof kern - 1)) { a = sizeof kern - 1; m = strcspn(p + a, "\n"); if (m > 28) m = 28; }
         else {
             for (a = n; a && p[a - 1] != ':'; a--) ;
             m = n - a;
@@ -385,35 +403,51 @@ static int mask_labelled(char *c)
     return hit;
 }
 
-/* 4.3.2: "user:password@" of an address. From s (just after "://", or a word's start) to the last '@' before the path;
-   0 = none. A password may hold '@', '#' or '?', so only '/', white space or a quote ends the search */
-static size_t userinfo_len(const char *s)
+/* 4.3.2: "user:password@" of an address. s is just after "://": the length up to the last '@' before the path, 0 = none.
+   A password can hold '@', '#', '?' and quotes. It should not hold '/' or a space, but people write them: when no '@' comes
+   before one, "name:word" (any = 0: not "host:port") still means that a login began, and it goes to the next '@' */
+static size_t userinfo_len(const char *s, int any)
 {
-    size_t n = strcspn(s, "/ \t\r\n\"'");
+    size_t e = strcspn(s, "/ \t\r\n"), n = e;
+    const char *col, *at;
     while (n && s[n - 1] != '@') n--;
-    return n ? n - 1 : 0;
+    if (n) return n - 1;
+    if (!(col = memchr(s, ':', e)) || col == s) return 0;
+    if (!any && strspn(col + 1, "0123456789") == (size_t)(s + e - col - 1)) return 0;
+    at = s + strcspn(s, "@\r\n");
+    return *at == '@' ? (size_t)(at - s) : 0;
 }
 static int mask_urls(char *c)
 {
     char *p = c;
     int hit = 0;
     while ((p = strstr(p, "://"))) {
-        size_t n = userinfo_len(p += 3);
-        if (n && memchr(p, ':', n)) { memset(p, 'X', n); hit = 1; }
+        size_t n = userinfo_len(p += 3, 0);
+        if (n) { memset(p, 'X', n); hit = 1; }
         p += n;
     }
     return hit;
 }
 char *srs_hide_userinfo(const char *s)
 {
-    size_t l = strlen(s), i = 0, o = 0;
+    size_t l = strlen(s), i = 0, o = 0, end = 0, at = 0, col = 0;   /* this word's end, its last '@' (end = none), the next ':' */
     char *r = malloc(l * 5 + 1);   /* at most "****" for each character */
+    int first = 1;
     if (!r) return NULL;
     while (i < l) {
-        int url = i >= 3 && !strncmp(s + i - 3, "://", 3);
-        int word = !i || strchr(" \t\n\"',;=", s[i - 1]) != NULL;
-        size_t n = url || word ? userinfo_len(s + i) : 0;
-        if (n && !url && (!memchr(s + i, ':', n) || s[i] == ':')) n = 0;   /* without "://" only "user:password@" */
+        size_t n = 0;
+        if (first || i > end) {
+            first = 0;
+            end = i + strcspn(s + i, "/ \t\r\n");
+            for (at = end; at > i && s[at - 1] != '@'; at--) ;
+            at = at > i ? at - 1 : end;
+        }
+        if (i >= 3 && !strncmp(s + i - 3, "://", 3)) n = userinfo_len(s + i, 1);
+        else if (at < end && at > i && (!i || strchr(" \t\n\"',;=", s[i - 1]))) {   /* without "://" only "user:password@" */
+            if (col < i) col = i;
+            while (col < l && s[col] != ':') col++;
+            if (col > i && col < at) n = at - i;
+        }
         if (n) { memcpy(r + o, "****", 4); o += 4; i += n; }
         r[o++] = s[i++];
     }
@@ -955,18 +989,22 @@ static void root_autocollect(void)
     }
 }
 
-const char *so_root_file(const char *name)
+int so_root_path(const char *name, char *p, size_t sz)
 {
-    static char p[1200];
     char dirs[3][1100];
     int n, i;
     root_autocollect();
     n = root_dirs(dirs);
     for (i = 0; i < n; i++) {
-        snprintf(p, sizeof p, "%s/%s", dirs[i], name);
-        if (path_exists(p)) return p;
+        snprintf(p, sz, "%s/%s", dirs[i], name);
+        if (path_exists(p)) return 1;
     }
-    return NULL;
+    return 0;
+}
+const char *so_root_file(const char *name)
+{
+    static char p[1200];
+    return so_root_path(name, p, sizeof p) ? p : NULL;
 }
 
 void fmt_bytes(double v, char *buf, size_t sz)

@@ -390,7 +390,7 @@ Then the user block:
 - **User ID** - your numeric UID.
 
 Then `/etc/hostname`, and from `hostnamectl`: StaticHostname, PrettyHostname, Chassis (desktop,
-laptop, vm...), Deployment and Location, when set.
+laptop, vm...), Deployment and Location (shown as "Location (hostnamectl)" since 4.3.2), when set.
 
 In a redacted report (the default) the PC's names, your full name and the Location are `X`; your login name stays (4.3.2).
 
