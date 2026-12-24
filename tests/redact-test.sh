@@ -100,6 +100,26 @@ SRS_TEST_CMOS_FILE=$CM timeout 60 "$BIN" '-save=[system-cmos]=STDOUT' --no-redac
 ! grep -q 'PASSWORD\|50 41 53 53' "$TMP/cmos.txt" && grep -qE '^003E  (XX ){16}' "$TMP/cmos.txt" && ok "default: the CMOS bytes are XX" || bad "CMOS bytes shown by default"
 grep -q '50 41 53 53 57 4F 52 44' "$TMP/cmos-raw.txt" && ok "--no-redact: the CMOS bytes are shown" || bad "--no-redact: CMOS bytes not shown"
 
+echo "== 4.3.2: passwords in environment values, the PC's name in capitals, a report that cannot be written"
+ENVIT='[environment]'
+for m in default --no-redact; do
+    a=(); [ $m = default ] || a=("$m")
+    MYSQL_PWD=made-up-1 http_proxy='http://joe:made-up-2@proxy:3128' DATABASE_URL='postgres://joe:made@up-3@db/x' ODBC_LINE='Server=db;Password=made-up-4;' \
+        timeout 60 "$BIN" "-save=$ENVIT=STDOUT" "${a[@]}" >"$TMP/env.txt" 2>/dev/null
+    grep -q '^MYSQL_PWD' "$TMP/env.txt" && [ "$(grep -cE 'made-up-|up-3' "$TMP/env.txt")" = 0 ] && ok "$m: none of 4 made-up passwords is in [environment]" || bad "$m: $(grep -cE 'made-up-|up-3' "$TMP/env.txt") lines with a password"
+    grep -q '^http_proxy.*@proxy:3128' "$TMP/env.txt" && grep -qE "^PWD[[:space:]].*/" "$TMP/env.txt" && ok "$m: the proxy's address and the folder in PWD are still shown" || bad "$m: address or PWD missing"
+done
+timeout 60 "$BIN" '-save=[dns-names]=STDOUT' >"$TMP/dns.txt" 2>/dev/null
+[ "$(count "$TMP/dns.txt" "${HOST%%.*}")" = 0 ] && grep -q 'NetBIOS Name' "$TMP/dns.txt" && ok "[dns-names]: the host name appears in no form (small or capital letters)" || bad "[dns-names]: the host name appears $(count "$TMP/dns.txt" "${HOST%%.*}") times"
+FULLN=$(getent passwd "$(id -u)" | cut -d: -f5 | cut -d, -f1)
+if [ ${#FULLN} -ge 3 ]; then [ "$(count "$TMP/dns.txt" "$FULLN")" = 0 ] && ok "[dns-names]: the user's full name is hidden" || bad "[dns-names]: the user's full name appears"; else skip "this account has no full name"; fi
+if [ -c /dev/full ]; then
+    timeout 60 "$BIN" "-save=$ITEMS=/dev/full" >/dev/null 2>"$TMP/full.err"; rc=$?
+    [ $rc = 2 ] && grep -q 'could not be written completely' "$TMP/full.err" && ok "-save to a full disk: exit 2 and says so" || bad "full disk: rc $rc"
+    timeout 60 "$BIN" "-save=$ITEMS" >/dev/full 2>"$TMP/full.err"; rc=$?
+    [ $rc = 2 ] && grep -q 'could not be written completely' "$TMP/full.err" && ok "-save > a full disk: exit 2 and says so" || bad "full disk (output): rc $rc"
+else skip "no /dev/full"; fi
+
 echo "== the window: Options > Redact on by default, also over an older SRSDEF.ini; a 3.0 untick is kept"
 if [ -n "$GUI" ] && [ -x "$GUI" ]; then
     INI=$XDG_CONFIG_HOME/srs/SRSDEF.ini

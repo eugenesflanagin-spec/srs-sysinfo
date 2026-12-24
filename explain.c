@@ -1190,10 +1190,23 @@ static int ipv6_at(const char *s, size_t i, size_t l, size_t *len)
     return 1;
 }
 
+/* name as a whole word (also in /home/NAME) */
+static void mask_name(char *s, const char *user)
+{
+    size_t ul = strlen(user);
+    char *p = s;
+    if (ul < 3 || !strcmp(user, "root")) return;
+    while ((p = strstr(p, user))) {
+        if ((p == s || !isalnum((unsigned char)p[-1])) && !isalnum((unsigned char)p[ul])) maskn(p, ul);
+        p += ul;
+    }
+}
+
 void ex_redact_more(char *s)
 {
     size_t l, i, n;
     char user[64] = "";
+    struct passwd *pw;
     if (!s) return;
     l = strlen(s);
     for (i = 0; i < l; i++) {
@@ -1201,16 +1214,13 @@ void ex_redact_more(char *s)
     }
     {
         const char *t = getenv("SRS_TEST_EXPLAIN_USER");
-        struct passwd *pw;
         if (testing()) snprintf(user, sizeof user, "%s", t ? t : "");
         else if ((pw = getpwuid(getuid())) && pw->pw_name) snprintf(user, sizeof user, "%s", pw->pw_name);
     }
-    if (strlen(user) >= 3 && strcmp(user, "root")) {   /* the user's name as a whole word (also in /home/NAME) */
-        size_t ul = strlen(user);
-        char *p = s;
-        while ((p = strstr(p, user))) {
-            if ((p == s || !isalnum((unsigned char)p[-1])) && !isalnum((unsigned char)p[ul])) maskn(p, ul);
-            p += ul;
-        }
+    mask_name(s, user);
+    if (!strcmp(user, "root")) {   /* 4.3.2: started with sudo or pkexec: the name of the person who did */
+        const char *su = getenv("SUDO_USER"), *pu = getenv("PKEXEC_UID");
+        if (su) mask_name(s, su);
+        if (pu && isdigit((unsigned char)*pu) && (pw = getpwuid((uid_t)strtoul(pu, NULL, 10))) && pw->pw_name) mask_name(s, pw->pw_name);
     }
 }

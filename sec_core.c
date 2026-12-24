@@ -71,6 +71,13 @@ static void rx_add(const char *v)
     }
     for (k = 0; junk[k]; k++) if (strcasestr(b, junk[k])) return;
     rx_push(b);
+    /* 4.3.2: the forms SRS or another program prints the same value in */
+    if (l == 16 && strspn(b, "0123456789ABCDEFabcdef") == 16) {   /* an NTFS volume ID: Windows' short serial, its low half (vol_serial) */
+        char h[10];
+        snprintf(h, sizeof h, "%.4s-%.4s", b + 8, b + 12);
+        rx_push(h);
+    }
+    if ((!strncmp(b, "eui.", 4) || !strncmp(b, "naa.", 4)) && l >= 16) rx_push(b + 4);   /* a WWN without its prefix */
 }
 
 static void rx_push(const char *b)
@@ -177,14 +184,47 @@ static void rx_dmidecode(void)
 
 static int rx_cmp(const void *a, const void *b) { return (int)strlen(*(char *const *)b) - (int)strlen(*(char *const *)a); }
 
+/* 4.3.2: the host name in every form a report can hold: as it is, its first part ("pc" of "pc.example.org"), and both in
+   capitals as NetBIOS writes them (at most 15 characters). A form in capitals is listed from 4 characters on: a PC named
+   "pc" must not blank the word "PC" everywhere ([dns-names] hides its NetBIOS line itself) */
+static void rx_host(const char *host)
+{
+    char s[256], up[256];
+    int pass;
+    if (strlen(host) < 2 || !strcmp(host, "localhost")) return;
+    /* short host names skip rx_add's length filter; like every value they are only masked as a
+       whole word, so a host named "PC1" is masked in "\\\\PC1" but not in "PC10" */
+    rx_push(host);
+    snprintf(s, sizeof s, "%s", host);
+    s[strcspn(s, ".")] = 0;
+    if (strlen(s) < 2 || !strcmp(s, "localhost")) return;
+    rx_push(s);
+    for (pass = 0; pass < 2; pass++) {
+        size_t i;
+        for (i = 0; s[i]; i++) up[i] = (char)toupper((unsigned char)s[i]);
+        up[i] = 0;
+        if (pass) up[15] = 0;
+        if (i >= 4 && (!pass || i > 15)) rx_push(up);
+    }
+}
+
+static double rx_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
+static int g_rx_ok;          /* the list has been read ... */
+static double g_rx_t;        /* ... at this time */
+#define RX_MAX_AGE 5.0       /* seconds: older, and it is read again before it is used */
+
+void srs_redact_refresh(void) { g_rx_ok = 0; }
+
+/* 4.3.2: read again when asked to (each save and copy) or when old; until then the window read the list once, so a serial
+   that came later (Run as root, a drive plugged in) was not hidden. Values are only ever added */
 static void rx_build(void)
 {
-    static int built;
     static const char *const dmi[] = { "product_serial", "board_serial", "chassis_serial", "product_uuid", "board_asset_tag", "chassis_asset_tag", NULL };
     char p[256], host[256];
     int i;
-    if (built) return;
-    built = 1;
+    if (g_rx_ok && rx_now() - g_rx_t < RX_MAX_AGE) return;
+    g_rx_ok = 1;
+    g_rx_t = rx_now();
     {   /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_IDS="a,b" adds identifiers, as if the PC had reported them.
            4.2.1: SRS_TEST_REDACT_ROOT=/abs/dir is a made-up PC: the list holds only those identifiers and the monitors'
            serials from dir/sys/class/drm/<connector>/edid - nothing of this PC is read (no DMI, disk, USB, udev, EDID,
@@ -197,8 +237,10 @@ static void rx_build(void)
             for (tok = strtok_r(buf, ",", &sv); tok; tok = strtok_r(NULL, ",", &sv)) rx_add(tok);
         }
         if (test && root && root[0] == '/') {
+            const char *th = getenv("SRS_TEST_REDACT_HOST");
             snprintf(p, sizeof p, "%s/sys/class/drm", root);
             rx_edid(p);
+            if (th) rx_host(th);
             if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
             return;
         }
@@ -227,12 +269,9 @@ static void rx_build(void)
     rx_edid("/sys/class/drm");
     rx_file("/proc/sys/kernel/random/boot_id");
     rx_file("/etc/machine-id");
-    if (!gethostname(host, sizeof host) && strlen(host) >= 2 && strcmp(host, "localhost")) {
-        /* short host names skip rx_add's length filter; like every value they are only masked as a
-           whole word, so a host named "PC1" is masked in "\\\\PC1" but not in "PC10" */
-        rx_push(host);
-    }
+    if (!gethostname(host, sizeof host)) { host[sizeof host - 1] = 0; rx_host(host); }
     if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+    g_rx_t = rx_now();
 }
 
 static int hx(char c) { return isxdigit((unsigned char)c) != 0; }
@@ -255,7 +294,7 @@ static size_t is_mac(const char *c, size_t i, size_t l, size_t *sl)
     if (i + 17 > l || !hx(c[i]) || !hx(c[i + 1])) return 0;
     esc = esc_at(c, i + 2, l);
     sep = c[i + 2];
-    if (!esc && sep != ':' && sep != '-') return 0;
+    if (!esc && sep != ':' && sep != '-' && sep != '_') return 0;
     n = esc ? 4 : 1;
     if (i + 12 + 5 * n > l) return 0;
     for (g = 0; g < 6; g++) {
@@ -263,11 +302,123 @@ static size_t is_mac(const char *c, size_t i, size_t l, size_t *sl)
         k += 2;
         if (g < 5) { if (esc ? !esc_at(c, k, l) : c[k] != sep) return 0; k += n; }
     }
+    if (!esc && sep == '_') {   /* 4.3.2: Bluetooth names (bluez_output.AA_BB_CC_DD_EE_FF.1, dev_AA_BB_...): no seventh pair on either side */
+        if (i && hx(c[i - 1])) return 0;
+        if (i >= 3 && c[i - 1] == '_' && hx(c[i - 2]) && hx(c[i - 3]) && (i == 3 || !an(c[i - 4]))) return 0;
+        if (k < l && an(c[k])) return 0;
+        if (k + 3 <= l && c[k] == '_' && hx(c[k + 1]) && hx(c[k + 2]) && (k + 3 == l || !an(c[k + 3]))) return 0;
+        *sl = 1;
+        return k - i;
+    }
     /* in front: no hex digit and not the separator; an escaped '-' in front of a ':' or '-' MAC is a word start */
     if (esc ? i && (hx(c[i - 1]) || esc_before(c, i)) : i && (hx(c[i - 1]) || c[i - 1] == sep) && !esc_before(c, i)) return 0;
     if (k < l && (hx(c[k]) || (esc ? esc_at(c, k, l) : c[k] == sep))) return 0;
     *sl = n;
     return k - i;
+}
+
+/* 4.3.2: longer runs of pairs that hold a MAC address: 7 (a DHCP client ID), 8 (a PCIe Device Serial Number, a Fibre
+   Channel or InfiniBand name), 14 (MAC= of a firewall log line: both addresses and the type) and 20 (an InfiniBand
+   address). Returns the number of pairs, 0 = none here; other lengths (a SHA-256 fingerprint) are left alone */
+static int pair_run(const char *c, size_t i, size_t l)
+{
+    size_t k = i;
+    int n = 0;
+    char sep;
+    if (i + 20 > l || !hx(c[i]) || !hx(c[i + 1]) || ((sep = c[i + 2]) != ':' && sep != '-')) return 0;
+    if (i && (an(c[i - 1]) || c[i - 1] == sep)) return 0;
+    for (;;) {
+        if (k + 2 > l || !hx(c[k]) || !hx(c[k + 1])) return 0;
+        n++;
+        k += 2;
+        if (k >= l || c[k] != sep) break;
+        k++;
+    }
+    if (k < l && an(c[k])) return 0;
+    return n == 7 || n == 8 || n == 14 || n == 20 ? n : 0;
+}
+
+/* 4.3.2: identifiers known by the text in front of them, because what follows has no shape of its own */
+static int mask_labelled(char *c)
+{
+    static const char *const line[] = { "WWN Device Id:", "IEEE EUI-64:", "Logical Unit id:", "SAS address =", NULL };   /* smartctl, in groups */
+    int k, hit = 0;
+    char *p;
+    for (k = 0; line[k]; k++)
+        for (p = c; (p = strcasestr(p, line[k])); ) {
+            size_t n;
+            p += strlen(line[k]);
+            n = strcspn(p, "\n");
+            mask(p, n);
+            p += n;
+            hit = 1;
+        }
+    /* device-mapper: CRYPT-<type>-<the LUKS UUID without dashes>-<name>, LVM-<the group's and the volume's ID> */
+    for (p = c; (p = strstr(p, "CRYPT-")); ) {
+        size_t n;
+        p += 6;
+        while (isalnum((unsigned char)*p)) p++;
+        if (*p != '-') continue;
+        n = strspn(++p, "0123456789abcdefABCDEF");
+        if (n == 32 && !an(p[n])) { mask(p, n); p += n; hit = 1; }
+    }
+    for (p = c; (p = strstr(p, "LVM-")); ) {
+        size_t n = 0;
+        p += 4;
+        while (an(p[n])) n++;
+        if (n >= 32) { mask(p, n); hit = 1; }
+        p += n;
+    }
+    /* an NVMe subsystem name ends in the drive's serial. The kernel makes one for a drive without its own:
+       nqn.2014.08.org.nvmexpress:<vendor 4><subvendor 4><serial 20><model 40>; else what follows the last ':' */
+    for (p = c; (p = strstr(p, "nqn.")); ) {
+        static const char kern[] = "nqn.2014.08.org.nvmexpress:";
+        size_t n = strcspn(p, " \t\n\""), a, m;
+        if (!strncmp(p, kern, sizeof kern - 1)) { a = sizeof kern - 1; m = strnlen(p + a, 28); }
+        else {
+            for (a = n; a && p[a - 1] != ':'; a--) ;
+            m = n - a;
+        }
+        if (a && m) { mask(p + a, m); hit = 1; }
+        p += a + m > 4 ? a + m : 4;
+    }
+    return hit;
+}
+
+/* 4.3.2: "user:password@" of an address. From s (just after "://", or a word's start) to the last '@' before the path;
+   0 = none. A password may hold '@', '#' or '?', so only '/', white space or a quote ends the search */
+static size_t userinfo_len(const char *s)
+{
+    size_t n = strcspn(s, "/ \t\r\n\"'");
+    while (n && s[n - 1] != '@') n--;
+    return n ? n - 1 : 0;
+}
+static int mask_urls(char *c)
+{
+    char *p = c;
+    int hit = 0;
+    while ((p = strstr(p, "://"))) {
+        size_t n = userinfo_len(p += 3);
+        if (n && memchr(p, ':', n)) { memset(p, 'X', n); hit = 1; }
+        p += n;
+    }
+    return hit;
+}
+char *srs_hide_userinfo(const char *s)
+{
+    size_t l = strlen(s), i = 0, o = 0;
+    char *r = malloc(l * 5 + 1);   /* at most "****" for each character */
+    if (!r) return NULL;
+    while (i < l) {
+        int url = i >= 3 && !strncmp(s + i - 3, "://", 3);
+        int word = !i || strchr(" \t\n\"',;=", s[i - 1]) != NULL;
+        size_t n = url || word ? userinfo_len(s + i) : 0;
+        if (n && !url && (!memchr(s + i, ':', n) || s[i] == ':')) n = 0;   /* without "://" only "user:password@" */
+        if (n) { memcpy(r + o, "****", 4); o += 4; i += n; }
+        r[o++] = s[i++];
+    }
+    r[o] = 0;
+    return r;
 }
 
 /* UUID: 8-4-4-4-12 hex digits, each '-' as it is or as \x2d (X8), a whole word. Returns its length (36 to 48), 0 = none
@@ -426,15 +577,19 @@ static char *redact_dup(const char *s)
     rx_build();
     l = strlen(s);
     if (redact_oom_test() || !(c = strdup(s))) { errno = ENOMEM; return NULL; }
+    if (mask_urls(c)) hit = 1;       /* before the values: a masked part must not break an address or a label's text */
+    if (mask_labelled(c)) hit = 1;
     for (i = 0; i < l; i++) {
         char norm[37];
         size_t n, sl;
+        int pr;
         if ((n = is_mac(c, i, l, &sl))) {   /* the last three pairs; the separators stay */
             int g;
             for (g = 3; g < 6; g++) mask(c + i + (size_t)g * (2 + sl), 2);
             i += n - 1; hit = 1;
         }
         else if ((n = is_uuid(c, i, l, norm))) { if (!known_guid(norm)) { mask_uuid(c + i, n); hit = 1; } i += n - 1; }
+        else if ((pr = pair_run(c, i, l))) { mask(c + i + 9, (size_t)pr * 3 - 10); i += (size_t)pr * 3 - 2; hit = 1; }
         else if (is_macname(c, i, l)) { mask(c + i + 9, 6); i += 14; hit = 1; }
     }
     for (k = 0; k < g_nrx; k++) {
@@ -927,8 +1082,9 @@ int srs_save(const char *items, const char *file)
     int bad = 0, i;
     char host[256] = "localhost", tbuf[64];
     time_t now = time(NULL);
+    srs_redact_refresh();
     if (!file || !*file || !strcasecmp(file, "STDOUT")) f = stdout;
-    else if (!(f = fopen(file, "w"))) { perror(file); return 2; }
+    else if (!(f = fopen(file, "w"))) { int e = errno; perror(file); errno = e; return 2; }
     snprintf(host, sizeof host, "%s", srs_redact_host());
     strftime(tbuf, sizeof tbuf, "%Y-%m-%d %H:%M:%S", localtime(&now));
     fprintf(f, "srs-gui - System Report Search V%s %s %s  [%s]%s\n", SRS_VERSION, host, tbuf, items ? items : "default",
@@ -960,7 +1116,18 @@ int srs_save(const char *items, const char *file)
     } else {
         for (i = 0; default_save[i]; i++) bad += save_one(f, default_save[i]);
     }
-    if (f != stdout) fclose(f);
+    {   /* 4.3.2: a full disk, a quota or a stick pulled out: the report is not complete, so it is not "saved" */
+        int e = 0;
+        errno = 0;
+        if (ferror(f)) e = errno ? errno : EIO;
+        if (fflush(f) && !e) e = errno ? errno : EIO;
+        if (f != stdout && fclose(f) && !e) e = errno ? errno : EIO;
+        if (e) {
+            fprintf(stderr, "%s: the report could not be written completely: %s\n", f == stdout ? "output" : file, strerror(e));
+            errno = e;
+            return 2;
+        }
+    }
     return bad ? 1 : 0;
 }
 

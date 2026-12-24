@@ -818,14 +818,14 @@ static void s_signing(srs_out *o)
  * ====================================================================== */
 static int secret_name(const char *n, size_t l)
 {
-    static const char *const pat[] = { "TOKEN", "KEY", "SECRET", "PASS", "AUTH", "COOKIE", "CREDENTIAL", "SESSION_ID", NULL };
+    static const char *const pat[] = { "TOKEN", "KEY", "SECRET", "PASS", "AUTH", "COOKIE", "CREDENTIAL", "SESSION_ID", NULL };   /* + names ending in PWD */
     char up[256];
     size_t i;
     if (l >= sizeof up) l = sizeof up - 1;
     for (i = 0; i < l; i++) up[i] = (char)toupper((unsigned char)n[i]);
     up[l] = 0;
     for (i = 0; pat[i]; i++) if (strstr(up, pat[i])) return 1;
-    return 0;
+    return l > 3 && !strcmp(up + l - 3, "PWD") && strcmp(up, "OLDPWD");   /* 4.3.2: MYSQL_PWD, but not the folders PWD and OLDPWD */
 }
 
 static void env_row(srs_out *o, const char *kv)
@@ -834,12 +834,16 @@ static void env_row(srs_out *o, const char *kv)
     char name[256], sz[16];
     const char *cells[3];
     size_t nl = eq ? (size_t)(eq - kv) : strlen(kv);
+    char *val = NULL;
     int sec;
     snprintf(name, sizeof name, "%.*s", (int)nl, kv);
-    sec = secret_name(kv, nl);
+    /* 4.3.2: the value counts too: a connection string's password, "user:password@" of an address */
+    sec = secret_name(kv, nl) || (eq && (strcasestr(eq + 1, "password=") || strcasestr(eq + 1, "pwd=")));
+    if (eq && !sec && !(val = srs_hide_userinfo(eq + 1))) sec = 1;
     snprintf(sz, sizeof sz, "%zu", eq ? strlen(eq + 1) : 0);
-    cells[0] = name; cells[1] = sz; cells[2] = sec ? "******** (masked)" : eq ? eq + 1 : "";
+    cells[0] = name; cells[1] = sz; cells[2] = sec ? "******** (masked)" : val ? val : "";
     so_row(o, 3, cells, (const int[]){ C_BLACK, C_VALUE, sec ? C_ORANGE : C_VALUE });
+    free(val);
 }
 
 static void s_environment(srs_out *o)
@@ -874,8 +878,8 @@ static void s_environment(srs_out *o)
     }
     so_par(o);
     {
-        char b[160];
-        snprintf(b, sizeof b, "%d process variables; values of names matching TOKEN/KEY/SECRET/PASS/AUTH/COOKIE/CREDENTIAL/SESSION_ID are masked", n);
+        char b[260];
+        snprintf(b, sizeof b, "%d process variables; values of names matching TOKEN/KEY/SECRET/PASS/AUTH/COOKIE/CREDENTIAL/SESSION_ID or ending in PWD are masked, and so are passwords inside a value (user:password@, password=)", n);
         so_note(o, b);
     }
 }

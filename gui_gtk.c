@@ -1518,6 +1518,7 @@ static void copy_failed_notice(void)
 static int clip_redacted_rc(const char *txt)
 {
     char *r;
+    srs_redact_refresh();
     srs_redact = g_opt_redact;   /* the copied text is masked like a saved report; the panel is not */
     errno = 0;
     r = srs_redact_text(txt);
@@ -1715,6 +1716,18 @@ static void popup_menu(GtkWidget *anchor)
 /* ======================================================================
  * Save / Run as root
  * ====================================================================== */
+/* 4.3.2: until then the window closed the dialog as if the report had been saved */
+static void save_failed_notice(const char *file, int err)
+{
+    GtkWidget *m = gtk_message_dialog_new(g_main ? GTK_WINDOW(g_main->win) : NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "The report was not saved");
+    char *shown = g_filename_display_name(file ? file : "");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s\n\n%s\n\nIf the file is there, it is not complete. Save the report again in another folder.",
+                                             shown, err ? g_strerror(err) : "The file could not be written.");
+    gtk_dialog_run(GTK_DIALOG(m));
+    gtk_widget_destroy(m);
+    g_free(shown);
+}
+
 static void save_dialog(int all)
 {
     GtkWidget *d = gtk_file_chooser_dialog_new(all ? "Save All Items" : "Save Report", g_main ? GTK_WINDOW(g_main->win) : NULL,
@@ -1725,9 +1738,12 @@ static void save_dialog(int all)
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
     if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
         char *f = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
+        int rc, err;
         srs_redact = g_opt_redact;   /* only the saved file is masked; the panels keep showing everything */
-        srs_save(all ? "[all]" : NULL, f);
+        rc = srs_save(all ? "[all]" : NULL, f);
+        err = errno;
         srs_redact = 0;
+        if (rc == 2) save_failed_notice(f, err);   /* (1 = an item SRS does not know: the report is there) */
         g_free(f);
     }
     gtk_widget_destroy(d);
@@ -1745,6 +1761,7 @@ static void root_done(GPid pid, gint status, gpointer data)
         g_free(dir);
         g_free(copy);
     }
+    srs_redact_refresh();   /* the root data holds serial numbers that only root can read */
     for (i = 0; i < g_wins->len; i++) { swin *w = g_ptr_array_index(g_wins, i); if (w->kind == W_SECTION) render(w); }
     home_refresh_data();
     if (status == 0 && g_home_open && g_opt_autoscan) empty_scan(1);   /* items that were empty only for want of root data */
@@ -2352,6 +2369,7 @@ static void on_copy_clip(GtkTextView *v, gpointer data)
     (void)data;
     if (!gtk_text_buffer_get_selection_bounds(b, &s, &e)) return;
     txt = text_full(b, &s, &e);   /* cells cut with "..." are copied in full */
+    srs_redact_refresh();
     srs_redact = g_opt_redact;
     errno = 0;
     r = g_opt_redact ? srs_redact_text(txt) : strdup(txt);
@@ -8646,6 +8664,7 @@ static char *memtest_redacted(const char *txt)
 {
     char *r;
     int prev = srs_redact;   /* put back as it was, never a hard 0 */
+    srs_redact_refresh();
     srs_redact = g_opt_redact;
     r = srs_redact_text(txt);
     srs_redact = prev;

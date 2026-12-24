@@ -91,9 +91,9 @@ static int secret_name(const char *k)
 /* proxy URLs may embed "user:pass@" - mask it */
 static void mask_userinfo(const char *in, char *out, size_t sz)
 {
-    const char *at = strchr(in, '@'), *sch = strstr(in, "://");
-    if (at && sch && at > sch) snprintf(out, sz, "%.*s****%s", (int)(sch + 3 - in), in, at);
-    else snprintf(out, sz, "%s", in);
+    char *r = srs_hide_userinfo(in);   /* 4.3.2: also without "://", and a password with an '@' in it */
+    snprintf(out, sz, "%s", r ? r : "****");
+    free(r);
 }
 
 /* nmcli -t field splitter: ':' separates, "\:" and "\\" are escapes */
@@ -1341,6 +1341,9 @@ static void s_transports(srs_out *o)
  * ====================================================================== */
 static int resolved_up(void) { return path_exists("/run/systemd/resolve/io.systemd.Resolve"); }
 
+/* letters and digits (and every byte of a UTF-8 letter) become X */
+static void hide_word(char *s) { for (; *s; s++) if (isalnum((unsigned char)*s) || (unsigned char)*s >= 0x80) *s = 'X'; }
+
 static void s_dns_names(srs_out *o)
 {
     static const int t[] = { 150, 300 };
@@ -1355,6 +1358,7 @@ static void s_dns_names(srs_out *o)
     if (tp) { tp[strcspn(tp, "\n")] = 0; trim(tp); snprintf(nb, sizeof nb, "%s", tp); free(tp); }
     if (!*nb) { int i; for (i = 0; host[i] && i < 15; i++) nb[i] = (char)toupper((unsigned char)host[i]); nb[i] = 0; }
     snprintf(full, sizeof full, "%s%s%s", host, *dom ? "." : "", dom);
+    if (srs_redact) hide_word(nb);   /* 4.3.2: the PC's name in capitals (or Samba's own name for it) is not in the list of identifiers */
     so_siv_header(o, "DNS Names");
     so_tabs(o, t, 2);
     so_row(o, 3, (const char *const[]){ "Local Name", "Computer Name", "Computer Physical Name" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
@@ -1371,6 +1375,7 @@ static void s_dns_names(srs_out *o)
         char gec[256], leg[400];
         snprintf(gec, sizeof gec, "%s", pw->pw_gecos ? pw->pw_gecos : "");
         gec[strcspn(gec, ",")] = 0;
+        if (srs_redact) hide_word(gec);   /* a person's full name */
         snprintf(leg, sizeof leg, "%s\\%s", nb, pw->pw_name);
         so_row(o, 2, (const char *const[]){ "Display Username", pw->pw_name }, (const int[]){ C_LABEL, C_BLACK });
         so_row(o, 2, (const char *const[]){ "Legacy Account Name", leg }, (const int[]){ C_LABEL, C_BLACK });

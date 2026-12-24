@@ -627,10 +627,11 @@ check-licence:
 # never the real one). 4.2.1: MSR Setup's CPU watts from a made-up zenergy hwmon chip, and the one line without it
 # (tests/msr-setup-power-test.sh); the timed CSV sensor log on a made-up sensor tree (tests/sensor-log-test.sh). 4.2.1: Reset history on made-up journal text (tests/reset_hist_unit.c, tests/reset-history-test.sh).
 # No GPU, no service, no load.
-test-reports: native $(DIST)/test/reset-hist-unit
+test-reports: native $(DIST)/test/reset-hist-unit $(DIST)/test/redact-unit
 	tests/item-count-check.sh $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/reset-hist-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/reset-history-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/redact-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
@@ -647,6 +648,11 @@ test-reports: native $(DIST)/test/reset-hist-unit
 $(DIST)/test/reset-hist-unit: tests/reset_hist_unit.c reset_hist.c reset_hist.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c $(T43LIB) $(T43HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/reset_hist_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c $(call t43,tests/reset_hist_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c) -lm -ldl -pthread
+
+# 4.3.2: the redaction rules on made-up text and a made-up PC (tests/redact_unit.c)
+$(DIST)/test/redact-unit: tests/redact_unit.c reset_hist.c reset_hist.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c $(T43LIB) $(T43HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/redact_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c $(call t43,tests/redact_unit.c reset_hist.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c) -lm -ldl -pthread
 
 # 4.2.1 F2: the timed CSV sensor log - its engine on made-up readings (tests/sensor_log_unit.c), then the command
 # (sysreport-search sensors) on a made-up hwmon / drm tree (tests/sensor-log-test.sh), then the Sensors tab's button under

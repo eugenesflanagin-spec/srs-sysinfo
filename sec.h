@@ -68,6 +68,11 @@ char *srs_redact_text(const char *s);                /* masked copy (malloc) whe
                                                         the text was NOT checked and must never be copied or shown as it is (review M-7).
                                                         Test hook (SRS_TESTING=1 only): SRS_TEST_REDACT_OOM=1 makes every call fail so */
 
+void srs_redact_refresh(void);                       /* 4.3.2: look for this PC's identifiers again (a drive plugged in, root data collected);
+                                                        called before each save and copy. Values found earlier stay hidden */
+char *srs_hide_userinfo(const char *s);              /* 4.3.2: copy (malloc) with "user:password" in front of an address's '@' as "****",
+                                                        whether redaction is on or not; NULL = out of memory */
+
 /* user guide (guide.c): item -> section anchor (NULL unknown; NULL/"" id = guide start); open it
    with the PDF viewer / browser (dry_run: only put the command line into msg). 1 ok, 0 msg = why not */
 const char *srs_guide_anchor(const char *id);
