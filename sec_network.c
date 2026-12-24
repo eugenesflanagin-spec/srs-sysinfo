@@ -1384,7 +1384,7 @@ static void s_dns_names(srs_out *o)
         so_row(o, 2, (const char *const[]){ "User ID", leg }, (const int[]){ C_LABEL, C_VALUE });
     }
     so_par(o);
-    if (rd_all("/etc/hostname", &tp) >= 0) { tp[strcspn(tp, "\n")] = 0; so_kv(o, "/etc/hostname", C_GRAY, tp); free(tp); }
+    if (rd_all("/etc/hostname", &tp) >= 0) { tp[strcspn(tp, "\n")] = 0; if (srs_redact) hide_word(tp); so_kv(o, "/etc/hostname", C_GRAY, tp); free(tp); }
     tp = CMD("hostnamectl", "--json=short");
     if (tp && *tp) {
         /* pick a few fields without a JSON parser */
@@ -1393,7 +1393,7 @@ static void s_dns_names(srs_out *o)
         for (i = 0; keys[i]; i++) {
             char k[64], *p, v[128];
             snprintf(k, sizeof k, "\"%s\":\"", keys[i]);
-            if ((p = strstr(tp, k))) { snprintf(v, sizeof v, "%.*s", (int)strcspn(p + strlen(k), "\""), p + strlen(k)); so_kv(o, keys[i], C_GRAY, v); }
+            if ((p = strstr(tp, k))) { snprintf(v, sizeof v, "%.*s", (int)strcspn(p + strlen(k), "\""), p + strlen(k)); if (srs_redact && i != 2 && i != 3) hide_word(v); so_kv(o, keys[i], C_GRAY, v); }   /* names and the place; not Chassis, Deployment */
         }
     }
     free(tp);

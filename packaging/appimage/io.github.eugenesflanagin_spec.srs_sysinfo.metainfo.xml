@@ -83,6 +83,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.3.2" date="2026-12-31">
+      <description>
+        <p>Privacy update. Redacted reports now also hide identifiers that are printed in another form (the PC name in
+        capitals, short volume serials, grouped drive identifiers, Bluetooth and network addresses inside longer names),
+        passwords inside environment and proxy values, and serial numbers of devices plugged in while the program runs. A
+        report that could not be written is no longer passed off as saved.</p>
+        <p>Tested with automated tests and on one PC. Untested hardware and systems may have bugs - please report
+        them.</p>
+      </description>
+    </release>
     <release version="4.3.1" date="2026-12-23">
       <description>
         <p>Fixed: with Redact identifiers on, an identifier of the PC that is also an ordinary word of one of the

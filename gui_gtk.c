@@ -1716,6 +1716,7 @@ static void popup_menu(GtkWidget *anchor)
 /* ======================================================================
  * Save / Run as root
  * ====================================================================== */
+static gboolean save_failed_ok(gpointer m) { gtk_dialog_response(GTK_DIALOG(m), GTK_RESPONSE_OK); return G_SOURCE_REMOVE; }
 /* 4.3.2: until then the window closed the dialog as if the report had been saved */
 static void save_failed_notice(const char *file, int err)
 {
@@ -1723,9 +1724,36 @@ static void save_failed_notice(const char *file, int err)
     char *shown = g_filename_display_name(file ? file : "");
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s\n\n%s\n\nIf the file is there, it is not complete. Save the report again in another folder.",
                                              shown, err ? g_strerror(err) : "The file could not be written.");
+    if (getenv("SRS_TEST_SAVE_REPORT") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) {   /* tests: say what it says, then press OK */
+        char *a = NULL, *b = NULL;
+        g_object_get(m, "text", &a, "secondary-text", &b, NULL);
+        fprintf(stderr, "SRS-TEST: save failed: %s | %s\n", a ? a : "", g_strdelimit(b ? b : (b = g_strdup("")), "\n", ' '));
+        g_free(a); g_free(b);
+        g_timeout_add(300, save_failed_ok, m);
+    }
     gtk_dialog_run(GTK_DIALOG(m));
     gtk_widget_destroy(m);
     g_free(shown);
+}
+
+/* write the report; a failure is shown */
+static void save_report(int all, const char *f)
+{
+    int rc, err;
+    srs_redact = g_opt_redact;   /* only the saved file is masked; the panels keep showing everything */
+    rc = srs_save(all ? "[all]" : NULL, f);
+    err = errno;
+    srs_redact = 0;
+    if (rc == 2) save_failed_notice(f, err);   /* (1 = an item SRS does not know: the report is there) */
+}
+/* tests (SRS_TESTING=1, SRS_TEST_SAVE_REPORT=FILE): Save Report into FILE, without the file chooser, then SRS ends */
+static gboolean save_report_test(gpointer data)
+{
+    (void)data;
+    save_report(0, getenv("SRS_TEST_SAVE_REPORT"));
+    fprintf(stderr, "SRS-TEST: save report: done\n");
+    exit(0);
+    return G_SOURCE_REMOVE;
 }
 
 static void save_dialog(int all)
@@ -1738,12 +1766,7 @@ static void save_dialog(int all)
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
     if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
         char *f = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
-        int rc, err;
-        srs_redact = g_opt_redact;   /* only the saved file is masked; the panels keep showing everything */
-        rc = srs_save(all ? "[all]" : NULL, f);
-        err = errno;
-        srs_redact = 0;
-        if (rc == 2) save_failed_notice(f, err);   /* (1 = an item SRS does not know: the report is there) */
+        save_report(all, f);
         g_free(f);
     }
     gtk_widget_destroy(d);
@@ -10773,6 +10796,8 @@ int main(int argc, char **argv)
     if (getenv("SRS_TEST_TAB_DUMP")) g_timeout_add(2500, tab_dump, NULL);       /* tests: the tab opened with --gui-open */
     if (getenv("SRS_TEST_EXPLAIN_MENU") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
         g_timeout_add(1500, explain_menu_test, NULL);                            /* tests: the menus' Explain an Error... */
+    if (getenv("SRS_TEST_SAVE_REPORT") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
+        g_timeout_add(1500, save_report_test, NULL);                             /* tests: Save Report, and its failure (4.3.2) */
     if (getenv("SRS_TEST_REPORT_ENTRY") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
         g_timeout_add(1500, report_entry_test, NULL);                            /* tests: Report a Problem... (4.2 C) */
     autop = getenv("SRS_OPEN");   /* comma-separated items or tool names to open at start */

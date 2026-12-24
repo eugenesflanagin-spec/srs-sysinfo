@@ -1,6 +1,6 @@
 # SRS System Information - User Guide
 
-Version 4.3.1. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+Version 4.3.2. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
 service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
@@ -8735,7 +8735,13 @@ Ctrl+C on a selection) mask the same things, so text you paste into a forum post
 the host name become `XXXX` (same length, so columns stay aligned); MAC addresses keep their
 vendor half (`04:7c:16:XX:XX:XX`), which is useful for telling network chips apart; 4.3: so does a network device
 named after its MAC address (`enx…`, `wlx…`, `wwx…`), and a UUID or MAC address inside an escaped systemd unit name
-(`\x2d` for `-`) is masked like the plain form. The report's
+(`\x2d` for `-`) is masked like the plain form. 4.3.2: the same values are also masked in the other forms programs
+print them in: the PC's name in capitals (its NetBIOS name) and without its domain, the short serial of an NTFS volume,
+a drive's WWN or EUI-64 as `smartctl` groups it, the ID in a LUKS or LVM device name, the serial at the end of an NVMe
+subsystem name, a Bluetooth address written with `_`, and the MAC address inside a PCIe Device Serial Number or a
+firewall log line. The list of identifiers is read again for every save and copy, so a drive plugged in later, or
+serials that came with **Run as root**, are masked too. The **DNS Names** page hides your full name and the PC's
+descriptive name and location. The report's
 first line ends with `(identifiers redacted)`, and its second line says what was removed and how to keep
 it (`--no-redact`, or untick the option). Published constants such as GPT partition-type GUIDs
 are not masked, and neither are placeholder serial numbers that identify nothing: "Default string",
@@ -8752,7 +8758,15 @@ Redact on (the default), its bytes (and every hexdump line in copied text) becom
 The **Power & Cost** history (`~/.local/share/srs/power.db`) is not part of any report; it says when
 the PC was in use, so think before sharing an export of it. Nothing on that page goes online.
 
-Not masked: **IP addresses**, **Wi-Fi network names** and **folder paths**, which can hold your user
+Passwords in **Environment** and **Proxy** values are masked whether Redact is on or not: the whole value when the
+variable's name says so (TOKEN, KEY, SECRET, PASS and others, and 4.3.2: names ending in PWD such as `MYSQL_PWD`) or
+when it holds `password=` or `pwd=`, and `user:password` in front of an address's `@` (4.3.2). SRS cannot recognise a
+password in any other form, so look through these values before you post.
+
+If a report cannot be written (no permission, a full disk, a stick pulled out), the window says so and names the file
+(4.3.2); a file that is there then is not complete.
+
+Not masked: **IP addresses**, **Wi-Fi network names**, your **login name** and **folder paths**, which can hold your login
 name (for example in environment values and the Folder line of the Storage results). Look for them (or
 use Find) before you post. Or save only the items you need: `sysreport-search '-save=[processors][sensors]=for-forum.txt'`.
 
@@ -8827,7 +8841,7 @@ the About tab (Tools page) or on the classic About panel. A short window comes f
   with **Options -> Redact** on (the default) hides serial numbers, MAC addresses and your PC's name. IP addresses,
   Wi-Fi names and folder paths (which can hold your user name) are not hidden, so check the file before you post it
   ([17](#17-privacy-before-you-share-a-report)).
-- It shows your version line (`sysreport-search 4.3.1 (...)`, the first line of `sysreport-search --version`).
+- It shows your version line (`sysreport-search 4.3.2 (...)`, the first line of `sysreport-search --version`).
   **Copy version** puts it on the clipboard (the window stays open), ready for the form's "SRS version" box.
 - **Open the report form** opens <https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose> in your web
   browser. **Cancel** opens nothing.

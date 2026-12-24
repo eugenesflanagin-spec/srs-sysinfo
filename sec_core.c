@@ -1076,10 +1076,23 @@ static int save_one(FILE *f, const char *id)
     return 0;
 }
 
+/* 4.3.2: 0 = everything so far is written, else why not (errno). Asked after each item: later the reason is lost */
+static int save_failed(FILE *f)
+{
+    errno = 0;
+    if (!fflush(f) && !ferror(f)) return 0;
+    if (!errno) {   /* it failed inside the item, and nothing is waiting to be written now: ask once more */
+        clearerr(f);
+        fputc('\n', f);
+        fflush(f);
+    }
+    return errno ? errno : EIO;
+}
+
 int srs_save(const char *items, const char *file)
 {
     FILE *f;
-    int bad = 0, i;
+    int bad = 0, i, e = 0;
     char host[256] = "localhost", tbuf[64];
     time_t now = time(NULL);
     srs_redact_refresh();
@@ -1102,25 +1115,24 @@ int srs_save(const char *items, const char *file)
     if (items && *items) {
         const char *p = items;
         if (!strcasecmp(items, "[all]")) {
-            for (i = 0; i < srs_section_count(); i++) bad += save_one(f, srs_section_at(i)->id);
+            for (i = 0; i < srs_section_count() && !e; i++) { bad += save_one(f, srs_section_at(i)->id); e = save_failed(f); }
         } else {
-            while ((p = strchr(p, '['))) {
-                const char *e = strchr(p, ']');
+            while (!e && (p = strchr(p, '['))) {
+                const char *end = strchr(p, ']');
                 char id[64];
-                if (!e) break;
-                snprintf(id, sizeof id, "%.*s", (int)(e - p - 1), p + 1);
+                if (!end) break;
+                snprintf(id, sizeof id, "%.*s", (int)(end - p - 1), p + 1);
                 bad += save_one(f, id);
-                p = e + 1;
+                e = save_failed(f);
+                p = end + 1;
             }
         }
     } else {
-        for (i = 0; default_save[i]; i++) bad += save_one(f, default_save[i]);
+        for (i = 0; default_save[i] && !e; i++) { bad += save_one(f, default_save[i]); e = save_failed(f); }
     }
     {   /* 4.3.2: a full disk, a quota or a stick pulled out: the report is not complete, so it is not "saved" */
-        int e = 0;
+        if (!e) e = save_failed(f);
         errno = 0;
-        if (ferror(f)) e = errno ? errno : EIO;
-        if (fflush(f) && !e) e = errno ? errno : EIO;
         if (f != stdout && fclose(f) && !e) e = errno ? errno : EIO;
         if (e) {
             fprintf(stderr, "%s: the report could not be written completely: %s\n", f == stdout ? "output" : file, strerror(e));

@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 4.3.1. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 4.3.2. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -17195,19 +17195,30 @@ columns stay aligned); MAC addresses keep their vendor half
 chips apart; 4.3: so does a network device named after its MAC address
 (<code>enx…</code>, <code>wlx…</code>, <code>wwx…</code>), and a UUID or
 MAC address inside an escaped systemd unit name (<code>\x2d</code> for
-<code>-</code>) is masked like the plain form. The report's first line
-ends with <code>(identifiers redacted)</code>, and its second line says
-what was removed and how to keep it (<code>--no-redact</code>, or untick
-the option). Published constants such as GPT partition-type GUIDs are
-not masked, and neither are placeholder serial numbers that identify
-nothing: "Default string", "To be filled by O.E.M." and the like, and
-small zero-padded numbers such as <code>0000000000000001</code> that
-some USB chips report (all digits, at least 12 of them, at least half
-leading zeros, at most 4 digits after them). A monitor's numeric serial
-is not masked when it is a filler that many monitors carry instead of a
-real one: <code>0x00000001</code>, or the same byte four times such as
-<code>0x01010101</code> (4.2.1). Any other numeric serial is masked,
-small ones such as <code>0x00001234</code> too.</p>
+<code>-</code>) is masked like the plain form. 4.3.2: the same values
+are also masked in the other forms programs print them in: the PC's name
+in capitals (its NetBIOS name) and without its domain, the short serial
+of an NTFS volume, a drive's WWN or EUI-64 as <code>smartctl</code>
+groups it, the ID in a LUKS or LVM device name, the serial at the end of
+an NVMe subsystem name, a Bluetooth address written with <code>_</code>,
+and the MAC address inside a PCIe Device Serial Number or a firewall log
+line. The list of identifiers is read again for every save and copy, so
+a drive plugged in later, or serials that came with <strong>Run as
+root</strong>, are masked too. The <strong>DNS Names</strong> page hides
+your full name and the PC's descriptive name and location. The report's
+first line ends with <code>(identifiers redacted)</code>, and its second
+line says what was removed and how to keep it (<code>--no-redact</code>,
+or untick the option). Published constants such as GPT partition-type
+GUIDs are not masked, and neither are placeholder serial numbers that
+identify nothing: "Default string", "To be filled by O.E.M." and the
+like, and small zero-padded numbers such as
+<code>0000000000000001</code> that some USB chips report (all digits, at
+least 12 of them, at least half leading zeros, at most 4 digits after
+them). A monitor's numeric serial is not masked when it is a filler that
+many monitors carry instead of a real one: <code>0x00000001</code>, or
+the same byte four times such as <code>0x01010101</code> (4.2.1). Any
+other numeric serial is masked, small ones such as
+<code>0x00001234</code> too.</p>
 <p>The <strong>System CMOS</strong> item (2.4) shows the CMOS RAM, which
 can hold the BIOS password check value: with Redact on (the default),
 its bytes (and every hexdump line in copied text) become
@@ -17218,11 +17229,22 @@ report.</p>
 (<code>~/.local/share/srs/power.db</code>) is not part of any report; it
 says when the PC was in use, so think before sharing an export of it.
 Nothing on that page goes online.</p>
+<p>Passwords in <strong>Environment</strong> and <strong>Proxy</strong>
+values are masked whether Redact is on or not: the whole value when the
+variable's name says so (TOKEN, KEY, SECRET, PASS and others, and 4.3.2:
+names ending in PWD such as <code>MYSQL_PWD</code>) or when it holds
+<code>password=</code> or <code>pwd=</code>, and
+<code>user:password</code> in front of an address's <code>@</code>
+(4.3.2). SRS cannot recognise a password in any other form, so look
+through these values before you post.</p>
+<p>If a report cannot be written (no permission, a full disk, a stick
+pulled out), the window says so and names the file (4.3.2); a file that
+is there then is not complete.</p>
 <p>Not masked: <strong>IP addresses</strong>, <strong>Wi-Fi network
-names</strong> and <strong>folder paths</strong>, which can hold your
-user name (for example in environment values and the Folder line of the
-Storage results). Look for them (or use Find) before you post. Or save
-only the items you need:
+names</strong>, your <strong>login name</strong> and <strong>folder
+paths</strong>, which can hold your login name (for example in
+environment values and the Folder line of the Storage results). Look for
+them (or use Find) before you post. Or save only the items you need:
 <code>sysreport-search '-save=[processors][sensors]=for-forum.txt'</code>.</p>
 <h2 id="user-guide--18-troubleshooting">18. Troubleshooting</h2>
 <table>
@@ -17614,7 +17636,7 @@ addresses, Wi-Fi names and folder paths (which can hold your user name)
 are not hidden, so check the file before you post it (<a
 href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
 <li>It shows your version line
-(<code>sysreport-search 4.3.1 (...)</code>, the first line of
+(<code>sysreport-search 4.3.2 (...)</code>, the first line of
 <code>sysreport-search --version</code>). <strong>Copy version</strong>
 puts it on the clipboard (the window stays open), ready for the form's
 "SRS version" box.</li>
@@ -31640,6 +31662,8 @@ same on Linux (Windows can differ on clusters).</p>
 <p>Then <code>/etc/hostname</code>, and from <code>hostnamectl</code>:
 StaticHostname, PrettyHostname, Chassis (desktop, laptop, vm...),
 Deployment and Location, when set.</p>
+<p>In a redacted report (the default) the PC's names, your full name and
+the Location are <code>X</code>; your login name stays (4.3.2).</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC:
 NetBIOS Name MYPC, no DNS domain, Full DNS Name MYPC, user
 <code>alex</code> (the login name; an example here), legacy name
@@ -33626,7 +33650,11 @@ and Linux both have them.</p>
 <li><code>Size</code> - length of the value in characters.</li>
 <li><code>Environment Variable Expansion</code> - the value. Values
 whose names contain TOKEN, KEY, SECRET, PASS, AUTH, COOKIE, CREDENTIAL
-or SESSION_ID are replaced by "******** (masked)".</li>
+or SESSION_ID are replaced by "******** (masked)"; 4.3.2: so are names
+ending in PWD (<code>MYSQL_PWD</code>; not the folders PWD and OLDPWD)
+and values that hold <code>password=</code> or <code>pwd=</code>, and
+<code>user:password</code> in front of an address's <code>@</code>
+becomes <code>****</code>.</li>
 <li><code>/etc/environment</code> - a second block with the system-wide
 settings from that file (comment lines skipped), in the same three
 columns.</li>
@@ -45737,7 +45765,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-4.3.1 running (changes allowed, inside its limits)</em> / <em>...
+4.3.2 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -51119,7 +51147,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 4.3.2 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -51141,7 +51169,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.3.2 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC&#39;s name:
@@ -51245,8 +51273,8 @@ interrupts, the cores they may use and go to now, irqbalance);
 <code>[irqmap:all]</code> lists every device interrupt.
 <code>[cpu]</code> ends with amd-pstate's dynamic EPP and floor
 frequency lines when the kernel offers them. All read-only.</li>
-<li>An unknown id prints <code>No such item</code> for that item (exit
-code still 0).</li>
+<li>An unknown id prints <code>No such item</code> for that item (the
+rest is saved; exit code 1).</li>
 <li><strong>Redacted by default (3.0).</strong> A saved report masks
 identifiers, so it is safe to share as it is: serial numbers (board,
 system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
@@ -51259,8 +51287,15 @@ and machine IDs, and the host name. Letters and digits become
 <code>X</code> and the length is kept, so columns stay aligned; the
 first line ends with <code>(identifiers redacted)</code> and the second
 line says what was removed and how to keep it. Published constants such
-as GPT partition-type GUIDs are left as they are. IP addresses and Wi-Fi
-network names are not masked.</li>
+as GPT partition-type GUIDs are left as they are. 4.3.2: also in the
+other forms these values are printed in (the host name in capitals or
+without its domain, an NTFS volume's short serial, smartctl's grouped
+WWN and EUI-64, LUKS / LVM / NVMe subsystem names, Bluetooth addresses
+with <code>_</code>, PCIe Device Serial Numbers). IP addresses, Wi-Fi
+network names and your login name are not masked.</li>
+<li>A report that cannot be written completely (no permission, a full
+disk) gives an error and exit 2 (4.3.2: also when the disk fills up
+while it is written).</li>
 <li><code>--no-redact</code> (anywhere on the command line) keeps every
 identifier: the report is complete, as in SIV and as SRS saved it before
 3.0. <code>--redact</code> still works (it is the default for
@@ -51297,7 +51332,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V4.3.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V4.3.2 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -51940,7 +51975,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb18-7"><a href="#cli-reference--cb18-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-8"><a href="#cli-reference--cb18-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-9"><a href="#cli-reference--cb18-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.1&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.2&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.2&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-11"><a href="#cli-reference--cb18-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-12"><a href="#cli-reference--cb18-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-13"><a href="#cli-reference--cb18-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>

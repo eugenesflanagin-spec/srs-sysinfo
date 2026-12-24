@@ -375,7 +375,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 **What you see.**
 - `Environment Variable Name` - sorted A-Z.
 - `Size` - length of the value in characters.
-- `Environment Variable Expansion` - the value. Values whose names contain TOKEN, KEY, SECRET, PASS, AUTH, COOKIE, CREDENTIAL or SESSION_ID are replaced by "******** (masked)".
+- `Environment Variable Expansion` - the value. Values whose names contain TOKEN, KEY, SECRET, PASS, AUTH, COOKIE, CREDENTIAL or SESSION_ID are replaced by "******** (masked)"; 4.3.2: so are names ending in PWD (`MYSQL_PWD`; not the folders PWD and OLDPWD) and values that hold `password=` or `pwd=`, and `user:password` in front of an address's `@` becomes `****`.
 - `/etc/environment` - a second block with the system-wide settings from that file (comment lines skipped), in the same three columns.
 - Footer: "N process variables; values of names matching ... are masked".
 

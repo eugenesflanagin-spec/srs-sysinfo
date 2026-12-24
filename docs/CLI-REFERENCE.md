@@ -393,7 +393,7 @@ runs the network items or Ping.
 ### `--version`
 
 ```
-sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+sysreport-search 4.3.2 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -418,7 +418,7 @@ hardware value, or an explanation for a log line). Sending it needs a free GitHu
 
 The form asks for your SRS version. Paste this line:
 
-  sysreport-search 4.3.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+  sysreport-search 4.3.2 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 
 And, if you can, a saved report. By default it hides
 serial numbers, MAC addresses and your PC's name:
@@ -471,7 +471,7 @@ What each item shows: [Section Reference](SECTIONS/README.md).
   `[irqmap]` (Where Interrupts Land: the 10 busiest device interrupts, the cores they may use and go to now, irqbalance);
   `[irqmap:all]` lists every device interrupt. `[cpu]` ends with amd-pstate's dynamic EPP and floor frequency lines
   when the kernel offers them. All read-only.
-- An unknown id prints `No such item` for that item (exit code still 0).
+- An unknown id prints `No such item` for that item (the rest is saved; exit code 1).
 - **Redacted by default (3.0).** A saved report masks identifiers, so it is safe to share as it is: serial
   numbers (board, system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
   partitions, the system UUID, the root file system in the kernel command line), MAC addresses
@@ -480,7 +480,12 @@ What each item shows: [Section Reference](SECTIONS/README.md).
   boot and machine IDs, and the host name. Letters and digits become `X` and the length is kept, so
   columns stay aligned; the first line ends with `(identifiers redacted)` and the second line says
   what was removed and how to keep it. Published constants such as GPT partition-type GUIDs are left
-  as they are. IP addresses and Wi-Fi network names are not masked.
+  as they are. 4.3.2: also in the other forms these values are printed in (the host name in capitals or without its
+  domain, an NTFS volume's short serial, smartctl's grouped WWN and EUI-64, LUKS / LVM / NVMe subsystem names,
+  Bluetooth addresses with `_`, PCIe Device Serial Numbers). IP addresses, Wi-Fi network names and your login name are
+  not masked.
+- A report that cannot be written completely (no permission, a full disk) gives an error and exit 2 (4.3.2: also when
+  the disk fills up while it is written).
 - `--no-redact` (anywhere on the command line) keeps every identifier: the report is complete, as
   in SIV and as SRS saved it before 3.0. `--redact` still works (it is the default for `-save`; on
   other commands that print items it masks them too). Both at once: exit 2, nothing saved.
@@ -510,7 +515,7 @@ sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything, for y
 Output starts with a header and then each item:
 
 ```
-srs-gui - System Report Search V4.3.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+srs-gui - System Report Search V4.3.2 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -876,7 +881,7 @@ The JSON object (one line; shown wrapped here, with example values):
  "limits":{"voltage_floor_mv":-110,"voltage_floor_source":"default","suggest_floor_mv":-110,
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "nvidia":null,
- "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.3.1","build":"4.3.1",
+ "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.3.2","build":"4.3.2",
             "mode":"read-only","protocol":"1.9","message":null,"code":null,"test_build":false,"serves_this_card":true,
             "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",

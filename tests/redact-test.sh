@@ -115,9 +115,9 @@ FULLN=$(getent passwd "$(id -u)" | cut -d: -f5 | cut -d, -f1)
 if [ ${#FULLN} -ge 3 ]; then [ "$(count "$TMP/dns.txt" "$FULLN")" = 0 ] && ok "[dns-names]: the user's full name is hidden" || bad "[dns-names]: the user's full name appears"; else skip "this account has no full name"; fi
 if [ -c /dev/full ]; then
     timeout 60 "$BIN" "-save=$ITEMS=/dev/full" >/dev/null 2>"$TMP/full.err"; rc=$?
-    [ $rc = 2 ] && grep -q 'could not be written completely' "$TMP/full.err" && ok "-save to a full disk: exit 2 and says so" || bad "full disk: rc $rc"
+    [ $rc = 2 ] && grep -q 'could not be written completely: No space left on device' "$TMP/full.err" && ok "-save to a full disk: exit 2 and says so" || bad "full disk: rc $rc"
     timeout 60 "$BIN" "-save=$ITEMS" >/dev/full 2>"$TMP/full.err"; rc=$?
-    [ $rc = 2 ] && grep -q 'could not be written completely' "$TMP/full.err" && ok "-save > a full disk: exit 2 and says so" || bad "full disk (output): rc $rc"
+    [ $rc = 2 ] && grep -q 'could not be written completely: No space left on device' "$TMP/full.err" && ok "-save > a full disk: exit 2 and says so" || bad "full disk (output): rc $rc"
 else skip "no /dev/full"; fi
 
 echo "== the window: Options > Redact on by default, also over an older SRSDEF.ini; a 3.0 untick is kept"

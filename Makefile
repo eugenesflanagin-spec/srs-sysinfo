@@ -981,6 +981,7 @@ $(DIST)/test/cpw-earlier-unit: tests/cpw_earlier_unit.c $(CORUNLIB) co_run.h cpu
 test-report-problem: native
 	tests/report-issue-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/report-problem-gui-test.sh $(NATIVE)/srs-gui $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/save-report-gui-test.sh $(NATIVE)/srs-gui
 .PHONY: test-report-problem
 
 # ==== 4.2 A: the Storage window's Test choice (SLC cache size): made-up speed traces under Xvfb, nothing is written
