@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.3.2 - 2026-12-XX
+## 4.3.2 - 2026-12-26
 
 A privacy update to SRS 4.3.1: please update before you share a report.
 
