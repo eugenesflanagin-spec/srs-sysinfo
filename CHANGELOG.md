@@ -4,6 +4,33 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.3.3 - 2026-12-XX
+
+A speed update to SRS 4.3.2, with one security fix in `srs-sysreport`.
+
+### Improved
+
+- **SRS starts a little sooner and does less in the background.** The window appears about 0.15 seconds earlier: the
+  Storage Benchmark's folder button, which lists every drive, is made when that page is first opened. Pages that are not
+  on screen and run nothing are no longer redrawn every second; they are brought up to date when you open them. The
+  readings, the charts' history, running tests and the temperature stop go on as before.
+- **Memory of closed tabs is given back** to the system a few seconds later, never while a test runs.
+- **Reports are written faster**: the default report in about 1.4 instead of 1.8 seconds on the author's PC, the
+  **Font families** page about four times as fast. SRS asks other programs fewer times for the same answer.
+- **Run as root reads the memory controller's settings in about half the time** (measured on a stand-in).
+
+Benchmarks and their scores are unchanged, so earlier results stay comparable.
+
+### Fixed
+
+- **`srs-sysreport`: the part that runs as root no longer writes into your report folder.** Another program running under
+  your own account could have placed a link there before you typed the password, and the root part would have overwritten
+  the file it pointed to. It now collects in a folder of its own and your account unpacks the files. If you do not use
+  `srs-sysreport` (the menu entry **SRS Full System Report**), you were not affected.
+- **An identifier on a very long line is masked before the line is cut**, so its first part can no longer stay readable.
+- **The tray menu says Hide to Tray as soon as a page chosen there has brought SRS up**; it still said Show SRS, and hiding
+  took two clicks.
+
 ## 4.3.2 - 2026-12-26
 
 A privacy update to SRS 4.3.1: please update before you share a report.

@@ -83,6 +83,15 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.3.3" date="2026-12-28">
+      <description>
+        <p>Speed update. SRS starts a little sooner, does less work for pages that are not on screen, gives the memory of
+        closed tabs back and writes reports faster. Security fix: the part of SRS Full System Report that runs as root no
+        longer writes into the user's folder. An identifier on a very long line is masked before the line is cut.</p>
+        <p>Tested with automated tests and on one PC. Untested hardware and systems may have bugs - please report
+        them.</p>
+      </description>
+    </release>
     <release version="4.3.2" date="2026-12-26">
       <description>
         <p>Privacy update. Redacted reports now also hide identifiers that are printed in another form (the PC name in

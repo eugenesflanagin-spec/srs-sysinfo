@@ -161,6 +161,9 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    the GPU Service row in `docs/SECTIONS/tools.md`; the guide's "Version" line and its Report a Problem example; a 4.3.2
    `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment;
    `packaging/release-notes/v4.3.2.md`; `make guide`. After the v4.3.2 tag the AUR files go to 4.3.2-1.
+
+   **For 4.3.3** (not released yet: the CHANGELOG says `2026-12-XX`, the metainfo's `<release>` date is a planned day) the
+   same list applied, from 4.3.2. After the v4.3.3 tag the AUR files go to 4.3.3-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
