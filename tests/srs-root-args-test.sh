@@ -39,6 +39,25 @@ grep -nE 'mktemp( *\)|$| -[a-z]+ *\))' "$SCRIPT" >/dev/null && bad "a mktemp wit
 grep -q 'tmp=$(mktemp "$new/smn.XXXXXX")' "$SCRIPT" && ok "the SMN request file is made in \$new (removed by the exit trap)" || bad "the SMN request file is not made in \$new"
 awk '/^new=\$\(mktemp -d/ { n = NR } /mktemp "\$new\/smn/ { s = NR } END { exit !(n && s > n) }' "$SCRIPT" && ok "... and only after \$new is made" || bad "the SMN request file is made before \$new exists"
 
+echo "== 4.3.3: the memory-controller (SMN) requests, the block run here on a made-up driver file"
+# The made-up file gives back the 4 bytes last written, so every value must be the address that was asked for. A stand-in dd
+# (first in PATH) notes how it was called; a stand-in stat plays a request file that is not whole (then nothing may be sent).
+SB=$RTMP/smn-block; mkdir -p "$SB/new" "$SB/bin" "$SB/badstat"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/dd.log"\nexec "%s" "$@"\n' "$SB" "$(command -v dd)" > "$SB/bin/dd"
+printf '#!/bin/bash\necho 4\n' > "$SB/badstat/stat"; chmod 755 "$SB/bin/dd" "$SB/badstat/stat"
+{ echo 'set -u; new=$1/new; SMN=$1/smn; fam=25; mod=97; log() { :; }; cd "$new" || exit 9'
+  sed -n '/^    tmp=$(mktemp "$new\/smn/,/^    log umc/p' "$SCRIPT" | sed "s#/run/srs-smn.lock#$SB/lock#"; } > "$SB/block.sh"
+printf 'none' > "$SB/smn"
+PATH=$SB/bin:$PATH bash "$SB/block.sh" "$SB" 2>"$SB/err"
+[ "$(sed 1d "$SB/new/umc.txt" | wc -l)" = 304 ] && [ ! -s "$SB/err" ] && ok "304 registers (4 channels of 76), no error text" || bad "umc.txt: $(sed 1d "$SB/new/umc.txt" | wc -l) registers; $(head -1 "$SB/err")"
+wrong=$(sed 1d "$SB/new/umc.txt" | while read -r c o v; do [ "$v" = "$(printf '%08x' $(((${c#ch} << 20) | o)))" ] || echo "$c $o $v"; done | head -3)
+[ -z "$wrong" ] && ok "each request carried its own address" || bad "wrong address sent: $wrong"
+[ "$(wc -l < "$SB/dd.log")" = 608 ] && ! grep -v "of=$SB/smn bs=4 count=1 " "$SB/dd.log" | grep -q . && ok "608 requests, each one write of 4 bytes (never 8, which would write to the chip)" || bad "a request is not bs=4 count=1: $(grep -v 'bs=4 count=1 ' "$SB/dd.log" | head -1) ($(wc -l < "$SB/dd.log") requests)"
+[ -z "$(ls "$SB/new" | grep '^smn')" ] && ok "the request file is removed" || bad "the request file is left behind"
+: > "$SB/dd.log"; printf 'none' > "$SB/smn"
+PATH=$SB/badstat:$SB/bin:$PATH bash "$SB/block.sh" "$SB" 2>/dev/null
+[ ! -s "$SB/dd.log" ] && [ "$(cat "$SB/smn")" = none ] && [ "$(wc -l < "$SB/new/umc.txt")" = 1 ] && ok "a request file that is not whole: nothing is sent, only the heading is written" || bad "requests were sent from a request file that is not whole"
+
 echo "== the two patterns, taken from srs-root.sh"
 MRE=$(sed -n 's/^ *\[\[ \$m =~ \(.*\) \]\] || { echo "srs-root: not an ACPI method path.*/\1/p' "$SCRIPT")
 ARE=$(sed -n 's/^ *\[\[ \$a =~ \(.*\) \]\] || { echo "srs-root: argument not allowed.*/\1/p' "$SCRIPT")

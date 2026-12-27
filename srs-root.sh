@@ -343,22 +343,36 @@ if [ "$vend" = AuthenticAMD ] && { { [ "${fam:-0}" = 25 ] && [ "${mod:-0}" -ge 9
                                    { [ "${fam:-0}" = 26 ] && [ "${mod:-0}" -ge 64 ] && [ "${mod:-0}" -le 79 ]; }; }; then
   if [ -w "$SMN" ]; then
     tmp=$(mktemp "$new/smn.XXXXXX")   # in the root-only collecting folder, so the exit trap removes it (RTM Gemini p4 G3)
-    smn_rd() {   # one address -> 8 hex digits; the 4-byte request goes out in one write() through dd
-      local a=$1
-      printf "\\x$(printf %02x $((a & 255)))\\x$(printf %02x $(((a >> 8) & 255)))\\x$(printf %02x $(((a >> 16) & 255)))\\x$(printf %02x $(((a >> 24) & 255)))" > "$tmp"
-      [ "$(stat -c %s "$tmp")" = 4 ] || return 1
-      dd if="$tmp" of="$SMN" bs=4 count=1 status=none 2>/dev/null || return 1
-      od -An -tx4 -N4 "$SMN" | tr -d ' '
+    # 4.3.3: every request is made ahead, 4 bytes each (lowest byte first), and the file's size is checked once before the first
+    # one goes out; each then goes out in one 4-byte write() through dd as before. (608 reads: seven processes fewer for each.)
+    smn_offs=(0x50000 0x50004 0x50008 0x5000C 0x50020 0x50024 0x50028 0x5002C 0x50040 0x50044 0x50048 0x5004C
+              0x50100 0x5012C 0x50130 0x5014C 0x50198 $(seq 0x50200 4 0x502E0 | xargs printf '0x%X ') 0x50DF0 0x50DF4)
+    smn_req=""
+    for ch in 0 1 2 3; do
+      for off in "${smn_offs[@]}"; do
+        a=$(((ch << 20) | off))
+        printf -v v1 '\\x%02x\\x%02x\\x%02x\\x%02x' $((a & 255)) $(((a >> 8) & 255)) $(((a >> 16) & 255)) $(((a >> 24) & 255))
+        smn_req=$smn_req$v1
+      done
+    done
+    printf "$smn_req" > "$tmp"
+    smn_ok=0; [ "$(stat -c %s "$tmp")" = $((4 * 4 * ${#smn_offs[@]})) ] && smn_ok=1
+    smn_rd() {   # request number $1 (counted from 0) -> smn_v = 8 hex digits
+      dd if="$tmp" of="$SMN" bs=4 count=1 skip="$1" status=none 2>/dev/null || return 1
+      smn_v=$(od -An -tx4 -N4 "$SMN")
+      smn_v=${smn_v//[[:space:]]/}
     }
     # the lock file is in /run, opened without truncating (as the srs-root lock above: not in /run/lock, which
     # everyone may write to on some systems)
     (
       flock -w 10 9 || exit 1   # one SMN user at a time (the driver keeps a single result)
       echo "# AMD UMC registers, family $fam model $mod, $(date -Is)"
+      [ "$smn_ok" = 1 ] || exit 1   # a request file that is not whole: nothing is sent
+      n=0
       for ch in 0 1 2 3; do
-        for off in 0x50000 0x50004 0x50008 0x5000C 0x50020 0x50024 0x50028 0x5002C 0x50040 0x50044 0x50048 0x5004C \
-                   0x50100 0x5012C 0x50130 0x5014C 0x50198 $(seq 0x50200 4 0x502E0 | xargs printf '0x%X ') 0x50DF0 0x50DF4; do
-          a=$(((ch << 20) | off)); v1=$(smn_rd $a) && v2=$(smn_rd $a) || continue
+        for off in "${smn_offs[@]}"; do
+          r=$n n=$((n + 1))
+          smn_rd $r && v1=$smn_v && smn_rd $r && v2=$smn_v || continue
           [ "$v1" = "$v2" ] && printf 'ch%d 0x%05X %s\n' "$ch" "$off" "$v1"   # a value that changed between reads is left out
         done
       done
