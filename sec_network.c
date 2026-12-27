@@ -625,12 +625,22 @@ static int sock_cmp(const void *a, const void *b)
     return x->st - y->st;
 }
 
+/* the C library reads /etc/services from its start for every port it is asked for, and a page asks for each socket's two:
+   the answers are kept while one page is written (svc_forget at its start). Same threads as build_inomap's table */
+static struct { unsigned port; char udp, name[39]; } g_svc[512];   /* port 0 = empty */
+static void svc_forget(void) { memset(g_svc, 0, sizeof g_svc); }
 static void svc_name(unsigned port, const char *proto, char *b, size_t sz)
 {
     struct servent *se;
+    unsigned h = (port * 2 + (*proto == 'u')) % 512;
     if (!port) { snprintf(b, sz, "*"); return; }
+    if (g_svc[h].port == port && g_svc[h].udp == (*proto == 'u')) { snprintf(b, sz, "%s", g_svc[h].name); return; }
     se = getservbyport(htons((uint16_t)port), proto);
     snprintf(b, sz, "%s", se ? se->s_name : "");
+    if (se && strlen(se->s_name) >= sizeof g_svc[h].name) return;   /* too long to keep */
+    g_svc[h].port = port;
+    g_svc[h].udp = *proto == 'u';
+    snprintf(g_svc[h].name, sizeof g_svc[h].name, "%s", se ? se->s_name : "");
 }
 
 static void s_ports(srs_out *o, const char *path, int v6, int udp)
@@ -639,11 +649,13 @@ static void s_ports(srs_out *o, const char *path, int v6, int udp)
     static const int t6[] = { 270, 325, 420, 690, 745, 840, 940, 1100 };
     const char *proto = udp ? "udp" : "tcp";
     sockent *v = malloc(8192 * sizeof *v);
-    int n, i, nl = 0, ne = 0;
-    char title[64];
+    int n, i, nl = 0, ne = 0, have = 0;
+    char title[64], us[40] = "";
+    uid_t last = 0;
     if (!v) return;
     n = read_socks(path, v6, v, 8192);
     build_inomap();
+    svc_forget();
     qsort(v, (size_t)n, sizeof *v, sock_cmp);
     snprintf(title, sizeof title, "%s V%d %s", udp ? "UDP" : "TCP", v6 ? 6 : 4, udp ? "Endpoints" : "Connections");
     so_siv_header(o, title);
@@ -651,14 +663,18 @@ static void s_ports(srs_out *o, const char *path, int v6, int udp)
     so_row(o, 9, (const char *const[]){ "Local Address", "Port", "Service", "Remote Address", "Port", "Service", "State", "User", "Process (PID)" },
            (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = 0; i < n; i++) {
-        char lp[16], rp[16], ls[40], rs[40], us[40], pr[96];
+        char lp[16], rp[16], ls[40], rs[40], pr[96];
         const char *st;
-        struct passwd *pw = getpwuid(v[i].uid);
         snprintf(lp, sizeof lp, "%u", v[i].lp);
         snprintf(rp, sizeof rp, v[i].rp ? "%u" : "*", v[i].rp);
         svc_name(v[i].lp, proto, ls, sizeof ls);
         svc_name(v[i].rp, proto, rs, sizeof rs);
-        snprintf(us, sizeof us, "%s", pw ? pw->pw_name : "?");
+        if (!have || v[i].uid != last) {   /* the same user as the row above: not asked again */
+            struct passwd *pw = getpwuid(v[i].uid);
+            snprintf(us, sizeof us, "%s", pw ? pw->pw_name : "?");
+            last = v[i].uid;
+            have = 1;
+        }
         ino_proc(v[i].ino, pr, sizeof pr);
         if (udp) st = v[i].st == 7 ? "Listen" : v[i].st == 1 ? "Connected" : tcp_state(v[i].st);
         else st = tcp_state(v[i].st);
@@ -1411,6 +1427,7 @@ static void s_dns_ports(srs_out *o)
     int i, k, n, cnt = 0;
     if (!v) return;
     build_inomap();
+    svc_forget();
     so_siv_header(o, "DNS Ports");
     so_tabs(o, t, 5);
     so_row(o, 6, (const char *const[]){ "Proto", "Address", "Port", "Service", "State", "Process (PID)" },
@@ -2072,6 +2089,7 @@ static void s_servers(srs_out *o)
     int k, i, n;
     if (!v) return;
     build_inomap();
+    svc_forget();
     so_siv_header(o, "Network Servers");
     so_b(o, C_TEAL, "Local listening services");
     so_par(o);
