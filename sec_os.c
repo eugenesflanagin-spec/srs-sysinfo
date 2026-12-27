@@ -100,16 +100,23 @@ static int sh_lines(srs_out *o, const char *cmd, int color, int max) { return tx
 /* what "systemctl is-active" and "systemctl is-enabled" say about units, "" = nothing. One call asks about all of them and
    answers with one line each, in order; when the lines do not add up (an older systemctl stops at a unit that does not
    exist, a time limit, no systemd) each unit is asked by itself, as before 4.3.3. That first call's error output is
-   not shown: the single calls show theirs */
+   not shown: the single calls show theirs. A unit that is an /etc/init.d script: is-enabled answers for those first, out of
+   order with the right number of lines, so then each is asked by itself too */
 typedef struct { char active[64], enabled[64]; } unit_st;
 static void unit_ask(const char *verb, const char *const *units, int n, unit_st *u, int en)
 {
     const char *v[24] = { "timeout", "5", "sh", "-c", "exec \"$0\" \"$@\" 2>/dev/null", "systemctl", verb };
     char *t = NULL, *p;
-    int i, lines = 0;
+    int i, lines = 0, sysv = 0;
+    for (i = 0; en && i < n; i++) {
+        const char *dir = getenv("SRS_TESTING") && getenv("SRS_TEST_INITD") ? getenv("SRS_TEST_INITD") : "/etc/init.d";
+        char path[512];
+        snprintf(path, sizeof path, "%s/%.*s", dir, (int)strcspn(units[i], "."), units[i]);
+        if (!access(path, F_OK)) sysv = 1;
+    }
     for (i = 0; i < n && i + 7 < 23; i++) v[i + 7] = units[i];
     v[i + 7] = NULL;
-    if (n > 1 && i == n && run_out(&t, v) >= 0 && t)
+    if (n > 1 && i == n && !sysv && run_out(&t, v) >= 0 && t)
         for (p = t; *p; p++) lines += *p == '\n';
     for (i = 0, p = t; i < n; i++) {
         char *d = en ? u[i].enabled : u[i].active;

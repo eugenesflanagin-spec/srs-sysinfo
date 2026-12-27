@@ -54,6 +54,20 @@ export OLD=1; out=$(page "[reg-srv]"); unset OLD
     [ "$(row libvirtd.service)" = "libvirtd.service inactive not installed" ] && ok "each unit was asked by itself" || bad "answers: $out"
 [ "$(calls is-active)" = 1 ] && [ "$(calls is-enabled)" = 8 ] && ok "is-active in one call, is-enabled 1 + 7" || bad "calls: $(cat "$LOG")"
 
+echo "== a unit that is an init script: is-enabled answers for it first, out of order"
+stub systemctl <<'S'
+#!/bin/sh
+echo "systemctl $*" >>"$LOG"
+v=$1; shift
+one() { case $v:$1 in is-active:*) echo inactive;; *:webmin.service) echo enabled;; *) echo disabled;; esac; }
+[ "$v" = is-enabled ] && for u; do [ "$u" = webmin.service ] && one "$u"; done
+for u; do [ "$v:$u" = is-enabled:webmin.service ] || one "$u"; done
+S
+mkdir -p "$TMP/initd"; : >"$TMP/initd/webmin"
+out=$(SRS_TEST_INITD=$TMP/initd page "[reg-srv]")
+[ "$(row webmin.service)" = "webmin.service inactive enabled" ] && [ "$(row sshd.service)" = "sshd.service inactive disabled" ] &&
+    ok "each unit has its own answer" || bad "answers: $out"
+
 echo "== no answer at all"
 stub systemctl <<'S'
 #!/bin/sh
