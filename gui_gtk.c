@@ -3885,7 +3885,8 @@ static int bk_kind(int sub) { return sub == BK_GPU || sub == BK_GPUBURN || sub =
 static void load_ui_update(void)
 {
     const char *busy = load_running();
-    char tip[320];
+    char tip[320], kw[2][320];   /* gate_why for the benchmark (0) and GPU (1) pages: asked once in this pass, not once per page */
+    int asked[2] = { 0, 0 };
     guint i;
     if (busy) snprintf(tip, sizeof tip, "%s is running - wait for it or press Stop on its page", busy);
     for (i = 0; g_wins && i < g_wins->len; i++) {
@@ -3893,7 +3894,9 @@ static void load_ui_update(void)
         const char *hw = NULL;   /* a heavy load somewhere else (4.0) */
         char wtip[320];
         if (w->kind == W_BENCH && w->bm_run && !w->running) {
-            if (!busy && (hw = gate_why(bk_kind(w->sub)))) snprintf(wtip, sizeof wtip, "%s", hw);
+            int kind = bk_kind(w->sub), k = kind == LG_GPU;
+            if (!busy && !asked[k]) { const char *g = gate_why(kind); snprintf(kw[k], sizeof kw[k], "%s", g ? g : ""); asked[k] = 1; }
+            if (!busy && kw[k][0]) { hw = kw[k]; snprintf(wtip, sizeof wtip, "%s", hw); }
             gtk_widget_set_sensitive(w->bm_run, !busy && !hw);
             gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : hw ? wtip : NULL);
             if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy && !hw); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : hw ? wtip : NULL); }
