@@ -10,7 +10,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1], sec_bus[1], sec_siv[1];
+const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_gpu[1], sec_bus[1], sec_siv[1], sec_stubs[1];
+
+/* 4.3.3: a made-up page that asks a program whose answer one report shares (sec_core.c, run_out) */
+static char g_ans[200];
+static void s_ask(srs_out *o)
+{
+    char c[300], *t = NULL;
+    const char *av[] = { "sh", "-c", c, NULL };
+    snprintf(c, sizeof c, "echo x >>%s.n; { cat %s; }; : '{ mokutil --sb-state ;'", g_ans, g_ans);
+    run_out(&t, av);
+    so_t(o, C_VALUE, t ? t : "");
+    free(t);
+}
+const srs_item sec_os[2] = { { "ask", "windows", "Ask", B_LINUX, 0, "", s_ask, 0, "os" } };
 
 static int fails, checks;
 static void is(const char *what, const char *in, const char *want)
@@ -172,6 +185,42 @@ int main(void)
     more("under sudo", "/home/maryann/x", "/home/XXXXXXX/x");
     unsetenv("SUDO_USER");
     more("plain root: no other name", "/home/maryann/x", "/home/maryann/x");
+
+    puts("== reports saved again and again by one program (the window): each asks again");
+    {
+        char dir[] = "/tmp/srs-redact-unit.XXXXXX", rep[200], p[300], *t;
+        int i, n, was = srs_redact;
+        srs_redact = 0;
+        if (!mkdtemp(dir)) return 2;
+        snprintf(g_ans, sizeof g_ans, "%s/ans", dir);
+        snprintf(rep, sizeof rep, "%s/rep", dir);
+        for (i = 1; i <= 3; i++) {
+            char want[20];
+            FILE *f = fopen(g_ans, "w");
+            if (!f) return 2;
+            fprintf(f, "answer-%d", i);
+            fclose(f);
+            snprintf(want, sizeof want, "answer-%d", i);
+            srs_save("[ask][ask]", rep);
+            n = 0;
+            if (rd_all(rep, &t) >= 0) { char *q = t; while ((q = strstr(q, want))) { n++; q++; } free(t); }
+            checks++;
+            if (n != 2) { fails++; printf("  FAIL  report %d: its own answer %d times, not 2\n", i, n); } else printf("  ok    report %d has the answer of its own time, twice\n", i);
+        }
+        {   /* a page in the window between two reports: never a kept answer */
+            const char *av[] = { "sh", "-c", p, NULL };
+            snprintf(p, sizeof p, "echo x >>%s.n; echo fresh; : '{ mokutil --sb-state ;'", g_ans);
+            for (i = 0; i < 2; i++) { t = NULL; run_out(&t, av); free(t); }
+        }
+        snprintf(p, sizeof p, "%s.n", g_ans);
+        n = rd_all(p, &t);
+        if (n >= 0) free(t);
+        checks++;
+        if (n != 2 * 5) { fails++; printf("  FAIL  asked %d times, not 5 (3 reports, 2 pages)\n", n / 2); } else puts("  ok    asked once for each report and once for each page");
+        snprintf(p, sizeof p, "rm -rf %s", dir);
+        if (system(p)) return 2;
+        srs_redact = was;
+    }
 
     printf("redact-unit: %d checks, %d failed\n", checks, fails);
     return fails != 0;
