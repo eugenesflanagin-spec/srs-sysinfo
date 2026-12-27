@@ -758,9 +758,17 @@ void so_lines(srs_out *o, int c, const char *text)
     while (p && *p) {
         const char *e = strchr(p, '\n');
         size_t l = e ? (size_t)(e - p) : strlen(p);
-        if (l >= sizeof line) l = sizeof line - 1;
-        memcpy(line, p, l);
-        line[l] = 0;
+        if (l >= sizeof line) {   /* masked before it is cut: the first part of an identifier at the cut would not be known as one */
+            char *full = strndup(p, l), *m = full ? redact_dup(full) : NULL;
+            if (!full || (!m && errno)) snprintf(line, sizeof line, "(a long line is left out: not enough memory)");
+            else snprintf(line, sizeof line, "%s", m ? m : full);
+            free(m);
+            free(full);
+            l = strlen(line);
+        } else {
+            memcpy(line, p, l);
+            line[l] = 0;
+        }
         if (l && line[l - 1] == '\r') line[l - 1] = 0;
         if (*line) emit(o, c, 0, 1, line);
         so_par(o);

@@ -53,6 +53,11 @@ static void more(const char *what, const char *in, const char *want)
     else printf("  ok    %s\n", what);
 }
 
+/* 4.3.3: what so_lines hands to a page */
+static char g_long[4096];
+static void l_text(srs_out *o, int c, int b, int mono, const char *t) { (void)o; (void)c; (void)b; (void)mono; snprintf(g_long + strlen(g_long), sizeof g_long - strlen(g_long), "%s", t); }
+static void l_par(srs_out *o) { (void)o; }
+
 int main(void)
 {
     setenv("SRS_TESTING", "1", 1);
@@ -220,6 +225,19 @@ int main(void)
         snprintf(p, sizeof p, "rm -rf %s", dir);
         if (system(p)) return 2;
         srs_redact = was;
+    }
+
+    puts("== a line longer than a page shows: masked before it is cut");
+    {
+        srs_out o = { .text = l_text, .par = l_par };
+        char in[2200];
+        memset(in, '.', sizeof in);
+        memcpy(in + 2040, " SER1ALONE99 ", 13);   /* the cut (2047 characters) falls inside it */
+        in[sizeof in - 1] = 0;
+        so_lines(&o, C_VALUE, in);
+        checks++;
+        if (strlen(g_long) != 2047 || strstr(g_long, "SER1")) { fails++; printf("  FAIL  %zu characters, ends in \"%s\"\n", strlen(g_long), g_long + (strlen(g_long) > 12 ? strlen(g_long) - 12 : 0)); }
+        else puts("  ok    the first part of an identifier at the cut is masked");
     }
 
     printf("redact-unit: %d checks, %d failed\n", checks, fails);
