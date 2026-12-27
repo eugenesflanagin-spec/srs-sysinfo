@@ -12,6 +12,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "srs.h"
 #include "explain.h"
 #include "reset_hist.h"   /* 4.2.1: Reset history */
 #include "bootcheck.h"    /* 4.3: Boot Check */
@@ -79,10 +80,10 @@ static void sh_line(const char *cmd, char *buf, size_t sz)
     free(t);
 }
 
-/* print command output as mono lines, with an optional limit */
-static int sh_lines(srs_out *o, const char *cmd, int color, int max)
+/* print a command's output (t, taken over) as mono lines, with an optional limit */
+static int txt_lines(srs_out *o, char *t, int color, int max)
 {
-    char *t = sh(cmd), *save = NULL, *l;
+    char *save = NULL, *l;
     int n = 0;
     for (l = strtok_r(t, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         if (max > 0 && n >= max) { so_note(o, "..."); break; }
@@ -92,6 +93,48 @@ static int sh_lines(srs_out *o, const char *cmd, int color, int max)
     }
     free(t);
     return n;
+}
+
+static int sh_lines(srs_out *o, const char *cmd, int color, int max) { return txt_lines(o, sh(cmd), color, max); }
+
+/* what "systemctl is-active" and "systemctl is-enabled" say about units, "" = nothing. One call asks about all of them and
+   answers with one line each, in order; when the lines do not add up (an older systemctl stops at a unit that does not
+   exist, a time limit, no systemd) each unit is asked by itself, as before 4.3.3. That first call's error output is
+   not shown: the single calls show theirs */
+typedef struct { char active[64], enabled[64]; } unit_st;
+static void unit_ask(const char *verb, const char *const *units, int n, unit_st *u, int en)
+{
+    const char *v[24] = { "timeout", "5", "sh", "-c", "exec \"$0\" \"$@\" 2>/dev/null", "systemctl", verb };
+    char *t = NULL, *p;
+    int i, lines = 0;
+    for (i = 0; i < n && i + 7 < 23; i++) v[i + 7] = units[i];
+    v[i + 7] = NULL;
+    if (n > 1 && i == n && run_out(&t, v) >= 0 && t)
+        for (p = t; *p; p++) lines += *p == '\n';
+    for (i = 0, p = t; i < n; i++) {
+        char *d = en ? u[i].enabled : u[i].active;
+        if (n > 1 && lines == n) {
+            size_t l = strcspn(p, "\n");
+            snprintf(d, sizeof u->active, "%.*s", (int)l, p);
+            p += l + 1;
+        } else {
+            const char *one[] = { "timeout", "5", "systemctl", verb, units[i], NULL };
+            char *s = NULL;
+            run_out(&s, one);
+            snprintf(d, sizeof u->active, "%s", s ? s : "");
+            free(s);
+        }
+        rtrim(d);
+    }
+    free(t);
+}
+static void unit_states(const char *const *units, unit_st *u, int max)
+{
+    int n = 0;
+    while (units && units[n] && n < max) n++;
+    if (!n) return;
+    unit_ask("is-active", units, n, u, 0);
+    unit_ask("is-enabled", units, n, u, 1);
 }
 
 /* strip ANSI escape sequences in place */
@@ -895,6 +938,21 @@ static const struct { const char *abbr, *desc, *lang; } font_sets[] = {
 };
 #define NFSET ((int)(sizeof font_sets / sizeof *font_sets))
 
+/* does a font whose "lang" is one of the '|' separated tags in v (up to end) cover lang? fontconfig's own rule for
+   ":lang=": the same tag, or one of the two is the other without its country ("pt" and "pt-br"; not "zh-cn" and "zh-tw") */
+static int lang_in(const char *v, const char *end, const char *lang)
+{
+    size_t n = strlen(lang);
+    while (v < end) {
+        size_t l = 0, k = 0;
+        while (v + l < end && v[l] != '|' && v[l] != ',' && v[l] != ':') l++;
+        while (k < l && k < n && tolower((unsigned char)v[k]) == lang[k]) k++;
+        if ((k == l && k == n) || (k == l && lang[k] == '-') || (k == n && v[k] == '-')) return 1;
+        v += l + 1;
+    }
+    return 0;
+}
+
 static int fam_split(char *txt, char ***out)
 {
     char *save = NULL, *l, **v = NULL;
@@ -919,11 +977,53 @@ static int fam_split(char *txt, char ***out)
 static void s_fonts(srs_out *o)
 {
     static const int tabs[] = { 280, 315, 350, 385, 420, 455, 490, 525, 560, 595, 630, 665, 700, 735 };
-    char *all = sh("fc-list : family"), **fam;
-    int nf = fam_split(all, &fam), i, j, cnt[NFSET];
-    unsigned char *m = calloc((size_t)(nf ? nf : 1), NFSET);
+    static const char *const argv[] = { "timeout", "5", "sh", "-c", "{ fc-list : family lang ; } </dev/null 2>/dev/null", NULL };
+    size_t cap = 32u << 20, al = 0;   /* a few hundred bytes for each of some thousand fonts: more than run_out's 1 MB (only what is used is touched) */
+    char *raw = malloc(cap), *all, **fam, *p, *e;
+    int nf, i, j, one = 0, cnt[NFSET] = { 0 };
+    unsigned char *m;
     char b[160];
-    for (j = 0; j < NFSET && m; j++) {
+    /* one line per font, "Family,Other name:lang=aa|ab|..."; a ':' in a name is written "\\:" */
+    if (raw && plat_run_capture(argv, raw, cap) == 0 && strlen(raw) < cap - 1 && strstr(raw, ":lang=")) one = 1;
+    if (one) {
+        char *r = realloc(raw, strlen(raw) + 1);
+        if (r) raw = r;
+        all = malloc(strlen(raw) + 1);
+        if (!all) one = 0;
+    }
+    if (one) {
+        for (p = raw; *p; p = *e ? e + 1 : e) {   /* the names alone, as "fc-list : family" writes them */
+            char *q = p;
+            e = p + strcspn(p, "\n");
+            while (q < e && *q != ':') q += *q == '\\' && q + 1 < e ? 2 : 1;
+            memcpy(all + al, p, (size_t)(q - p));
+            al += (size_t)(q - p);
+            all[al++] = '\n';
+        }
+        all[al] = 0;
+    } else all = sh("fc-list : family");
+    nf = fam_split(all, &fam);
+    m = calloc((size_t)(nf ? nf : 1), NFSET);
+    for (p = raw; one && m && *p; p = *e ? e + 1 : e) {
+        char *q = p, *v, *key, **hit, **f1, c;
+        e = p + strcspn(p, "\n");
+        while (q < e && *q != ':') q += *q == '\\' && q + 1 < e ? 2 : 1;
+        if (q >= e || strncmp(q, ":lang=", 6)) continue;
+        v = q + 6;
+        c = *q;
+        *q = 0;
+        key = strdup(p);
+        *q = c;
+        if (!key) continue;
+        if (fam_split(key, &f1) == 1 && (hit = bsearch(&f1[0], fam, (size_t)nf, sizeof *fam, cmp_str)))
+            for (j = 0; j < NFSET; j++) {
+                unsigned char *x = &m[(hit - fam) * NFSET + j];
+                if (!*x && lang_in(v, e, font_sets[j].lang)) { *x = 1; cnt[j]++; }
+            }
+        free(f1);
+        free(key);
+    }
+    for (j = 0; j < NFSET && m && !one; j++) {   /* no such answer: ask for each language */
         char cmd[96], *t, **lf;
         int nl, k;
         snprintf(cmd, sizeof cmd, "fc-list :lang=%s family", font_sets[j].lang);
@@ -937,6 +1037,7 @@ static void s_fonts(srs_out *o)
         free(lf);
         free(t);
     }
+    free(raw);
     so_tabs(o, tabs, 14);
     snprintf(b, sizeof b, "Unique %d font families", nf);
     so_t(o, C_LABEL, b);
@@ -1570,17 +1671,11 @@ static void s_rdp_info(srs_out *o)
     {
         static const char *const units[] = { "sshd.service", "xrdp.service", "gnome-remote-desktop.service", "wayvnc.service", "x11vnc.service",
                                              "vncserver@:1.service", NULL };
+        unit_st us[8];
+        unit_states(units, us, 8);
         for (i = 0; units[i]; i++) {
-            char *a = NULL, *e = NULL;
-            const char *aa[] = { "timeout", "5", "systemctl", "is-active", units[i], NULL };
-            const char *ee[] = { "timeout", "5", "systemctl", "is-enabled", units[i], NULL };
-            run_out(&a, aa);
-            run_out(&e, ee);
-            if (a) rtrim(a);
-            if (e) rtrim(e);
-            so_kvf(o, units[i], a && !strcmp(a, "active") ? C_ORANGE : C_GRAY, "%s / %s", a && *a ? a : "-", e && *e ? e : "not installed");
-            free(a);
-            free(e);
+            const char *a = us[i].active, *e = us[i].enabled;
+            so_kvf(o, units[i], !strcmp(a, "active") ? C_ORANGE : C_GRAY, "%s / %s", *a ? a : "-", *e ? e : "not installed");
         }
         {
             char *u = NULL;
@@ -2192,22 +2287,16 @@ static void s_reg_srv(srs_out *o)
     static const char *const units[] = { "sshd.service", "sshd.socket", "cockpit.socket", "webmin.service", "smb.service", "nfs-server.service",
                                          "libvirtd.service", NULL };
     int i;
+    unit_st us[8];
+    unit_states(units, us, 8);
     so_siv_header(o, "Remote Administration Services");
     so_tabs(o, tabs, 2);
     so_row(o, 3, (const char *const[]){ "Unit", "Active", "Enabled" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
     so_par(o);
     for (i = 0; units[i]; i++) {
-        char *a = NULL, *e = NULL;
-        const char *aa[] = { "timeout", "5", "systemctl", "is-active", units[i], NULL };
-        const char *ee[] = { "timeout", "5", "systemctl", "is-enabled", units[i], NULL };
-        run_out(&a, aa);
-        run_out(&e, ee);
-        if (a) rtrim(a);
-        if (e) rtrim(e);
-        so_row(o, 3, (const char *const[]){ units[i], a && *a ? a : "-", e && *e ? e : "not installed" },
-               (const int[]){ C_BLACK, a && !strcmp(a, "active") ? C_ORANGE : C_GRAY, C_GRAY });
-        free(a);
-        free(e);
+        const char *a = us[i].active, *e = us[i].enabled;
+        so_row(o, 3, (const char *const[]){ units[i], *a ? a : "-", *e ? e : "not installed" },
+               (const int[]){ C_BLACK, !strcmp(a, "active") ? C_ORANGE : C_GRAY, C_GRAY });
     }
     so_par(o);
     so_note(o, "Nearest Linux equivalent of the Windows RemoteRegistry service: remote login/admin daemons");
@@ -2934,13 +3023,19 @@ static void s_power_policy(srs_out *o)
 static void s_power_scheme(srs_out *o)
 {
     static const int tabs[] = { 336 };
-    char b[256], **e;
+    char b[256], **e, *list = sh("powerprofilesctl list"), *act;
     int n, i, k = 0;
     struct { char v[64]; int n; } govs[8], epps[8];
     int ng = 0, ne = 0;
     so_siv_header(o, "Active Power Scheme");
     so_tabs(o, tabs, 1);
-    sh_line("powerprofilesctl get", b, sizeof b);
+    /* the active profile is the one marked "* name:" in the list; "powerprofilesctl get" is asked only without such a line */
+    act = !strncmp(list, "* ", 2) ? list : strstr(list, "\n* ");
+    if (act) {
+        act += *act == '\n' ? 3 : 2;
+        snprintf(b, sizeof b, "%.*s", (int)strcspn(act, ":\n"), act);
+    }
+    if (!act || act[strcspn(act, ":\n")] != ':') sh_line("powerprofilesctl get", b, sizeof b);
     so_kv(o, "power-profiles-daemon", *b ? C_GREEN : C_GRAY, *b ? b : "not running");
     sh_line("tuned-adm active", b, sizeof b);
     so_kv(o, "tuned", *b ? C_GREEN : C_GRAY, *b ? b : "not running");
@@ -2966,7 +3061,7 @@ static void s_power_scheme(srs_out *o)
     so_par(o);
     so_b(o, C_VALUE, "Available profiles  (powerprofilesctl list)");
     so_par(o);
-    if (!sh_lines(o, "powerprofilesctl list", C_VALUE, 40)) so_note(o, "power-profiles-daemon not running");
+    if (!txt_lines(o, list, C_VALUE, 40)) so_note(o, "power-profiles-daemon not running");
 }
 
 /* ======================================================================
@@ -3277,26 +3372,20 @@ static void svc_probe(srs_out *o, const char *title, const char *const *units, c
 {
     static const int tabs[] = { 336, 420 };
     int i;
+    unit_st us[8];
+    unit_states(units, us, 8);
     so_siv_header(o, title);
     so_tabs(o, tabs, 2);
     so_kv(o, "Windows service", C_GRAY, "not applicable on Linux - showing the Linux analogue");
     so_par(o);
     for (i = 0; units && units[i]; i++) {
-        char *a = NULL, *e = NULL;
-        const char *aa[] = { "timeout", "5", "systemctl", "is-active", units[i], NULL };
-        const char *ee[] = { "timeout", "5", "systemctl", "is-enabled", units[i], NULL };
-        run_out(&a, aa);
-        run_out(&e, ee);
-        if (a) rtrim(a);
-        if (e) rtrim(e);
+        const char *a = us[i].active, *e = us[i].enabled;
         so_t(o, C_BLACK, units[i]);
         so_tab(o);
-        so_t(o, a && !strcmp(a, "active") ? C_GREEN : C_GRAY, a && *a ? a : "-");
+        so_t(o, !strcmp(a, "active") ? C_GREEN : C_GRAY, *a ? a : "-");
         so_tab(o);
-        so_t(o, C_GRAY, e && *e ? e : "not installed");
+        so_t(o, C_GRAY, *e ? e : "not installed");
         so_par(o);
-        free(a);
-        free(e);
     }
     for (i = 0; mods && mods[i]; i++) {
         char p[128];

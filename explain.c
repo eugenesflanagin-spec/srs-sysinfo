@@ -1204,6 +1204,10 @@ static void mask_name(char *s, const char *user)
 
 void ex_redact_more(char *s)
 {
+    /* the name of the user SRS runs as, looked up once (/etc/passwd was read again for every line of a journal page); each
+       thread has its own. A failed lookup is not kept */
+    static __thread char own[64];
+    static __thread uid_t own_uid;
     size_t l, i, n;
     char user[64] = "";
     struct passwd *pw;
@@ -1215,7 +1219,13 @@ void ex_redact_more(char *s)
     {
         const char *t = getenv("SRS_TEST_EXPLAIN_USER");
         if (testing()) snprintf(user, sizeof user, "%s", t ? t : "");
-        else if ((pw = getpwuid(getuid())) && pw->pw_name) snprintf(user, sizeof user, "%s", pw->pw_name);
+        else {
+            if (!*own || own_uid != getuid()) {
+                own[0] = 0;
+                if ((pw = getpwuid(getuid())) && pw->pw_name) { snprintf(own, sizeof own, "%s", pw->pw_name); own_uid = getuid(); }
+            }
+            snprintf(user, sizeof user, "%s", own);
+        }
     }
     mask_name(s, user);
     if (!strcmp(user, "root")) {   /* 4.3.2: started with sudo or pkexec: the name of the person who did */

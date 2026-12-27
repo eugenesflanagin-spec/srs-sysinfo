@@ -183,6 +183,18 @@ static void rx_dmidecode(void)
 }
 
 static int rx_cmp(const void *a, const void *b) { return (int)strlen(*(char *const *)b) - (int)strlen(*(char *const *)a); }
+/* longest first; g_rxfit[n] = the first value of at most n characters (a longer one cannot be in a text of n: values are
+   below 256 characters, rx_push's callers). Same threads as g_rx: whoever renders */
+static int g_rxfit[256];
+static void rx_sort(void)
+{
+    int k = 0, n;
+    if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+    for (n = 255; n >= 0; n--) {
+        while (k < g_nrx && strlen(g_rx[k]) > (size_t)n) k++;
+        g_rxfit[n] = k;
+    }
+}
 
 /* 4.3.2: the host name in every form a report can hold: as it is, its first part ("pc" of "pc.example.org"), and both in
    capitals as NetBIOS writes them (at most 15 characters). A form in capitals is listed from 4 characters on: a PC named
@@ -245,7 +257,7 @@ static void rx_build(void)
             rx_edid(p);
             if (th) rx_host(th);
             if (getenv("SRS_TEST_REDACT_DMI")) rx_dmidecode();   /* and the made-up root cache under $HOME */
-            if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+            rx_sort();
             return;
         }
     }
@@ -274,7 +286,7 @@ static void rx_build(void)
     rx_file("/proc/sys/kernel/random/boot_id");
     rx_file("/etc/machine-id");
     if (!gethostname(host, sizeof host)) { host[sizeof host - 1] = 0; rx_host(host); }
-    if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+    rx_sort();
     g_rx_t = rx_now();
 }
 
@@ -343,13 +355,15 @@ static int pair_run(const char *c, size_t i, size_t l)
     return n >= 7 && n <= 20 && n != 16 ? n : 0;
 }
 
-/* 4.3.2: identifiers known by the text in front of them, because what follows has no shape of its own */
-static int mask_labelled(char *c)
+/* 4.3.2: identifiers known by the text in front of them, because what follows has no shape of its own. has: the bytes that
+   are in c; every label below holds one of the four, so a text without them (most table cells) is done at once */
+static int mask_labelled(char *c, const unsigned char *has)
 {
     static const char *const line[] = { "WWN Device Id:", "IEEE EUI-64:", "Logical Unit id:", "SAS address =", NULL };   /* smartctl, in groups */
     int k, hit = 0;
     char *p;
-    for (k = 0; line[k]; k++)
+    if (!has[':'] && !has['='] && !has['\t'] && !has['-'] && !has['.']) return 0;
+    if (has[':'] || has['=']) for (k = 0; line[k]; k++)
         for (p = c; (p = strcasestr(p, line[k])); ) {
             size_t n;
             p += strlen(line[k]);
@@ -594,8 +608,8 @@ static int own_term(const char *c, const char *p, size_t vl)
 /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_OOM=1 makes redact_dup run "out of memory" */
 static int redact_oom_test(void)
 {
-    const char *t = getenv("SRS_TESTING"), *h = getenv("SRS_TEST_REDACT_OOM");
-    return t && !strcmp(t, "1") && h && !strcmp(h, "1");
+    const char *t = getenv("SRS_TESTING"), *h;
+    return t && !strcmp(t, "1") && (h = getenv("SRS_TEST_REDACT_OOM")) && !strcmp(h, "1");
 }
 
 /* masked copy of s (malloc) when redaction is on and something matched, else NULL; errno 0 = nothing matched (or redaction off),
@@ -606,17 +620,21 @@ static char *redact_dup(const char *s)
     char *c;
     size_t l, i;
     int k, hit = 0;
+    unsigned char has[256] = { 0 };   /* the bytes in c: a rule whose first byte is not there is not tried */
     errno = 0;
     if (!srs_redact || !s || !*s) return NULL;
     rx_build();
     l = strlen(s);
     if (redact_oom_test() || !(c = strdup(s))) { errno = ENOMEM; return NULL; }
-    if (mask_urls(c)) hit = 1;       /* before the values: a masked part must not break an address or a label's text */
-    if (mask_labelled(c)) hit = 1;
-    for (i = 0; i < l; i++) {
+    for (i = 0; i < l; i++) has[(unsigned char)c[i]] = 1;
+    has['X'] = 1;                    /* what masking puts in */
+    if (has[':'] && has['/'] && mask_urls(c)) hit = 1;       /* before the values: a masked part must not break an address or a label's text */
+    if (mask_labelled(c, has)) hit = 1;
+    for (i = 0; i + 15 <= l; i++) {   /* the shortest of the four shapes is 15 long (is_macname) and all start with a hex digit or 'w' */
         char norm[37];
         size_t n, sl;
         int pr;
+        if (!hx(c[i]) && c[i] != 'w') continue;
         if ((n = is_mac(c, i, l, &sl))) {   /* the last three pairs; the separators stay */
             int g;
             for (g = 3; g < 6; g++) mask(c + i + (size_t)g * (2 + sl), 2);
@@ -626,9 +644,11 @@ static char *redact_dup(const char *s)
         else if ((pr = pair_run(c, i, l))) { mask(c + i + 9, (size_t)pr * 3 - 10); i += (size_t)pr * 3 - 2; hit = 1; }
         else if (is_macname(c, i, l)) { mask(c + i + 9, 6); i += 14; hit = 1; }
     }
-    for (k = 0; k < g_nrx; k++) {
-        size_t vl = strlen(g_rx[k]);
+    for (k = l < 256 ? g_rxfit[l] : 0; k < g_nrx; k++) {
+        size_t vl;
         char *p = c;
+        if (!has[(unsigned char)g_rx[k][0]]) continue;
+        vl = strlen(g_rx[k]);
         while ((p = strstr(p, g_rx[k]))) {
             /* a "0x" / "0X" right in front is a hex prefix, not part of the value ("(numeric 0x1A2B3C4D)", the
                monitor's EDID serial): it counts as a boundary too */
@@ -927,7 +947,60 @@ int rd_fmt(char *buf, size_t sz, const char *fmt, ...)
     return rd_str(path, buf, sz);
 }
 
+/* Within one report (srs_save) several pages ask the same program the same thing. Only answers that do not change while a
+   report is written are kept: devices' names, network drivers, versions, the kernel's build options, Secure Boot, smb.conf. Kept from
+   srs_save's start to its end, in its own thread only, so a page in the window always asks again. Not kept: a program that
+   is missing, failed or ran into its time limit, and more than 256 KB */
+typedef struct { char *key, *out; } rcent;
+static __thread struct { int on, n; rcent e[64]; } t_rc;
+static int rc_key(const char *const argv[], char *key, size_t sz)
+{
+    static const char *const what[] = { "\x1flspci\x1f-mm\x1f-nn\x1f-s\x1f", "\x1flspci\x1f-nn\x1f-s\x1f", "\x1f" "ethtool\x1f-i\x1f", "\x1fvulkaninfo\x1f--summary\x1f",
+                                        "\x1ftestparm\x1f", "\x1f/proc/config.gz\x1f", "{ systemctl --version ;", "{ mokutil --sb-state ;", NULL };
+    size_t n = 0;
+    int i;
+    key[n++] = '\x1f';
+    for (i = 0; argv[i]; i++) {
+        size_t l = strlen(argv[i]);
+        if (n + l + 2 > sz) return 0;
+        memcpy(key + n, argv[i], l);
+        n += l;
+        key[n++] = '\x1f';
+    }
+    key[n] = 0;
+    for (i = 0; what[i]; i++) if (strstr(key, what[i])) return 1;
+    return 0;
+}
+static void rc_begin(void) { t_rc.on = 1; }
+static void rc_end(void)
+{
+    int i;
+    for (i = 0; i < t_rc.n; i++) { free(t_rc.e[i].key); free(t_rc.e[i].out); }
+    t_rc.n = t_rc.on = 0;
+}
+
+static int run_out_raw(char **out, const char *const argv[]);
 int run_out(char **out, const char *const argv[])
+{
+    char key[1024];
+    int i, rc, keep = t_rc.on && rc_key(argv, key, sizeof key);
+    for (i = 0; keep && i < t_rc.n; i++)
+        if (!strcmp(t_rc.e[i].key, key)) {
+            if ((*out = strdup(t_rc.e[i].out))) return 0;
+            break;
+        }
+    rc = run_out_raw(out, argv);
+    if (keep && i == t_rc.n && rc == 0 && *out && strlen(*out) < 256 * 1024 && t_rc.n < 64) {
+        rcent *e = &t_rc.e[t_rc.n];
+        e->key = strdup(key);
+        e->out = strdup(*out);
+        if (e->key && e->out) t_rc.n++;
+        else { free(e->key); free(e->out); }
+    }
+    return rc;
+}
+
+static int run_out_raw(char **out, const char *const argv[])
 {
     size_t cap = 1 << 20;
     char *b = malloc(cap);
@@ -1127,7 +1200,7 @@ static int save_failed(FILE *f)
     return errno ? errno : EIO;
 }
 
-int srs_save(const char *items, const char *file)
+static int save_all(const char *items, const char *file)
 {
     FILE *f;
     int bad = 0, i, e = 0;
@@ -1179,6 +1252,16 @@ int srs_save(const char *items, const char *file)
         }
     }
     return bad ? 1 : 0;
+}
+int srs_save(const char *items, const char *file)
+{
+    int r, e;
+    rc_begin();
+    r = save_all(items, file);
+    e = errno;   /* the caller shows why it failed */
+    rc_end();
+    errno = e;
+    return r;
 }
 
 /* ======================================================================
