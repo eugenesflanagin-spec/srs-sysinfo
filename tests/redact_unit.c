@@ -80,6 +80,18 @@ int main(void)
     is("a time and a date stay", "2026-12-24 08:26:02", "2026-12-24 08:26:02");
     is("a PCI address stays", "0000:03:00.0", "0000:03:00.0");
 
+    puts("== the shortest texts and the end of a text (4.3.3: rules that cannot match are not tried)");
+    is("a MAC and nothing else, at the end", "x aa:bb:cc:dd:ee:ff", "x aa:bb:cc:XX:XX:XX");
+    is("a device named after its MAC, 15 characters", "wlx001122334455", "wlx001122XXXXXX");
+    is("the same at the end", "dev enx001122334455", "dev enx001122XXXXXX");
+    is("one character short", "wlx00112233445", "wlx00112233445");
+    is("a value that is the whole text", "SER1ALONE99", "XXXXXXXXXXX");
+    is("a value longer than the text", "SER1ALONE9", "SER1ALONE9");
+    is("a value at the end of a text of 300", "                                                                                                                                                                                                                                                                                                 SER1ALONE99",
+       "                                                                                                                                                                                                                                                                                                 XXXXXXXXXXX");
+    is("a serial after '=' alone", "SAS address = 0x5000c500a1b2c3d4", "SAS address = XXXXXXXXXXXXXXXXXX");
+    is("a UUID and nothing else", "01234567-89ab-cdef-0123-456789abcdef", "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX");
+
     puts("== NVMe subsystem names");
     is("made by the kernel", "nqn.2014.08.org.nvmexpress:144d144dS5GXNX0T123456A     Samsung SSD 980",
        "nqn.2014.08.org.nvmexpress:XXXXXXXXXXXXXXXXXXXXXXX     Samsung SSD 980");

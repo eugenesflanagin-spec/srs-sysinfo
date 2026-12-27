@@ -183,6 +183,18 @@ static void rx_dmidecode(void)
 }
 
 static int rx_cmp(const void *a, const void *b) { return (int)strlen(*(char *const *)b) - (int)strlen(*(char *const *)a); }
+/* longest first; g_rxfit[n] = the first value of at most n characters (a longer one cannot be in a text of n: values are
+   below 256 characters, rx_push's callers). Same threads as g_rx: whoever renders */
+static int g_rxfit[256];
+static void rx_sort(void)
+{
+    int k = 0, n;
+    if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+    for (n = 255; n >= 0; n--) {
+        while (k < g_nrx && strlen(g_rx[k]) > (size_t)n) k++;
+        g_rxfit[n] = k;
+    }
+}
 
 /* 4.3.2: the host name in every form a report can hold: as it is, its first part ("pc" of "pc.example.org"), and both in
    capitals as NetBIOS writes them (at most 15 characters). A form in capitals is listed from 4 characters on: a PC named
@@ -245,7 +257,7 @@ static void rx_build(void)
             rx_edid(p);
             if (th) rx_host(th);
             if (getenv("SRS_TEST_REDACT_DMI")) rx_dmidecode();   /* and the made-up root cache under $HOME */
-            if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+            rx_sort();
             return;
         }
     }
@@ -274,7 +286,7 @@ static void rx_build(void)
     rx_file("/proc/sys/kernel/random/boot_id");
     rx_file("/etc/machine-id");
     if (!gethostname(host, sizeof host)) { host[sizeof host - 1] = 0; rx_host(host); }
-    if (g_nrx) qsort(g_rx, (size_t)g_nrx, sizeof *g_rx, rx_cmp);
+    rx_sort();
     g_rx_t = rx_now();
 }
 
@@ -343,13 +355,15 @@ static int pair_run(const char *c, size_t i, size_t l)
     return n >= 7 && n <= 20 && n != 16 ? n : 0;
 }
 
-/* 4.3.2: identifiers known by the text in front of them, because what follows has no shape of its own */
-static int mask_labelled(char *c)
+/* 4.3.2: identifiers known by the text in front of them, because what follows has no shape of its own. has: the bytes that
+   are in c; every label below holds one of the four, so a text without them (most table cells) is done at once */
+static int mask_labelled(char *c, const unsigned char *has)
 {
     static const char *const line[] = { "WWN Device Id:", "IEEE EUI-64:", "Logical Unit id:", "SAS address =", NULL };   /* smartctl, in groups */
     int k, hit = 0;
     char *p;
-    for (k = 0; line[k]; k++)
+    if (!has[':'] && !has['='] && !has['\t'] && !has['-'] && !has['.']) return 0;
+    if (has[':'] || has['=']) for (k = 0; line[k]; k++)
         for (p = c; (p = strcasestr(p, line[k])); ) {
             size_t n;
             p += strlen(line[k]);
@@ -594,8 +608,8 @@ static int own_term(const char *c, const char *p, size_t vl)
 /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_OOM=1 makes redact_dup run "out of memory" */
 static int redact_oom_test(void)
 {
-    const char *t = getenv("SRS_TESTING"), *h = getenv("SRS_TEST_REDACT_OOM");
-    return t && !strcmp(t, "1") && h && !strcmp(h, "1");
+    const char *t = getenv("SRS_TESTING"), *h;
+    return t && !strcmp(t, "1") && (h = getenv("SRS_TEST_REDACT_OOM")) && !strcmp(h, "1");
 }
 
 /* masked copy of s (malloc) when redaction is on and something matched, else NULL; errno 0 = nothing matched (or redaction off),
@@ -606,17 +620,21 @@ static char *redact_dup(const char *s)
     char *c;
     size_t l, i;
     int k, hit = 0;
+    unsigned char has[256] = { 0 };   /* the bytes in c: a rule whose first byte is not there is not tried */
     errno = 0;
     if (!srs_redact || !s || !*s) return NULL;
     rx_build();
     l = strlen(s);
     if (redact_oom_test() || !(c = strdup(s))) { errno = ENOMEM; return NULL; }
-    if (mask_urls(c)) hit = 1;       /* before the values: a masked part must not break an address or a label's text */
-    if (mask_labelled(c)) hit = 1;
-    for (i = 0; i < l; i++) {
+    for (i = 0; i < l; i++) has[(unsigned char)c[i]] = 1;
+    has['X'] = 1;                    /* what masking puts in */
+    if (has[':'] && has['/'] && mask_urls(c)) hit = 1;       /* before the values: a masked part must not break an address or a label's text */
+    if (mask_labelled(c, has)) hit = 1;
+    for (i = 0; i + 15 <= l; i++) {   /* the shortest of the four shapes is 15 long (is_macname) and all start with a hex digit or 'w' */
         char norm[37];
         size_t n, sl;
         int pr;
+        if (!hx(c[i]) && c[i] != 'w') continue;
         if ((n = is_mac(c, i, l, &sl))) {   /* the last three pairs; the separators stay */
             int g;
             for (g = 3; g < 6; g++) mask(c + i + (size_t)g * (2 + sl), 2);
@@ -626,9 +644,11 @@ static char *redact_dup(const char *s)
         else if ((pr = pair_run(c, i, l))) { mask(c + i + 9, (size_t)pr * 3 - 10); i += (size_t)pr * 3 - 2; hit = 1; }
         else if (is_macname(c, i, l)) { mask(c + i + 9, 6); i += 14; hit = 1; }
     }
-    for (k = 0; k < g_nrx; k++) {
-        size_t vl = strlen(g_rx[k]);
+    for (k = l < 256 ? g_rxfit[l] : 0; k < g_nrx; k++) {
+        size_t vl;
         char *p = c;
+        if (!has[(unsigned char)g_rx[k][0]]) continue;
+        vl = strlen(g_rx[k]);
         while ((p = strstr(p, g_rx[k]))) {
             /* a "0x" / "0X" right in front is a hex prefix, not part of the value ("(numeric 0x1A2B3C4D)", the
                monitor's EDID serial): it counts as a boundary too */
