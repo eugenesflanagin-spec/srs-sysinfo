@@ -55,6 +55,8 @@ C=$HOME/.cache/srs
 RES=$C/bench-storage-slc.txt
 reset_cache() { rm -rf "$C"; }
 hist() { awk -F'\t' '$2 == "storage-slc" { r = $4 } END { print r }' "$C/bench-history.tsv" 2>/dev/null; }
+# the drive-memory part of a history line; a file system on two or more drives names each one ("nvme0n1: DRAM unknown; nvme1n1: ...")
+DR='([A-Za-z0-9_-]+: )?DRAM '
 hist_n() { awk -F'\t' '$2 == "storage-slc"' "$C/bench-history.tsv" 2>/dev/null | wc -l; }
 d_empty() { [ -z "$(find "$D" -mindepth 1 2>/dev/null)" ]; }
 DREAL=$(readlink -f "$D")
@@ -122,7 +124,7 @@ grep -qE '^Written +10\.0 GB in 5 s' <<<"$out" && ok "written 10.0 GB in 5 s" ||
 grep -qF 'No drop was found' <<<"$out" && ok "the note explains no drop" || bad "the note does not explain no drop"
 # the write limit is whole MiB (9.99999 GB), so the 5th second is a 0.99998 s part: never judged, so no best 5 seconds
 # exist and the run's average is shown, named as such (re-check M-2: it was labelled "the best 5 seconds")
-grep -qF 'no drop in 10.0 GB, 2000 MB/s, DRAM' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+grep -qE "^no drop in 10\.0 GB, 2000 MB/s, $DR" <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
 grep -qE '^Speed in the cache +2,000 MB/s \(the average of the whole run, which had fewer than 5 whole seconds; no drop was found\)' <<<"$out" \
     && ok "speed in the cache: the average of the run (4 whole seconds + a part)" || bad "speed in the cache: $(grep '^Speed in' <<<"$out")"
 ! grep -q '^Speed at the end' <<<"$out" && ok "a 5-s run has no separate speed at the end" || bad "speed at the end shown for a 5-s run"
@@ -147,7 +149,7 @@ grep -qE "^Today's cache size +about 19\.9 GB written before the speed dropped \
 grep -qE '^Speed in the cache +2,490 MB/s$' <<<"$out" && grep -qE '^Speed after it +717 MB/s' <<<"$out" && ok "2,490 MB/s in the cache, 717 MB/s after" || bad "speeds: $(grep '^Speed' <<<"$out")"
 tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF 'Less certain the slowdown was seen for only 14 s because the test reached the most SRS may write here, so this size is less certain (a drop counts as sure after 15 s below 60 % of the cache speed)' && ok "less certain: seen for only 14 s (judged seconds, under the 15 s)" || bad "no less-certain line: $(grep -A1 '^Less certain' <<<"$out")"
 grep -qE '^Stopped because +the most SRS may write here \(31\.4 GB\)' <<<"$out" && ok "stopped because: the most SRS may write (not the 15-s text)" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
-grep -qF 'cache 19.9 GB, 2490 -> 717 MB/s, slowdown seen only 14 s, DRAM' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+grep -qE "^cache 19\.9 GB, 2490 -> 717 MB/s, slowdown seen only 14 s, $DR" <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
 grep -qE '^21\.2 GB +1,300 MB/s +the speed dropped here' <<<"$out" && ok "table: the speed dropped here at 21.2 GB" || bad "table: $(grep 'dropped here' <<<"$out")"
 
 echo "== trace_endshort: fewer than 5 s below at the end is no drop (F2)"
@@ -210,7 +212,7 @@ reset_cache
 out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$LOW" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
 [ "$rc" = 0 ] && ok "exit 0" || bad "exit $rc: $(head -3 "$TMP/err")"
 grep -qE '^Stopped because +free space fell to 49 GB, below the 50 GB this test keeps free' <<<"$out" && ok "stopped because: free space" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
-[[ "$(hist)" == *" LOW SPACE, DRAM "* ]] && ok "history has LOW SPACE, then the DRAM part" || bad "history: '$(hist)'"
+grep -qE " LOW SPACE, $DR" <<<"$(hist)" && ok "history has LOW SPACE, then the DRAM part" || bad "history: '$(hist)'"
 
 echo "== trace_err: an I/O error in the middle"
 reset_cache
@@ -219,7 +221,7 @@ out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$ERRT" "$BIN" storage --dir "$D" --slc
 grep -qE '^Error +' <<<"$out" && ok "report has Error: $(grep '^Error' <<<"$out" | sed 's/  */ /g')" || bad "no Error line"
 grep -qE '^Stopped because +an I/O error \(' <<<"$out" && ok "stopped because: an I/O error" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
 grep -qE '^Written +30\.0 GB in 5 s' <<<"$out" && ok "what was measured so far is shown" || bad "written: $(grep '^Written' <<<"$out")"
-[[ "$(hist)" == *" ERROR, DRAM "* ]] && ok "history has ERROR, then the DRAM part" || bad "history: '$(hist)'"
+grep -qE " ERROR, $DR" <<<"$(hist)" && ok "history has ERROR, then the DRAM part" || bad "history: '$(hist)'"
 
 echo "== trace_stop: Stop in the middle (test program with the real engine)"
 cat > "$TMP/harness.c" <<'CEOF'
@@ -261,7 +263,7 @@ if [ -x "$TMP/harness" ]; then
     grep -qE '^Stopped because +you pressed Stop' <<<"$out" && ok "stopped because: you pressed Stop" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
     s=$(sed -nE 's/^Written +[0-9.]+ GB in ([0-9]+) s.*/\1/p' <<<"$out")
     [ -n "$s" ] && [ "$s" -ge 1 ] && [ "$s" -lt 200 ] && ok "written in $s s (fewer than 200)" || bad "written line: $(grep '^Written' <<<"$out")"
-    [[ "$(hist)" == *" STOPPED, DRAM "* ]] && ok "history has STOPPED, then the DRAM part" || bad "history: '$(hist)'"
+    grep -qE " STOPPED, $DR" <<<"$(hist)" && ok "history has STOPPED, then the DRAM part" || bad "history: '$(hist)'"
     d_empty && ok "test folder still empty" || bad "test folder not empty: $(ls -A "$D")"
 else
     head -20 "$TMP/build.log"; bad "the test program does not build"
