@@ -194,7 +194,7 @@ typedef struct swin {
     /* bench */
     GtkWidget *bm_mode, *bm_secs, *bm_run, *bm_cpus, *bm_rounds, *bm_max, *bm_status;
     GtkWidget *bm_digits, *bm_algo, *bm_threads, *bm_limit, *bm_stop, *bm_superpi;
-    GtkWidget *st_dir, *st_size, *st_profile, *st_usb, *st_info;
+    GtkWidget *st_dir, *st_dirbox, *st_size, *st_profile, *st_usb, *st_info;
     GtkWidget *st_mode, *st_size_l, *st_secs_l;   /* 4.2: Test (0 read / write speed, 1 SLC cache size) and the labels it greys out */
     GtkWidget *cp_isa, *cp_single;
     GtkWidget *bm_runall;  /* Run All (Everyday Work, GPU Compute comparison): every test / back end ticked, then Run */
@@ -4742,12 +4742,14 @@ static void on_bench_runall(GtkWidget *x, gpointer data)
     on_bench_run(x, data);
 }
 
+static void st_dir_need(swin *w);
 static void on_bench_run(GtkWidget *x, gpointer data)
 {
     swin *w = data;
     benchjob *j;
     GThread *th;
     (void)x;
+    if (w->sub == BK_STORAGE) st_dir_need(w);   /* (its page is on screen, so it is there already; not in a test's autorun) */
     if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active() || cor_active() || mtest_active()) {
         gtk_widget_error_bell(w->win);
         gtk_label_set_text(GTK_LABEL(w->bm_status), cor_active() ? "Not started - the CO search is running; wait for it or press Stop on its tab"
@@ -5293,6 +5295,27 @@ static void on_storage_dir(GtkWidget *x, gpointer data)
     g_free(dir);
 }
 
+/* the Storage page's folder button, made when it is first needed: a file chooser lists every drive and mount with its icon
+   when it is made, which cost every start of SRS about a tenth of a second */
+static void st_dir_need(swin *w)
+{
+    char *last = NULL, *f;
+    if (w->st_dir || !w->st_dirbox) return;
+    w->st_dir = gtk_file_chooser_button_new("Choose a folder on the drive to test", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+    /* the folder of the last run, else the home folder */
+    f = g_build_filename(g_get_home_dir(), ".cache", "srs", "storage-folder.txt", NULL);
+    if (g_file_get_contents(f, &last, NULL, NULL)) g_strstrip(last);
+    gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(w->st_dir), last && *last && g_file_test(last, G_FILE_TEST_IS_DIR) ? last : g_get_home_dir());
+    g_free(last);
+    g_free(f);
+    gtk_widget_set_tooltip_text(w->st_dir, "The test file goes into this folder, so the drive that holds it is tested. Existing files are never touched.");
+    g_signal_connect(w->st_dir, "selection-changed", G_CALLBACK(on_storage_dir), w);
+    gtk_box_pack_start(GTK_BOX(w->st_dirbox), w->st_dir, FALSE, FALSE, 0);
+    gtk_widget_show_all(w->st_dir);
+    on_storage_dir(NULL, w);
+}
+static void on_storage_shown(GtkWidget *x, gpointer data) { (void)x; st_dir_need(data); }
+
 /* SRS Pi: fill the Digits list with the decimal sizes or the SuperPi (power-of-two) sizes; 1M stays chosen */
 static void on_pi_sizes(GtkWidget *x, gpointer data)
 {
@@ -5553,17 +5576,9 @@ static void build_bench(swin *w, GtkWidget *vb)
     } else if (w->sub == BK_STORAGE) {
         static const char *const sz[] = { "256 MB", "1 GB", "4 GB", "16 GB" };
         gtk_box_pack_start(GTK_BOX(row), lbl("Folder"), FALSE, FALSE, 0);
-        w->st_dir = gtk_file_chooser_button_new("Choose a folder on the drive to test", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
-        {   /* the folder of the last run, else the home folder */
-            char *last = NULL, *f = g_build_filename(g_get_home_dir(), ".cache", "srs", "storage-folder.txt", NULL);
-            if (g_file_get_contents(f, &last, NULL, NULL)) g_strstrip(last);
-            gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(w->st_dir), last && *last && g_file_test(last, G_FILE_TEST_IS_DIR) ? last : g_get_home_dir());
-            g_free(last);
-            g_free(f);
-        }
-        gtk_widget_set_tooltip_text(w->st_dir, "The test file goes into this folder, so the drive that holds it is tested. Existing files are never touched.");
-        g_signal_connect(w->st_dir, "selection-changed", G_CALLBACK(on_storage_dir), w);
-        gtk_box_pack_start(GTK_BOX(row), w->st_dir, FALSE, FALSE, 0);
+        w->st_dirbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   /* the folder button goes in here when the page is first shown (st_dir_need) */
+        g_signal_connect(w->st_dirbox, "map", G_CALLBACK(on_storage_shown), w);
+        gtk_box_pack_start(GTK_BOX(row), w->st_dirbox, FALSE, FALSE, 0);
         w->st_size_l = lbl("Test file");
         gtk_box_pack_start(GTK_BOX(row), w->st_size_l, FALSE, FALSE, 0);
         w->st_size = gtk_combo_box_text_new();
@@ -5785,7 +5800,6 @@ static void build_bench(swin *w, GtkWidget *vb)
         gtk_box_pack_start(GTK_BOX(r2), w->st_info, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(r2), w->bm_status, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(vb), r2, FALSE, FALSE, 0);
-        on_storage_dir(NULL, w);
     } else {
         gtk_box_pack_start(GTK_BOX(row), w->bm_status, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0);
