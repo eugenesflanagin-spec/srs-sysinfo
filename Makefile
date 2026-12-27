@@ -642,6 +642,7 @@ test-reports: native $(DIST)/test/reset-hist-unit $(DIST)/test/redact-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-setup-power-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/sensor-log-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/report-engine-test.sh $(NATIVE)/sysreport-search
+	tests/sysreport-root-test.sh sysreport.sh
 .PHONY: test-reports
 # 4.2.1: Reset history (reset_hist.c): its pure parts on made-up journal text (tests/reset_hist_unit.c), and `sysreport-search
 # resets`, `-save=[resets]` and the window's item against a stand-in journalctl and made-up pstore folders
