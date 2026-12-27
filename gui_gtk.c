@@ -63,6 +63,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include "bootcheck_gui.h"   /* 4.3: Boot Check (its page, its Overview row, the no-window notification mode) */
 
 #include <dlfcn.h>
+#include <malloc.h>
 #include <signal.h>
 #include <math.h>
 #include <stdio.h>
@@ -1444,10 +1445,31 @@ static swin *find_win(wkind k, const char *id, int sub)
 }
 
 static void burn_saved(swin *w);
+/* memory back to the system: glibc keeps what closed tabs freed (a tab's text and tags are thousands of small pieces) for SRS's
+   next needs, for as long as SRS runs. A few seconds after the last tab or window was closed it is given back. Not while a load runs: it must not disturb a measurement; asked again until the load is over */
+static const char *load_running(void);
+static guint g_giveback;
+static gboolean mem_giveback_now(gpointer d)
+{
+    (void)d;
+    if (load_running() || burn_gpu_running()) return G_SOURCE_CONTINUE;
+    g_giveback = 0;
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+    return G_SOURCE_REMOVE;
+}
+static void mem_giveback(void)
+{
+    if (g_giveback) g_source_remove(g_giveback);
+    g_giveback = g_timeout_add_seconds(4, mem_giveback_now, NULL);
+}
+
 static void on_destroy(GtkWidget *wid, gpointer data)
 {
     swin *w = data;
     (void)wid;
+    mem_giveback();
     if (w->timer) g_source_remove(w->timer);
     if (w->commit_id) g_source_remove(w->commit_id);
     if (w->hot_id) g_source_remove(w->hot_id);
@@ -8453,6 +8475,7 @@ static void on_tab_destroy(GtkWidget *p, gpointer d)
 {
     swin *t = d;
     (void)p;
+    mem_giveback();
     if (t->timer) g_source_remove(t->timer);
     if (t->commit_id) g_source_remove(t->commit_id);
     if (t->scratch) g_object_unref(t->scratch);
