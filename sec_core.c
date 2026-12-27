@@ -947,7 +947,60 @@ int rd_fmt(char *buf, size_t sz, const char *fmt, ...)
     return rd_str(path, buf, sz);
 }
 
+/* Within one report (srs_save) several pages ask the same program the same thing. Only answers that do not change while a
+   report is written are kept: devices' names, network drivers, versions, the kernel's build options, Secure Boot, smb.conf. Kept from
+   srs_save's start to its end, in its own thread only, so a page in the window always asks again. Not kept: a program that
+   is missing, failed or ran into its time limit, and more than 256 KB */
+typedef struct { char *key, *out; } rcent;
+static __thread struct { int on, n; rcent e[64]; } t_rc;
+static int rc_key(const char *const argv[], char *key, size_t sz)
+{
+    static const char *const what[] = { "\x1flspci\x1f-mm\x1f-nn\x1f-s\x1f", "\x1flspci\x1f-nn\x1f-s\x1f", "\x1f" "ethtool\x1f-i\x1f", "\x1fvulkaninfo\x1f--summary\x1f",
+                                        "\x1ftestparm\x1f", "\x1f/proc/config.gz\x1f", "{ systemctl --version ;", "{ mokutil --sb-state ;", NULL };
+    size_t n = 0;
+    int i;
+    key[n++] = '\x1f';
+    for (i = 0; argv[i]; i++) {
+        size_t l = strlen(argv[i]);
+        if (n + l + 2 > sz) return 0;
+        memcpy(key + n, argv[i], l);
+        n += l;
+        key[n++] = '\x1f';
+    }
+    key[n] = 0;
+    for (i = 0; what[i]; i++) if (strstr(key, what[i])) return 1;
+    return 0;
+}
+static void rc_begin(void) { t_rc.on = 1; }
+static void rc_end(void)
+{
+    int i;
+    for (i = 0; i < t_rc.n; i++) { free(t_rc.e[i].key); free(t_rc.e[i].out); }
+    t_rc.n = t_rc.on = 0;
+}
+
+static int run_out_raw(char **out, const char *const argv[]);
 int run_out(char **out, const char *const argv[])
+{
+    char key[1024];
+    int i, rc, keep = t_rc.on && rc_key(argv, key, sizeof key);
+    for (i = 0; keep && i < t_rc.n; i++)
+        if (!strcmp(t_rc.e[i].key, key)) {
+            if ((*out = strdup(t_rc.e[i].out))) return 0;
+            break;
+        }
+    rc = run_out_raw(out, argv);
+    if (keep && i == t_rc.n && rc == 0 && *out && strlen(*out) < 256 * 1024 && t_rc.n < 64) {
+        rcent *e = &t_rc.e[t_rc.n];
+        e->key = strdup(key);
+        e->out = strdup(*out);
+        if (e->key && e->out) t_rc.n++;
+        else { free(e->key); free(e->out); }
+    }
+    return rc;
+}
+
+static int run_out_raw(char **out, const char *const argv[])
 {
     size_t cap = 1 << 20;
     char *b = malloc(cap);
@@ -1147,7 +1200,7 @@ static int save_failed(FILE *f)
     return errno ? errno : EIO;
 }
 
-int srs_save(const char *items, const char *file)
+static int save_all(const char *items, const char *file)
 {
     FILE *f;
     int bad = 0, i, e = 0;
@@ -1199,6 +1252,16 @@ int srs_save(const char *items, const char *file)
         }
     }
     return bad ? 1 : 0;
+}
+int srs_save(const char *items, const char *file)
+{
+    int r, e;
+    rc_begin();
+    r = save_all(items, file);
+    e = errno;   /* the caller shows why it failed */
+    rc_end();
+    errno = e;
+    return r;
 }
 
 /* ======================================================================
