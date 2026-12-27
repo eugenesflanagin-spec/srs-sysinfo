@@ -1452,7 +1452,7 @@ static guint g_giveback;
 static gboolean mem_giveback_now(gpointer d)
 {
     (void)d;
-    if (load_running() || burn_gpu_running()) return G_SOURCE_CONTINUE;
+    if (load_running() || burn_gpu_running() || gtr_running(NULL, NULL, 0)) return G_SOURCE_CONTINUE;   /* gtr_running: an SRS Burner search */
     g_giveback = 0;
 #ifdef __GLIBC__
     malloc_trim(0);
@@ -3969,7 +3969,8 @@ static gboolean load_ui_tick(gpointer d)
     else if (!load_running()) bench_lock_release();
     return G_SOURCE_CONTINUE;
 }
-static void on_home_show(GtkWidget *x, gpointer d) { (void)x; (void)d; load_ui_update(); }
+static void tray_shown(void);
+static void on_home_show(GtkWidget *x, gpointer d) { (void)x; (void)d; load_ui_update(); tray_shown(); }
 
 /* another SRS process (or sysreport-search) holds bench.lock: ask before a second load. 1 = go ahead */
 static int load_lock_ok(GtkWindow *parent)
@@ -5879,6 +5880,7 @@ static void open_tool(wkind k, int sub)
     w = find_win(k, "", sub);
     if (w) {
         if (preset >= 0) burn_preset(w, preset);
+        load_ui_update();   /* it may come back from the tray by itself (load_ui_tick) */
         gtk_window_present(GTK_WINDOW(w->win));
         return;
     }
@@ -6131,6 +6133,13 @@ static void srs_hide_all_but(int keep_bigtop)
 }
 static void srs_hide_all(void) { srs_hide_all_but(0); }
 
+/* the main window is on screen: the tray's entry offers to hide it. Also when a page chosen in the tray's menu brought it up */
+static void tray_shown(void)
+{
+    g_tray.hidden = 0;
+    if (g_tray.showitem) gtk_menu_item_set_label(GTK_MENU_ITEM(g_tray.showitem), "Hide to Tray");
+}
+
 static void srs_show_all(void)
 {
     guint i;
@@ -6138,8 +6147,7 @@ static void srs_show_all(void)
     for (i = 0; i < g_wins->len; i++) gtk_widget_show(((swin *)g_ptr_array_index(g_wins, i))->win);
     if (gpu_top_window_get()) gtk_widget_show(gpu_top_window_get());
     if (g_main) gtk_window_present(GTK_WINDOW(g_main->win));
-    g_tray.hidden = 0;
-    if (g_tray.showitem) gtk_menu_item_set_label(GTK_MENU_ITEM(g_tray.showitem), "Hide to Tray");
+    tray_shown();
 }
 
 static void on_tray_toggle(GtkMenuItem *mi, gpointer d) { (void)mi; (void)d; if (g_tray.hidden) srs_show_all(); else srs_hide_all(); }
