@@ -12,6 +12,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "srs.h"
 #include "explain.h"
 #include "reset_hist.h"   /* 4.2.1: Reset history */
 #include "bootcheck.h"    /* 4.3: Boot Check */
@@ -895,6 +896,21 @@ static const struct { const char *abbr, *desc, *lang; } font_sets[] = {
 };
 #define NFSET ((int)(sizeof font_sets / sizeof *font_sets))
 
+/* does a font whose "lang" is one of the '|' separated tags in v (up to end) cover lang? fontconfig's own rule for
+   ":lang=": the same tag, or one of the two is the other without its country ("pt" and "pt-br"; not "zh-cn" and "zh-tw") */
+static int lang_in(const char *v, const char *end, const char *lang)
+{
+    size_t n = strlen(lang);
+    while (v < end) {
+        size_t l = 0, k = 0;
+        while (v + l < end && v[l] != '|' && v[l] != ',' && v[l] != ':') l++;
+        while (k < l && k < n && tolower((unsigned char)v[k]) == lang[k]) k++;
+        if ((k == l && k == n) || (k == l && lang[k] == '-') || (k == n && v[k] == '-')) return 1;
+        v += l + 1;
+    }
+    return 0;
+}
+
 static int fam_split(char *txt, char ***out)
 {
     char *save = NULL, *l, **v = NULL;
@@ -919,11 +935,53 @@ static int fam_split(char *txt, char ***out)
 static void s_fonts(srs_out *o)
 {
     static const int tabs[] = { 280, 315, 350, 385, 420, 455, 490, 525, 560, 595, 630, 665, 700, 735 };
-    char *all = sh("fc-list : family"), **fam;
-    int nf = fam_split(all, &fam), i, j, cnt[NFSET];
-    unsigned char *m = calloc((size_t)(nf ? nf : 1), NFSET);
+    static const char *const argv[] = { "timeout", "5", "sh", "-c", "{ fc-list : family lang ; } </dev/null 2>/dev/null", NULL };
+    size_t cap = 32u << 20, al = 0;   /* a few hundred bytes for each of some thousand fonts: more than run_out's 1 MB (only what is used is touched) */
+    char *raw = malloc(cap), *all, **fam, *p, *e;
+    int nf, i, j, one = 0, cnt[NFSET] = { 0 };
+    unsigned char *m;
     char b[160];
-    for (j = 0; j < NFSET && m; j++) {
+    /* one line per font, "Family,Other name:lang=aa|ab|..."; a ':' in a name is written "\\:" */
+    if (raw && plat_run_capture(argv, raw, cap) == 0 && strlen(raw) < cap - 1 && strstr(raw, ":lang=")) one = 1;
+    if (one) {
+        char *r = realloc(raw, strlen(raw) + 1);
+        if (r) raw = r;
+        all = malloc(strlen(raw) + 1);
+        if (!all) one = 0;
+    }
+    if (one) {
+        for (p = raw; *p; p = *e ? e + 1 : e) {   /* the names alone, as "fc-list : family" writes them */
+            char *q = p;
+            e = p + strcspn(p, "\n");
+            while (q < e && *q != ':') q += *q == '\\' && q + 1 < e ? 2 : 1;
+            memcpy(all + al, p, (size_t)(q - p));
+            al += (size_t)(q - p);
+            all[al++] = '\n';
+        }
+        all[al] = 0;
+    } else all = sh("fc-list : family");
+    nf = fam_split(all, &fam);
+    m = calloc((size_t)(nf ? nf : 1), NFSET);
+    for (p = raw; one && m && *p; p = *e ? e + 1 : e) {
+        char *q = p, *v, *key, **hit, **f1, c;
+        e = p + strcspn(p, "\n");
+        while (q < e && *q != ':') q += *q == '\\' && q + 1 < e ? 2 : 1;
+        if (q >= e || strncmp(q, ":lang=", 6)) continue;
+        v = q + 6;
+        c = *q;
+        *q = 0;
+        key = strdup(p);
+        *q = c;
+        if (!key) continue;
+        if (fam_split(key, &f1) == 1 && (hit = bsearch(&f1[0], fam, (size_t)nf, sizeof *fam, cmp_str)))
+            for (j = 0; j < NFSET; j++) {
+                unsigned char *x = &m[(hit - fam) * NFSET + j];
+                if (!*x && lang_in(v, e, font_sets[j].lang)) { *x = 1; cnt[j]++; }
+            }
+        free(f1);
+        free(key);
+    }
+    for (j = 0; j < NFSET && m && !one; j++) {   /* no such answer: ask for each language */
         char cmd[96], *t, **lf;
         int nl, k;
         snprintf(cmd, sizeof cmd, "fc-list :lang=%s family", font_sets[j].lang);
@@ -937,6 +995,7 @@ static void s_fonts(srs_out *o)
         free(lf);
         free(t);
     }
+    free(raw);
     so_tabs(o, tabs, 14);
     snprintf(b, sizeof b, "Unique %d font families", nf);
     so_t(o, C_LABEL, b);
