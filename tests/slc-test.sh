@@ -18,6 +18,7 @@
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
+export SHELL=/bin/sh   # "script" starts the login shell, and some (fish) write files into the made-up home
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${1:-$SRC/dist/native/sysreport-search}
 BIN=$(readlink -f "$BIN")

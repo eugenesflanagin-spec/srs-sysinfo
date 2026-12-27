@@ -23,6 +23,7 @@
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
+export SHELL=/bin/sh   # "script" starts the login shell, and some (fish) write files into the made-up home
 SRS=${1:-}
 [ -x "$SRS" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
 command -v strace >/dev/null || { echo "  skip  no strace"; exit 0; }

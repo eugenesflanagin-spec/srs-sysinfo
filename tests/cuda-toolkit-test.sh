@@ -17,6 +17,7 @@
 # HOME and XDG_* are a throw-away folder, with a private runtime folder (tests/private-runtime.sh). The GUI part runs on its own Xvfb display, never clicks Install, and is skipped
 # when Xvfb / xwininfo are missing.
 set -u
+export SHELL=/bin/sh   # "script" starts the login shell, and some (fish) write files into the made-up home
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${1:-}
 GUI=${2:-$(dirname "$BIN")/srs-gui}

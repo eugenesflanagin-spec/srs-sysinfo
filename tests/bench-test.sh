@@ -9,6 +9,7 @@
 # installed - digit for digit against digits computed independently by mpmath.
 # Results go to a throw-away HOME, so ~/.cache/srs and the run history are not touched.
 set -u
+export SHELL=/bin/sh   # "script" starts the login shell, and some (fish) write files into the made-up home
 BIN=${1:-dist/native/sysreport-search}
 BIN=$(readlink -f "$BIN")
 [ -x "$BIN" ] || { echo "no binary: $BIN (run make native)"; exit 2; }
