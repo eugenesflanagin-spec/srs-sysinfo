@@ -88,8 +88,12 @@ sed 's/0x57u/0xCBu/' "$tmp/d_h.txt" >"$tmp/planted2.txt"
 if [ -n "$(never_hits "$tmp/planted2.txt")" ]; then ok "self-test: ... and on a planted 0xCBu"; else fail "self-test: no hit on a planted 0xCBu"; fi
 
 # ---- static (2): no write-open of an MSR path in any *.c
-bad=$(grep -nE '(open|openat|fopen|open64)[[:space:]]*\(' ./*.c tests/*.c 2>/dev/null | grep '/msr' | grep -E 'O_WRONLY|O_RDWR|"[wa]b?"|"r\+b?"' || true)
+# (root's text file .../msrs.txt, which redact_unit.c makes up in a scratch folder, is not an MSR device: only that name is taken out)
+msr_writes() { grep -nE '(open|openat|fopen|open64)[[:space:]]*\(' "$@" /dev/null 2>/dev/null | sed 's#/msrs\.txt"#"#g' | grep '/msr' | grep -E 'O_WRONLY|O_RDWR|"[wa]b?"|"r\+b?"' || true; }
+bad=$(msr_writes ./*.c tests/*.c)
 if [ -n "$bad" ]; then fail "a write-open of an /msr path:"; echo "$bad"; else ok "no open / openat / fopen of /msr with a write mode in any *.c"; fi
+printf '%s\n' 'fd = open("/dev/cpu/0/msr", O_RDWR); f = fopen("a/msrs.txt", "w");' >"$tmp/planted_msr.c"
+if [ -n "$(msr_writes "$tmp/planted_msr.c")" ]; then ok "self-test: the check fires on a planted write-open of /dev/cpu/0/msr, also beside msrs.txt"; else fail "self-test: the check did NOT fire on a planted /msr write-open"; fi
 
 # ---- static (3): no MP1 / HSMP mailbox in D's files
 dfiles="tests/fake_hw_d.c tests/cpw_limits_unit.c $(ls cpw_*.c cpw_*.h 2>/dev/null | tr '\n' ' ')"
