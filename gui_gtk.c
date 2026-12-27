@@ -63,6 +63,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include "bootcheck_gui.h"   /* 4.3: Boot Check (its page, its Overview row, the no-window notification mode) */
 
 #include <dlfcn.h>
+#include <malloc.h>
 #include <signal.h>
 #include <math.h>
 #include <stdio.h>
@@ -194,7 +195,7 @@ typedef struct swin {
     /* bench */
     GtkWidget *bm_mode, *bm_secs, *bm_run, *bm_cpus, *bm_rounds, *bm_max, *bm_status;
     GtkWidget *bm_digits, *bm_algo, *bm_threads, *bm_limit, *bm_stop, *bm_superpi;
-    GtkWidget *st_dir, *st_size, *st_profile, *st_usb, *st_info;
+    GtkWidget *st_dir, *st_dirbox, *st_size, *st_profile, *st_usb, *st_info;
     GtkWidget *st_mode, *st_size_l, *st_secs_l;   /* 4.2: Test (0 read / write speed, 1 SLC cache size) and the labels it greys out */
     GtkWidget *cp_isa, *cp_single;
     GtkWidget *bm_runall;  /* Run All (Everyday Work, GPU Compute comparison): every test / back end ticked, then Run */
@@ -1444,10 +1445,31 @@ static swin *find_win(wkind k, const char *id, int sub)
 }
 
 static void burn_saved(swin *w);
+/* memory back to the system: glibc keeps what closed tabs freed (a tab's text and tags are thousands of small pieces) for SRS's
+   next needs, for as long as SRS runs. A few seconds after the last tab or window was closed it is given back. Not while a load runs: it must not disturb a measurement; asked again until the load is over */
+static const char *load_running(void);
+static guint g_giveback;
+static gboolean mem_giveback_now(gpointer d)
+{
+    (void)d;
+    if (load_running() || burn_gpu_running()) return G_SOURCE_CONTINUE;
+    g_giveback = 0;
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+    return G_SOURCE_REMOVE;
+}
+static void mem_giveback(void)
+{
+    if (g_giveback) g_source_remove(g_giveback);
+    g_giveback = g_timeout_add_seconds(4, mem_giveback_now, NULL);
+}
+
 static void on_destroy(GtkWidget *wid, gpointer data)
 {
     swin *w = data;
     (void)wid;
+    mem_giveback();
     if (w->timer) g_source_remove(w->timer);
     if (w->commit_id) g_source_remove(w->commit_id);
     if (w->hot_id) g_source_remove(w->hot_id);
@@ -2876,6 +2898,17 @@ static void burn_saved(swin *w)
     }
 }
 
+/* the Stress & Burnin page as w->st has it: the text, the buttons, the chart */
+static void burn_page_update(swin *w)
+{
+    render_burn(w);
+    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !cor_active() && !mtest_active() && !gate_why(LG_STRESS));   /* as load_ui_update: no flicker beside a heavy load */
+    gtk_widget_set_sensitive(w->b_stop, burn_active());
+    burn_sens(w);
+    gtk_widget_queue_draw(w->plot);
+}
+static void on_burn_map(GtkWidget *x, gpointer data) { (void)x; burn_page_update(data); }
+
 static gboolean burn_timer(gpointer data)
 {
     swin *w = data;
@@ -2888,11 +2921,9 @@ static gboolean burn_timer(gpointer data)
     w->hist[2][w->nhist] = w->st.cur.sio_temp;
     w->hist[3][w->nhist] = w->st.cur.gpu_temp;
     w->nhist++;
-    render_burn(w);
-    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !cor_active() && !mtest_active() && !gate_why(LG_STRESS));   /* as load_ui_update: no flicker beside a heavy load */
-    gtk_widget_set_sensitive(w->b_stop, burn_active());
-    burn_sens(w);
-    gtk_widget_queue_draw(w->plot);
+    /* idle and not on screen: the readings above go on (the chart shows the last ten minutes), the page itself is brought up
+       to date when it comes on screen (on_burn_map) */
+    if (gtk_widget_get_mapped(w->view) || burn_active() || burn_gpu_running() || was == BURN_RUNNING || was == BURN_COOLING) burn_page_update(w);
     return G_SOURCE_CONTINUE;
 }
 
@@ -3885,7 +3916,8 @@ static int bk_kind(int sub) { return sub == BK_GPU || sub == BK_GPUBURN || sub =
 static void load_ui_update(void)
 {
     const char *busy = load_running();
-    char tip[320];
+    char tip[320], kw[2][320];   /* gate_why for the benchmark (0) and GPU (1) pages: asked once in this pass, not once per page */
+    int asked[2] = { 0, 0 };
     guint i;
     if (busy) snprintf(tip, sizeof tip, "%s is running - wait for it or press Stop on its page", busy);
     for (i = 0; g_wins && i < g_wins->len; i++) {
@@ -3893,7 +3925,9 @@ static void load_ui_update(void)
         const char *hw = NULL;   /* a heavy load somewhere else (4.0) */
         char wtip[320];
         if (w->kind == W_BENCH && w->bm_run && !w->running) {
-            if (!busy && (hw = gate_why(bk_kind(w->sub)))) snprintf(wtip, sizeof wtip, "%s", hw);
+            int kind = bk_kind(w->sub), k = kind == LG_GPU;
+            if (!busy && !asked[k]) { const char *g = gate_why(kind); snprintf(kw[k], sizeof kw[k], "%s", g ? g : ""); asked[k] = 1; }
+            if (!busy && kw[k][0]) { hw = kw[k]; snprintf(wtip, sizeof wtip, "%s", hw); }
             gtk_widget_set_sensitive(w->bm_run, !busy && !hw);
             gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : hw ? wtip : NULL);
             if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy && !hw); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : hw ? wtip : NULL); }
@@ -3920,7 +3954,22 @@ static void load_ui_update(void)
     }
 }
 
-static gboolean load_ui_tick(gpointer d) { (void)d; load_ui_update(); return G_SOURCE_CONTINUE; }
+/* every second. While every window is hidden (in the tray) nobody sees the buttons: only this process's bench.lock is looked
+   after then, and the buttons are brought up to date before a window shows again (srs_show_all, on_home_show). Starting a
+   load never relies on a button's state: its own handler asks the gates again */
+static gboolean load_ui_tick(gpointer d)
+{
+    guint i;
+    (void)d;
+    for (i = 0; g_wins && i < g_wins->len; i++) {
+        swin *w = g_ptr_array_index(g_wins, i);
+        if (w->win && gtk_widget_get_visible(w->win)) break;
+    }
+    if (g_wins && i < g_wins->len) load_ui_update();
+    else if (!load_running()) bench_lock_release();
+    return G_SOURCE_CONTINUE;
+}
+static void on_home_show(GtkWidget *x, gpointer d) { (void)x; (void)d; load_ui_update(); }
 
 /* another SRS process (or sysreport-search) holds bench.lock: ask before a second load. 1 = go ahead */
 static int load_lock_ok(GtkWindow *parent)
@@ -4739,12 +4788,14 @@ static void on_bench_runall(GtkWidget *x, gpointer data)
     on_bench_run(x, data);
 }
 
+static void st_dir_need(swin *w);
 static void on_bench_run(GtkWidget *x, gpointer data)
 {
     swin *w = data;
     benchjob *j;
     GThread *th;
     (void)x;
+    if (w->sub == BK_STORAGE) st_dir_need(w);   /* (its page is on screen, so it is there already; not in a test's autorun) */
     if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active() || cor_active() || mtest_active()) {
         gtk_widget_error_bell(w->win);
         gtk_label_set_text(GTK_LABEL(w->bm_status), cor_active() ? "Not started - the CO search is running; wait for it or press Stop on its tab"
@@ -5290,6 +5341,27 @@ static void on_storage_dir(GtkWidget *x, gpointer data)
     g_free(dir);
 }
 
+/* the Storage page's folder button, made when it is first needed: a file chooser lists every drive and mount with its icon
+   when it is made, which cost every start of SRS about a tenth of a second */
+static void st_dir_need(swin *w)
+{
+    char *last = NULL, *f;
+    if (w->st_dir || !w->st_dirbox) return;
+    w->st_dir = gtk_file_chooser_button_new("Choose a folder on the drive to test", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+    /* the folder of the last run, else the home folder */
+    f = g_build_filename(g_get_home_dir(), ".cache", "srs", "storage-folder.txt", NULL);
+    if (g_file_get_contents(f, &last, NULL, NULL)) g_strstrip(last);
+    gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(w->st_dir), last && *last && g_file_test(last, G_FILE_TEST_IS_DIR) ? last : g_get_home_dir());
+    g_free(last);
+    g_free(f);
+    gtk_widget_set_tooltip_text(w->st_dir, "The test file goes into this folder, so the drive that holds it is tested. Existing files are never touched.");
+    g_signal_connect(w->st_dir, "selection-changed", G_CALLBACK(on_storage_dir), w);
+    gtk_box_pack_start(GTK_BOX(w->st_dirbox), w->st_dir, FALSE, FALSE, 0);
+    gtk_widget_show_all(w->st_dir);
+    on_storage_dir(NULL, w);
+}
+static void on_storage_shown(GtkWidget *x, gpointer data) { (void)x; st_dir_need(data); }
+
 /* SRS Pi: fill the Digits list with the decimal sizes or the SuperPi (power-of-two) sizes; 1M stays chosen */
 static void on_pi_sizes(GtkWidget *x, gpointer data)
 {
@@ -5550,17 +5622,9 @@ static void build_bench(swin *w, GtkWidget *vb)
     } else if (w->sub == BK_STORAGE) {
         static const char *const sz[] = { "256 MB", "1 GB", "4 GB", "16 GB" };
         gtk_box_pack_start(GTK_BOX(row), lbl("Folder"), FALSE, FALSE, 0);
-        w->st_dir = gtk_file_chooser_button_new("Choose a folder on the drive to test", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
-        {   /* the folder of the last run, else the home folder */
-            char *last = NULL, *f = g_build_filename(g_get_home_dir(), ".cache", "srs", "storage-folder.txt", NULL);
-            if (g_file_get_contents(f, &last, NULL, NULL)) g_strstrip(last);
-            gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(w->st_dir), last && *last && g_file_test(last, G_FILE_TEST_IS_DIR) ? last : g_get_home_dir());
-            g_free(last);
-            g_free(f);
-        }
-        gtk_widget_set_tooltip_text(w->st_dir, "The test file goes into this folder, so the drive that holds it is tested. Existing files are never touched.");
-        g_signal_connect(w->st_dir, "selection-changed", G_CALLBACK(on_storage_dir), w);
-        gtk_box_pack_start(GTK_BOX(row), w->st_dir, FALSE, FALSE, 0);
+        w->st_dirbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   /* the folder button goes in here when the page is first shown (st_dir_need) */
+        g_signal_connect(w->st_dirbox, "map", G_CALLBACK(on_storage_shown), w);
+        gtk_box_pack_start(GTK_BOX(row), w->st_dirbox, FALSE, FALSE, 0);
         w->st_size_l = lbl("Test file");
         gtk_box_pack_start(GTK_BOX(row), w->st_size_l, FALSE, FALSE, 0);
         w->st_size = gtk_combo_box_text_new();
@@ -5782,7 +5846,6 @@ static void build_bench(swin *w, GtkWidget *vb)
         gtk_box_pack_start(GTK_BOX(r2), w->st_info, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(r2), w->bm_status, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(vb), r2, FALSE, FALSE, 0);
-        on_storage_dir(NULL, w);
     } else {
         gtk_box_pack_start(GTK_BOX(row), w->bm_status, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0);
@@ -5916,6 +5979,7 @@ static void open_tool(wkind k, int sub)
     else if (k == W_BURN) {
         burn_preset(w, preset);
         burn_timer(w);
+        g_signal_connect(w->view, "map", G_CALLBACK(on_burn_map), w);
         w->timer = g_timeout_add(1000, burn_timer, w);
         if (getenv("SRS_TEST_BURN_AUTOSTART")) g_timeout_add(1500, burn_autostart, w);
     }
@@ -6070,6 +6134,7 @@ static void srs_hide_all(void) { srs_hide_all_but(0); }
 static void srs_show_all(void)
 {
     guint i;
+    load_ui_update();   /* not kept up to date while everything was hidden (load_ui_tick) */
     for (i = 0; i < g_wins->len; i++) gtk_widget_show(((swin *)g_ptr_array_index(g_wins, i))->win);
     if (gpu_top_window_get()) gtk_widget_show(gpu_top_window_get());
     if (g_main) gtk_window_present(GTK_WINDOW(g_main->win));
@@ -8410,6 +8475,7 @@ static void on_tab_destroy(GtkWidget *p, gpointer d)
 {
     swin *t = d;
     (void)p;
+    mem_giveback();
     if (t->timer) g_source_remove(t->timer);
     if (t->commit_id) g_source_remove(t->commit_id);
     if (t->scratch) g_object_unref(t->scratch);
@@ -8853,6 +8919,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
     if (t->kind == W_BURN) {
         burn_preset(t, ti->sub);
         burn_timer(t);
+        g_signal_connect(t->view, "map", G_CALLBACK(on_burn_map), t);
         t->timer = g_timeout_add(1000, burn_timer, t);
         if (getenv("SRS_TEST_BURN_AUTOSTART")) g_timeout_add(1500, burn_autostart, t);
     } else if (t->kind == W_BENCH) {
@@ -10291,6 +10358,7 @@ static void home_open(int as_main)
     if (as_main) g_idle_add(lineup_first_ask, NULL);
     gtk_widget_grab_focus(lb);
     g_home->tick = g_timeout_add(3000, home_tick, NULL);
+    g_signal_connect(w->win, "show", G_CALLBACK(on_home_show), NULL);   /* back from the tray, whichever way */
 }
 
 

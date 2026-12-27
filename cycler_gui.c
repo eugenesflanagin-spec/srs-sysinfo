@@ -405,7 +405,7 @@ static gboolean tick(gpointer d)
     if (G.mine) {
         if (!cc_tick(&G.st)) finish_run(1);
         else refresh();
-    } else sens();   /* another page's load may have started or ended */
+    } else if (gtk_widget_get_mapped(G.page)) sens();   /* (on screen: on_page_shown does it otherwise) another page's load may have started or ended */
     return G_SOURCE_CONTINUE;
 }
 
@@ -619,6 +619,7 @@ static void record_show(void)
 
 /* ---- tests ---- */
 static void on_page_map(GtkWidget *w, gpointer d);
+static void on_page_shown(GtkWidget *w, gpointer d) { (void)d; if (w == G.page && !G.mine && !G.sth) sens(); }   /* the idle tick leaves the buttons alone while the tab is not on screen */
 static FILE *g_tlog;
 static char **g_ts;
 static int g_tl;
@@ -1130,6 +1131,7 @@ GtkWidget *cycler_tab_build(void)
     g_signal_connect(page, "destroy", G_CALLBACK(on_page_destroy), NULL);
     est_update();
     if (!G.mine && !G.sth) record_show();
+    g_signal_connect(page, "map", G_CALLBACK(on_page_shown), NULL);
     g_signal_connect(page, "map", G_CALLBACK(on_page_map), NULL);   /* the CO is read when the tab is shown, not when it is built */
     refresh();
     G.timer = g_timeout_add(500, tick, NULL);

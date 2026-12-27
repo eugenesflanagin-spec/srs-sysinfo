@@ -472,18 +472,21 @@ static int sio_allowed(const char *chip, const char *label)
     return *list && strstr(list, want) != NULL;
 }
 
-static double hottest_hwmon(const char *const *names, char *which, size_t wsz, int match)
+/* the hottest input of the CPU's own chips (cpu_c, its name in cpu_nm) and of the board's Super-I/O / EC chips (sio_c, sio_nm),
+   -1000 = none: one walk of /sys/class/hwmon for both. Nothing is kept between calls */
+static void hottest_hwmon(const char *const *names, double *cpu_c, char *cpu_nm, size_t cpu_sz, double *sio_c, char *sio_nm, size_t sio_sz)
 {
     char **hw;
     int n = dir_list("/sys/class/hwmon", &hw), i;
-    double best = -1000;
+    *cpu_c = *sio_c = -1000;
     for (i = 0; i < n; i++) {
         char nm[64], path[512], **f;
-        int nf, j, k, hit = 0;
+        int nf, j, k, match = 0;
+        double *best;
         snprintf(path, sizeof path, "/sys/class/hwmon/%s/name", hw[i]);
         if (!rd_str(path, nm, sizeof nm)) continue;
-        for (k = 0; names[k]; k++) if (!strncmp(nm, names[k], strlen(names[k]))) hit = 1;
-        if (hit != match) continue;
+        for (k = 0; names[k]; k++) if (!strncmp(nm, names[k], strlen(names[k]))) match = 1;
+        best = match ? cpu_c : sio_c;
         if (!match) {   /* "SIO sensor" = Super-I/O / board EC chips only */
             static const char *const sio[] = { "nct", "it87", "it86", "it88", "w83", "f71", "f81", "sch5", "dme1737",
                                                "asus", "asusec", "gigabyte_wmi", "dell_smm", "thinkpad", "lm78", NULL };
@@ -498,7 +501,7 @@ static double hottest_hwmon(const char *const *names, char *which, size_t wsz, i
             char p2[600];
             if (strncmp(f[j], "temp", 4) || !strstr(f[j], "_input")) continue;
             snprintf(p2, sizeof p2, "/sys/class/hwmon/%s/%s", hw[i], f[j]);
-            if (rd_long(p2, &v) && v > 5000 && v < 110000) {
+            if (rd_long(p2, &v) && v > 5000 && v < 110000 && v / 1000.0 > *best) {   /* the label only of an input that can win */
                 char lab[64] = "", lp[600];
                 snprintf(lp, sizeof lp, "/sys/class/hwmon/%s/%.*slabel", hw[i], (int)(strstr(f[j], "_input") - f[j] + 1), f[j]);
                 rd_str(lp, lab, sizeof lab);
@@ -507,16 +510,13 @@ static double hottest_hwmon(const char *const *names, char *which, size_t wsz, i
                 if (!match && (!strncmp(lab, "AUXTIN", 6) || !strncmp(lab, "PECI", 4) || !strncmp(lab, "TSI", 3) ||
                                !strncmp(lab, "PCH", 3)) && !sio_allowed(nm, lab))
                     continue;
-                if (v / 1000.0 > best) {
-                    best = v / 1000.0;
-                    snprintf(which, wsz, "%s %s", nm, *lab ? lab : f[j]);
-                }
+                *best = v / 1000.0;
+                snprintf(match ? cpu_nm : sio_nm, match ? cpu_sz : sio_sz, "%s %s", nm, *lab ? lab : f[j]);
             }
         }
         dir_free(f, nf);
     }
     dir_free(hw, n);
-    return best;
 }
 
 static void gpu_sample(burn_sample *s)
@@ -574,24 +574,21 @@ void burn_sample_now(burn_sample *s)
 {
     static const char *const cpu_names[] = { "k10temp", "coretemp", "zenpower", NULL };
     cpustat cur[BURN_MAXCPU + 1];
-    int n = read_stat(cur, BURN_MAXCPU + 1), i, cnt = 0;
+    int n = read_stat(cur, BURN_MAXCPU + 1), i, nc = burn_ncpu();   /* asked once: each call reads /sys/devices/system/cpu/possible */
     double mhz = 0;
     memset(s, 0, sizeof *s);
     if (g_have_prev && n) {
         unsigned long long dt = cur[0].total - g_prev[0].total, di = cur[0].idle - g_prev[0].idle;
         s->cpu_load = dt ? 100.0 * (double)(dt - di) / (double)dt : 0;
     }
-    for (i = 0; i < burn_ncpu(); i++) {
+    for (i = 0; i < nc; i++) {
         long v;
         char p[256];
         snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i);
         if (rd_long(p, &v) && v / 1000.0 > mhz) mhz = v / 1000.0;
-        cnt++;
     }
-    (void)cnt;
     s->cpu_mhz = mhz;
-    s->cpu_temp = hottest_hwmon(cpu_names, s->cpu_temp_name, sizeof s->cpu_temp_name, 1);
-    s->sio_temp = hottest_hwmon(cpu_names, s->sio_name, sizeof s->sio_name, 0);
+    hottest_hwmon(cpu_names, &s->cpu_temp, s->cpu_temp_name, sizeof s->cpu_temp_name, &s->sio_temp, s->sio_name, sizeof s->sio_name);
     if (s->cpu_temp < -999) s->cpu_temp = 0;
     if (s->sio_temp < -999) s->sio_temp = 0;
     gpu_sample(s);
