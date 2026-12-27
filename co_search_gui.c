@@ -1021,7 +1021,7 @@ static gboolean tick(gpointer d)
         return G_SOURCE_CONTINUE;
     }
     if (!G.page) { G.timer = 0; return G_SOURCE_REMOVE; }
-    sens();   /* another page's load may have started or ended */
+    if (gtk_widget_get_mapped(G.page)) sens();   /* (on screen: on_page_map does it otherwise) another page's load may have started or ended */
     return G_SOURCE_CONTINUE;
 }
 static void ensure_timer(void) { if (!G.timer) G.timer = g_timeout_add(500, tick, NULL); }
@@ -1193,6 +1193,7 @@ static void on_floor(GtkWidget *b, gpointer d)
 static void on_page_map(GtkWidget *w, gpointer d)
 {
     (void)d;
+    if (w == G.page && !G.mine) sens();
     if (w != G.page || G.probing || G.mine || G.starting) return;
     if (G.probe_last && g_get_monotonic_time() - G.probe_last < 30 * G_USEC_PER_SEC) return;   /* at most every 30 s by itself */
     probe_start(0, 0);

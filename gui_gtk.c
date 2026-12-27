@@ -2876,6 +2876,17 @@ static void burn_saved(swin *w)
     }
 }
 
+/* the Stress & Burnin page as w->st has it: the text, the buttons, the chart */
+static void burn_page_update(swin *w)
+{
+    render_burn(w);
+    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !cor_active() && !mtest_active() && !gate_why(LG_STRESS));   /* as load_ui_update: no flicker beside a heavy load */
+    gtk_widget_set_sensitive(w->b_stop, burn_active());
+    burn_sens(w);
+    gtk_widget_queue_draw(w->plot);
+}
+static void on_burn_map(GtkWidget *x, gpointer data) { (void)x; burn_page_update(data); }
+
 static gboolean burn_timer(gpointer data)
 {
     swin *w = data;
@@ -2888,11 +2899,9 @@ static gboolean burn_timer(gpointer data)
     w->hist[2][w->nhist] = w->st.cur.sio_temp;
     w->hist[3][w->nhist] = w->st.cur.gpu_temp;
     w->nhist++;
-    render_burn(w);
-    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !cor_active() && !mtest_active() && !gate_why(LG_STRESS));   /* as load_ui_update: no flicker beside a heavy load */
-    gtk_widget_set_sensitive(w->b_stop, burn_active());
-    burn_sens(w);
-    gtk_widget_queue_draw(w->plot);
+    /* idle and not on screen: the readings above go on (the chart shows the last ten minutes), the page itself is brought up
+       to date when it comes on screen (on_burn_map) */
+    if (gtk_widget_get_mapped(w->view) || burn_active() || burn_gpu_running() || was == BURN_RUNNING || was == BURN_COOLING) burn_page_update(w);
     return G_SOURCE_CONTINUE;
 }
 
@@ -3923,7 +3932,22 @@ static void load_ui_update(void)
     }
 }
 
-static gboolean load_ui_tick(gpointer d) { (void)d; load_ui_update(); return G_SOURCE_CONTINUE; }
+/* every second. While every window is hidden (in the tray) nobody sees the buttons: only this process's bench.lock is looked
+   after then, and the buttons are brought up to date before a window shows again (srs_show_all, on_home_show). Starting a
+   load never relies on a button's state: its own handler asks the gates again */
+static gboolean load_ui_tick(gpointer d)
+{
+    guint i;
+    (void)d;
+    for (i = 0; g_wins && i < g_wins->len; i++) {
+        swin *w = g_ptr_array_index(g_wins, i);
+        if (w->win && gtk_widget_get_visible(w->win)) break;
+    }
+    if (g_wins && i < g_wins->len) load_ui_update();
+    else if (!load_running()) bench_lock_release();
+    return G_SOURCE_CONTINUE;
+}
+static void on_home_show(GtkWidget *x, gpointer d) { (void)x; (void)d; load_ui_update(); }
 
 /* another SRS process (or sysreport-search) holds bench.lock: ask before a second load. 1 = go ahead */
 static int load_lock_ok(GtkWindow *parent)
@@ -5933,6 +5957,7 @@ static void open_tool(wkind k, int sub)
     else if (k == W_BURN) {
         burn_preset(w, preset);
         burn_timer(w);
+        g_signal_connect(w->view, "map", G_CALLBACK(on_burn_map), w);
         w->timer = g_timeout_add(1000, burn_timer, w);
         if (getenv("SRS_TEST_BURN_AUTOSTART")) g_timeout_add(1500, burn_autostart, w);
     }
@@ -6087,6 +6112,7 @@ static void srs_hide_all(void) { srs_hide_all_but(0); }
 static void srs_show_all(void)
 {
     guint i;
+    load_ui_update();   /* not kept up to date while everything was hidden (load_ui_tick) */
     for (i = 0; i < g_wins->len; i++) gtk_widget_show(((swin *)g_ptr_array_index(g_wins, i))->win);
     if (gpu_top_window_get()) gtk_widget_show(gpu_top_window_get());
     if (g_main) gtk_window_present(GTK_WINDOW(g_main->win));
@@ -8870,6 +8896,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
     if (t->kind == W_BURN) {
         burn_preset(t, ti->sub);
         burn_timer(t);
+        g_signal_connect(t->view, "map", G_CALLBACK(on_burn_map), t);
         t->timer = g_timeout_add(1000, burn_timer, t);
         if (getenv("SRS_TEST_BURN_AUTOSTART")) g_timeout_add(1500, burn_autostart, t);
     } else if (t->kind == W_BENCH) {
@@ -10308,6 +10335,7 @@ static void home_open(int as_main)
     if (as_main) g_idle_add(lineup_first_ask, NULL);
     gtk_widget_grab_focus(lb);
     g_home->tick = g_timeout_add(3000, home_tick, NULL);
+    g_signal_connect(w->win, "show", G_CALLBACK(on_home_show), NULL);   /* back from the tray, whichever way */
 }
 
 

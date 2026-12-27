@@ -850,9 +850,9 @@ static gboolean tick(gpointer d)
     if (G.mine) {
         if (!mtest_tick(&G.st)) finish_run(1);
         else { G.have = 1; log_sync(); log_scroll(); cells_build(); status_update(); facts_update(); details_update(0); gtk_widget_queue_draw(G.cells); gtk_widget_queue_resize(G.cells); sens(); }
-    } else {
+    } else if (gtk_widget_get_mapped(G.page)) {   /* not on screen: on_page_map does it */
         sens();
-        if (G.ticks % 20 == 0 && gtk_widget_get_mapped(G.page)) precheck_now();
+        if (G.ticks % 20 == 0) precheck_now();
     }
     return G_SOURCE_CONTINUE;
 }
@@ -1650,6 +1650,7 @@ static void on_page_map(GtkWidget *w, gpointer d)
 {
     (void)d;
     if (w != G.page || G.mine || G.sth) return;
+    sens();
     precheck_now();
 }
 static void on_page_destroy(GtkWidget *w, gpointer d)
