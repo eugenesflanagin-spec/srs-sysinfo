@@ -32,7 +32,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-#define STARTUP_WORDS "Profiles are applied only when you press Apply. Nothing is applied at start-up; for values every start, type them into the BIOS."
+#define STARTUP_WORDS "Profiles are applied only when you press Apply. Nothing is applied at start-up; to have these values at every start, type them into the BIOS."
 #define PLAN_MAX CPW_PLAN_MAX
 
 enum { COL_NAME, COL_FITS, COL_SAVED, NCOL };
@@ -189,7 +189,7 @@ static int fit_why(const cpw_profile *p, char *why, size_t n)
             snprintf(why, n, "the limits cannot be read now (%s), so SRS has no start value for %s", cs && cs->pm_why[0] ? cs->pm_why : "the PM table was not read", ctune_lim_name(i));
             return 0;
         }
-        if (i == CS_LIM_TCTL && w > st) { snprintf(why, n, "Tctl %d C is above its start value %d C (Tctl only lower)", w, st); return 0; }
+        if (i == CS_LIM_TCTL && w > st) { snprintf(why, n, "Tctl %d C is above its start value %d C (SRS can only lower Tctl)", w, st); return 0; }
         if (cpwl_bounds(i, &lo, &hi)) { snprintf(why, n, "the limits' range is not known yet (SRS's service has not said it, or the limits cannot be read)"); return 0; }
         if (w < lo) { snprintf(why, n, "%s %d %s is below the lowest SRS's service allows (%d %s)", ctune_lim_name(i), w, ctune_lim_unit(i), lo, ctune_lim_unit(i)); return 0; }
         if (w > hi) { snprintf(why, n, "%s %d %s is above the highest SRS's service allows (%d %s)", ctune_lim_name(i), w, ctune_lim_unit(i), hi, ctune_lim_unit(i)); return 0; }

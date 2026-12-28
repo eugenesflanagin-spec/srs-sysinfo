@@ -181,7 +181,7 @@ void mcm_line(const mcm_event *e, char *b, size_t n)
         return;
     }
     if (x->shared) {
-        if (x->cpu >= 0) snprintf(who, sizeof who, "Not one core's (reported by CPU %d)", x->cpu);
+        if (x->cpu >= 0) snprintf(who, sizeof who, "Not tied to one core (reported by CPU %d)", x->cpu);
         else snprintf(who, sizeof who, "Not one core's");
     } else if (e->core >= 0) snprintf(who, sizeof who, "Core %d", e->core);
     else if (x->cpu >= 0) snprintf(who, sizeof who, "CPU %d", x->cpu);

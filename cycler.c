@@ -448,7 +448,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         }
         switch (k) {
         case CC_REC_LIVE:
-            snprintf(st->status, sizeof st->status, own ? "A Core Cycler run is going." : "A Core Cycler run is going in another SRS window.");
+            snprintf(st->status, sizeof st->status, own ? "A Core Cycler run is in progress." : "A Core Cycler run is in progress in another SRS window.");
             break;
         case CC_REC_CRASH:
             if (st->cur_core >= 0)
@@ -462,11 +462,9 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
             break;
         case CC_REC_ABORTED:
             if (st->cur_core >= 0)
-                snprintf(st->status, sizeof st->status, "SRS stopped without Stop while core %d was running %s (the PC did not restart). "
-                         "%s", st->cur_core, load_name(st->cur_load), again ? AGAIN_WHY : "If you did not close SRS, that core may be unstable.");
+                snprintf(st->status, sizeof st->status, "SRS ended while core %d was running %s, without Stop being pressed (the PC did not restart). %s", st->cur_core, load_name(st->cur_load), again ? AGAIN_WHY : "If you did not close SRS, that core may be unstable.");
             else
-                snprintf(st->status, sizeof st->status, "The last Core Cycler run ended early: SRS stopped without Stop (the PC did not "
-                         "restart).");
+                snprintf(st->status, sizeof st->status, "The last Core Cycler run ended early: SRS ended without Stop being pressed (the PC did not restart).");
             break;
         case CC_REC_UNSURE:
             if (st->cur_core >= 0)
@@ -1035,7 +1033,7 @@ static int others_running(char *why, size_t n)
         pthread_mutex_lock(&g_mu);
         running = g.st.running;
         pthread_mutex_unlock(&g_mu);
-        if (running) { snprintf(why, n, "A Core Cycler run is already going."); return 1; }
+        if (running) { snprintf(why, n, "A Core Cycler run is already in progress."); return 1; }
         pthread_join(g.th, NULL);
         g.have_th = 0;
     }
@@ -1047,7 +1045,7 @@ static int others_running(char *why, size_t n)
     return gate(why, n);
 }
 
-#define LIVE_WHY "A Core Cycler run is going in another SRS window."
+#define LIVE_WHY "A Core Cycler run is in progress in another SRS window."
 
 /* g_mu held; g.st rows, g.order, g.start_row are set: take the run lock, open the kernel log, write the first record,
    start the controller. old_unchecked / old_why (Resume): the earlier part of the run could not read the kernel log, so
@@ -1467,7 +1465,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     if (going)
         so_t(o, C_BLACK, st->running && st->phase == 1 ? "not yet - waiting for errors the kernel reports late."
                                                        : "not yet - the run is still going.");
-    else if (live) so_t(o, C_BLACK, "not yet - the run is going in another SRS window.");
+    else if (live) so_t(o, C_BLACK, "not yet - the run is in progress in another SRS window.");
     else if (cut) {   /* the record of a run that a crash or a closed SRS cut short: what Resume does next (cc_resume acts on the
                          CC_RUN row: the core-specific sentences only when the core it names is still that row) */
         int run = -1, crash = st->rec_kind == CC_REC_CRASH;
@@ -1534,8 +1532,8 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
                                   "idle crash can also come from a CO that is too low).", st->crashes_untied);
         }
         if (st->stops_untied && npass) {
-            if (st->stops_untied == 1) so_t(o, C_ORANGE, " The run was cut short once without Stop and went on after Resume - a pass is less certain.");
-            else so_f(o, C_ORANGE, " The run was cut short %d times without Stop and went on after Resume - a pass is less certain.", st->stops_untied);
+            if (st->stops_untied == 1) so_t(o, C_ORANGE, " The run was cut short once without Stop being pressed, and was continued with Resume - a pass is less certain.");
+            else so_f(o, C_ORANGE, " The run was cut short %d times without Stop being pressed, and was continued with Resume - a pass is less certain.", st->stops_untied);
         }
         if (nskip && npass) so_f(o, C_ORANGE, " %d core%s skipped.", nskip, nskip == 1 ? " was" : "s were");   /* release check N1 */
     }

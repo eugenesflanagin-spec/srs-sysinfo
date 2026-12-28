@@ -1047,7 +1047,7 @@ static void t_cc_co(void)
     free(t);
 
     /* SRS ended without Stop (same boot): the core tested again takes the CO read at Resume */
-    puts("  -- a core tested again after SRS stopped without Stop");
+    puts("  -- a core tested again after SRS ended without Stop being pressed");
     r = co_of(COS_OK, -25, -25);
     cc_co_reading(&r);
     CHECK(crash_child(&c), "the child (all-core -25) went down on core 0, same boot");
@@ -1553,7 +1553,7 @@ static void t_cc_record_aborted(void)
     CHECK(crash_child(&c), "the child started a run and went down");
     CHECK(cc_record_get(&st, &rc, &crashed) == 1 && crashed == 1 && st.rec_kind == CC_REC_ABORTED, "same boot, lock free: abnormal end");
     CHECK(st.cur_core == 0 && st.cur_load == CL_INT && rc.ncores == 2 && rc.loads == L(CL_INT), "on core 0, Integer; cfg kept");
-    CHECK(strstr(st.status, "SRS stopped without Stop") && !strstr(st.status, "not stable"), "wording: SRS stopped without Stop, not \"not stable\"");
+    CHECK(strstr(st.status, "SRS ended while core") && strstr(st.status, "without Stop being pressed") && !strstr(st.status, "not stable"), "wording: SRS ended without Stop being pressed, not \"not stable\"");
     CHECK(cc_resume(why, sizeof why) == 0, "resume starts");
     CHECK(run_to_end(&st, 15), "ends");
     CHECK(st.nrows == 2 && st.row[0].state == CC_PASS && st.row[1].state == CC_PASS, "core 0 tested again (not failed \"crash\"), core 1 too");
@@ -1610,7 +1610,7 @@ static void t_cc_live_other(void)
     }
     CHECK(read(up[0], &b, 1) == 1, "the other process started its run");
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0 && st.rec_kind == CC_REC_LIVE &&
-          strstr(st.status, "A Core Cycler run is going in another SRS window"), "record: going in another SRS window, not a crash");
+          strstr(st.status, "A Core Cycler run is in progress in another SRS window"), "record: going in another SRS window, not a crash");
     CHECK(cc_running_anywhere() && !cc_active(), "cc_running_anywhere: 1 for another process's run (cc_active: 0, not this process)");
     {   /* C1: wait until the other run's record has core 0 Pass (it then waits for late errors): still not "passed" */
         double t0 = mono();
@@ -1618,8 +1618,8 @@ static void t_cc_live_other(void)
         while (mono() - t0 < 10 && !(cc_record_get(&st, NULL, NULL) == 1 && st.nrows == 1 && st.row[0].state == CC_PASS)) nap(0.1);
         CHECK(st.rec_kind == CC_REC_LIVE && st.rec_own == 0 && st.row[0].state == CC_PASS, "the other run's record: core 0 Pass, still LIVE");
         rep = render(&st, &c);
-        CHECK(strstr(verdict_of(rep), "not yet - the run is going in another SRS window") && !strstr(rep, "every tested core passed"),
-              "verdict: \"not yet - the run is going in another SRS window\", never \"passed\"");
+        CHECK(strstr(verdict_of(rep), "not yet - the run is in progress in another SRS window") && !strstr(rep, "every tested core passed"),
+              "verdict: \"not yet - the run is in progress in another SRS window\", never \"passed\"");
         free(rep);
         st.row[0].state = CC_RUN;   /* as the record reads while its core runs */
         rep = render(&st, &c);
@@ -1756,7 +1756,7 @@ static void t_cc_abort_twice(void)
     cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
     CHECK(crash_child(&c), "first: SRS went down during core 0");
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED &&
-          strstr(st.status, "SRS stopped without Stop while core 0 was running Integer (the PC did not restart). If you did not close SRS, "
+          strstr(st.status, "SRS ended while core 0 was running Integer, without Stop being pressed (the PC did not restart). If you did not close SRS, "
                             "that core may be unstable."), "wording names core 0 and Integer, \"may be unstable\"");
     fflush(stdout);
     pid = fork();
@@ -1897,7 +1897,7 @@ static void t_cc_unsure_no_core(void)
     CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume finishes the wait");
     CHECK(st.stops_untied == 1 && st.crashes_untied == 0, "counted as a cut-short run (stops_untied 1), not as a crash (crashes_untied 0)");
     rep = render(&st, &c);
-    CHECK(cc_verdict_color(&st, &c) == C_ORANGE && strstr(verdict_of(rep), "The run was cut short once without Stop and went on after Resume - a pass is less certain."),
+    CHECK(cc_verdict_color(&st, &c) == C_ORANGE && strstr(verdict_of(rep), "The run was cut short once without Stop being pressed, and was continued with Resume - a pass is less certain."),
           "the verdict: orange, with the cut-short sentence (never a green pass)");
     free(rep);
     cc_record_clear();
@@ -1934,7 +1934,7 @@ static void t_cc_co_line_long(void)
 }
 
 /* Fable release check S1: a crash while no core was under test (in the wait for late errors, or before the first load),
-   then Resume, never ends as a green pass; one "SRS stopped without Stop" then a pass is orange too. N1: a Skipped core
+   then Resume, never ends as a green pass; one "SRS ended without Stop being pressed" then a pass is orange too. N1: a Skipped core
    makes the pass orange */
 static void t_cc_untied_crash(void)
 {
@@ -1969,12 +1969,12 @@ static void t_cc_untied_crash(void)
     CHECK(st.row[0].state == CC_PASS && st.row[1].state == CC_PASS && st.crashes_untied == 1 && cc_verdict_color(&st, &c) == C_ORANGE,
           "both Pass, the verdict orange (one crash not tied to a core)");
 
-    /* SRS stopped without Stop once (same boot), that core passes its retest: orange too */
+    /* SRS ended without Stop being pressed once (same boot), that core passes its retest: orange too */
     CHECK(crash_child(&c), "the child (same boot) went down while core 0 ran");
     CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume tests core 0 again");
     rep = render(&st, &c);
     CHECK(st.row[0].state == CC_PASS && st.stops_untied == 1 && cc_verdict_color(&st, &c) == C_ORANGE &&
-          strstr(verdict_of(rep), "The run was cut short once without Stop and went on after Resume - a pass is less certain."),
+          strstr(verdict_of(rep), "The run was cut short once without Stop being pressed, and was continued with Resume - a pass is less certain."),
           "one SRS stop without Stop, then a pass: orange with its caveat");
     free(rep);
 

@@ -498,7 +498,7 @@ has "$TMP/g1" "co-run: stretch" "(the stretch check of 6 cores runs)"
 has "$TMP/g1" "gate limits: Change CPU settings between tests: Check this CO is running on the Curve Optimizer tab" "(C1) the Limits tab's Apply is greyed by the run itself"
 has "$TMP/g1" "apply-limits: greyed" "  ... Apply limits greyed"
 has "$TMP/g1" "checks running: 1" "C's Checks tab shows a check running"
-[[ "$gl1" == *"start=0"* && "$gl1" == *"CPU check is going"* ]] && ok "during the stretch check: Stress & Burnin's Start is greyed, naming a CPU check" || bad "Stress & Burnin during the stretch check: ${gl1:-no gate line}"
+[[ "$gl1" == *"start=0"* && "$gl1" == *"CPU check is running"* ]] && ok "during the stretch check: Stress & Burnin's Start is greyed, naming a CPU check" || bad "Stress & Burnin during the stretch check: ${gl1:-no gate line}"
 is "$bln" 10 "  ... bench.lock names the run in all 10 samples over 2.5 s of the stretch part (I1: the main window keeps it)${bl1:+ - missing:$bl1}"
 has "$TMP/g2" "co-run: cycler" "(the Core Cycler part runs)"
 [[ "$gl2" == *"start=0"* && "$gl2" == *"Core Cycler"* ]] && ok "during the Core Cycler part: Stress & Burnin's Start is greyed, naming the Core Cycler" || bad "Stress & Burnin during the Core Cycler part: ${gl2:-no gate line}"
@@ -870,7 +870,7 @@ quit
 EOF
 gui c8 SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
 blk "$TMP/gui-c8.log" e8 >"$TMP/e8"
-has "$TMP/e8" "co-status: Cores 0-7: STOPPED - Back to BIOS values was pressed (the values it checked are going) before the clock stretch check finished, so there is no result." \
+has "$TMP/e8" "co-status: Cores 0-7: STOPPED - Back to BIOS values was pressed (the values it was checking are being removed) before the clock stretch check finished, so there is no result." \
     "8 cores stopped: one line, \"Cores 0-7: STOPPED - ...\""
 grep -qxF "Note: your CPU values changed while the check ran (you applied a change, pressed Back to BIOS values, or the session ended), so this result may not be for the values you set." "$TMP/e8" \
     && ok "  ... and the values-changed Note is there whole (nothing cut)" || bad "  ... the Note: $(cores "$TMP/e8")"
@@ -1072,7 +1072,7 @@ quit
 EOF
 gui cl
 unhold; rm -f "$XDG_STATE_HOME/srs/co-search.lock"
-has "$TMP/gui-cl.log" "co-reason: Change CPU settings between tests: a CO search is going in this or another SRS window" "the reason line: the load gate's words (a CO search)"
+has "$TMP/gui-cl.log" "co-reason: Change CPU settings between tests: a CO search is running in this or another SRS window" "the reason line: the load gate's words (a CO search)"
 has "$TMP/gui-cl.log" "co row 3: start -10 | now -10 | set -10 | | greyed" "  ... the cells are greyed"
 has "$TMP/gui-cl.log" "co-apply: greyed" "  ... Apply is greyed"
 has "$TMP/gui-cl.log" "co-check: greyed" "  ... Check this CO is greyed (a CPU check cannot run beside a CO search)"
@@ -1106,7 +1106,7 @@ gui pn
 L=$TMP/gui-pn.log
 hasnt "$L" "ptab: Saved profiles arrive with CPU writes." "(M9) C's 'Saved profiles arrive with CPU writes.' is not shown"
 has "$L" "ptab: Values in effect now" "  ... C's 'Values in effect now' list stays"
-has "$L" "Nothing is applied at start-up; for values every start, type them into the BIOS." "the page says: Nothing is applied at start-up"
+has "$L" "Nothing is applied at start-up; to have these values at every start, type them into the BIOS." "the page says: Nothing is applied at start-up"
 has "$L" "Profiles are applied only when you press Apply." "  ... and: Profiles are applied only when you press Apply"
 has "$L" "prof list: 0" "no profiles yet"
 has "$L" "prof-apply: greyed" "  ... so Apply is greyed"
@@ -1378,7 +1378,7 @@ EOF
 gui pd
 L=$TMP/gui-pd.log
 blk "$L" d1 >"$TMP/d1"; blk "$L" d2 >"$TMP/d2"
-has "$TMP/d1" "prof-reason: Apply is greyed: Tctl 95 C is above its start value 89 C (Tctl only lower)" "Tctl 95 above the start value 89: greyed, with the reason"
+has "$TMP/d1" "prof-reason: Apply is greyed: Tctl 95 C is above its start value 89 C (SRS can only lower Tctl)" "Tctl 95 above the start value 89: greyed, with the reason"
 has "$TMP/d2" "prof-reason: Apply is greyed: PPT 30 W is below the lowest SRS's service allows (40 W)" "PPT 30 below the service's lowest: greyed, with the reason"
 has "$TMP/d2" "prof-apply: greyed" "  ... Apply greyed"
 fresh nopm; rm -rf "$PROFDIR"
@@ -1957,7 +1957,7 @@ for _ in $(seq 1 600); do [ -e "$TMP/go-g8" ] && break; sleep 0.1; done
 holdlock "$XDG_STATE_HOME/srs/core-cycler.lock" "core-cycler"; touch "$TMP/go-g8b"
 finish gr8; unhold; rm -f "$XDG_STATE_HOME/srs/core-cycler.lock"
 blk "$TMP/gui-gr8.log" c1 >"$TMP/c1"
-has "$TMP/c1" "gate limits: Change CPU settings between tests: a Core Cycler run is going" "a held core-cycler.lock: greyed with its line"
+has "$TMP/c1" "gate limits: Change CPU settings between tests: a Core Cycler run is in progress" "a held core-cycler.lock: greyed with its line"
 has "$TMP/c1" "apply-limits: greyed" "  ... Apply limits greyed"
 has "$TMP/c1" "back: enabled" "  ... [Back to BIOS values] stays enabled for this window's own session"
 is "$(alllim)" "$S88" "  ... and Back put the values back"

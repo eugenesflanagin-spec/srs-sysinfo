@@ -1176,7 +1176,7 @@ static int hot_dialog(GtkWindow *parent, const char *part, int val)
         gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
             "You set the %s stop limit to %d °C. Above %d °C the stress test keeps running where many processors and graphics "
             "cards are already at or near their own maximum (often 89-110 °C): the chip then slows itself down, and with poor "
-            "cooling, a worn-out thermal paste or an overclock a fault becomes more likely. The chip's own protection stays on; "
+            "cooling, worn-out thermal paste or an overclock, a fault becomes more likely. The chip's own protection stays on; "
             "SRS never changes clocks, voltages or fans.\n\n"
             "Do you accept the risk of stop limits up to %d °C? You are asked only once (both the CPU and the GPU limit); "
             "No sets the limit back to %d °C.", part, val, LIMIT_SAFE, LIMIT_MAX, LIMIT_SAFE);
@@ -3412,7 +3412,7 @@ static void on_burn_start(GtkWidget *x, gpointer data)
             if (back < 0) back = GB_VULKAN;   /* Auto + a picked GPU: the list's own back end */
             if (back != GB_VULKAN) {   /* HIP / CUDA / OpenCL find the same card by its PCI address after Yes */
                 if (dev >= GPU_MAXDEV || !w->gp_pci[dev][0]) {
-                    snprintf(w->st.status, sizeof w->st.status, "Not started: the Vulkan driver does not tell this GPU's PCI address - "
+                    snprintf(w->st.status, sizeof w->st.status, "Not started: the Vulkan driver does not report this GPU's PCI address - "
                                                                 "choose \"The first GPU\" or the Vulkan back end");
                     render_burn(w);
                     return;
@@ -3492,7 +3492,7 @@ static void on_burn_start(GtkWidget *x, gpointer data)
             if (c.disk_workers > 0)
                 k += snprintf(msg + k, sizeof msg - k, "\n- Disk write load: %d x %d MB written over and over in %.200s.\n  An SSD wears with every "
                               "write: a fast NVMe drive can take 1-2 TB in 15 minutes, a noticeable share of its rated life. Run it "
-                              "briefly, or on a drive you do not mind wearing.",
+                              "briefly, or on a drive you do not mind wearing out.",
                               c.disk_workers, c.disk_mb, c.disk_dir ? c.disk_dir : "~/.cache/srs");
         }
         if (*gpuask) { size_t k = strlen(msg); snprintf(msg + k, sizeof msg - k, "\n\n%s", gpuask); }
@@ -3646,7 +3646,7 @@ static void build_burn(swin *w, GtkWidget *vb)
     gtk_grid_attach(GTK_GRID(grid), lbl("CPU temperature limit °C"), 0, 2, 1, 1);
     w->b_limit = spin(50, LIMIT_MAX, 1, g_sb_cpulimit);
     gtk_widget_set_tooltip_text(w->b_limit, "The CPU part stops by itself when the hottest CPU sensor reaches this temperature. "
-                                            "Over 100 °C (up to 110) is asked about once.");
+                                            "SRS asks once before it accepts a limit over 100 °C (up to 110).");
     gtk_grid_attach(GTK_GRID(grid), w->b_limit, 1, 2, 1, 1);
     w->b_same = gtk_radio_button_new_with_label(NULL, "Same CPU");
     swap = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(w->b_same), "Swap CPU (affinity test)");
@@ -3696,7 +3696,7 @@ static void build_burn(swin *w, GtkWidget *vb)
     gtk_box_pack_start(GTK_BOX(grow), lbl("Stop at °C"), FALSE, FALSE, 0);
     w->gb_limit = spin(50, LIMIT_MAX, 1, g_sb_limit);
     gtk_widget_set_tooltip_text(w->gb_limit, "GPU Burnin ends by itself when the GPU reaches this temperature (hotspot / junction when the card reports it, else edge). "
-                                             "Over 100 °C (up to 110) is asked about once.");
+                                             "SRS asks once before it accepts a limit over 100 °C (up to 110).");
     gtk_box_pack_start(GTK_BOX(grow), w->gb_limit, FALSE, FALSE, 0);
     /* row 4: device, back end, precision and limit sit in a "GPU options" expander, closed by default
        (Auto back end, the first GPU, FP32, 100 °C) */
@@ -4264,8 +4264,7 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, int rchoice, 
     if (WIFSIGNALED(st)) {
         int sig = WTERMSIG(st);
         snprintf(why, wn, "the GPU test process crashed (%s) during \"%s\". The crash is inside the GPU driver or runtime that "
-                 "step uses, not in SRS, and SRS kept running. A HIP or CUDA (ZLUDA) step points at a ROCm or ZLUDA update; untick "
-                 "that back end to compare the others.", strsignal(sig), stagebuf[0] ? stagebuf : "start-up");
+                 "step uses, not in SRS, and SRS kept running. If it was a HIP or CUDA (ZLUDA) step, a ROCm or ZLUDA update may be the cause; untick that back end to compare the others.", strsignal(sig), stagebuf[0] ? stagebuf : "start-up");
         if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: gpucompare child crashed signal %d stage '%s'\n", sig, stagebuf);
         if (crashed_stage && csn) snprintf(crashed_stage, csn, "%s", stagebuf);
         rc = -5;
@@ -5786,8 +5785,7 @@ static void build_bench(swin *w, GtkWidget *vb)
             gtk_combo_box_set_active(GTK_COMBO_BOX(w->gc_large), g_gc_large);
             gtk_widget_set_tooltip_text(w->gc_large, "Also run the FP32 and FP16 matrix multiply rows at 4096 x 4096 or 8192 x 8192, after the "
                                                      "1024 rows (Off keeps results comparable with earlier ones). Auto: 8192 on a graphics card "
-                                                     "of its own with 8 GB or more, 4096 with 3 GB or more. A size runs only when the size before "
-                                                     "was quick enough and the memory is there; the report says why not.");
+                                                     "of its own with 8 GB or more, 4096 with 3 GB or more. A size runs only when the smaller size was quick enough and there is enough memory; if it is skipped, the report says why.");
             g_signal_connect(w->gc_large, "changed", G_CALLBACK(on_gc_large), NULL);
             gtk_box_pack_start(GTK_BOX(row), w->gc_large, FALSE, FALSE, 0);
         }
@@ -6314,7 +6312,7 @@ static int autostart_set(int on, char *why, size_t wn)
             return 0;
         }
         if (!ex) {   /* a control character in the path: no entry that could start it */
-            if (why && wn) snprintf(why, wn, "The path of SRS's program holds a character an autostart entry cannot carry, so no start-up entry was written.");
+            if (why && wn) snprintf(why, wn, "The path of SRS's program contains a character that an autostart entry cannot hold, so no start-up entry was written.");
             g_free(p);
             return 0;
         }
@@ -7019,7 +7017,7 @@ static void ctk_maybe_ask(GtkWindow *parent, int force)
         gtk_box_pack_start(GTK_BOX(box), h, FALSE, FALSE, 4);
     }
     ctk_fill(box, &st, &pl);
-    gtk_box_pack_start(GTK_BOX(box), ctk_label("Without it the CUDA tests run from SRS's built-in kernels. This question comes once; " CTK_MENU_PATH " has it any time.", 0), FALSE, FALSE, 4);
+    gtk_box_pack_start(GTK_BOX(box), ctk_label("Without it the CUDA tests run from SRS's built-in kernels. SRS asks this only once; you can open it again at any time from " CTK_MENU_PATH ".", 0), FALSE, FALSE, 4);
     /* MNEMONIC-MENU: cuda-toolkit-ask */
     gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), st.cu.zluda ? "_Install anyway..." : "_Install...", 1), !pl.manual);
     gtk_dialog_add_button(GTK_DIALOG(d), "_Not now", 2);
@@ -7051,7 +7049,7 @@ static void build_options(GtkWidget *menu)
         { "S_ortable tables in the main window (click a column heading)", OPT_SORT },
         { "Read DIMM voltages _from their PMIC chips (SMBus; from the next Run as root)", OPT_PMIC },
         { "Read the embedded controller (e_xpert, read-only; from the next Run as root)", OPT_EC },
-        { "Show expert GPU pages in SRS Burner (read only: they _just look; asks first)", OPT_EXPERT }, { NULL, 0 } };
+        { "Show expert GPU pages in SRS Burner (read only: they _just show values; asks first)", OPT_EXPERT }, { NULL, 0 } };
     int i, have = tray_available();
     if (g_home_open) tabs_options(menu);   /* main window: tab bar, lineups, every item as a tab, hidden items */
     {

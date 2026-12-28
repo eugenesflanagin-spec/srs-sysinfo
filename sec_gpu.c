@@ -2166,7 +2166,7 @@ static void s_opencl(srs_out *o)
     if (!t) { so_kv(o, "clinfo", C_GRAY, "not installed"); return; }
     if (mode == CL_NAMES) {   /* "Platform #0: NAME" / " +-- Device #0: NAME" / " `-- Device #1: NAME" */
         int np = 0;
-        if (*t) so_kv(o, "clinfo", C_ORANGE, "names only (clinfo -l): a graphics card in this PC is RDNA4, or the PC's cards cannot be told (SRS then stays on the safe side)");
+        if (*t) so_kv(o, "clinfo", C_ORANGE, "names only (clinfo -l): a graphics card in this PC is RDNA4, or SRS cannot tell which cards the PC has (it then stays on the safe side)");
         for (p = t; (p = next_line(p, l, sizeof l));) if (!strncmp(l, "Platform #", 10)) np++;
         if (!*t) so_kv(o, "clinfo", C_ORANGE, "no output (no OpenCL platform?)");
         else so_kvf(o, "Platforms", C_TEAL, "%d", np);

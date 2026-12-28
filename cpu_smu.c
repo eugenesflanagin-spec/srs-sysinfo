@@ -381,7 +381,7 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
         return CS_NOT_SENT;
     }
     if (cls->which != row->which) {
-        snprintf(why, n, "SMU message 0x%02X: the caller's table says it does something else than the central list says: not sent", opcode);
+        snprintf(why, n, "SMU message 0x%02X: the caller's table says it does something different from what the central list says: not sent", opcode);
         return CS_NOT_SENT;
     }
     /* (fix round 3) the argument: the CENTRAL rule first (allowed bits, value range - never the caller's row), then the

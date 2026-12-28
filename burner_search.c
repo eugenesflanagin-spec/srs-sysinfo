@@ -1109,9 +1109,7 @@ static const struct { const char *head, *text; } warn_oc[] = {
 /* "Find best efficiency": it only lowers the power limit, but it is still a long full-load test */
 static const struct { const char *head, *text; } warn_eff[] = {
     { "This search only LOWERS the power limit.",
-      "It tests a few power limits at or below both the limit the card has now and its factory limit, and never a higher "
-      "one - except, on a card whose limit now is above factory, when you chose to start there and typed the number: "
-      "then from that start down, never above the limit the card has now. SRS never suggests more power than factory. A "
+      "It tests a few power limits at or below both the limit the card has now and its factory limit, and never a higher one. There is one exception: if the card's limit is now above factory, and you chose to start there and typed the number, the search goes down from that start. It never goes above the limit the card has now. SRS never suggests more power than factory. A "
       "lower power limit makes the card slower, not less stable." },
     { "Full load for a long time.",
       "Every row loads the card fully with GPU Burnin: high power draw, heat and fan noise for the whole search. A weak "

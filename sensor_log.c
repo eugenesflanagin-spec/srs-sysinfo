@@ -331,7 +331,7 @@ int slog_close(slog *L, const char *why, FILE *sum_to, char *sumpath, size_t sn)
             fprintf(f, "             %d more sensor%s matched but %s not logged: at most %d columns (narrow the list with --sensors).\n",
                     L->drop_cols, L->drop_cols == 1 ? "" : "s", L->drop_cols == 1 ? "was" : "were", SLOG_MAXCOL);
         if (L->drop_vals)
-            fprintf(f, "             SRS reads at most %d readings at a row; %d more were not read (they could not be columns).\n",
+            fprintf(f, "             SRS takes at most %d readings per row; %d more were not read, so they could not be offered as columns.\n",
                     SLOG_MAXVAL, L->drop_vals);
         if (L->sync_fail && !L->to_stdout)
             fprintf(f, "Disk sync:   not possible on this file (%s): the rows were handed to the system but not forced to the "

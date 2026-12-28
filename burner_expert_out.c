@@ -203,7 +203,7 @@ void be_clk_render(srs_out *o, const be_clk *k)
                                          "lowest and highest core clock in MHz. A kernel patch by fpsflow (debugfs.patch) adds two "
                                          "such controls, as files only root can use in the kernel's debug folder: "
                                          "amdgpu_soft_min_sclk and amdgpu_soft_min_max_sclk.");
-    para(o, C_DEF, 0, NULL, "SRS does not ship kernel patches. This page only looks whether those two files are there and says so; it "
+    para(o, C_DEF, 0, NULL, "SRS does not ship kernel patches. This page only checks whether those two files are there and says so; it "
                             "never reads them or writes them. Writing them is a decision for a later version.");
     para(o, C_ORANGE, 0, "Good to know:", "as fpsflow's patch reads, the same patch also raises the driver's own highest clock level "
                                           "to 160 % of the card's game clock for everything - not just for the two new files.");

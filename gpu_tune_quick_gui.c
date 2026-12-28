@@ -339,7 +339,7 @@ static int row_plan(qgui *Q, qrow *r, int test, int *start, int *to, char *why, 
     int v = spinv(r->spin), floor, cap, origin, step;
     char a[32], b[32];
     *fx = FX_NONE;
-    if (!g) { snprintf(why, n, "No graphics card SRS can tune is found."); return -1; }
+    if (!g) { snprintf(why, n, "No graphics card that SRS can tune was found."); return -1; }
     if (!r->ok) { snprintf(why, n, "SRS cannot change this setting on this card."); return -1; }
     switch (r->i) {
     case Q_VO:
@@ -431,7 +431,7 @@ static int run_blocked(qgui *Q, char *why, size_t n, int *fx)
     const gtune_gpu *g = gpu(Q);
     char w[600];
     *fx = FX_NONE;
-    if (!g) { snprintf(why, n, "No graphics card SRS can tune is found."); return -1; }
+    if (!g) { snprintf(why, n, "No graphics card that SRS can tune was found."); return -1; }
     if (gtune_is_nvidia(g)) { snprintf(why, n, "Quick tune is for AMD cards in this version: use Try a setting."); return -1; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { snprintf(why, n, "Accept the GPU tuning agreement first."); *fx = FX_UNLOCK; return -1; }
     if (Q->following || gtr_running(NULL, NULL, 0)) { snprintf(why, n, "A search or test is running (one at a time): its progress is shown below; Stop ends it."); return -1; }
@@ -805,7 +805,7 @@ static void on_preview(GtkButton *b, gpointer d)
     size_t l = 0;
     GtkWidget *dl, *box, *tv, *sw;
     (void)b;
-    if (!gpu(Q)) { say(Q, "No graphics card SRS can tune is found."); return; }
+    if (!gpu(Q)) { say(Q, "No graphics card that SRS can tune was found."); return; }
     if (!plan_values(Q, v)) { say(Q, "Preview: no row is ticked. Tick \"change\" on the rows you want, then Preview shows what would be written."); return; }
     want_of(v, &w);
     if ((f = open_memstream(&t, &l))) { gtune_plan(f, 0, Q->pci, &w, 0); fclose(f); }   /* the service's own checks; nothing is sent */
@@ -825,7 +825,7 @@ static void on_preview(GtkButton *b, gpointer d)
     gtk_widget_set_size_request(sw, 700, 340);
     gtk_container_add(GTK_CONTAINER(sw), tv);
     gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 4);
-    say(Q, "Preview: shown what would be written. Nothing was sent.");
+    say(Q, "Preview: SRS showed what would be written. Nothing was sent.");
     dlg_run(Q, &dl);
     gtd_end(&dl);
 }
@@ -1235,7 +1235,7 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     static const char *const units[Q_N] = { "mV", "MHz", "MHz", "W" };
     int cv[Q_N];
     (void)b;
-    if (!g) { say(Q, "Apply through LACT: no graphics card SRS can tune is found."); return; }
+    if (!g) { say(Q, "Apply through LACT: no graphics card that SRS can tune was found."); return; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { say(Q, "Apply through LACT: accept the GPU tuning agreement first (Unlock GPU tuning...)."); return; }
     if (!Q->st->lact.running) { say(Q, "Apply through LACT: LACT is not running. Use Apply... (SRS's own path) instead."); return; }
     if (Q->following || gtr_running(NULL, NULL, 0)) { say(Q, "Apply through LACT: a search or test is running. Wait for it, or Stop it."); return; }
@@ -2155,7 +2155,7 @@ GtkWidget *gtune_quick_new(GtkWidget *tool, GtkWidget *const search[4], GtkWidge
         Q->b_use = qbtn("Use in plan", "Put this value into its row of the plan (ticked). Nothing is sent.", G_CALLBACK(on_use), Q);
         Q->b_applynow = qbtn("Apply now...", "Apply this value through Try a setting's Apply dialog (every warning).", G_CALLBACK(on_applynow), Q);
         Q->b_lactsave = qbtn("Save into LACT...", "Put this value into the plan (its row ticked) and apply the plan's ticked rows through LACT, as Apply "
-                             "through LACT... does (LACT keeps them). Nothing goes when the value does not fit its row now.", G_CALLBACK(on_lactsave), Q);
+                             "through LACT... does (LACT keeps them). Nothing is sent if the value does not fit its row now.", G_CALLBACK(on_lactsave), Q);
         Q->b_saveprof = qbtn("Save as profile...", "Save this result as a profile (checked when its final check passed).", G_CALLBACK(on_saveprof), Q);
         gtk_box_pack_start(GTK_BOX(rb), Q->b_use, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(rb), Q->b_applynow, FALSE, FALSE, 0);

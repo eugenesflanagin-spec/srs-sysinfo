@@ -363,7 +363,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is
         saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,
         bank and kind in plain words (a wrapped log: its older lines from the systemd journal); a log this user cannot
-        read, lost lines or a wrapped log the journal cannot fill are said, never shown as no errors; --follow keeps
+        read, lost lines or a wrapped log the journal cannot fill are reported as such, never shown as no errors; --follow keeps
         reading and prints each new report.
         Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
         refused by the load gate, or not read completely; 130 a check was interrupted
@@ -2097,7 +2097,7 @@ the saved result (`~/.cache/srs/bench-<name>.txt`):
 
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
-command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **While a Memory Test runs** (4.0), `burn`, every benchmark and the GPU commands (`bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`) do not start: they exit 2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.` (see `memtest`, "One load at a time"). `gpu --list`, `gpu-burn --list` and `<command> --help` still work when that is the **only** argument. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
+command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **While a Memory Test runs** (4.0), `burn`, every benchmark and the GPU commands (`bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`) do not start: they exit 2 with `<command>: not started - a Memory Test run is in progress in this or another SRS window; wait for it or press Stop on its page.` (see `memtest`, "One load at a time"). `gpu --list`, `gpu-burn --list` and `<command> --help` still work when that is the **only** argument. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
 `crypto`, `prime` and the ones below - on the terminal (stderr): what it runs, about how long, how
 many CPU threads it keeps busy and (SRS Pi) how much memory it needs, then `Start now? [y/N]`.
 Only `y` starts it. `--yes` (or `-y`) starts it without the question, for scripts. Without a
@@ -2215,14 +2215,14 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 | `--threads both` | All the core's threads at once | |
 | `--threads cycle` | The first thread, then the second, then both - three steps, each with the full time per core (three times as long); the core fails if any step fails | |
 | `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers); a core this CPU does not have is refused (exit 2). A list is read whole, however long | every core |
-| `--resume` | Continue a run that a crash or a closed SRS cut short (it takes no other run options: the run goes on as it was set up). After a restart of the PC the core that was running is marked FAIL ("crash"); after SRS ended without Stop it is tested again (a second time on the same core: FAIL) | |
+| `--resume` | Continue a run that a crash or a closed SRS cut short (it takes no other run options: the run goes on as it was set up). After a restart of the PC the core that was running is marked FAIL ("crash"); after SRS ended without Stop being pressed it is tested again (a second time on the same core: FAIL) | |
 | `--skip-late-wait` | Do not wait at the end for errors the kernel reports late | wait |
 | `--no-redact` | (4.3) Keep identifiers in the report it prints and in the summary it saves. Without it they are hidden, as in a saved report: a network device named after its MAC address in a core's interrupt note (`enx…`, `wlx…`, `wwx…`) keeps only the maker's half (`enx02005e123456` becomes `enx02005eXXXXXX`). Before 4.3 they were shown unless `--redact` was given | hidden |
 | `--yes` (`-y`) | Start even when another SRS benchmark runs (it warns) | |
 
 It **starts at once** when no other SRS load runs, and prints the "Use at your own risk" notice. When another SRS
 benchmark holds `bench.lock` it asks first (`--yes` warns and starts). It does **not** start (exit 2) while a Core
-Cycler run is going in another SRS window or command ("one run per PC"), while an SRS Burner search runs, or with
+Cycler run is in progress in another SRS window or command ("one run per PC"), while an SRS Burner search runs, or with
 `--resume` when there is no interrupted run. When the last run was cut short and you run `cycle` without
 `--resume`, it prints one `Note:` line and then starts a **new** run, which replaces the record (the crash verdict is
 lost) and loads the CPU again: use `--resume` to continue, or `sysreport-search '-save=[core-cycler]'` to only look.
@@ -2427,7 +2427,7 @@ record apart:
 | Kind | What it is | `memtest` | `memtest --resume` | `--discard-record` |
 |---|---|---|---|---|
 | none, finished or stopped | there is nothing to continue; the last result is the report | starts a new run | "nothing to resume", exit 2 | removes the record (finished) |
-| **cut short** | the PC restarted (a crash), SRS ended without Stop, or SRS cannot tell which | **not replaced**: reports it, prints the hint `sysreport-search memtest --resume` and exits 2 | continues the run (below) | needs `--yes`: the record is the evidence that a test was cut short |
+| **cut short** | the PC restarted (a crash), SRS ended without Stop being pressed, or SRS cannot tell which | **not replaced**: reports it, prints the hint `sysreport-search memtest --resume` and exits 2 | continues the run (below) | needs `--yes`: the record is the evidence that a test was cut short |
 | **DAMAGED** | cut off, or its rows do not match its profile: shown as "no result" | refused, exit 2, says why | refused, exit 2 | removes it |
 | **FOREIGN** | written by **another PC or user** (a shared or synced state folder, a file left by `sudo`) | refused, exit 2, names the file | refused, exit 2 | **never touched**, exit 2: it is not SRS's to remove |
 | **LIVE** | a Memory Test is going in another SRS window or terminal | refused, exit 2 ("one run per PC") | refused, exit 2 | not removed, exit 2: stop that run first |
@@ -2436,7 +2436,7 @@ record apart:
 user, and it holds the run lock while it removes, so a run that starts at that moment never loses its fresh record.
 `--resume` refuses, with the reason, when the installed RAM, the DIMM count, the CPU, the profile saved with the run or
 SRS itself changed since the run began, when a Memory Test is already running or the load gate blocks the start, or when the position saved in the record is out of range. A Resume goes on with the next step after a crash (the step that was running is
-red for good: "PC restarted during this test") and runs a step again after SRS ended without Stop (a second time it
+red for good: "PC restarted during this test") and runs a step again after SRS ended without Stop being pressed (a second time it
 fails: "SRS itself stopped twice during this test"). What a Resume cannot watch makes the result orange, with the reason:
 "machine checks not watched across the restart", "EDAC not watched across the restart", "the installed memory or CPU
 could not be compared at Resume" (MemTotal or the CPU name unreadable; the DIMM count is still compared). A last-level
@@ -2457,7 +2457,7 @@ going: a Memory Test, a Core Cycler run, a CO search, a CPU check, Stress & Burn
 (exit 2, `memtest: not started - <the load, and where to stop it>`). It **asks** when another SRS **benchmark** holds
 `bench.lock` ("Start anyway?"; no terminal: exit 2; `--yes` warns and starts). A live CPU settings session does not stop
 it. The other way round, while a Memory Test runs (here or in a window), `burn`, every benchmark and the GPU commands exit
-2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on
+2 with `<command>: not started - a Memory Test run is in progress in this or another SRS window; wait for it or press Stop on
 its page.`; only `gpu --list`, `gpu-burn --list` and `<command> --help`, when that is the command's **only** argument,
 still work. Programs outside SRS (games, virtual machines, other memory testers) only produce a warning.
 

@@ -324,7 +324,7 @@ static void sensitivity(irm *m)
     gtk_widget_set_sensitive(m->b_bdel, !m->broken && b);
     gtk_widget_set_sensitive(m->b_imp, !m->broken);
     gtk_widget_set_sensitive(m->b_exp, !m->broken);
-    gtk_widget_set_tooltip_text(m->b_send, m->state == IR_READY || dry ? "Send the selected code through the IR blaster (double-click a code does the same). "
+    gtk_widget_set_tooltip_text(m->b_send, m->state == IR_READY || dry ? "Send the selected code through the IR blaster (double-clicking a code does the same). "
                                                                          "Point the dongle at the device first."
                                                                        : "Plug in the IR blaster to send (or turn on Dry Run to see the USB packets only)");
 }
@@ -399,7 +399,7 @@ static void on_send(GtkButton *bt, gpointer data)
         char msg[300], *out = ir_dry_run(b.code, !strcmp(b.type, "nec"), b.freq, -1, msg, sizeof msg);
         if (out) {
             say(m, "Dry run: %s / %s (%s, %lu Hz) x%d - %s%s\n%s", ir_remote_name(d, r), b.name, b.type, b.freq, rep, msg,
-                ir_last_protocol() < 0 ? " (the dongle has not said which protocol it uses yet: plain shown; Test asks it)" : "", g_strchomp(out));
+                ir_last_protocol() < 0 ? " (the dongle has not yet said which protocol it uses, so the plain one is shown; press Test to ask it)" : "", g_strchomp(out));
             free(out);
         } else say(m, "Dry run: %s", msg);
         ir_doc_free(d);

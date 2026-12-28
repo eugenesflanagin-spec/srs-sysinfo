@@ -31,7 +31,8 @@ Benchmarks and their scores are unchanged, so earlier results stay comparable.
   part can no longer stay readable.
 - **The tray menu says Hide to Tray as soon as a page chosen there has brought SRS up**; it still said Show SRS, and hiding
   took two clicks.
-- **Memory Test: the messages about swap are in plainer English.** They say at once whether the result is affected.
+- **About 140 messages, tooltips and help texts are in plainer English**, most of them in Memory Test, Core Cycler, CO Search
+  and SRS Burner. For example, the Memory Test's line about swap says at once whether the result is affected.
 - **The guide and the command-line reference match the program again** in about twenty places: the lists of tabs and menu
   entries, the default of **Minimize hides to tray** (it is on), and the `burn` options in the manual page.
 

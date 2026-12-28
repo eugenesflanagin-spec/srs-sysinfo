@@ -733,7 +733,7 @@ static void on_event(sgui *S, const bs_event *e)
         }
         break; }
     case BSE_WAIT:
-        snprintf(t, sizeof t, "Waiting until both reset watches were quiet for %d s (nothing is written meanwhile)...", e->seconds);
+        snprintf(t, sizeof t, "Waiting until both reset watches have been quiet for %d s (nothing is written meanwhile)...", e->seconds);
         gtk_label_set_text(GTK_LABEL(S->status), t);
         break;
     case BSE_BACK:
@@ -962,9 +962,9 @@ static gboolean follow_tick(gpointer d)
     else if (!gtr_running(&pid, NULL, 0)) {
         if (++S->gone_polls > 4) {
             gtk_label_set_text(GTK_LABEL(S->status), S->A->dir < 0 ?
-                               "The search ended without its last line (it was killed?). SRS's GPU service puts the start "
+                               "The search ended without writing its last line (was it killed?). SRS's GPU service puts the start "
                                "values back by itself after its quiet wait; the next search stops above the step that was running." :
-                               "The search ended without its last line (it was killed?). SRS's GPU service puts the start "
+                               "The search ended without writing its last line (was it killed?). SRS's GPU service puts the start "
                                "values back by itself after its quiet wait; the next search stops below the step that was running.");
             S->paused = 0;
             gtk_widget_set_visible(S->b_pause, FALSE);

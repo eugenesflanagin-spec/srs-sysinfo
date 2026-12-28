@@ -758,7 +758,7 @@ static void sens(void)
     char tip[400];
     const char *other = idle && avail ? memtest_gui_blocked(tip, sizeof tip) : NULL;
     gtk_widget_set_sensitive(G.b_start, idle && avail && !other);
-    gtk_widget_set_tooltip_text(G.b_start, other ? tip : "Start the memory test with this profile (asks first when something needs a word from you)");
+    gtk_widget_set_tooltip_text(G.b_start, other ? tip : "Start the memory test with this profile (asks first when something needs your OK)");
     gtk_widget_set_tooltip_text(G.b_resume, other ? tip : "Go on with that run: the steps it finished keep their results (asks first)");
     gtk_widget_set_tooltip_text(G.b_over, other ? tip : "Forget that run and start a new one with the profile above (asks first)");
     gtk_widget_set_sensitive(G.b_stop, running && !stopping);
@@ -780,7 +780,7 @@ static const char *memtest_gui_blocked(char *tip, size_t n)
     else if (lg_blocked(LG_MEMTEST, gw, sizeof gw)) {
         gw[0] = (char)toupper((unsigned char)gw[0]);
         snprintf(tip, n, "%s", gw);
-    } else if (rr_lock_busy("memtest.lock")) snprintf(tip, n, "A memory test is going in another SRS window or terminal - stop it there first (one run per PC)");
+    } else if (rr_lock_busy("memtest.lock")) snprintf(tip, n, "A memory test is running in another SRS window or terminal - stop it there first (one run per PC)");
     else return NULL;
     return tip;
 }
@@ -940,10 +940,9 @@ static void do_start(int mode, int ask)
             if (nw < 0) { snprintf(G.note, sizeof G.note, "Not started - %s", why); status_update(); return; }
             G.nw = nw; G.pre_why[0] = 0;
             warn_show();
-            snprintf(body, sizeof body, "It goes on with the run that was cut short: the steps it finished keep their results; the step that was running when the PC "
-                     "restarted stays red (or runs again, after SRS ended without Stop). Memory is sized again.\n\n%s", risk_words);
+            snprintf(body, sizeof body, "This continues the run that was cut short. The steps that finished keep their results. If the PC restarted during a step, that step stays red; if only SRS closed during a step, that step runs again. SRS works out the amount of memory to test again.\n\n%s", risk_words);
             if (nw > 0) {
-                snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nThese need your OK; the test would still run:\n");
+                snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nThese need your OK. The test can still run:\n");
                 for (i = 0; i < nw; i++) snprintf(body + strlen(body), sizeof body - strlen(body), "\n- %s", G.warn_txt[i]);
             }
             snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nResume now?");
@@ -971,7 +970,7 @@ static void do_start(int mode, int ask)
             if (mode == 2) snprintf(body, sizeof body, "This forgets the interrupted memory test (its results and its record) and starts a new one with the profile shown.\n\n%s", risk_words);
             else snprintf(body, sizeof body, "%s", risk_words);
             if (nw > 0) {
-                snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nThese need your OK; the test would still run:\n");
+                snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nThese need your OK. The test can still run:\n");
                 for (i = 0; i < nw; i++) snprintf(body + strlen(body), sizeof body - strlen(body), "\n- %s", G.warn_txt[i]);
             }
             snprintf(body + strlen(body), sizeof body - strlen(body), mode == 2 ? "\n\nStart over?" : "\n\nStart now?");

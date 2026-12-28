@@ -146,16 +146,11 @@ int slog_gpu_check_notes(char *out, size_t n, const char *only)
         slog_fmt(ratio, sizeof ratio, "%.3g", g->chk.ratio);
         slog_fmt(secs, sizeof secs, "%.0f", g->chk.t);
         if (g->chk.st > 0 && !g->chk.fails)
-            l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agreed with the card's reported power "
-                         "(%s times it over the last %s s checked); values from its first agreement on.\n", g->dn, ratio, secs);
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agreed with the card's reported power (it read %s times that power over the last %s s checked). Values are written from the first time it agreed.\n", g->dn, ratio, secs);
         else if (g->chk.st > 0)
-            l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agrees with the card's reported power now "
-                         "(%s times it over the last %s s checked), but it left the band %d time%s during the log: the cells "
-                         "are empty while it did not agree.\n", g->dn, ratio, secs, g->chk.fails, g->chk.fails == 1 ? "" : "s");
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: checked - it agrees with the card's reported power now (it read %s times that power over the last %s s checked), but it was too far off %d time%s during the log. The cells are empty for the times when it did not agree.\n", g->dn, ratio, secs, g->chk.fails, g->chk.fails == 1 ? "" : "s");
         else if (g->chk.st < 0 && g->chk.passes)
-            l = snprintf(out + o, n - o, "  %s GPU energy counter power: it agreed with the card's reported power at first, then "
-                         "read %s times it over the last %s s checked: the cells are empty from then on (while it does not "
-                         "agree).\n", g->dn, ratio, secs);
+            l = snprintf(out + o, n - o, "  %s GPU energy counter power: it agreed with the card's reported power at first, then it read %s times that power over the last %s s checked. The cells are empty for as long as it does not agree.\n", g->dn, ratio, secs);
         else if (g->chk.st < 0)
             l = snprintf(out + o, n - o, "  %s GPU energy counter power: unverified - it read %s times the card's reported "
                          "power over the last %s s checked, so no value was written (the counter's unit is not documented for "

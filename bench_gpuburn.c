@@ -781,8 +781,7 @@ static void gburn_render(srs_out *o, void *ctx)
     so_note(o, "How it works: the first matrix multiplication is the reference; every later one is compared with it on the GPU. "
                "Any difference is a compute error. 0 errors = PASS. Errors usually mean too much overclock or undervolt, too high a "
                "temperature, a weak power supply or a faulty card or memory.");
-    so_note(o, "GFLOPS = billions of floating-point operations per second. Compare speeds only between alike SRS builds and the same "
-               "GPU driver version.");
+    so_note(o, "GFLOPS = billions of floating-point operations per second. Compare speeds only between matching SRS builds and the same GPU driver version.");
     bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }
@@ -1015,8 +1014,7 @@ again:
                 /* 3.0 RTM L54: a sensor that worked and then fails every read: the limit cannot work any more, so the run ends
                    (a failed read gave -1, below every limit, and the run went on unwatched) */
                 char m[240];
-                snprintf(m, sizeof m, "a temperature sensor stopped answering (the GPU was not reported too hot): its %s temperature could not "
-                         "be read %d times in a row; ended, since the temperature limit cannot work without it", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
+                snprintf(m, sizeof m, "a temperature sensor stopped answering: the GPU's %s temperature could not be read %d times in a row; the run was ended because the temperature limit cannot work without it (the GPU was not reported too hot)", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run_sensor(run, m);
             }

@@ -512,7 +512,7 @@ gui live SRS_TEST_CONFIRM_ANSWER=yes
 dmp "$TMP/gui-live.log" 1 >"$TMP/v1"
 has "$TMP/v1" "A memory test is running in another SRS window." "a run going elsewhere: the banner says so"
 has "$TMP/v1" "start=0" "  ... Start is greyed"
-has "$TMP/v1" "start-tip: A memory test is going in another SRS window or terminal" "  ... with the reason"
+has "$TMP/v1" "start-tip: A memory test is running in another SRS window or terminal" "  ... with the reason"
 has "$TMP/gui-live.log" "press start: greyed" "  ... and cannot be pressed"
 dmp "$TMP/gui-live.log" 2 >"$TMP/v3"
 has "$TMP/v3" "Not started - " "Start forced anyway: refused with the reason"
@@ -541,7 +541,7 @@ printf '%s\n' dump "press start" "force-start" dump quit >|"$TMP/script-ccl"
 gui ccl
 dmp "$TMP/gui-ccl.log" 1 >"$TMP/k1"
 has "$TMP/k1" "start=0" "a Core Cycler run in another window: Start is greyed"
-has "$TMP/k1" "start-tip: A Core Cycler run is going" "  ... naming the Core Cycler"
+has "$TMP/k1" "start-tip: A Core Cycler run is in progress" "  ... naming the Core Cycler"
 dmp "$TMP/gui-ccl.log" 2 >"$TMP/k3"
 has "$TMP/k3" "Core Cycler" "Start forced anyway: refused, naming the Core Cycler"
 kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=

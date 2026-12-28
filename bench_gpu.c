@@ -464,7 +464,7 @@ static void gpu_render(srs_out *o, void *c)
     if (x->r[GT_FP16S].state == R_OK)
         so_note(o, GPU_FP16S_NOTE);
     if (x->shared_mem) so_note(o, "This device uses system memory: the memory and transfer rows measure system RAM, not separate video memory.");
-    so_note(o, "Compare results only between alike SRS builds and the same GPU driver version: a driver update alone can change them.");
+    so_note(o, "Compare results only between matching SRS builds and the same GPU driver version: a driver update alone can change them.");
     bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);
 }

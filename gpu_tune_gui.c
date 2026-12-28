@@ -738,11 +738,11 @@ static gboolean job_done(gpointer p)
         fmt(p[1], sizeof p[1], v[GTV_SCLK], "MHz", 1);
         fmt(p[2], sizeof p[2], v[GTV_MCLK], "MHz", 0);
         fmt(p[3], sizeof p[3], v[GTV_POWER], "W", 0);
-        tool_outcome("%s: the card reads now voltage offset %s, core clock offset %s, memory clock %s, power limit %s",
+        tool_outcome("%s: the card now reads: voltage offset %s, core clock offset %s, memory clock %s, power limit %s",
                      j->w.reset ? "back at factory settings" : j->r.changed ? "the change was made" : "nothing needed changing", p[0], p[1], p[2], p[3]);
         {
             int uv = j->r.changed && v[GTV_VO] != GTN_NONE && v[GTV_VO] < 0;   /* (4.2.1) */
-            char *t = g_strdup_printf("The card reads now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.\n\n%s%s"
+            char *t = g_strdup_printf("The card now reads: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.\n\n%s%s"
                                       "To undo: \"Go back to how it was\" or \"Go back to factory settings\".", p[0], p[1], p[2], p[3],
                                       uv ? bw_undervolt_readback() : "", uv ? "\n\n" : "");
             info(G, "Done", j->w.reset ? "Back at factory settings" : j->r.changed ? "The change was made" : "Nothing needed changing", t,
@@ -960,7 +960,7 @@ static void on_fan_curve(GtkButton *b, gpointer d)
     heading(box, "The curve (hotspot temperature : fan speed)", 0, 0);
     bf_points_words(G->fan.curve.p, G->fan.curve.n, w, sizeof w);
     {
-        char *t = g_strdup_printf("The card's file shows now: %s. The driver allows %d to %d C and %d to %d %%. SRS's rules: every point at least %d %%, "
+        char *t = g_strdup_printf("The card's file now shows: %s. The driver allows %d to %d C and %d to %d %%. SRS's rules: every point at least %d %%, "
                                   "on or above a line from %d %% at %d C to 100 %% at %d C, never slower when hotter, the first point at %d C or lower, the last "
                                   "point 100 %% at %d C or lower.",
                                   w, G->fan.curve.t_lo, G->fan.curve.t_hi, G->fan.curve.s_lo, G->fan.curve.s_hi, BF_MIN_PCT, BF_MIN_PCT, BF_FLOOR_FROM_C,
@@ -1510,10 +1510,7 @@ static void refresh(bgui *G)
     }
     if (can && g && !strcmp(g->svc_session, "yours") && !G->S.open) {   /* this user's session, but not this window's: another SRS window */
         can = 0;
-        gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: another SRS window of yours (or a search) holds a tuning session on "
-                                              "this card - or one that closed unexpectedly a moment ago, whose start values SRS's GPU service "
-                                              "puts back after the quiet wait (about 35 s; longer while it cannot write them: LACT runs, the "
-                                              "card sleeps, a GPU reset - at most 1 hour). Change the card there, or close that window first.");
+        gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: another SRS window of yours (or a search) holds a tuning session on this card. Change the card there, or close that window first. If that window closed unexpectedly a moment ago, please wait: SRS's GPU service puts its start values back after the quiet wait (about 35 s; longer while it cannot write them because LACT runs, the card sleeps or the GPU was reset - at most 1 hour).");
     }
     if (can && gtr_running(NULL, NULL, 0)) {   /* 3.0 phase 6: a search holds the card */
         can = 0;
@@ -1583,8 +1580,7 @@ static void refresh(bgui *G)
         gtk_widget_set_visible(G->amd_only, !nv);   /* (an amdgpu statement: not shown for an NVIDIA card) */
         if (nv) {
             char x[400];
-            if (g->nv_lock[0] != GTN_NONE) snprintf(x, sizeof x, "Core clock lock: %d .. %d MHz (set by SRS in this start of the PC; NVML cannot read a "
-                                                   "lock back).", g->nv_lock[0], g->nv_lock[1]);
+            if (g->nv_lock[0] != GTN_NONE) snprintf(x, sizeof x, "Core clock lock: %d .. %d MHz (set by SRS since the PC started; NVML cannot read a lock back).", g->nv_lock[0], g->nv_lock[1]);
             else snprintf(x, sizeof x, "Core clock lock: none set by SRS%s.", g->nv_clk[0] != GTN_NONE ? "" : " (the card's supported clocks are not known)");
             gtk_label_set_text(GTK_LABEL(G->nv_lock_lbl), x);
             gtk_widget_set_sensitive(G->b_nv_lock, can && g->nv_clk[0] != GTN_NONE);
@@ -1862,7 +1858,7 @@ static void on_start(GtkButton *b, gpointer d)
     if (gtune_is_nvidia(g)) {   /* (3.0) the values that differ, and SRS's own clock lock (put back, or removed) */
         gtune_nv_start_want(g, &w, skipped, sizeof skipped);
         if (!w.has_sclk && !w.has_nvmem && !w.has_power && !w.has_lock && !w.unlock) {
-            info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is at how it was", skipped[0] ? skipped :
+            info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is as it was before", skipped[0] ? skipped :
                  "The card already has the values it had before SRS's first change since the PC started.", NULL, skipped[0] != 0);
             return;
         }
@@ -1884,7 +1880,7 @@ static void on_start(GtkButton *b, gpointer d)
     if (v[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
     bw_drop_equal_power(g, &w);
     if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) {
-        info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is at how it was", skipped[0] ? skipped :
+        info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is as it was before", skipped[0] ? skipped :
              "The card already has the power limit it had before SRS's first change since the PC started, and no other value was noted.",
              NULL, skipped[0] != 0);
         return;
@@ -2010,7 +2006,7 @@ static void on_nv_curve(GtkButton *b, gpointer d)
     dl = dlg_new(G, "Voltage / clock curve", NULL, NULL);
     box = dlg_box(dl);
     heading(box, "The card's voltage / clock curve (read only)", 0, 1);
-    snprintf(t, sizeof t, "%d points: at each voltage, the clock the card runs. SRS only shows this curve; it cannot change it in this version. "
+    snprintf(t, sizeof t, "%d points: each one shows the clock the card runs at for that voltage. SRS only shows this curve; it cannot change it in this version. "
              "Read through the NVIDIA driver's undocumented NVAPI calls.%s NVIDIA support is untested on real cards: please report what you see.",
              c->n, shaped == 1 ? " Another program shaped this curve (its points carry offsets of their own): SRS writes no clock offset while it is so." : "");
     add_text(box, t, 0);
@@ -2592,7 +2588,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G->pending = lbl("", 0, 0);
     G->b_show = btn("_Show what would change", "!burner-show", "What SRS's GPU service would write for the staged values, in its order and by "
-                    "its checks. Nothing is written and nothing is sent but two read questions.", G_CALLBACK(on_show), G);
+                    "its checks. Nothing is written. SRS only sends the service two read-only questions.", G_CALLBACK(on_show), G);
     G->b_cancel = btn("Cancel changes", "!burner-cancel", "Put every row back to the card's present value. Nothing is sent.", G_CALLBACK(on_cancel_changes), G);
     G->b_apply = btn("Apply...", "!burner-apply", "Show the warning for every staged change; the change is sent to SRS's GPU service only after "
                      "you confirm it (Cancel is the default).", G_CALLBACK(on_apply), G);
@@ -2622,7 +2618,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G->b_nv_lock = btn("Lock the core clock...", "!burner-nv-lock", "Keep the core clock between two values (inside the clocks the card supports), "
                        "with a warning; Cancel is the default.", G_CALLBACK(on_nv_lock), G);
-    G->b_nv_unlock = btn("Remove the lock...", "!burner-nv-unlock", "The card's own clock control back (NVIDIA's reset of the locked clocks).",
+    G->b_nv_unlock = btn("Remove the lock...", "!burner-nv-unlock", "Gives the card its own clock control back (NVIDIA's reset of the locked clocks).",
                          G_CALLBACK(on_nv_unlock), G);
     G->b_nv_curve = btn("Voltage / clock curve...", "!burner-nv-curve", "Show the card's voltage / clock curve, as SRS's GPU service reads it. "
                         "Read only: SRS does not change it.", G_CALLBACK(on_nv_curve), G);
@@ -2652,7 +2648,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
                          G_CALLBACK(on_fan_curve), G);
     G->b_fan_zero = btn("Fans may stop when cool...", "!burner-fan-zero", "Zero RPM on or off, and its stop temperature (50 C or lower).",
                         G_CALLBACK(on_fan_zero), G);
-    G->b_fan_auto = btn("Fans back to automatic...", "!burner-fan-auto", "The card's own fan curve and zero-RPM setting back.", G_CALLBACK(on_fan_auto), G);
+    G->b_fan_auto = btn("Fans back to automatic...", "!burner-fan-auto", "Puts the card's own fan curve and zero-RPM setting back.", G_CALLBACK(on_fan_auto), G);
     gtk_box_pack_start(GTK_BOX(h), G->b_fan_curve, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(h), G->b_fan_zero, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(h), G->b_fan_auto, FALSE, FALSE, 0);

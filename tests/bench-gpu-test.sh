@@ -338,7 +338,7 @@ if grep -q "FP16 multiply-add (packed pairs)" <<<"$out" && grep -q "FP16 multipl
     grep "FP16 multiply-add (one value at a time)" <<<"$out" | grep -q GFLOPS && { grep -q "without pairs (one FP16 value per instruction)" <<<"$out" && ok "one-value-at-a-time note shown" || bad "no fp16s note"; }
 else bad "FP16 rows: $(grep "FP16" <<<"$out")"; fi
 grep -q "GB/s" <<<"$(grep "FP16 multiply-add" <<<"$out")" && bad "an FP16 row in GB/s"
-grep -q "alike SRS builds" <<<"$out" && grep -q "Build" <<<"$out" && ok "result names the build and says to compare alike builds only" || bad "no build line / comparability note"
+grep -q "matching SRS builds" <<<"$out" && grep -q "Build" <<<"$out" && ok "result names the build and says to compare alike builds only" || bad "no build line / comparability note"
 grep -q "GPU timestamps\|host clock" <<<"$out" && ok "result says how it was timed" || bad "no timing line"
 grep -qiE "$(printf 'clea%s-room|ai%sa' n d)" <<<"$out" && bad "forbidden wording in the result"
 [ -s "$HOME/.cache/srs/bench-gpu.txt" ] && ok "result file written" || bad "no bench-gpu.txt"

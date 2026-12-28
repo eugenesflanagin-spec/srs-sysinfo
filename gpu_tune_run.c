@@ -1276,7 +1276,7 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     if (!x->o->events) { char b1[16]; printf("%s %d of %d: %s %s, %d s of GPU Burnin ...\n", final ? "Final check, load" : "Step", index, total, sval(b1, sizeof b1, v), x->a->unit, seconds); fflush(stdout); }
     if (!reap_stuck(x, 10)) {   /* never a second GPU Burnin beside one that does not end */
         char d2[300];
-        snprintf(d2, sizeof d2, "the step test of an earlier step (process %d) does not end (stuck in the graphics driver): no second GPU Burnin beside it", x->stuck_pid);
+        snprintf(d2, sizeof d2, "the step test of an earlier step (process %d) does not end (it is stuck in the graphics driver), so SRS does not start a second GPU Burnin beside it", x->stuck_pid);
         step_not_started(x, v, index, total, final, s, d2);
         return;
     }
@@ -2742,7 +2742,7 @@ int gtr_search(const gtr_opts *o)
     /* ---- after a failure: quiet, then back to the last good value (not after Stop: the session's return below puts the
        start values back, and SRS's GPU service writes nothing during its own quiet wait after a reset) */
     if (!strcmp(ending, "failure") && !g_stop && !x->svc_gone &&
-        !quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", x->quiet_max_s) && !g_stop && !x->svc_gone) {
+        !quiet_wait(x, "after a failure nothing is written until the reset watches have been quiet", x->quiet_max_s) && !g_stop && !x->svc_gone) {
         /* 3.0 Codex review run 3 F2: still not quiet after the longest wait - SRS writes nothing more (no step back, no final
            check); the session's return puts the start values back (SRS's GPU service waits for its own quiet first) */
         x->not_quiet = 1;
@@ -2877,7 +2877,7 @@ int gtr_search(const gtr_opts *o)
                 snprintf(final_result, sizeof final_result, "FAILED after %d s: %s", done, bs_failure_words(lf->failure));
                 have_sug = 0;   /* the suggestion itself failed: it is withdrawn */
                 snprintf(why, sizeof why, "the final check of %s failed (%s), so the search suggests nothing", vu(x, sug), bs_failure_words(lf->failure));
-                quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", x->quiet_max_s);   /* (nothing is written after it) */
+                quiet_wait(x, "after a failure nothing is written until the reset watches have been quiet", x->quiet_max_s);   /* (nothing is written after it) */
             } else if (lf && (!strcmp(lf->failure, "unknown-card-reset") || !strcmp(lf->failure, "service-restarted"))) {
                 /* the owner's decision (design 7.r, 2026-11-25): a reset SRS cannot rule out as this card's, or a restart of
                    the service that may have hidden one, during the final check WITHDRAWS the suggestion */
@@ -2890,7 +2890,7 @@ int gtr_search(const gtr_opts *o)
                 say(x, "The final check of %s ended without a verdict (%s). The suggestion is withdrawn: %s.", vu(x, sug),
                     bs_failure_words(lf->failure), reset ? "SRS cannot rule out that the reset was this card's" :
                     "SRS's GPU service restarted, so a reset of this card could have been missed");
-                if (reset) quiet_wait(x, "after a GPU reset nothing is written until the reset watches were quiet", x->quiet_max_s);
+                if (reset) quiet_wait(x, "after a GPU reset nothing is written until the reset watches have been quiet", x->quiet_max_s);
             } else {
                 /* (3.1.0 review of 0031b1d: ended between two loads - Stop in the pause - the last load PASSED, so its
                    word was "passed"; the reason is why the loop ended) */
@@ -2975,10 +2975,10 @@ int gtr_search(const gtr_opts *o)
             say(x, "SRS's GPU service had already ended the search's tuning session itself (%s); burner status shows whether the start "
                    "values were put back", x->S.msg);
         else if (er && !strcmp(x->S.code, "timeout"))
-            say(x, "SRS's GPU service gave no answer in time to the return of the start values (%s). If it got the request, it is putting "
+            say(x, "SRS's GPU service did not answer in time when asked to put the start values back (%s). If it got the request, it is putting "
                    "them back now; if not, it puts them back by itself once this search has ended (about 20 s, then its quiet wait). "
                    "Check the card (burner status)", x->S.msg);
-        else if (er) say(x, "SRS's GPU service did not take the return of the start values (%s: %s). If it still holds the search's session, it "
+        else if (er) say(x, "SRS's GPU service did not accept the request to put the start values back (%s: %s). If it still holds the search's session, it "
                             "puts them back by itself once this search has ended (about 20 s, then its quiet wait); if not, nothing will. "
                             "Check the card (burner status)", x->S.code[0] ? x->S.code : "no code", x->S.msg);
         else if (oc == 0) say(x, "SRS's GPU service could NOT put the start values back: %s. Check the card (burner status)", om);

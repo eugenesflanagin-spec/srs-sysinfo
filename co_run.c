@@ -1468,13 +1468,13 @@ static int resume_prepare(void)
             counted = ch.kind == COR_CH_CORE && ch.counted;
             noop = ch.kind == COR_CH_UNTIED;   /* (counted, never green; an abort of SRS is not a crash of the PC: not toward "not confirmed") */
             if (cor_charge_apply(&g.cs, &ch) < 0) { not_started_why("%s", ch.text); return -1; }
-            snprintf(text, sizeof text, "SRS stopped twice on the same step (core %d at CO %d), so it is charged: %s", r->if_core, r->if_value, ch.text);
+            snprintf(text, sizeof text, "SRS stopped twice on the same step (core %d at CO %d), so SRS treats it as a crash: %s", r->if_core, r->if_value, ch.text);
             g.ab_n = 0;
         } else if (tied) {
             g.ab_n = r->if_core == g.ab_core && r->if_value == g.ab_value ? g.ab_n + 1 : 1;
             g.ab_core = r->if_core;
             g.ab_value = r->if_value;
-            snprintf(text, sizeof text, "SRS stopped without Stop while core %d was at CO %d (%s): that step is tested again.", r->if_core,
+            snprintf(text, sizeof text, "SRS ended while core %d was at CO %d, without Stop being pressed (%s): that step is tested again.", r->if_core,
                      r->if_value, r->kind == COR_REC_UNSURE ? "SRS cannot tell whether the PC restarted" : "the PC did not restart");
         }
     }
@@ -1631,8 +1631,7 @@ static int session_begin(void)
         snprintf(g.st.ask_tools, sizeof g.st.ask_tools, "%s", g_sess->ask == CTUNE_ASK_SMU_TOOL ? g_sess->ask_tools : "");
         snprintf(g.st.end_why, sizeof g.st.end_why, "%s", g_sess->msg[0] ? g_sess->msg : g_sess->code[0] ? g_sess->code : "the session did not begin");
         if (rc == CTUNE_UNKNOWN)
-            snprintf(g.st.back_why, sizeof g.st.back_why, "the service gave no readable answer to the begin; if it began a session, it puts "
-                     "the start values back 20 s after the last heartbeat");
+            snprintf(g.st.back_why, sizeof g.st.back_why, "the service gave no readable answer to the request to begin a session; if it did begin one, it puts the start values back 20 s after the last heartbeat");
         else if (back[0]) snprintf(g.st.back_why, sizeof g.st.back_why, "an earlier CO session of this window: %s", back);
         pthread_mutex_unlock(&g_mu);
         return -1;
@@ -1938,7 +1937,7 @@ static int collect(char *why, size_t n)
         pthread_mutex_lock(&g_mu);
         running = g.st.running;
         pthread_mutex_unlock(&g_mu);
-        if (running) { snprintf(why, n, "A CO search is already going."); return -1; }
+        if (running) { snprintf(why, n, "A CO search is already running."); return -1; }
         pthread_join(g.th, NULL);
         g.have_th = 0;
     }
@@ -1976,7 +1975,7 @@ static int lock_and_gate(char *why, size_t n)
     char w[300];
     int fd;
     if ((fd = rr_lock_take(LOCK_NAME)) < 0) {
-        if (errno == EWOULDBLOCK) snprintf(why, n, "A CO search is going in this or another SRS window; wait for it or press Stop on its page.");
+        if (errno == EWOULDBLOCK) snprintf(why, n, "A CO search is running in this or another SRS window; wait for it or press Stop on its page.");
         else snprintf(why, n, "The search record cannot be written (%s), so a crash could not be tied to the right core.", strerror(errno));
         return -1;
     }
@@ -2288,12 +2287,11 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
              st->aborts || st->earlier_boot[0] || st->tools[0] || st->accepted_current;
     so_t(o, C_LABEL, "Verdict  ");
     if (st->running && !st->began) so_t(o, C_BLACK, "not yet - beginning the session with SRS's GPU service.");
-    else if (st->running) so_t(o, C_BLACK, st->phase == CSR_PH_LATE ? "not yet - waiting for errors the kernel reports late." : "not yet - the search is going.");
-    else if (cut && st->rec_kind == COR_REC_LIVE) so_t(o, C_BLACK, "not yet - a CO search is going in this or another SRS window.");
+    else if (st->running) so_t(o, C_BLACK, st->phase == CSR_PH_LATE ? "not yet - waiting for errors the kernel reports late." : "not yet - the search is still running.");
+    else if (cut && st->rec_kind == COR_REC_LIVE) so_t(o, C_BLACK, "not yet - a CO search is running in this or another SRS window.");
     else if (cut)   /* (Task 11) a record cor_record_get read: cut short, never a pass */
-        so_f(o, st->rec_kind == COR_REC_CRASH ? C_RED : C_ORANGE, "not finished - the search was cut short (%s). Resume charges and goes on as said "
-             "above; Start over begins again.", st->rec_kind == COR_REC_CRASH ? "the PC went down" : st->rec_kind == COR_REC_ABORTED ?
-             "SRS stopped without Stop" : "SRS cannot tell whether the PC restarted");
+        so_f(o, st->rec_kind == COR_REC_CRASH ? C_RED : C_ORANGE, "not finished - the search was cut short (%s). Resume takes this into account as described above and continues; Start over begins a new search.", st->rec_kind == COR_REC_CRASH ? "the PC went down" : st->rec_kind == COR_REC_ABORTED ?
+             "SRS ended without Stop being pressed" : "SRS cannot tell whether the PC restarted");
     else if (st->not_started) so_f(o, st->back_why[0] && !st->ask ? C_RED : C_ORANGE, "not started: %s", st->end_why);
     else if (st->safety_stop) so_f(o, C_RED, "stopped (safety): %s. Look at the cause, then start over: a safety stop is not resumed.", st->end_why);
     else if (st->stopped) so_f(o, C_ORANGE, "stopped%s%s. Resume goes on with the step that was cut short.", st->end_why[0] ? ": " : "", st->end_why);
@@ -2310,8 +2308,7 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
         if (st->late_skipped && !st->stopped) so_t(o, C_GRAY, " The wait for late errors was cut short.");
         if (st->crashes_untied) so_t(o, C_ORANGE, " A crash happened that could not be tied to a core value (no core under test, a value already "
                                                   "marked failed, values being written in the final run, or a core at its BIOS value).");
-        if (st->aborts) so_t(o, C_ORANGE, " SRS itself stopped without Stop during the search (or could not tell whether the PC restarted); that step was "
-                                          "tested again.");
+        if (st->aborts) so_t(o, C_ORANGE, " SRS itself ended during the search without Stop being pressed (or could not tell whether the PC restarted); the step it was on was tested again.");
         if (st->earlier_boot[0]) so_t(o, C_ORANGE, " The PC went down once before SRS put the start values back.");
         if (st->unconfirmed) so_t(o, C_ORANGE, " Core 0 reads CO 0, which SRS cannot tell apart from an unanswered read on this PC.");
         if (!st->returned) so_t(o, C_RED, " The start values are not confirmed back.");
@@ -2460,7 +2457,7 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
     free(sv);
     switch (r->kind) {
     case COR_REC_LIVE:
-        snprintf(o->status, sizeof o->status, r->own ? "A CO search is going." : "A CO search is going in another SRS window.");
+        snprintf(o->status, sizeof o->status, r->own ? "A CO search is running." : "A CO search is running in another SRS window.");
         break;
     case COR_REC_CRASH: case COR_REC_UNSURE:
         if (r->kind == COR_REC_CRASH || earlier) {
@@ -2473,7 +2470,7 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
                 return -1;
             }
             earlier_words(earlier, ch.text, o->crash_text, sizeof o->crash_text);
-            snprintf(o->status, sizeof o->status, "The last CO search ended when the PC went down%s. Resume charges it as said, then goes on.",
+            snprintf(o->status, sizeof o->status, "The last CO search ended when the PC went down%s. Resume counts the crash as described, then continues.",
                      r->kind == COR_REC_UNSURE ? " (SRS cannot tell for sure whether the PC restarted, but the service saw it)" : "");
             break;
         }
@@ -2485,9 +2482,9 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
             snprintf(o->crash_text, sizeof o->crash_text, "SRS stopped on this step once before (core %d at CO %d): if you Resume, core %d is marked failed "
                      "at %d.", r->if_core, r->if_value, r->if_core, r->if_value);
         else if (tied)
-            snprintf(o->crash_text, sizeof o->crash_text, "SRS stopped without Stop while core %d was at CO %d. Resume first checks that the start values "
+            snprintf(o->crash_text, sizeof o->crash_text, "SRS ended while core %d was at CO %d, without Stop being pressed. Resume first checks that the start values "
                      "are back, then tests that step again.", r->if_core, r->if_value);
-        snprintf(o->status, sizeof o->status, "The last CO search ended without Stop (%s). Resume first checks that the start values are back.",
+        snprintf(o->status, sizeof o->status, "The last CO search ended without Stop being pressed (%s). Resume first checks that the start values are back.",
                  r->kind == COR_REC_UNSURE ? "SRS cannot tell whether the PC restarted" : "the PC did not restart");
         break;
     }
@@ -2542,14 +2539,14 @@ static int resume_run(char *why, size_t n)
     else if (r->kind == COR_REC_SAFETY)
         snprintf(why, n, "A safety stop is not resumed: look at the cause, then Start over.%s%s", r->end_why[0] ? " It stopped: " : "", r->end_why);
     else if (r->kind == COR_REC_DONE) snprintf(why, n, "The last CO search finished: there is nothing to resume.");
-    else if (r->kind == COR_REC_LIVE) snprintf(why, n, "A CO search is going in this or another SRS window; wait for it or press Stop on its page.");
+    else if (r->kind == COR_REC_LIVE) snprintf(why, n, "A CO search is running in this or another SRS window; wait for it or press Stop on its page.");
     else if (!strcmp(r->end_code, "smu-tool-new") && !g.resume_ignore) {   /* R-g: the user decides, Resume never answers it */
         char run[160] = "", boot[300] = "";
         ctune_tools(run, sizeof run, boot, sizeof boot);
         snprintf(g.resume_ask, sizeof g.resume_ask, "%s", run);
         if (run[0])
             snprintf(why, n, "The search stopped because another program that sends SMU commands started: %s is running now. The driver's command "
-                     "buffer (smu_args) has no lock between programs, so a command of each could mix and change a wrong value. Close it, or "
+                     "buffer (smu_args) has no lock between programs, so commands from the two programs could mix and change the wrong value. Close it, or "
                      "choose Continue to resume with it running (your choice, written in the report).", run);
     }
     if (!why[0]) cfg_check(&r->cfg, &loads, why, n);

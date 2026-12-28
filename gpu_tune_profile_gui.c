@@ -201,7 +201,7 @@ static void buttons_update(pgui *P)
     gtk_widget_set_sensitive(P->b_launch, p != NULL);
     gtk_widget_set_sensitive(P->tier, p != NULL);
     gtk_widget_set_sensitive(P->b_start, p && p->checked && !sandbox && svc);
-    tip = !p ? "Choose a profile first." : sandbox ? "Not inside a sandbox: SRS's GPU service is out of reach." : !svc ? "SRS's GPU service is not running." :
+    tip = !p ? "Choose a profile first." : sandbox ? "Not possible inside a sandbox: SRS's GPU service is out of reach." : !svc ? "SRS's GPU service is not running." :
           !p->checked ? "Only a checked profile (it passed SRS's final check: a search result) can be used at start-up." :
           "Apply this profile after every start of the PC, once you have logged in (it shows a warning first).";
     gtk_widget_set_tooltip_text(P->b_start, tip);
@@ -552,7 +552,7 @@ static void lact_preview(GtkEditable *ed, gpointer d)
     localtime_r(&t, &tm);
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 0), n);
-    if (!bpf_lact_name_ok(n)) snprintf(e, sizeof e, "A LACT name SRS writes has 1 to 64 of a-z A-Z 0-9 - _ . (not starting with - or .).");
+    if (!bpf_lact_name_ok(n)) snprintf(e, sizeof e, "A LACT name that SRS writes must have 1 to 64 characters from a-z A-Z 0-9 - _ . and must not start with - or .");
     /* LACT's own file, read again at every change of the name (read only): every name it has is compared */
     if (!e[0] && (i = gtune_lact_name_taken(n, L->want, lkey, sizeof lkey, NULL, lwhy, sizeof lwhy))) {
         if (i < 0) snprintf(e, sizeof e, "%.280s.", lwhy);

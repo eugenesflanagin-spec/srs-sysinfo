@@ -1078,7 +1078,7 @@ static int tb_switch_off(int accepted)
     size_t k, on[2] = { 0, 0 };
     int n = 0, any = 0, rc;
     if (bc_corectrl_running(P.root) == 1)
-        printf("Note: CoreCtrl's helper runs. srs-burnerd refuses every change while it runs: quit CoreCtrl first (it has no service "
+        printf("Note: CoreCtrl's helper is running. srs-burnerd refuses every change while it runs: quit CoreCtrl first (it has no service "
                "SRS can switch off).\n");
     if (!P.systemctl[0]) return 0;   /* (said by the set-up's own systemctl call below) */
     args[n++] = "disable"; args[n++] = "--now"; args[n++] = "--";
@@ -1530,7 +1530,7 @@ static int do_setup(const char *name, int accept, int cpu_accept)
         int ca, cf, cfs;
         char cw[300];
         if (load_cpu_conf(&ca, &cf, &cfs, cw, sizeof cw)) {
-            fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it. Nothing was changed (the settings file neither)\n", cw);
+            fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it. Nothing was changed, not even the settings file\n", cw);
             return 1;
         }
     }

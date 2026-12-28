@@ -842,9 +842,7 @@ int gtune_session_block(const gtune_status *st, int idx, char *why, size_t n)
         snprintf(why, n, "another user's tuning session is open on this card (an SRS window or a search of user id %d): only it may change the card now",
                  sv->sess_owner == GTN_NONE ? -1 : sv->sess_owner);
     else if (!strcmp(g->svc_session, "returning"))
-        snprintf(why, n, "SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card "
-                         "(after the quiet wait - or later, while it cannot write them: LACT runs, the card sleeps, a GPU reset; at most "
-                         "1 hour); nothing else can be changed until then");
+        snprintf(why, n, "SRS's GPU service is putting this card back on the start values of a tuning session whose window stopped answering (after the quiet wait, or later while it cannot write them because LACT runs, the card sleeps or the GPU was reset; at most 1 hour); nothing else can be changed until then");
     else if (g->svc_reset_wait_s > 0)
         snprintf(why, n, "the GPU was just reset: SRS's GPU service changes nothing on this card until the kernel has reported no reset for "
                          "15 s (%d s left)", g->svc_reset_wait_s);
@@ -1091,7 +1089,7 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         else if (!strcmp(g->vendor, "nvidia") && g->nv == 1) {   /* (3.0) NVML's values, as SRS's GPU service read them */
             val(b, sizeof b, g->nv_core, "MHz", 1); so_kv(o, "  Core Clock Offset", C_VALUE, b);
             val(b, sizeof b, g->nv_mem, "MHz", 1); so_kv(o, "  Memory Clock Offset", C_VALUE, b);
-            if (g->nv_lock[0] != GTN_NONE) so_kvf(o, "  Core Clock Lock", C_ORANGE, "%d .. %d MHz (set by SRS in this start of the PC; NVML cannot read a lock back)", g->nv_lock[0], g->nv_lock[1]);
+            if (g->nv_lock[0] != GTN_NONE) so_kvf(o, "  Core Clock Lock", C_ORANGE, "%d .. %d MHz (set by SRS since the PC started; NVML cannot read a lock back)", g->nv_lock[0], g->nv_lock[1]);
             else so_kv(o, "  Core Clock Lock", C_VALUE, "none set by SRS (NVML cannot say whether another program set one)");
             if (g->nv_reasons >= 0) { gtune_nv_reasons(g->nv_reasons, c, sizeof c); so_kv(o, "  Limited By", C_VALUE, c[0] ? c : "nothing right now"); }
         } else if (!strcmp(g->vendor, "nvidia")) {
@@ -3100,7 +3098,7 @@ int gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why
         return 0;
     }
     if (f->lact_running || f->lact_enabled) {
-        snprintf(why, n, "LACT %s: LACT controls this card's fan, so SRS never changes it (also not with \"test anyway\"). Change the fan "
+        snprintf(why, n, "LACT %s: LACT controls this card's fan, so SRS never changes it (not even with \"test anyway\"). Change the fan "
                  "in LACT, or stop LACT's service and turn it off at start-up first (that also ends LACT's own settings for the card)",
                  f->lact_running < 0 ? "may be running (the list of running programs cannot be read)" : f->lact_running ? "is running" : "is set to start with the PC");
         return 0;

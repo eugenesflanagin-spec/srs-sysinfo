@@ -3071,7 +3071,7 @@ static void t_rec_aborted_twice(void)
     mtest_profile p; mtest_status st; char why[300]; int crashed = -1;
     if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
     CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);
-    CHECK(strstr(st.status, "SRS stopped without Stop") && strstr(st.status, "step 3") && !strstr(st.status, "probably a crash"));
+    CHECK(strstr(st.status, "SRS ended while") && strstr(st.status, "without Stop being pressed") && strstr(st.status, "step 3") && !strstr(st.status, "probably a crash"));
     mtest_opts o = ctl_opts(2, 1);
     CHECK(crash_child(&p, &o, 1, 2, 1));                                    /* Resume; the same row aborts again */
     CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);

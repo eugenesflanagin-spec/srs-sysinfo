@@ -241,7 +241,7 @@ int main(void)
         sum = slurp(sp);
         CHECK(sum && strstr(sum, "3 more sensors matched but were not logged: at most 512 columns"), "summary: the columns not logged");
         CHECK(sum && strstr(sum, "5 more test runs are not listed here (at most 32); the \"run\" column still names them."), "summary: the runs not listed");
-        CHECK(sum && strstr(sum, "SRS reads at most 1024 readings at a row; 7 more were not read"), "summary: the readings not read");
+        CHECK(sum && strstr(sum, "SRS takes at most 1024 readings per row; 7 more were not read"), "summary: the readings not read");
         free(sum);
         free(mv);
     }

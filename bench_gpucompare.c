@@ -619,7 +619,7 @@ static void cmp_render(srs_out *o, void *ctx)
                  "matrices / --matrix-large) run the same tests at 4096 or 8192.", x->gemm_n, x->gemm_n);
         so_note(o, sz);
     }
-    so_note(o, "Compare results only between alike SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
+    so_note(o, "Compare results only between matching SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
                "1 GB = 1,000,000,000 bytes; GFLOPS = billions of floating-point operations per second (a multiply-add counts as 2).");
     bench_cmp_show(o, &x->cmp);   /* 4.3: vs last / vs best */
     so_board_footer(o);

@@ -1117,7 +1117,7 @@ which runs on the CPU) is far slower; it is there for testing.
 - Upload / download far below the card's link: the card is in a slot with fewer PCIe lanes or a
   lower PCIe generation, or the link has dropped to a slower speed (see the PCI items).
 - Much lower numbers than last time: heat (the GPU slows down when hot), a power-saving profile,
-  another program using the GPU, or a driver change. Compare only results from alike SRS builds
+  another program using the GPU, or a driver change. Compare only results from matching SRS builds
   and the same driver version.
 - WRONG RESULT: the GPU computed something wrong - usually too much overclock or undervolt, too
   much heat or a faulty card. Run GPU Burnin to check.
@@ -1361,7 +1361,7 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 | **Memory Clock (Highest)** | The top speed of the video memory in MHz (AMD) |
 | **Core Clock Offset** (NVIDIA) | MHz added to (or taken off) the card's core clock at every voltage, as NVML reads it (P-state 0). Untested on real cards |
 | **Memory Clock Offset** (NVIDIA) | MHz added to (or taken off) the video memory's speed, in NVML's own unit (other tools may show another number for the same setting; not checked on a real card) |
-| **Core Clock Lock** (NVIDIA) | *A .. B MHz (set by SRS in this start of the PC; NVML cannot read a lock back)*, or *none set by SRS (NVML cannot say whether another program set one)* |
+| **Core Clock Lock** (NVIDIA) | *A .. B MHz (set by SRS since the PC started; NVML cannot read a lock back)*, or *none set by SRS (NVML cannot say whether another program set one)* |
 | **Limited By** (NVIDIA) | What holds the card's clock back now (NVML's clock event reasons), or *nothing right now* |
 | **Power Limit** | The most watts the card is allowed to draw |
 | **Set By** | Shown when LACT runs: either "LACT profile "name" (the card is at LACT's saved values)", or in orange that the card is **not** at LACT's saved values right now |
@@ -1692,7 +1692,7 @@ healthy result has every row filled in and no errors.
 **Where Linux gets it.** Built in: all four back ends and the libraries are opened at run time
 with `dlopen` (see [GPU Burnin](#gpu-burnin)); ZLUDA is recognised by marker strings in the CUDA
 library file. Stored in `~/.cache/srs/bench-gpucompare.txt`; each run is added to the
-[Benchmark History](#benchmark-history). Compare results only between alike SRS builds and the
+[Benchmark History](#benchmark-history). Compare results only between matching SRS builds and the
 same driver and runtime versions.
 
 ---
@@ -2230,7 +2230,7 @@ report**: the preset with its seconds per load, the Threads choice and the loads
 (for example `CO (read from the CPU): all-core -25`, or why it was not read; after Resume also `At Resume: CO (read from
 the CPU): ...` - the CO the cores still to run run at - and `CO changed since the run began: core 2 -25 -> -22.` when a
 recorded value changed), the status line, the table,
-the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
+the machine-check lines and the verdict. When the run was cut short (a crash, or SRS ended without Stop being pressed) a note
 says how to resume it. A grey "Interrupts: ..." line under a core (4.3): that core also handled most of one device's
 interrupts during its turn (more than half of them, and at least 1,000 a second; it names the device when the PC has
 several of its kind); informational, see the [User Guide 9.24](../USER-GUIDE.md#924-core-cycler). It is kept with
@@ -2243,7 +2243,7 @@ named after its MAC address keeps only the maker's half.
 | Core | The core's number: the physical cores counted from 0 in package, die and core order. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only). |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
 | CO | The core's Curve Optimizer value its result was tested at (the run's start, or the reading at Resume for a turn after it), read from the CPU (for example `-25`; the value in effect, which a tool that sets the CO at boot - ZenSMU, ZenTune, ryzenadj - can make differ from the BIOS's), or why not: `needs the ryzen_smu driver`, `needs the SRS GPU service`, `not read on this CPU yet` (SRS reads it only on Zen 4 Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD): it read -25 while -25 was applied and -10 after the BIOS was set to -10), `could not be read reliably` (another SMU program, such as ZenTune, was busy: two passes did not agree in 3 tries), `not read` (anything else - for example `the SMU did not answer this read message (0xD5)`; a run recorded before 3.2's CO read). After Resume a core still to run shows the CO read at Resume, a finished core the one it ran at. |
-| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`, `interrupted` for the core a cut-short run was on (a crash, or SRS stopped without Stop), or `testing (another SRS window)` while the run is going there. |
+| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`, `interrupted` for the core a cut-short run was on (a crash, or SRS ended without Stop being pressed), or `testing (another SRS window)` while the run is going there. |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
 | Top clock | The highest clock (`scaling_cur_freq`) of its loaded CPUs during its turns. |

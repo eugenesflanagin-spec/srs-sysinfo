@@ -355,7 +355,7 @@ const char *const *srs_runenv_sandbox_limits(void)
         "If a normal install of SRS collected them before, they are shown from that copy (~/.cache/srs/root), as old as it is",
         "Refresh root data at boot, Check each boot and tell me what changed, Start with the desktop and the tray icon are not "
         "available from inside the sandbox",
-        "The Overview cannot check the free space of the system disk, and drive health only from such an older copy",
+        "The Overview cannot check the free space of the system disk, and it can check drive health only from such an older copy",
         "Device lists that come from the system's device database (udev): Devices, Device properties and the like are empty; "
         "the PCI, USB, sensor, drive and graphics pages read the kernel directly and are complete",
         "Helper programs of the system (sensors, smartctl, dmidecode, lsusb, iw, nmcli, vulkaninfo, clinfo, inxi, ...) are not "

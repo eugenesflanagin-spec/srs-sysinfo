@@ -676,8 +676,8 @@ given in the release notes. Until then, install the Fedora
 <code>.rpm</code> from the release page
 (<code>sudo dnf install ./srs-sysinfo-&lt;version&gt;-1.fc44.x86_64.rpm</code>).</p>
 <h2 id="user-guide--4-first-launch">4. First launch</h2>
-<p>Open your application menu. SRS installs four entries (category
-System / Monitor):</p>
+<p>Open your application menu. SRS installs five entries (category
+System):</p>
 <table>
 <thead>
 <tr>
@@ -708,6 +708,10 @@ press Run).</td>
 <td><strong>SRS Full System Report</strong></td>
 <td>A terminal that writes a full text report folder (see <a
 href="#user-guide--133-full-system-report-srs-sysreport">13.3</a>).</td>
+</tr>
+<tr>
+<td><strong>SRS User Guide (PDF)</strong></td>
+<td>This guide as a PDF.</td>
 </tr>
 </tbody>
 </table>
@@ -1145,20 +1149,22 @@ Blaster (<a href="#user-guide--615-ir-blaster">6.15</a>)</td>
 <td>Linux itself</td>
 <td>General Info (SIV's "Windows" panel; the classic
 <strong>Linux</strong> button), Problems and errors (3.1, <a
-href="#user-guide--617-problems-and-errors-31">6.17</a>), Reset history (4.2.1, <a
-href="#user-guide--618-reset-history-why-did-my-pc-restart-421">6.18</a>), Boot
+href="#user-guide--617-problems-and-errors-31">6.17</a>), Drivers, Processes,
+Startup programs, Installed software, Environment, Users. Under
+<strong>All N items</strong> (tabs of their own in the Expert lineup):
+Reset history (4.2.1, <a
+href="#user-guide--618-reset-history-why-did-my-pc-restart-421">6.18</a>) and Boot
 Check (4.3, <a
-href="#user-guide--619-boot-check-what-changed-since-my-good-settings-43">6.19</a>),
-Drivers, Processes, Startup programs, Installed software, Environment,
-Users</td>
+href="#user-guide--619-boot-check-what-changed-since-my-good-settings-43">6.19</a>)</td>
 </tr>
 <tr>
 <td><strong>Benchmarks &amp; Stress</strong></td>
 <td>Measure or load the CPU, memory, drives, network and GPU</td>
-<td>CPU Benchmarks, Cache &amp; Memory, Storage, OS Latency, CPU
-Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute
-comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency,
-Benchmark History (the last results)</td>
+<td>Stress &amp; Burnin (with GPU Burnin), SRS Burner (GPU Tuning), Core
+Cycler, CO Search, Memory Test, CPU Benchmarks, Cache &amp; Memory,
+Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark,
+GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay,
+Memory Latency, Benchmark History (the last results)</td>
 </tr>
 <tr>
 <td><strong>Tools</strong></td>
@@ -1594,6 +1600,11 @@ href="#user-guide--67-arranging-the-tabs-and-lineups">6.7</a>).</td>
 <td><strong>Run as root (srs-root)...</strong></td>
 <td>Collect the root-only data (<a
 href="#user-guide--5-root-only-data-srs-root">5</a>).</td>
+</tr>
+<tr>
+<td><strong>ACPI method evaluation (experts)...</strong></td>
+<td>Runs one ACPI method of the BIOS as root, after a warning (<a
+href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>).</td>
 </tr>
 <tr>
 <td><strong>Find in System Report...</strong> (Ctrl+Shift+F) /
@@ -2689,8 +2700,9 @@ href="#user-guide--111-live-tray-meters-and-the-task-manager-settings">11.1</a>)
 <p>There is one Big Top window; opening it again brings it to the front.
 It opens on the Performance tab. Without a graphics card it still opens:
 the Performance tab works and the GPU tab says that no card was found.
-Hiding SRS to the tray hides The Big Top too, and <strong>Show</strong>
-brings it back.</p>
+<strong>Hide to Tray</strong> hides The Big Top too, and <strong>Show
+SRS</strong> brings it back; closing or minimising the main window to
+the tray leaves The Big Top open.</p>
 <p><strong>Tabs:</strong> <strong>Performance</strong> |
 <strong>GPU</strong> | <strong>SMI</strong> | <strong>DRM Info</strong>
 | <strong>PowerPlay Table</strong> | <strong>NPU (XDNA)</strong>. A
@@ -4592,9 +4604,12 @@ main window. It has:</p>
 &amp; Burnin (CPU / GPU)..., Benchmark..., IPI Delay..., Latency..., SRS
 Pi..., Crypto Benchmark..., Prime Sieve..., Cache &amp; Memory...,
 Storage Benchmark..., OS Latency..., CPU Compute..., Everyday Work...,
-Network Benchmark..., GPU Benchmark... and GPU Comparison...; then
+Network Benchmark..., GPU Benchmark..., GPU Comparison (Vulkan, HIP,
+CUDA, OpenCL)... and SRS Burner (GPU Tuning)... (and SRS Burner: Power
+stages (VRM), expert... while the expert GPU pages are on); then
 <strong>Device ID Lookup...</strong>, <strong>Find in
-Report...</strong>, <strong>Explain an Error (Kernel and Service
+Report...</strong>, <strong>The Big Top (Live GPU and System
+Activity)...</strong>, <strong>Explain an Error (Kernel and Service
 Logs)...</strong> (3.1: opens the new main window on Problems and
 errors, <a href="#user-guide--617-problems-and-errors-31">6.17</a>), and
 <strong>Classic view</strong> (from the main window) or <strong>Open the
@@ -4911,8 +4926,8 @@ to load.</li>
 <li>Every OpenCL driver is its own column, for example "OpenCL (ROCm)"
 and "OpenCL (Rusticl)" on the same GPU; CPU drivers (PoCL) are marked
 CPU.</li>
-<li>Speeds are only comparable between alike SRS builds and the same GPU
-driver / runtime versions.</li>
+<li>Speeds are only comparable between matching SRS builds and the same
+GPU driver / runtime versions.</li>
 <li>GPU Burnin ends by itself on a driver error, a GPU that stops
 answering, a piece of work that takes far too long, or a temperature at
 the limit (default 100 °C). It never changes clocks, voltages or fans.
@@ -4960,16 +4975,16 @@ and leaves no file behind (<a href="#user-guide--912-storage">9.12</a>).</li>
 <p><strong>Tools as tabs (new main window, 2.3.1).</strong> On the
 <strong>Benchmarks &amp; Stress</strong> page every tool is a tab of its
 own - Stress &amp; Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler,
-CPU Benchmarks, Cache &amp; Memory, Storage, OS latency, CPU compute,
-Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto,
-Prime Sieve, IPI delay and Memory latency - with its controls and live
-results in the page itself, no pop-up window. The small sections at the
-top of the page (one line each) jump to a tool's tab. The controls are
-compact and scroll sideways in a narrow window, so the results get most
-of the height. Only one test runs at a time. Leaving a tab, the page or
-the window while a test runs asks: <strong>Stop it</strong> or
-<strong>Keep running</strong> (and stay). Classic View keeps every tool
-in its own window.</p>
+(4.0) CO Search and Memory Test, CPU Benchmarks, Cache &amp; Memory,
+Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark,
+GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency -
+with its controls and live results in the page itself, no pop-up window.
+The small sections at the top of the page (one line each) jump to a
+tool's tab. The controls are compact and scroll sideways in a narrow
+window, so the results get most of the height. Only one test runs at a
+time. Leaving a tab, the page or the window while a test runs asks:
+<strong>Stop it</strong> or <strong>Keep running</strong> (and stay).
+Classic View keeps every tool in its own window.</p>
 <p><strong>One load at a time (2.5).</strong> Two loads at once skew
 each other's results, so while any benchmark, Stress &amp; Burnin or
 (3.2) the Core Cycler runs, the <strong>Run</strong> /
@@ -5315,9 +5330,9 @@ the disk every 16 MB (like <code>stress --hdd</code>). It needs that
 much free space plus 1 GB. <strong>An SSD wears with every
 write:</strong> a fast NVMe drive can take 1-2 TB in 15 minutes, a
 noticeable share of its rated life, so run the disk load briefly, or on
-a drive you do not mind wearing. A folder in <code>/tmp</code> (memory
-on most systems) fills the RAM instead of testing a drive, and there is
-no drive-temperature cutoff.</li>
+a drive you do not mind wearing out. A folder in <code>/tmp</code>
+(memory on most systems) fills the RAM instead of testing a drive, and
+there is no drive-temperature cutoff.</li>
 <li><strong>in folder</strong> - where the sync and disk files go, so
 you can pick the drive to test (default <code>~/.cache/srs</code>). The
 files have no name in the folder and are gone when the run ends, even if
@@ -6861,7 +6876,7 @@ second); lower is better.</p></li>
 <p>On a GPU built into the processor (integrated graphics) the memory
 rows measure the system RAM it shares, and the page says so.</p>
 <p><strong>Reading the result.</strong> Compare runs on the same PC,
-with alike SRS builds and the same graphics driver version: a driver
+with matching SRS builds and the same graphics driver version: a driver
 update alone can change the numbers, and the page says which driver ran.
 Much lower numbers than last time usually mean heat, a power-saving
 setting or another program using the GPU. Upload / download well below
@@ -7394,8 +7409,8 @@ touch the GPU again through any back end (a GPU that is having trouble
 should be left alone), and the line under the table says what
 happened.</li>
 </ul>
-<p>Compare results only between alike SRS builds and the same driver and
-runtime versions; the page lists each column's version.</p>
+<p>Compare results only between matching SRS builds and the same driver
+and runtime versions; the page lists each column's version.</p>
 <p><strong>Large matrices (4.1).</strong> Off by default, so a result
 stays comparable with every earlier one. With <strong>4096</strong> or
 <strong>8192</strong> (command line: <code>--matrix-large 4096</code>,
@@ -12441,8 +12456,8 @@ a real patched kernel's debug files, a list made by a real Run as root,
 real VRM sensors of board drivers, RDNA 3 and older cards, other boards
 and NVIDIA cards. If a page shows something odd, please open an issue
 with what it showed and which card and board it was.</p>
-<p><strong>Not in 3.0:</strong> GPU Burnin's VRAM pattern load is not in
-the Stress &amp; Burnin window yet (command line and the VRAM search
+<p><strong>Not in the window:</strong> GPU Burnin's VRAM pattern load is
+not in the Stress &amp; Burnin window (command line and the VRAM search
 only). (A fixed fan speed is not offered and not planned: on RDNA 4
 cards, the RX 9000 series, the driver takes no fixed speed, only a
 curve.)</p>
@@ -12795,8 +12810,8 @@ when you pressed Stop - in an Overnight round after the first, a core
 that passed before keeps its Pass), <strong>Skipped</strong> (for
 example "CPU 5 is not available": that CPU was taken offline),
 <strong>interrupted</strong> (after a crash or after SRS ended without
-Stop, until you resume) or <strong>testing (another SRS window)</strong>
-(the run is going in another SRS window or in
+Stop being pressed, until you resume) or <strong>testing (another SRS
+window)</strong> (the run is going in another SRS window or in
 <code>sysreport-search cycle</code>).</td>
 </tr>
 <tr>
@@ -12913,10 +12928,10 @@ runs as root it reads the same way without the service.</p>
 <p><strong>When.</strong> When the tab is shown (the CO line), at
 <strong>Start</strong> and at <strong>Resume</strong> (Start waits the
 moment it takes, at most about 3 seconds). The tab reads it by itself at
-most once a minute, never while a Core Cycler run is going (here or in
-another SRS window: "CO: not read while a Core Cycler run is going -
-read at Start"), and <strong>not while another SMU program runs</strong>
-- see the next paragraph. The run keeps the CO each core runs at: it is
+most once a minute, never while a Core Cycler run is in progress (here
+or in another SRS window: "CO: not read during a Core Cycler run - read
+at Start"), and <strong>not while another SMU program runs</strong> -
+see the next paragraph. The run keeps the CO each core runs at: it is
 saved in the run record, the summary file, <strong>Copy report</strong>
 and <code>sysreport-search cycle</code>'s report, and a failed core is
 named with it ("core 2 failed at CO -25"). At <strong>Resume</strong>
@@ -13100,13 +13115,14 @@ ways:</p>
 run ended while core 2 was running AVX-512 - probably a crash: that core
 is not stable at its CO." <strong>Resume</strong> marks that core
 <strong>FAIL</strong> ("crash") and goes on with the next.</li>
-<li><strong>SRS stopped without Stop</strong> (closed by force or
-crashed itself; the PC did not restart): "SRS stopped without Stop while
-core 2 was running AVX-512 (the PC did not restart). If you did not
-close SRS, that core may be unstable." <strong>Resume</strong> tests
-that core again. If SRS goes down a second time on the same core, that
-core is marked failed ("SRS itself stopped twice while this core was
-tested") and the run goes on with the next.</li>
+<li><strong>SRS ended without Stop being pressed</strong> (closed by
+force or crashed itself; the PC did not restart): "SRS ended while core
+2 was running AVX-512, without Stop being pressed (the PC did not
+restart). If you did not close SRS, that core may be unstable."
+<strong>Resume</strong> tests that core again. If SRS goes down a second
+time on the same core, that core is marked failed ("SRS itself stopped
+twice while this core was tested") and the run goes on with the
+next.</li>
 <li><strong>SRS cannot tell whether the PC restarted</strong> (for
 example the clock was changed): "... SRS cannot tell whether the PC
 restarted. Resume tests that core again." It is handled like the case
@@ -13154,9 +13170,9 @@ window, and on the command line <code>burner search</code> does not
 start either (exit 2, "the Core Cycler is running; wait for it or stop
 it in its window or terminal"; <code>--plan</code>, which changes
 nothing, still works). On the command line <code>cycle</code> refuses
-(exit 2) while another Core Cycler run or an SRS Burner search is going;
-when another SRS benchmark runs it asks first, as the other load
-commands do (<code>--yes</code> warns and starts).</li>
+(exit 2) while another Core Cycler run or an SRS Burner search is
+running; when another SRS benchmark runs it asks first, as the other
+load commands do (<code>--yes</code> warns and starts).</li>
 <li><strong>Stop</strong> keeps the results so far; the core being
 tested then shows "not tested" ("stopped before the end of its turn") -
 in an Overnight round after the first, a core that passed an earlier
@@ -13172,11 +13188,11 @@ or crashes, the next start shows "SRS stopped without Stop". If the
 desktop itself goes away before SRS is told to end, SRS cannot stop the
 run either: press Stop before you log out or shut down. Such a run then
 reads like one SRS did not stop: on the same boot the next start shows
-"SRS stopped without Stop", and after a restart it reads as a probable
-crash of the core under test - where <strong>Resume</strong> would mark
-that core failed. If you know the run was cut short by a logout or
-shutdown, use <strong>Dismiss</strong> or <strong>Start over</strong> in
-that case, not Resume.</li>
+"SRS ended without Stop being pressed", and after a restart it reads as
+a probable crash of the core under test - where <strong>Resume</strong>
+would mark that core failed. If you know the run was cut short by a
+logout or shutdown, use <strong>Dismiss</strong> or <strong>Start
+over</strong> in that case, not Resume.</li>
 <li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
 Tab</strong> copy the report with private text masked, like every other
 tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also
@@ -13668,10 +13684,10 @@ it, use the main window or the command line.</p>
 <p><strong>Before the first run SRS asks once</strong> whether you agree
 to use its stress tests and benchmarks at your own risk (<a
 href="#user-guide--90-use-at-your-own-risk">9.0</a>). Then <strong>Start</strong>
-asks whenever something needs a word from you (a warning, below).
-<strong>Save your work and close other programs first:</strong> the test
-locks most of the free memory, and a memory setting that is not stable
-can freeze or restart the PC.</p>
+asks whenever something needs your OK (a warning, below). <strong>Save
+your work and close other programs first:</strong> the test locks most
+of the free memory, and a memory setting that is not stable can freeze
+or restart the PC.</p>
 <h4 id="user-guide--the-tab">The tab</h4>
 <table>
 <thead>
@@ -13710,8 +13726,8 @@ this guide at this section (also <strong>F1</strong>).</td>
 </tr>
 <tr>
 <td><strong>Start</strong> / <strong>Stop</strong></td>
-<td>Start (asks first when something needs a word from you) / stop the
-run; the results so far are kept.</td>
+<td>Start (asks first when something needs your OK) / stop the run; the
+results so far are kept.</td>
 <td></td>
 </tr>
 <tr>
@@ -14116,10 +14132,10 @@ memory test ended while step 3 (Wide move, cycle 1) was running
 cycle and every later Resume) and carries on with the
 <strong>next</strong> step.</li>
 </ul></li>
-<li><strong>Cut short, SRS stopped without Stop</strong> (the PC did not
-restart): <strong>Resume</strong> runs that step again, as a whole. If
-SRS stops a second time during it, the step fails ("SRS itself stopped
-twice during this test").</li>
+<li><strong>Cut short, SRS ended without Stop being pressed</strong>
+(the PC did not restart): <strong>Resume</strong> runs that step again,
+as a whole. If SRS stops a second time during it, the step fails ("SRS
+itself stopped twice during this test").</li>
 <li><strong>Cut short, SRS cannot tell</strong> whether the PC
 restarted: handled like the case above, and the result says so.</li>
 <li><strong>Finished or stopped:</strong> nothing to resume; the report
@@ -14167,8 +14183,8 @@ counts of the time before are gone;</li>
 the run began), so that check was skipped and said so; a changed DIMM
 count still stops the Resume;</li>
 <li>"step N ran again after SRS ended during it", "the PC went down
-outside a test step", "SRS ended without Stop outside a test step" and
-"the run was cut short".</li>
+outside a test step", "SRS ended outside a test step without Stop being
+pressed" and "the run was cut short".</li>
 </ul>
 <p>The <strong>largest-cache size</strong> (used to decide when to flush
 the cache) is shown as <strong>information only</strong> when SRS could
@@ -14199,9 +14215,9 @@ start</strong> and say so. In the window their <strong>Start / Run
 buttons are greyed</strong>, with the reason as the tooltip ("Memory
 Test is running"), and so is the Start of every other page of the same
 window; on the command line they exit 2 with "not started - a Memory
-Test run is going in this or another SRS window; wait for it or press
-Stop on its page". Only a command that is just asking a question still
-works: <code>gpu --list</code>, <code>gpu-burn --list</code>, and
+Test run is in progress in this or another SRS window; wait for it or
+press Stop on its page". Only a command that is just asking a question
+still works: <code>gpu --list</code>, <code>gpu-burn --list</code>, and
 <code>&lt;command&gt; --help</code> when <code>--help</code> is the
 <strong>only</strong> argument.</li>
 <li><strong>The other way round</strong>, the Memory Test does not start
@@ -14761,7 +14777,7 @@ changes since 10:02: core 3 CO -12".</p>
 <p><strong>When the table is greyed</strong> the line under it says why,
 in the same words as the Limits tab: SRS's GPU service is missing or
 older, this CPU is read-only for SRS, another SRS load runs (for example
-"Change CPU settings between tests: a CO search is going ..."), or
+"Change CPU settings between tests: a CO search is running ..."), or
 another window or command holds live changes. Back to BIOS values is
 never greyed for your own changes.</p>
 <p><strong>Check this CO.</strong> It runs, on the ticked cores and the
@@ -14841,10 +14857,11 @@ beside a benchmark that runs in this SRS window.</p>
 values kept in a file: the Curve Optimizer per core, the four limits,
 boost, the energy preference (EPP) and the highest clocks. Saving one
 changes nothing on the CPU. <strong>Profiles are applied only when you
-press Apply. Nothing is applied at start-up; for values every start,
-type them into the BIOS.</strong> An applied profile is live, like every
-other change on these tabs: it goes when you press <strong>Back to BIOS
-values</strong>, close the window, quit SRS or restart the PC.</p>
+press Apply. Nothing is applied at start-up; to have these values at
+every start, type them into the BIOS.</strong> An applied profile is
+live, like every other change on these tabs: it goes when you press
+<strong>Back to BIOS values</strong>, close the window, quit SRS or
+restart the PC.</p>
 <p><strong>Values in effect now</strong> (at the top) is read when the
 window opens and kept current: the Curve Optimizer per core, the four
 limits, boost and the EPP. Below it is the list of saved profiles. Each
@@ -15293,7 +15310,7 @@ with <strong>Don't show this again</strong>.</td>
 <td><strong>Minimize hides to tray (X11 / XWayland)</strong></td>
 <td>Minimising hides it to the tray. Native Wayland apps are not told
 when they are minimised, so this works only on X11 / XWayland.</td>
-<td>off</td>
+<td>on</td>
 </tr>
 <tr>
 <td><strong>Start hidden in tray</strong></td>
@@ -15480,9 +15497,9 @@ GNOME with the AppIndicator extension).</p>
 <li><strong>Tooltip:</strong> CPU temperature and load, GPU temperature
 and load, updated every 2 seconds.</li>
 <li><strong>Middle-click:</strong> show / hide SRS.</li>
-<li><strong>Tray menu:</strong> Show SRS / Hide to Tray, Sensors,
-Processors, Stress &amp; Burnin (CPU / GPU)..., Benchmark..., Find...,
-Explain an Error... (3.1, <a
+<li><strong>Tray menu:</strong> Show SRS / Hide to Tray, The Big Top
+(Task Manager), Sensors, Processors, Stress &amp; Burnin (CPU / GPU)...,
+Benchmark..., Find..., Explain an Error... (3.1, <a
 href="#user-guide--617-problems-and-errors-31">6.17</a>), <strong>SRS Menu</strong>
 (the full menu), <strong>Quit SRS</strong> (called Exit before 2.5).
 Quit SRS really ends SRS (it asks first while a stress test or benchmark
@@ -16043,9 +16060,11 @@ searches.</p>
 <code>dmidecode</code>, <code>decode-dimms</code>,
 <code>hwinfo --all</code>, <code>lshw -html</code> and
 <code>smartctl -x</code> for each NVMe and SATA disk. If you cancel the
-prompt, those are skipped and a note file says so. 4.3.3: the part that
-runs as root collects in a folder of its own and your account unpacks
-the files, so root never writes into your folder.</li>
+prompt, or that part does not finish,
+<code>root-sections-skipped.txt</code> says that those are skipped or
+incomplete. 4.3.3: the part that runs as root collects in a folder of
+its own and your account unpacks the files, so root never writes into
+your folder.</li>
 <li>Missing tools just leave a short error in that section's file.</li>
 </ul>
 <h3 id="user-guide--134-device-list">13.4 Device list</h3>
@@ -16721,6 +16740,14 @@ href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>); version 2 sin
 <code>agree --withdraw</code> removes it</td>
 </tr>
 <tr>
+<td><code>GPU Tuning Agreement</code></td>
+<td><code>1, &lt;date&gt;</code></td>
+<td>(3.0) the GPU tuning agreement you accepted with <strong>Unlock GPU
+tuning...</strong> or <code>sysreport-search burner agree</code>: its
+version and the day; no key = not accepted (<a
+href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>)</td>
+</tr>
+<tr>
 <td><code>SIO Sensors</code></td>
 <td>e.g. <code>nct6799:AUXTIN1</code></td>
 <td>Super-I/O inputs the burner should treat as connected</td>
@@ -17150,9 +17177,8 @@ show them. After such a change, apply your undervolt, clock offset and
 memory clock again (<em>Try a setting</em> or your profile). <em>Go back
 to factory settings</em> while LACT or CoolerControl controls the card's
 fan is done line by line and can likewise put the memory clock back to
-factory although the file still shows the old value. The answers say so;
-staging the values again before a fan commit is planned for SRS's fan
-release. On Linux 7.3.9 and newer this does not happen.</li>
+factory although the file still shows the old value. The answers say so.
+On Linux 7.3.9 and newer this does not happen.</li>
 </ul>
 <h2 id="user-guide--17-privacy-before-you-share-a-report">17. Privacy: before you
 share a report</h2>
@@ -17916,13 +17942,13 @@ href="#user-guide--111-live-tray-meters-and-the-task-manager-settings">11.1</a>.
 <tbody>
 <tr>
 <td>Processors</td>
-<td>46</td>
+<td>49</td>
 <td><a href="#sections-processors">processors.md</a></td>
 <td>Processor</td>
 </tr>
 <tr>
 <td>Machine / BIOS / Memory</td>
-<td>58</td>
+<td>60</td>
 <td><a href="#sections-machine">machine.md</a></td>
 <td>Memory; Motherboard &amp; BIOS</td>
 </tr>
@@ -17946,7 +17972,7 @@ href="#user-guide--111-live-tray-meters-and-the-task-manager-settings">11.1</a>.
 </tr>
 <tr>
 <td>Linux (SIV's Windows items)</td>
-<td>79</td>
+<td>81</td>
 <td><a href="#sections-linux-os">linux-os.md</a></td>
 <td>Operating system</td>
 </tr>
@@ -17970,7 +17996,7 @@ href="#user-guide--111-live-tray-meters-and-the-task-manager-settings">11.1</a>.
 </tr>
 <tr>
 <td>Tools</td>
-<td>44</td>
+<td>45</td>
 <td><a href="#sections-tools">tools.md</a></td>
 <td>Benchmarks &amp; Stress; Tools</td>
 </tr>
@@ -19128,6 +19154,22 @@ names</a></td>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><a href="#sections-linux-os--problems-and-errors">Problems and
+errors</a></td>
+<td><code>problems</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
+<td><a href="#sections-linux-os--reset-history">Reset history</a></td>
+<td><code>resets</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
+<td><a href="#sections-linux-os--boot-check">Boot Check</a></td>
+<td><code>bootcheck</code></td>
+<td>Linux data</td>
+</tr>
 <tr>
 <td><a href="#sections-linux-os--asus-control-service">ASUS control
 service</a></td>
@@ -45356,8 +45398,8 @@ with fewer PCIe lanes or a lower PCIe generation, or the link has
 dropped to a slower speed (see the PCI items).</li>
 <li>Much lower numbers than last time: heat (the GPU slows down when
 hot), a power-saving profile, another program using the GPU, or a driver
-change. Compare only results from alike SRS builds and the same driver
-version.</li>
+change. Compare only results from matching SRS builds and the same
+driver version.</li>
 <li>WRONG RESULT: the GPU computed something wrong - usually too much
 overclock or undervolt, too much heat or a faulty card. Run GPU Burnin
 to check.</li>
@@ -45837,9 +45879,9 @@ checked on a real card)</td>
 </tr>
 <tr>
 <td><strong>Core Clock Lock</strong> (NVIDIA)</td>
-<td><em>A .. B MHz (set by SRS in this start of the PC; NVML cannot read
-a lock back)</em>, or <em>none set by SRS (NVML cannot say whether
-another program set one)</em></td>
+<td><em>A .. B MHz (set by SRS since the PC started; NVML cannot read a
+lock back)</em>, or <em>none set by SRS (NVML cannot say whether another
+program set one)</em></td>
 </tr>
 <tr>
 <td><strong>Limited By</strong> (NVIDIA)</td>
@@ -46890,7 +46932,8 @@ and the libraries are opened at run time with <code>dlopen</code> (see
 strings in the CUDA library file. Stored in
 <code>~/.cache/srs/bench-gpucompare.txt</code>; each run is added to the
 <a href="#sections-tools--benchmark-history">Benchmark History</a>. Compare results only
-between alike SRS builds and the same driver and runtime versions.</p>
+between matching SRS builds and the same driver and runtime
+versions.</p>
 <hr />
 <h2 id="sections-tools--srs-pi">SRS Pi</h2>
 <p><code>srs-pi</code> - Linux data</p>
@@ -47937,12 +47980,12 @@ read; after Resume also
 still to run run at - and
 <code>CO changed since the run began: core 2 -25 -&gt; -22.</code> when
 a recorded value changed), the status line, the table, the machine-check
-lines and the verdict. When the run was cut short (a crash, or SRS
-stopped without Stop) a note says how to resume it. A grey "Interrupts:
-..." line under a core (4.3): that core also handled most of one
-device's interrupts during its turn (more than half of them, and at
-least 1,000 a second; it names the device when the PC has several of its
-kind); informational, see the <a
+lines and the verdict. When the run was cut short (a crash, or SRS ended
+without Stop being pressed) a note says how to resume it. A grey
+"Interrupts: ..." line under a core (4.3): that core also handled most
+of one device's interrupts during its turn (more than half of them, and
+at least 1,000 a second; it names the device when the PC has several of
+its kind); informational, see the <a
 href="#user-guide--924-core-cycler">User Guide 9.24</a>. It is kept
 with its core in the run record (Resume and another SRS window show it);
 in the tab it is the row's tooltip. When identifiers are hidden
@@ -47995,7 +48038,7 @@ the CO read at Resume, a finished core the one it ran at.</td>
 (also the core being tested when Stop was pressed during its first pass;
 in a later Overnight round it keeps its Pass), <code>Skipped</code>,
 <code>interrupted</code> for the core a cut-short run was on (a crash,
-or SRS stopped without Stop), or
+or SRS ended without Stop being pressed), or
 <code>testing (another SRS window)</code> while the run is going
 there.</td>
 </tr>
@@ -50778,10 +50821,11 @@ every command, including <code>-save</code>, <code>--list</code>,
 <code>os-latency</code>, <code>compute</code>, <code>work</code>,
 <code>net</code>, <code>gpu</code>, <code>gpu-burn</code>,
 <code>gpu-compare</code>, <code>gpu-tune</code> (also
-<code>burner</code>), <code>cpu</code> (4.0), <code>cuda-toolkit</code>,
-<code>gpu-top</code> (also <code>big-top</code>), <code>ir</code>,
-<code>update-lists</code>, <code>explain</code>, <code>resets</code>
-(4.2.1) and <code>boot-check</code> (4.3).</p>
+<code>burner</code>), <code>cpu</code> and <code>cpu-tune</code> (4.0),
+<code>cuda-toolkit</code>, <code>gpu-top</code> (also
+<code>big-top</code>), <code>ir</code>, <code>update-lists</code>,
+<code>explain</code>, <code>sensors</code>, <code>resets</code> (4.2.1)
+and <code>boot-check</code> (4.3).</p>
 </blockquote>
 <blockquote>
 <p><strong>zsh users:</strong> quote anything with square brackets:
@@ -51124,7 +51168,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is
         saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log&#39;s machine-check reports since boot, counted per core,
         bank and kind in plain words (a wrapped log: its older lines from the systemd journal); a log this user cannot
-        read, lost lines or a wrapped log the journal cannot fill are said, never shown as no errors; --follow keeps
+        read, lost lines or a wrapped log the journal cannot fill are reported as such, never shown as no errors; --follow keeps
         reading and prints each new report.
         Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
         refused by the load gate, or not read completely; 130 a check was interrupted
@@ -51979,7 +52023,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb18-8"><a href="#cli-reference--cb18-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-9"><a href="#cli-reference--cb18-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-10"><a href="#cli-reference--cb18-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.3&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.3.3&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb18-11"><a href="#cli-reference--cb18-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb18-11"><a href="#cli-reference--cb18-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.10&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-12"><a href="#cli-reference--cb18-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb18-13"><a href="#cli-reference--cb18-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb18-14"><a href="#cli-reference--cb18-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
@@ -54848,7 +54892,7 @@ runs (see its section). <strong>While a Memory Test runs</strong> (4.0),
 <code>compute</code>, <code>work</code>, <code>net</code>,
 <code>gpu</code>, <code>gpu-burn</code>, <code>gpu-compare</code>) do
 not start: they exit 2 with
-<code>&lt;command&gt;: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.</code>
+<code>&lt;command&gt;: not started - a Memory Test run is in progress in this or another SRS window; wait for it or press Stop on its page.</code>
 (see <code>memtest</code>, "One load at a time").
 <code>gpu --list</code>, <code>gpu-burn --list</code> and
 <code>&lt;command&gt; --help</code> still work when that is the
@@ -55114,8 +55158,8 @@ refused (exit 2). A list is read whole, however long</td>
 <td>Continue a run that a crash or a closed SRS cut short (it takes no
 other run options: the run goes on as it was set up). After a restart of
 the PC the core that was running is marked FAIL ("crash"); after SRS
-ended without Stop it is tested again (a second time on the same core:
-FAIL)</td>
+ended without Stop being pressed it is tested again (a second time on
+the same core: FAIL)</td>
 <td></td>
 </tr>
 <tr>
@@ -55145,10 +55189,10 @@ maker's half (<code>enx02005e123456</code> becomes
 prints the "Use at your own risk" notice. When another SRS benchmark
 holds <code>bench.lock</code> it asks first (<code>--yes</code> warns
 and starts). It does <strong>not</strong> start (exit 2) while a Core
-Cycler run is going in another SRS window or command ("one run per PC"),
-while an SRS Burner search runs, or with <code>--resume</code> when
-there is no interrupted run. When the last run was cut short and you run
-<code>cycle</code> without <code>--resume</code>, it prints one
+Cycler run is in progress in another SRS window or command ("one run per
+PC"), while an SRS Burner search runs, or with <code>--resume</code>
+when there is no interrupted run. When the last run was cut short and
+you run <code>cycle</code> without <code>--resume</code>, it prints one
 <code>Note:</code> line and then starts a <strong>new</strong> run,
 which replaces the record (the crash verdict is lost) and loads the CPU
 again: use <code>--resume</code> to continue, or
@@ -55615,8 +55659,8 @@ command tells these kinds of record apart:</p>
 </tr>
 <tr>
 <td><strong>cut short</strong></td>
-<td>the PC restarted (a crash), SRS ended without Stop, or SRS cannot
-tell which</td>
+<td>the PC restarted (a crash), SRS ended without Stop being pressed, or
+SRS cannot tell which</td>
 <td><strong>not replaced</strong>: reports it, prints the hint
 <code>sysreport-search memtest --resume</code> and exits 2</td>
 <td>continues the run (below)</td>
@@ -55659,14 +55703,14 @@ Memory Test is already running or the load gate blocks the start, or
 when the position saved in the record is out of range. A Resume goes on
 with the next step after a crash (the step that was running is red for
 good: "PC restarted during this test") and runs a step again after SRS
-ended without Stop (a second time it fails: "SRS itself stopped twice
-during this test"). What a Resume cannot watch makes the result orange,
-with the reason: "machine checks not watched across the restart", "EDAC
-not watched across the restart", "the installed memory or CPU could not
-be compared at Resume" (MemTotal or the CPU name unreadable; the DIMM
-count is still compared). A last-level cache size that could not be read
-(1 GB assumed) is printed as information only and does not make a pass
-less certain.</p>
+ended without Stop being pressed (a second time it fails: "SRS itself
+stopped twice during this test"). What a Resume cannot watch makes the
+result orange, with the reason: "machine checks not watched across the
+restart", "EDAC not watched across the restart", "the installed memory
+or CPU could not be compared at Resume" (MemTotal or the CPU name
+unreadable; the DIMM count is still compared). A last-level cache size
+that could not be read (1 GB assumed) is printed as information only and
+does not make a pass less certain.</p>
 <p><strong>Stop.</strong> Ctrl+C (also SIGTERM and SIGHUP; a signal the
 command was started with ignored, as by <code>nohup</code>, stays
 ignored) ends the step the engine is in and keeps the results so far.
@@ -55692,7 +55736,7 @@ holds <code>bench.lock</code> ("Start anyway?"; no terminal: exit 2;
 not stop it. The other way round, while a Memory Test runs (here or in a
 window), <code>burn</code>, every benchmark and the GPU commands exit 2
 with
-<code>&lt;command&gt;: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.</code>;
+<code>&lt;command&gt;: not started - a Memory Test run is in progress in this or another SRS window; wait for it or press Stop on its page.</code>;
 only <code>gpu --list</code>, <code>gpu-burn --list</code> and
 <code>&lt;command&gt; --help</code>, when that is the command's
 <strong>only</strong> argument, still work. Programs outside SRS (games,
@@ -58539,6 +58583,11 @@ same</td>
 Burner tab on Try a setting (no expert page, no warning)</td>
 </tr>
 <tr>
+<td><code>cputune</code></td>
+<td>The <strong>CPU Tuning</strong> window (4.0); opening it changes
+nothing</td>
+</tr>
+<tr>
 <td><code>cudatoolkit</code></td>
 <td>The <strong>Options -&gt; NVIDIA CUDA toolkit for GPU
 tests...</strong> window</td>
@@ -59932,6 +59981,10 @@ the root sections, opens <code>index.html</code> in your browser and
 prints:</p>
 <pre><code>Report written to: /home/you/sysreports/sysreport-20261017-050453
 Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DDDD)</code></pre>
+<p>The root part collects in a folder of its own and your account
+unpacks the files, so root never writes into your folder (4.3.3). If you
+decline, or it does not finish, <code>root-sections-skipped.txt</code>
+says so.</p>
 <h2 id="cli-reference--exit-codes-sysreport-search">Exit codes (sysreport-search)</h2>
 <table>
 <thead>
@@ -64482,10 +64535,10 @@ href="#sections-graphics">graphics</a>.</em></li>
 that gathers NVMe drives for Intel RST and VROC. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
 <li><strong>Voltage / clock curve (NVIDIA)</strong> - an NVIDIA card's
-table of points: at each voltage, the clock the card runs. SRS shows it
-(<em>Voltage / clock curve...</em>, <code>burner curve</code>) but
-cannot change it in this version. <em>See: <a
-href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+table of points: each one shows the clock the card runs at for that
+voltage. SRS shows it (<em>Voltage / clock curve...</em>,
+<code>burner curve</code>) but cannot change it in this version.
+<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Voltage offset</strong> - the number of millivolts taken off

@@ -47,10 +47,10 @@ static const char *const row_why[RW_N] = {
     [RW_STRESS] = "Stress & Burnin is running in this SRS window; stop it first on its page.",
     [RW_GPU] = "a GPU test is running in this SRS window; stop it first on its page.",
     [RW_BURNER_SEARCH] = "an SRS Burner search is running; wait for it or press Stop on its page.",
-    [RW_CYCLER] = "a Core Cycler run is going in this or another SRS window; wait for it or press Stop on its page.",
-    [RW_CO_SEARCH] = "a CO search is going in this or another SRS window; wait for it or press Stop on its page.",
-    [RW_MEMTEST] = "a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.",
-    [RW_CPU_CHECK] = "a CPU check is going in this or another SRS window; wait for it or press Stop on its page.",
+    [RW_CYCLER] = "a Core Cycler run is in progress in this or another SRS window; wait for it or press Stop on its page.",
+    [RW_CO_SEARCH] = "a CO search is running in this or another SRS window; wait for it or press Stop on its page.",
+    [RW_MEMTEST] = "a Memory Test run is in progress in this or another SRS window; wait for it or press Stop on its page.",
+    [RW_CPU_CHECK] = "a CPU check is running in this or another SRS window; wait for it or press Stop on its page.",
     [RW_CPU_WRITE] = "a live CPU setting session is open in this or another SRS window; end it on its page first.",
 };
 

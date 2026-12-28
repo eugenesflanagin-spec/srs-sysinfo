@@ -718,8 +718,7 @@ static void on_check(GtkButton *b, gpointer d)
     P.step_secs = testing() && getenv("SRS_TEST_CPUSEE_SECS") && atof(getenv("SRS_TEST_CPUSEE_SECS")) > 0 ? atof(getenv("SRS_TEST_CPUSEE_SECS")) : CPK_STRETCH_SECS;
     ssecs = (int)(P.step_secs * c.ncores + 0.5);
     if (!srs_load_terms_ok()) {   /* (fix round 1, I4) as the Core Cycler tab's Start: nothing starts before the load test terms are agreed */
-        char *tq = g_strdup_printf("%s\n%s\n\nAgree to them first with Options > Load test terms... (or the question the Start of a Stress & Burnin or "
-                     "benchmark page asks). Check this CO does not start until you agree.", srs_load_terms_head(), srs_load_terms_text());
+        char *tq = g_strdup_printf("%s\n%s\n\nAgree to them first with Options > Load test terms... (or when a Stress & Burnin or benchmark page asks you after you press Start). Check this CO does not start until you agree.", srs_load_terms_head(), srs_load_terms_text());
         cpw_ask_here("Load test terms", tq, "OK", "");
         g_free(tq);
         snprintf(P.status, sizeof P.status, "Not started: the load test terms were not agreed (Options > Load test terms...).");
@@ -817,7 +816,7 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer d)
     return FALSE;
 }
 
-void cpwc_back(void) { if (P.run) run_stop(0, "Back to BIOS values was pressed (the values it checked are going)"); }
+void cpwc_back(void) { if (P.run) run_stop(0, "Back to BIOS values was pressed (the values it was checking are being removed)"); }
 void cpwc_closed(void)
 {
     run_stop(1, "the window was closed");

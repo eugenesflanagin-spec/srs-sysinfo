@@ -1168,7 +1168,7 @@ static void sample_1s(void)
         avail = mtest_memavail_mib();
         if (mtest_psi_full10(&psi)) {
             psi = 0;
-            if (!c.psi_noted) { c.psi_noted = 1; mlog("Memory pressure (PSI) cannot be read on this kernel: that half of the desktop safety net is blind; free memory is still watched."); }
+            if (!c.psi_noted) { c.psi_noted = 1; mlog("Memory pressure (PSI) cannot be read on this kernel, so the desktop safety net works without it. Free memory is still watched."); }
         }
         act = mtest_guard(&c.guard, avail, psi, ce.per_mib);
         pthread_mutex_lock(&g_mu);
@@ -1712,7 +1712,7 @@ lost:
     pthread_mutex_lock(&g_mu);
     g.st.gap_kern = 1;
     pthread_mutex_unlock(&g_mu);
-    mlog("Machine checks were not watched while SRS was down: the kernel log could not be read back to then");
+    mlog("Machine checks were not watched while SRS was down: the kernel log for that time could not be read back");
 }
 
 static void *ctl_main(void *arg)
@@ -2152,22 +2152,21 @@ int mtest_record_get(mtest_status *st, mtest_profile *p, int *crashed)
         if (in_step) snprintf(name, sizeof name, "step %d (%s, cycle %d)", cur + 1, rec_step_name(r, cur), s->cycle);
         switch (k) {
         case MT_REC_LIVE:
-            snprintf(s->status, sizeof s->status, "%s", s->rec_own ? "A memory test is going in this window." : LIVE_WHY);
+            snprintf(s->status, sizeof s->status, "%s", s->rec_own ? "A memory test is running in this window." : LIVE_WHY);
             break;
         case MT_REC_CRASH:
             if (in_step)
-                snprintf(s->status, sizeof s->status, "The last memory test ended while %s was running - probably a crash. With the memory "
-                         "under test this usually means the memory settings, but CPU settings (Curve Optimizer, eCLK) can do it too.", name);
+                snprintf(s->status, sizeof s->status, "The last memory test ended while %s was running - probably a crash. During a memory test this usually points to the memory settings, but CPU settings (Curve Optimizer, eCLK) can also cause it.", name);
             else
                 snprintf(s->status, sizeof s->status, "The last memory test ended while no step was under test (%s) - probably a crash.",
                          ph == 2 ? "waiting for late errors" : ph == 0 ? "setting up" : "between two steps");
             break;
         case MT_REC_ABORTED:
             if (in_step)
-                snprintf(s->status, sizeof s->status, "SRS stopped without Stop while %s was running (the PC did not restart). Resume "
+                snprintf(s->status, sizeof s->status, "SRS ended while %s was running, without Stop being pressed (the PC did not restart). Resume "
                          "runs that step again.", name);
             else
-                snprintf(s->status, sizeof s->status, "The last memory test ended early: SRS stopped without Stop (the PC did not restart).");
+                snprintf(s->status, sizeof s->status, "The last memory test ended early: SRS ended without Stop being pressed (the PC did not restart).");
             break;
         case MT_REC_UNSURE:
             if (in_step)
@@ -2186,7 +2185,7 @@ int mtest_record_get(mtest_status *st, mtest_profile *p, int *crashed)
             else {
                 for (i = 0; i < s->nrows; i++)
                     if (s->row[i].state == MTR_RUN) { s->row[i].state = MTR_WAIT; snprintf(s->row[i].why, sizeof s->row[i].why, "stopped before the end of this step"); }
-                snprintf(s->end_why, sizeof s->end_why, "SRS stopped without Stop%s", k == MT_REC_UNSURE ? " (can't tell whether the PC restarted)" : "");
+                snprintf(s->end_why, sizeof s->end_why, "SRS ended without Stop being pressed%s", k == MT_REC_UNSURE ? " (can't tell whether the PC restarted)" : "");
                 s->stopped = 1;
             }
             s->phase = 3;
@@ -2236,9 +2235,9 @@ int mtest_record_discard(char *why, size_t n)
     have = mtest_record_get(&st, NULL, &crashed);
     if (!have) { why[0] = 0; return 0; }
     if (st.rec_kind == MT_REC_FOREIGN) { snprintf(why, n, "Not touched: %s", st.status); return -1; }
-    if (st.rec_kind == MT_REC_LIVE) { snprintf(why, n, "Not removed: a memory test is going in another SRS window or terminal. Stop it there first."); return -1; }
+    if (st.rec_kind == MT_REC_LIVE) { snprintf(why, n, "Not removed: a memory test is running in another SRS window or terminal. Stop it there first."); return -1; }
     if ((fd = rr_lock_take(LOCK_NAME)) < 0) {
-        snprintf(why, n, errno == EWOULDBLOCK ? "Not removed: a memory test is going (or just started) in another SRS window or terminal. Stop it there first."
+        snprintf(why, n, errno == EWOULDBLOCK ? "Not removed: a memory test is running (or has just started) in another SRS window or terminal. Stop it there first."
                                               : "Not removed: the run lock could not be taken (%s).", strerror(errno));
         return -1;
     }
@@ -2783,7 +2782,7 @@ int mtest_verdict(const mtest_status *st, char *sentence, size_t n)
     if (st->gap_edac) rs_add(&O, "EDAC not watched across the restart");
     if (st->uncompared) rs_add(&O, "the installed memory or CPU could not be compared at Resume");
     if (st->crashes_untied) rs_add(&O, "the PC went down outside a test step (%d time%s)", st->crashes_untied, s_(st->crashes_untied));
-    if (st->stops_untied) rs_add(&O, "SRS ended without Stop outside a test step (%d time%s)", st->stops_untied, s_(st->stops_untied));
+    if (st->stops_untied) rs_add(&O, "SRS ended outside a test step without Stop being pressed (%d time%s)", st->stops_untied, s_(st->stops_untied));
     if (!O.k && !all_done) rs_add(&O, "not every step finished");
     if (!O.k && (st->rec_kind == MT_REC_CRASH || st->rec_kind == MT_REC_ABORTED || st->rec_kind == MT_REC_UNSURE))
         rs_add(&O, "the run was cut short");   /* a record that ended without a finish is never a pass */
@@ -2937,7 +2936,7 @@ static int less_certain(const mtest_status *st, char (*l)[240], int max)
     }
     if (st->skipped_steps) L_("%d step%s skipped as not available.", st->skipped_steps, s_(st->skipped_steps));
     if (st->crashes_untied) L_("The PC went down %d time%s while no step was under test (setting up, between steps or in the late wait).", st->crashes_untied, s_(st->crashes_untied));
-    if (st->stops_untied) L_("SRS ended without Stop %d time%s while no step was under test.", st->stops_untied, s_(st->stops_untied));
+    if (st->stops_untied) L_("SRS ended %d time%s without Stop being pressed, while no test step was running.", st->stops_untied, s_(st->stops_untied));
     for (i = 0; i < st->nrows; i++)
         if (st->row[i].aborts >= 1)
             L_("Step %d (%s): SRS ended during it %d time%s%s; it was run again as a whole.", i + 1, test_name(st->row[i].test), st->row[i].aborts,

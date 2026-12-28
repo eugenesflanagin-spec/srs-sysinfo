@@ -522,7 +522,7 @@ static void act_tree(pp_ui *u, target *root)
     list = describe(u, root, 1, &other, &crit);
     for (int i = 0; i < n && !crit; i++) crit = pp_critical(all[i].pid, all[i].name);
     title = g_strdup_printf("End %s and everything it started?", root->name);
-    body = g_strdup_printf("%s\n\n%d process%s in this tree end (the children first); unsaved work in them is lost.%s", list, n,
+    body = g_strdup_printf("%s\n\n%d process%s in this tree will end (the children first); unsaved work in them is lost.%s", list, n,
                            n == 1 ? "" : "es", other && getuid() ? "\nOther users' processes ask for your password (polkit)." : "");
     if (confirm(u, title, body, crit, "End Process _Tree")) send_all(u, all, n, SIGTERM, "End Process Tree");
     g_free(title); g_free(body); g_free(list); g_free(all);

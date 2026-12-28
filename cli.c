@@ -275,7 +275,7 @@ static const char *HELP =
     "        them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is\n"
     "        saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,\n"
     "        bank and kind in plain words (a wrapped log: its older lines from the systemd journal); a log this user cannot\n"
-    "        read, lost lines or a wrapped log the journal cannot fill are said, never shown as no errors; --follow keeps\n"
+    "        read, lost lines or a wrapped log the journal cannot fill are reported as such, never shown as no errors; --follow keeps\n"
     "        reading and prints each new report.\n"
     "        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,\n"
     "        refused by the load gate, or not read completely; 130 a check was interrupted\n"
@@ -895,7 +895,7 @@ static int cmd_cycle(int argc, char **argv)
     memset(&rec, 0, sizeof rec);
     have = cc_record_get(&old, &rec, &crashed);
     if (have && old.rec_kind == CC_REC_LIVE) {
-        fprintf(stderr, "cycle: not started - A Core Cycler run is going in another SRS window. Stop it there first (one run per PC).\n");
+        fprintf(stderr, "cycle: not started - A Core Cycler run is in progress in another SRS window. Stop it there first (one run per PC).\n");
         return 2;
     }
     if (resume && !(have && crashed)) {
@@ -960,7 +960,7 @@ static int co_help(void)
          "  --accept-current-co  answers ONLY the question \"the CPU still holds the last session's test values\" (or a damaged earlier\n"
          "                record) that this very run is asked: the present values then become the start values\n"
          "  --yes         start without the YES question. It does not accept the agreement and does not carry on past an SMU program\n"
-         "  A plain co-search with a crash, stopped, safety-stop or unusable record prints its text and starts nothing (a safety stop: --start-over). Starting asks YES in a terminal;\n"
+         "  If the record of the last search says it crashed, was stopped or ended with a safety stop, or if SRS cannot use the\n  record, a plain co-search prints what the record says and starts nothing (after a safety stop: --start-over).\n  Starting asks YES in a terminal;\n"
          "  without a terminal it needs --yes. Ctrl+C (or SIGTERM / SIGHUP) stops the search, waits for the service to put the\n"
          "  values back and reports.\n"
          "  Exit codes: 0 finished, every searched core found and nothing makes the result less certain; 1 finished but not every\n"
@@ -1095,7 +1095,7 @@ static int cmd_co_search_status(int argc, char **argv)
     have = cor_record_get(&old, NULL, &crashed);
     if (have == 1)
         printf("Search record: %s%s\n", old.rec_kind == COR_REC_DONE ? "the last search finished" : old.rec_kind == COR_REC_STOPPED ? "stopped (--resume goes on)" :
-               old.rec_kind == COR_REC_SAFETY ? "a safety stop (not resumed; --start-over begins again)" : old.rec_kind == COR_REC_LIVE ? "a search is going now" :
+               old.rec_kind == COR_REC_SAFETY ? "a safety stop (not resumed; --start-over begins again)" : old.rec_kind == COR_REC_LIVE ? "a search is running now" :
                old.rec_kind == COR_REC_CRASH ? "the PC went down during a search (--resume or --start-over)" : "a search was cut short (--resume or --start-over)",
                old.began && !old.returned && (old.rec_kind == COR_REC_DONE || old.rec_kind == COR_REC_STOPPED || old.rec_kind == COR_REC_SAFETY) ?
                "; its start values were NOT confirmed back (check every core's CO, or reboot)" : "");
@@ -1382,7 +1382,7 @@ static int co_check_write(int core, const co_flags *fl, int yes)
         if (fl->ignore || co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) smu_ok = 1;
         else { fprintf(stderr, "co-search: not started - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON).\n", smu_run); return 2; }
     }
-    if ((lockfd = rr_lock_take("co-search.lock")) < 0) { fprintf(stderr, "co-search: not started - a CO search is going in this or another SRS window; wait for it or press Stop on its page.\n"); return 2; }
+    if ((lockfd = rr_lock_take("co-search.lock")) < 0) { fprintf(stderr, "co-search: not started - a CO search is running in this or another SRS window; wait for it or press Stop on its page.\n"); return 2; }
     if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { close(lockfd); fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
     bench_lock_take("co-search");
     cycle_signals();
@@ -1548,7 +1548,7 @@ static int cmd_co_search(int argc, char **argv)
     memset(&rec, 0, sizeof rec);
     have = cor_record_get(&old, &rec, &crashed);
     if (have == 1 && old.rec_kind == COR_REC_LIVE) {
-        fprintf(stderr, "co-search: not started - a CO search is going in this or another SRS window. Stop it there first (one search per PC).\n");
+        fprintf(stderr, "co-search: not started - a CO search is running in this or another SRS window. Stop it there first (one search per PC).\n");
         return 2;
     }
     if (resume) {
@@ -3575,7 +3575,7 @@ static int cmd_burner_apply(int argc, char **argv)
    rest was put back, but the card is NOT on how it was - exit 1, said plainly, so a script does not read "done" */
 static int restore_partly(void)
 {
-    printf("\nNot fully back: a start value SRS cannot write back was left out (see above), so the card is NOT on how it was.\n");
+    printf("\nNot fully back: a start value SRS cannot write back was left out (see above), so the card is NOT fully back to how it was.\n");
     return 1;
 }
 
@@ -3591,7 +3591,7 @@ static int cmd_burner_restore(int argc, char **argv)
         "          SRS never edits LACT's file and never restarts its service\n"
         "  --override-lact, --confirm WHAT=VALUE, --yes, --pci ADDR: as for burner apply\n"
         "Exit codes: 0 done (or nothing to do), 1 refused or failed (also restore start: a start value SRS cannot write back\n"
-        "was left out, so the card is NOT fully back on how it was), 2 nothing was sent (also: the service would refuse it).";
+        "was left out, so the card is NOT fully back to how it was), 2 nothing was sent (also: the service would refuse it).";
     burner_opts o;
     bp_want w;
     gtune_status *st;
@@ -5106,8 +5106,7 @@ static int cmd_burner_startup(int argc, char **argv)
         "  run      what the autostart entry runs: wait S seconds (default 30), then ask the service to apply it; if\n"
         "           the service cannot be asked yet or is busy, it asks again for about 30 s\n"
         "The service skips it while LACT runs or is set to start (on such a PC it is never applied: use burner profile\n"
-        "save-for-lact). After a PC that went down without shutting down (a freeze, a hard reset, a power cut) while SRS\n"
-        "had changed the card, it is SKIPPED once, in the next start, and stays on: the start after that applies it again\n"
+        "save-for-lact). If the PC went down without shutting down (a freeze, a hard reset, a power cut) while SRS\nhad changed the card, it is SKIPPED once, in the next start, and stays on: the start after that applies it again\n"
         "when the one before shut down cleanly. It turns itself off after a GPU reset the kernel reports after it was\n"
         "applied, an apply that never finished, or an apply that failed or was refused. After a NORMAL shutdown or\n"
         "restart it stays on. If it misbehaves (a PC that freezes after every apply would freeze every second start),\n"
@@ -5863,11 +5862,11 @@ static const char *const cpu_usage =
     "           ~/.cache/srs/cpu-check-*.txt. Ctrl+C stops it.\n"
     "  mce      machine-check reports in the kernel log since boot: counted per core, per bank (unit) and per kind,\n"
     "           each in plain words. A wrapped kernel log is completed from the systemd journal (journalctl -k -b 0, 4.0.1).\n"
-    "           A log this user cannot read, lost lines and a wrapped log the journal cannot fill are said, never shown as\n"
+    "           A log this user cannot read, lost lines and a wrapped log the journal cannot fill are reported as such, never shown as\n"
     "           \"no errors\". --follow keeps reading and prints every new report as it arrives (Ctrl+C ends it)\n"
     "  Read only (/dev/kmsg and the journal as this user). Exit status: 0 done, nothing found; 1 a check found something (stretching, a wrong\n"
     "  result, a machine-check error) or mce saw errors; 2 usage; 3 not possible here, refused by the load gate, or not read\n"
-    "  completely (never cleaner than the result); 130 a check was interrupted.";
+    "  completely (the exit status never looks better than the result); 130 a check was interrupted.";
 
 static volatile sig_atomic_t cpu_stop;
 static void cpu_on_sig(int sig) { (void)sig; cpu_stop = 1; }
@@ -6683,7 +6682,7 @@ static int ct_help(void)
          "  --no-mce-watch-ok  answers only \"the machine-check watch cannot be read here\" (for example kernel.dmesg_restrict=1) when no terminal can be asked\n"
          "  --yes         start without the YES question (it also answers \"another benchmark runs\"). It never accepts the agreement, passes a program warning or\n"
          "                answers a machine-check warning (that is --no-mce-watch-ok)\n"
-         "  A machine-check error in the kernel log makes SRS wait 15 s before any change; if the log cannot be watched that is said and you decide (type CARRY ON, or pass --no-mce-watch-ok).\n"
+         "  A machine-check error in the kernel log makes SRS wait 15 s before any change; if the log cannot be watched, SRS says so and you decide (type CARRY ON, or pass --no-mce-watch-ok).\n"
          "  Exit codes: 0 held (or the helper ran), start values back; 1 refused (the service's words), a load is running (change CPU settings between tests), another\n"
          "  command holds a live CPU session, or a value was refused; 2 not started or a usage error (no agreement, a question needs a terminal, read-only CPU,\n"
          "  limits not available in the session);\n"
@@ -7281,7 +7280,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
         gtune_cpu_co(&co);
         if (co.state != COS_OK) { fprintf(stderr, "cpu-tune %s: not started - the CO cannot be read%s%s.\n", cmd, co.why[0] ? ": " : "", co.why); ret = 2; goto out; }
         if (!co.layout_ok) { fprintf(stderr, "cpu-tune %s: not started - this CPU is read-only for SRS: core numbering not verified on this CPU's layout.\n", cmd); ret = 2; goto out; }
-        if (!sv.write_ok) { fprintf(stderr, "cpu-tune %s: not started - CO writes are read only on this CPU%s%s\n", cmd, sv.write_why[0] ? ": " : ".", sv.write_why); ret = 2; goto out; }
+        if (!sv.write_ok) { fprintf(stderr, "cpu-tune %s: not started - the CO is read-only on this CPU%s%s\n", cmd, sv.write_why[0] ? ": " : ".", sv.write_why); ret = 2; goto out; }
     }
     if (need_boost && !sv.boost_write_ok) { fprintf(stderr, "cpu-tune %s: not started - boost, EPP and highest clocks cannot be changed%s%s\n", cmd, sv.boost_why[0] ? ": " : ".", sv.boost_why); ret = 1; goto out; }
     if (need_lim == 1 && (!sv.have_lim || !sv.lim_write_ok)) {   /* (Task 12) gated on the capability word (the minor stays 9); nothing is sent */
@@ -7818,8 +7817,7 @@ static int cmd_ct_profile(int argc, char **argv)
             if (!ctune_status_d(&sv) && sv.lim_start[0] >= 0) { for (i = 0; i < CS_LIM_N; i++) st.lim[i] = sv.lim_start[i]; have_st = 1; }   /* an open session's start limits */
             cpw_prof_compare_text(&p, have_st ? &st : NULL, &now, b, sizeof b);
             fputs(b, stdout);
-            printf("(BIOS = the start values of a session: the limits show an open session's start values, everything else - when no session of this command is open. "
-                   "Nothing was changed.)\n");
+            printf("(BIOS = the start values of a session. This command opens no session, so the BIOS column shows only the start limits of a session that is already open, and \"-\" for everything else. Nothing was changed.)\n");
             return 0;
         }
         if (!strcmp(sub, "save")) {

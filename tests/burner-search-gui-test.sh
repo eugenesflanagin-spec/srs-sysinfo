@@ -840,7 +840,7 @@ SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_PAUSE_S=90 gui kill
 wait "$KP"
 sect "$TMP/gui-kill.log" 10 >"$TMP/f7"; sect "$TMP/gui-kill.log" 11 >"$TMP/f8"
 grep -q "dialog: none" "$TMP/f7" && ok "the search killed while the pause dialog is open: the dialog closes by itself" || { bad "the dialog stayed open after the kill"; cat "$TMP/f7"; }
-has "$TMP/f8" "The search ended without its last line (it was killed?)" "  ... and the page says the search ended without its last line"
+has "$TMP/f8" "The search ended without writing its last line (was it killed?)" "  ... and the page says the search ended without its last line"
 for i in $(seq 1 150); do python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"status"}' >"$TMP/st.json" 2>/dev/null
     python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["result"]["session"] is None else 1)' "$TMP/st.json" 2>/dev/null && break; sleep 0.2; done
 nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1

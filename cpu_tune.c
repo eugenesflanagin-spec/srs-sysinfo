@@ -460,7 +460,7 @@ int ctune_begin_accept(ctune_session *s, const char *answered, int co_floor, int
             if (!back) cpy(endmsg, sizeof endmsg, s->msg);
             clear_report(s);
             snprintf(m, sizeof m, "another program that sends SMU commands is running: %s. It started after you chose to carry on, so that choice does not cover it. "
-                     "The driver's command buffer (smu_args) has no lock between programs, so a command of each could mix and change a wrong value. "
+                     "The driver's command buffer (smu_args) has no lock between programs, so commands from the two programs could mix and change the wrong value. "
                      "Close it, or choose to carry on again", tools);
             cpy(s->ask_tools, sizeof s->ask_tools, tools);
             if (back) {   /* nothing was written and the start values are untouched: the question again */

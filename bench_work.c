@@ -1233,14 +1233,14 @@ int wk_selftest(char *msg, size_t mn)
     for (i = 0; i < sizeof s100; i++) s100[i] = (uint8_t)(i * 7 + 3);
 #define CHECK(cond, ...) do { if (!(cond)) { snprintf(msg, mn, __VA_ARGS__); return 0; } } while (0)
     CHECK(crc32_byte(kat, 9) == 0xCBF43926u && crc32_slice8(kat, 9) == 0xCBF43926u && crc32_slice8(s100, 100) == 0xAA316B09u &&
-          crc32_byte(s100, 100) == 0xAA316B09u, "CRC32 gives a wrong known answer");
-    CHECK(crc32c_table(kat, 9) == 0xE3069283u && crc32c_table(s100, 100) == 0x594B1B65u, "CRC32C gives a wrong known answer");
-    CHECK(!have_crc32c_hw() || (crc32c_hw(kat, 9) == 0xE3069283u && crc32c_hw(s100, 100) == 0x594B1B65u), "CRC32C with the CPU instruction gives a wrong known answer");
+          crc32_byte(s100, 100) == 0xAA316B09u, "CRC32 does not give the known answer");
+    CHECK(crc32c_table(kat, 9) == 0xE3069283u && crc32c_table(s100, 100) == 0x594B1B65u, "CRC32C does not give the known answer");
+    CHECK(!have_crc32c_hw() || (crc32c_hw(kat, 9) == 0xE3069283u && crc32c_hw(s100, 100) == 0x594B1B65u), "CRC32C with the CPU instruction does not give the known answer");
     CHECK(xxh64(kat, 0, 0) == 0xEF46DB3751D8E999ull && xxh64((const uint8_t *)"abc", 3, 0) == 0x44BC2CF5AD770999ull &&
           xxh64(kat, 9, 0) == 0x8CB841DB40E6AE83ull && xxh64(s100, 100, 0) == 0xA61F8D4C170FE531ull &&
-          xxh64((const uint8_t *)"abc", 3, 0x9E3779B97F4A7C15ull) == 0x2ED0F59D6B43AC8Bull, "xxHash64 gives a wrong known answer");
+          xxh64((const uint8_t *)"abc", 3, 0x9E3779B97F4A7C15ull) == 0x2ED0F59D6B43AC8Bull, "xxHash64 does not give the known answer");
     CHECK(fnv1a(kat, 0) == 0xcbf29ce484222325ull && fnv1a((const uint8_t *)"a", 1) == 0xaf63dc4c8601ec8cull &&
-          fnv1a(kat, 9) == 0x06d5573923c6cdfcull, "FNV-1a gives a wrong known answer");
+          fnv1a(kat, 9) == 0x06d5573923c6cdfcull, "FNV-1a does not give the known answer");
     for (i = 0; i < 1000; i++) a[i] = b[i] = i % 3 ? sm64(&sd) : sm64(&sd) % 7;   /* with duplicates */
     radix_u64(a, t, 1000);
     qsort(b, 1000, sizeof *b, cmp_u64);
@@ -1391,7 +1391,7 @@ static void wk_render(srs_out *o, void *cv)
         }
     so_kv(o, "Self-test", r->self_ok ? C_GREEN : C_RED, r->self);
     if (r->multi_only) so_kv(o, "Passes", C_GRAY, "1-thread pass skipped (All Cores): only the threads column was measured");
-    if (r->failed) so_kvf(o, "Check", C_RED, "%d result%s failed its check - see the red rows", r->failed, r->failed == 1 ? "" : "s");
+    if (r->failed) so_kvf(o, "Check", C_RED, "%d result%s failed the check - see the red rows", r->failed, r->failed == 1 ? "" : "s");
     else so_kv(o, "Check", C_GREEN, "every result was checked (round trip, order, known value or count) and is right");
     so_kvf(o, "Test data", C_VALUE, "%ld KB each of text, records and random bytes, generated from a fixed seed", r->part_kib);
     so_kvf(o, "Run", C_GRAY, "%s, %.1f s per measurement", r->when, r->seconds);

@@ -240,7 +240,7 @@ static const char *start_block(char *b, size_t n)
     if (other) { snprintf(b, n, "Start is greyed: %s is running - wait for it or press Stop on its page", other); return b; }
     if (gtr_running(NULL, NULL, 0)) { snprintf(b, n, "Start is greyed: An SRS Burner search is running - wait for it or press Stop on its page"); return b; }
     if (lg_blocked(LG_CO_SEARCH, tmp, sizeof tmp)) { capital(tmp); snprintf(b, n, "Start is greyed: %s", tmp); return b; }
-    if (cor_running_anywhere() && !G.mine) { snprintf(b, n, "Start is greyed: A CO search is going in another SRS window - stop it there first (one search per PC)"); return b; }
+    if (cor_running_anywhere() && !G.mine) { snprintf(b, n, "Start is greyed: A CO search is running in another SRS window - stop it there first (one search per PC)"); return b; }
     return NULL;
 }
 
@@ -595,7 +595,7 @@ static int probe_start(int go, int after_admin)
     p->page = G.page;
     p->go = go;
     p->after_admin = after_admin;
-    if (!go && (cor_running_anywhere() || cc_running_anywhere())) snprintf(p->skip, sizeof p->skip, "CO: not read while a CO search or Core Cycler run is going - read at Start");
+    if (!go && (cor_running_anywhere() || cc_running_anywhere())) snprintf(p->skip, sizeof p->skip, "CO: not read during a CO search or Core Cycler run - read at Start");
     G.probing = 1;
     th = g_thread_try_new("srs-co-probe", probe_main, p, NULL);
     if (th) g_thread_unref(th);
@@ -747,7 +747,7 @@ static int start_dialog(int resume, const cor_cfg *c, const probe_t *p, int over
     else { labs[0] = lab_go[0]; labs[1] = resume ? lab_go[2] : lab_go[1]; }
     d = dlg_new(resume ? "Resume the CO search" : "Start the CO search", &box, labs, resp, 2, 1);
     dlg_text(box, resume ? "Resume the CO search?" : "Start the CO search?", 1);
-    dlg_text(box, resume ? "It goes on with the search that was cut short: the cores it finished keep their values, and the step that was cut short is tested again."
+    dlg_text(box, resume ? "This continues the search that was cut short. The cores that finished keep their values, and the step that was cut short is tested again."
                          : "It finds how far each core's Curve Optimizer (CO) can go down and still pass the checked loads, one core at a time.", 0);
     if (over)
         dlg_text(box, "START OVER: the earlier unfinished search (stopped, cut short by a crash, or not usable) is set aside, and its results are NOT used (Resume would have kept them; "
@@ -988,7 +988,7 @@ static int ask_again(void)
                        "Cancel starts nothing: restart the PC to get the BIOS values back.")) {
             G.scfg.accept_current = 0;   /* a Start's Continue is for this one question: only the very next start carries it */
             if (G.is_resume) {
-                if (cor_resume_accept_current(1) != 0) { snprintf(G.note_text, sizeof G.note_text, "Not started - SRS could not take that answer: ask again."); return 0; }
+                if (cor_resume_accept_current(1) != 0) { snprintf(G.note_text, sizeof G.note_text, "Not started - SRS could not accept that answer. Press Resume to try again."); return 0; }
             } else G.scfg.accept_current = 1;
             if (!launch(why, sizeof why)) { G.scfg.accept_current = 0; return 1; }
             G.scfg.accept_current = 0;

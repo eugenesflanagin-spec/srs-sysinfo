@@ -2660,7 +2660,7 @@ static void t_render_bios_table(void)
     free(t);
 }
 
-/* I-4: before the begin is answered the verdict never says "the search is going" */
+/* I-4: before the begin is answered the verdict never says "the search is still running" */
 static void t_began_words(void)
 {
     static cor_status st;
@@ -2670,12 +2670,12 @@ static void t_began_words(void)
     st.running = 1;
     st.phase = -1;
     t = render_text(&st);
-    SAY(t && strstr(t, "not yet - beginning the session") && !strstr(t, "the search is going"), "running, not began: \"beginning the session\", never \"the search is going\"");
+    SAY(t && strstr(t, "not yet - beginning the session") && !strstr(t, "the search is still running"), "running, not began: \"beginning the session\", never \"the search is still running\"");
     free(t);
     st.began = 1;
     st.phase = CSR_PH_CORES;
     t = render_text(&st);
-    SAY(t && strstr(t, "the search is going"), "began: \"the search is going\"");
+    SAY(t && strstr(t, "the search is still running"), "began: \"the search is still running\"");
     free(t);
 }
 
@@ -4389,7 +4389,7 @@ static void rs_return_failed(void)
     int n0 = sets_of(s, 64), n1, i, ok = 1;
     setenv("SRS_TEST_CO_RETURN_WAIT_MS", "10000", 1);
     SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_ABORTED && crashed == 1, "cor_record_get: ABORTED, crashed 1");
-    cut_verdict(&st, C_ORANGE, "the record through the report: orange \"not finished - ... SRS stopped without Stop\"");
+    cut_verdict(&st, C_ORANGE, "the record through the report: orange \"not finished - ... SRS ended without Stop being pressed\"");
     why[0] = 0;
     SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0 (the service is asked in the controller, as cor_start's begin)");
     SAY(run_end(&st, 30), "it ends");

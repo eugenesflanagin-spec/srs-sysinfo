@@ -303,7 +303,7 @@ static const char *blocked(char *tip, size_t n)
     const char *other = H.other_load ? H.other_load() : NULL;
     if (other) snprintf(tip, n, "%s is running - wait for it or press Stop on its page", other);
     else if (gtr_running(NULL, NULL, 0)) snprintf(tip, n, "An SRS Burner search is running - wait for it or press Stop on its page");
-    else if (cc_running_anywhere()) snprintf(tip, n, "A Core Cycler run is going in another SRS window - stop it there first (one run per PC)");
+    else if (cc_running_anywhere()) snprintf(tip, n, "A Core Cycler run is in progress in another SRS window - stop it there first (one run per PC)");
     else if (lg_blocked(LG_CYCLER, tip, n)) {   /* 4.0 (Task 10): a CO search, Memory Test, a CPU check (this or another SRS window) */
         if (n) tip[0] = (char)toupper((unsigned char)tip[0]);
     } else return NULL;
@@ -423,8 +423,7 @@ static int confirm(const cc_cfg *c, int resume)
     if (testing() && getenv("SRS_TEST_NOCONFIRM")) return 1;   /* tests only */
     fmt_est(core_seconds(c) * n, a, sizeof a);
     if (resume)
-        snprintf(msg, sizeof msg, "It goes on with the run that was cut short: one CPU core at a time, the cores it finished keep their "
-                 "results. ");
+        snprintf(msg, sizeof msg, "This continues the run that was cut short, one CPU core at a time. The cores that finished keep their results. ");
     else if (c->preset == CC_OVERNIGHT)
         snprintf(msg, sizeof msg, "It tests one CPU core at a time, %d core%s, round after round until you press Stop (one round: about %s). ",
                  n, n == 1 ? "" : "s", a);
@@ -446,7 +445,7 @@ static void co_show(void)
 {
     static const char *const base = "Curve Optimizer (CO): the BIOS setting that moves each core's voltage curve (PBO). SRS reads it "
         "from the CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab is "
-        "shown (at most once a minute, not while a Core Cycler run is going, and not while another SMU program runs), at Start and "
+        "shown (at most once a minute, not during a Core Cycler run, and not while another SMU program runs), at Start and "
         "at Resume. It is the value in effect: a tool that sets the CO at boot (ZenSMU, ZenTune, ryzenadj) can make it differ from "
         "the BIOS's.";
     char t[300], tip[2000], raw[1100];
@@ -918,7 +917,7 @@ static void on_page_map(GtkWidget *w, gpointer d)
     if (w != G.page || G.co_busy || G.mine || G.sth) return;
     if (cc_running_anywhere()) {   /* a run is going (here or in another SRS): no SMU traffic beside it */
         if (G.co_now.state == COS_UNREAD && !G.co_note[0]) {
-            snprintf(G.co_note, sizeof G.co_note, "CO: not read while a Core Cycler run is going - read at Start");
+            snprintf(G.co_note, sizeof G.co_note, "CO: not read during a Core Cycler run - read at Start");
             co_show();
         }
         return;

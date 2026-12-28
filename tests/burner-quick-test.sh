@@ -170,7 +170,7 @@ blk "$L" dialog 1 >"$TMP/p2"
 has "$TMP/p2" "dialog: Preview (nothing is written)" "Preview: its own dialog"
 has "$TMP/p2" "Voltage Offset  -60 mV (now -40 mV)" "  ... what the service would write: the voltage offset"
 has "$TMP/p2" "Power Limit  280 W (now 290 W, factory 304 W)" "  ... and the power limit"
-has "$L" "output: Preview: shown what would be written. Nothing was sent." "  ... and it says nothing was sent"
+has "$L" "output: Preview: SRS showed what would be written. Nothing was sent." "  ... and it says nothing was sent"
 [ ! -s "$LOG" ] && ok "Preview wrote nothing to the card (the fake amdgpu's log is empty)" || { bad "Preview wrote: $(cut -f2 "$LOG" | paste -sd' ')"; }
 grep -q "tuning_session_begin\|gpu_apply" "$TMP/daemon.log" && bad "Preview sent a change or a session to the service" || ok "  ... and asked SRS's GPU service for no change or session"
 
@@ -747,7 +747,7 @@ due_since_boottime_ms = $(awk '{printf "%d", $1 * 1000}' /proc/uptime)
 dstart SRS_BURNERD_TEST_QUIET_MS=60000
 printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-returning"
 gui returning
-has "$TMP/gui-returning.log" "Apply through LACT: nothing can be changed now: SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card" "an automatic return pending on the card: refused, with the service's own words"
+has "$TMP/gui-returning.log" "Apply through LACT: nothing can be changed now: SRS's GPU service is putting this card back on the start values of a tuning session whose window stopped answering" "an automatic return pending on the card: refused, with the service's own words"
 [ "$(nreq)" = 0 ] && ok "  ... LACT was not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
 [ ! -s "$LOG" ] && ok "  ... and the return wrote nothing meanwhile (it waits)" || bad "  ... the service wrote: $(cut -f2 "$LOG" | paste -sd' ')"
 dstop; rm -f "$STATE/session"

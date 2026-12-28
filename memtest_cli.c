@@ -82,7 +82,7 @@ static void help(const char *risk)
          "  --stop-on-error stop at the first error; --no-lock does not lock the area in RAM; --skip-late-wait skips the wait for late errors\n"
          "  --no-redact     keeps host name, serials, addresses and user name in the saved report (it is redacted by default)\n"
          "  --resume        continues a run that a crash, a restart or a closed SRS cut short (takes no other run option)\n"
-         "  --discard-record  removes a damaged, finished or cut-short run record (the last one needs --yes); never a record of another PC or user\n"
+         "  --discard-record  removes a damaged, finished or cut-short run record (a cut-short one needs --yes); never a record of another PC or user\n"
          "  --import FILE --print  shows how a TestMem5 file reads in SRS and runs nothing\n"
          "  --yes           answers the warnings and the other-load question with yes (that counts as agreeing to the notice below)\n"
          "Exit codes: 0 green, 1 red (errors found), 3 orange (no error found, but less certain), 130 stopped, 2 not started or usage error.");
@@ -217,7 +217,7 @@ static int discard_record(int yes)
         return 2;
     }
     if (st.rec_kind == MT_REC_LIVE) {
-        fprintf(stderr, "memtest: not removed - a memory test is going in another SRS window or terminal. Stop it there first.\n");
+        fprintf(stderr, "memtest: not removed - a memory test is running in another SRS window or terminal. Stop it there first.\n");
         return 2;
     }
     if (crashed && !yes) {   /* the record of a cut-short run is evidence: it is only removed on a plain yes */
@@ -228,7 +228,7 @@ static int discard_record(int yes)
     /* a run that starts between the look above and the removal would lose its fresh record: the run lock is held for the removal
        (taken after the record was read, or this process's own hold would read as a live run) */
     if ((fd = rr_lock_take("memtest.lock")) < 0) {
-        if (errno == EWOULDBLOCK) fprintf(stderr, "memtest: not removed - a memory test is going (or just started) in another SRS window or terminal. Stop it there first.\n");
+        if (errno == EWOULDBLOCK) fprintf(stderr, "memtest: not removed - a memory test is running (or has just started) in another SRS window or terminal. Stop it there first.\n");
         else fprintf(stderr, "memtest: not removed - the run lock could not be taken (%s).\n", strerror(errno));
         return 2;
     }
@@ -436,7 +436,7 @@ int mtest_cli_main(int argc, char **argv, const char *risk, int (*ask)(const cha
         return 2;
     }
     if (have && rec.rec_kind == MT_REC_LIVE) {
-        fprintf(stderr, "memtest: not started - A memory test is going in another SRS window or terminal. Stop it there first (one run per PC).\n");
+        fprintf(stderr, "memtest: not started - A memory test is running in another SRS window or terminal. Stop it there first (one run per PC).\n");
         return 2;
     }
     if (!resume && have && crashed) {
@@ -479,7 +479,7 @@ int mtest_cli_main(int argc, char **argv, const char *risk, int (*ask)(const cha
         }
     }
     if (nw > 0 && !yes && !gask) {   /* one confirmation for all the warnings (the gate question, when asked, covered them) */
-        if (!ask("memtest", nw == 1 ? "the warning above needs your OK; the test would still run." : "the warnings above need your OK; the test would still run.")) {
+        if (!ask("memtest", nw == 1 ? "the warning above needs your OK. The test can still run." : "the warnings above need your OK. The test can still run.")) {
             mtp_free(&p);
             return 2;
         }

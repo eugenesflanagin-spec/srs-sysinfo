@@ -690,7 +690,7 @@ void bs_load(void)
         snprintf(last.pci, sizeof last.pci, "%s", r.pci);
         snprintf(last.token, sizeof last.token, "%s", r.token);
         snprintf(last.pub, sizeof last.pub, "%s", r.pub);
-        snprintf(last.msg, sizeof last.msg, "the start values (%s) were NOT put back for sure: srs-burnerd stopped while it was putting them back "
+        snprintf(last.msg, sizeof last.msg, "SRS must assume that the start values (%s) were NOT put back: srs-burnerd stopped while it was putting them back "
                  "(a write that hung, or a restart). It does not try again; check the card", st);
         last.mono_ms = mono_ms();
         pthread_mutex_unlock(&slk);
@@ -1079,7 +1079,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
                                          "table, which reached the card); then ";
     static const char *const fan_first_unknown = "the GPU service first wrote \"r\" in the card's fan curve (the card's own automatic fan: a "
                                                  "commit of the driver's whole table); the driver answered it with an error after it was "
-                                                 "handed over, so it may or may not have reached the card (RTM fix F1 L3); then ";
+                                                 "handed over, so it may or may not have reached the card; then ";
     *code_out = NULL;
     *unspent = 0;
     /* RTM fix p1-F14 / p2-F9: a barrier. The session is RETURNING now (set under slk), so no new change passes

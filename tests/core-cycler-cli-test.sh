@@ -137,7 +137,7 @@ SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads in
 P=$!
 sleep 2; kill -9 $P; wait $P 2>/dev/null
 out=$(run --cores 1 --loads int --skip-late-wait); rc=$?
-grep -qi -- "--resume" <<<"$out" && grep -qi "stopped without Stop" <<<"$out" && ok "plain cycle warns about the old record" || bad "no warning: $out"
+grep -qi -- "--resume" <<<"$out" && grep -qi "without Stop being pressed" <<<"$out" && ok "plain cycle warns about the old record" || bad "no warning: $out"
 # killed again, then pretend the PC restarted (another boot)
 SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o3" 2>&1 &
 P=$!
@@ -200,7 +200,7 @@ sleep 2
 out=$(SRS_TEST_BENCH_LOCK=$TMP/bench2.lock run --resume); rc=$?
 [ $rc = 2 ] && grep -q "another SRS window" <<<"$out" && ok "live run: plain message, exit 2" || bad "rc=$rc: $out"
 out=$("$BIN" '-save=[core-cycler]' 2>&1)
-grep -q "not yet - the run is going in another SRS window" <<<"$out" && grep -q "testing (another SRS window)" <<<"$out" && ! grep -q "interrupted" <<<"$out" \
+grep -q "not yet - the run is in progress in another SRS window" <<<"$out" && grep -q "testing (another SRS window)" <<<"$out" && ! grep -q "interrupted" <<<"$out" \
     && ok "-save=[core-cycler] during that run: \"testing (another SRS window)\", verdict \"not yet\"" || bad "the item during a live run: $out"
 kill -INT $P; wait $P 2>/dev/null; K=
 

@@ -735,7 +735,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     cs_busy_program(C.root, busy, sizeof busy);   /* Fable N4 of 3.2.0: the service checks by itself, not only the window */
     if (busy[0] && !rq->ignore_smu_tool) {
         snprintf(msg, sizeof msg, "another program that sends SMU commands is running: %s. The driver's command buffer (smu_args) has no lock "
-                                  "between programs, so a command of each could mix and change a wrong value. Close it, or begin again with "
+                                  "between programs, so commands from the two programs could mix and change the wrong value. Close it, or begin again with "
                                   "\"ignore_smu_tool\": true if the user chooses to carry on", busy);
         bd_error(o, "smu-tool-running", msg);
         return;
@@ -938,7 +938,7 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (newp[0]) {
         if (!rq->ignore_smu_tool) {
             snprintf(msg, sizeof msg, "another program that sends SMU commands has started since the session began: %s. The driver's command "
-                                      "buffer (smu_args) has no lock between programs, so a command of each could mix and change a wrong value. "
+                                      "buffer (smu_args) has no lock between programs, so commands from the two programs could mix and change the wrong value. "
                                       "Close it, or send the set again with \"ignore_smu_tool\": true if the user chooses to carry on", newp);
             bd_error(o, "smu-tool-new", msg);
             return;
@@ -2325,8 +2325,7 @@ static void d_boost_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         }
         const cpw_ps_state *lim = now;
         if (DS.t.boost_start == 0) {   /* (fix round 1, I-2, ruled) the start request is hidden under the boost-off top */
-            bd_error(o, "max-start-unknown", "the highest clock can't be put back exactly while boost was off at the start (the kernel shows each core's "
-                                             "highest clock clamped to the boost-off top and keeps the request it would go back to hidden). Turn boost on "
+            bd_error(o, "max-start-unknown", "the highest clock can't be put back exactly while boost was off at the start (the kernel shows each core's highest clock clamped to the boost-off top and hides the request it would go back to). Turn boost on "
                                              "before the session begins to change the highest clock; boost and EPP can still be changed");
             goto out;
         }
@@ -3262,7 +3261,7 @@ static void d_limits_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     new_tools(busy, newp, run, sizeof run);        /* programs the user carried on with, still running */
     if (!rq->ignore_smu_tool && newp[0]) {
         snprintf(msg, sizeof msg, "another program that sends SMU commands has started since the session began: %s. The driver's command buffer (smu_args) "
-                                  "has no lock between programs, so a command of each could mix and change a wrong value - a limit change while it runs can "
+                                  "has no lock between programs, so commands from the two programs could mix and change the wrong value - a limit change while it runs can "
                                   "restart the PC at once. Close it, or send the request again with \"ignore_smu_tool\": true if the user chooses to carry on", newp);
         bd_error(o, "smu-tool-new", msg);
         return;

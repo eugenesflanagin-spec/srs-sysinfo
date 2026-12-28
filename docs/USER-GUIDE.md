@@ -2628,7 +2628,7 @@ what was tried; in short, not tried on real hardware so far:
   is not used). Without `nvidia-utils` (the usual AMD set-up) nothing NVIDIA is there to load.
 - Every OpenCL driver is its own column, for example "OpenCL (ROCm)" and "OpenCL (Rusticl)" on the
   same GPU; CPU drivers (PoCL) are marked CPU.
-- Speeds are only comparable between alike SRS builds and the same GPU driver / runtime versions.
+- Speeds are only comparable between matching SRS builds and the same GPU driver / runtime versions.
 - GPU Burnin ends by itself on a driver error, a GPU that stops answering, a piece of work that
   takes far too long, or a temperature at the limit (default 100 °C). It never changes clocks,
   voltages or fans. It asks before it starts.
@@ -2822,7 +2822,7 @@ sync worker first finishes the write or flush it is in, a moment on a fast SSD, 
   on the file system's journal and the drive's cache flushes (like `stress -i`).
 - **Disk write workers x MB** - each writes a file of that size over and over, with data that cannot
   be compressed, flushed to the disk every 16 MB (like `stress --hdd`). It needs that much free space
-  plus 1 GB. **An SSD wears with every write:** a fast NVMe drive can take 1-2 TB in 15 minutes, a noticeable share of its rated life, so run the disk load briefly, or on a drive you do not mind wearing. A folder in `/tmp` (memory on most systems) fills the RAM instead of testing a drive, and there is no drive-temperature cutoff.
+  plus 1 GB. **An SSD wears with every write:** a fast NVMe drive can take 1-2 TB in 15 minutes, a noticeable share of its rated life, so run the disk load briefly, or on a drive you do not mind wearing out. A folder in `/tmp` (memory on most systems) fills the RAM instead of testing a drive, and there is no drive-temperature cutoff.
 - **in folder** - where the sync and disk files go, so you can pick the drive to test (default
   `~/.cache/srs`). The files have no name in the folder and are gone when the run ends, even if SRS
   is killed.
@@ -3813,7 +3813,7 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
 On a GPU built into the processor (integrated graphics) the memory rows measure the system RAM it
 shares, and the page says so.
 
-**Reading the result.** Compare runs on the same PC, with alike SRS builds and the same graphics
+**Reading the result.** Compare runs on the same PC, with matching SRS builds and the same graphics
 driver version: a driver update alone can change the numbers, and the page says which driver ran.
 Much lower numbers than last time usually mean heat, a power-saving setting or another program
 using the GPU. Upload / download well below what the slot should give can mean the card sits in a
@@ -4175,7 +4175,7 @@ an update (or a rollback) of that runtime.
   the run: after that, SRS does not touch the GPU again through any back end (a GPU that is having
   trouble should be left alone), and the line under the table says what happened.
 
-Compare results only between alike SRS builds and the same driver and runtime versions; the page
+Compare results only between matching SRS builds and the same driver and runtime versions; the page
 lists each column's version.
 
 **Large matrices (4.1).** Off by default, so a result stays comparable with every earlier one. With
@@ -6879,7 +6879,7 @@ by itself when no core is left to test (every core failed or was skipped).
 | **Core** | The core's number: SRS counts the physical cores from 0 in package, die and core order. |
 | **CPUs** | The Linux CPU numbers of that core's threads. |
 | **CO** | The core's Curve Optimizer value **when the run started**, read from the CPU (for example **-25**), or why it is not there: **needs the ryzen_smu driver**, **needs the SRS GPU service**, **not read on this CPU yet**, **could not be read reliably** ([below](#the-co-read-from-the-cpu)). |
-| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop - in an Overnight round after the first, a core that passed before keeps its Pass), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline), **interrupted** (after a crash or after SRS ended without Stop, until you resume) or **testing (another SRS window)** (the run is going in another SRS window or in `sysreport-search cycle`). |
+| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop - in an Overnight round after the first, a core that passed before keeps its Pass), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline), **interrupted** (after a crash or after SRS ended without Stop being pressed, until you resume) or **testing (another SRS window)** (the run is going in another SRS window or in `sysreport-search cycle`). |
 | **Failed load / after** | The load, how far into it, and why: for example "AVX-512 / 3 m 12 s - wrong result". While a core is tested: the load and the seconds left. |
 | **Errors (MCE)** | Machine-check errors the kernel logged for that core's CPUs during the run; "(late)" when one came after its turn; **not checked** when SRS could not read the kernel log - never a 0 it did not see. |
 | **Top clock** / **Max temp** | The highest clock of its loaded CPUs, and the highest CPU temperature (k10temp Tctl / Tccd), during its turns. |
@@ -6943,8 +6943,8 @@ CPU session that sets one core's CO; they need the separate CPU agreement, [9.25
 table and reads the answer back. When SRS itself runs as root it reads the same way without the service.
 
 **When.** When the tab is shown (the CO line), at **Start** and at **Resume** (Start waits the moment it takes, at
-most about 3 seconds). The tab reads it by itself at most once a minute, never while a Core Cycler run is going (here or
-in another SRS window: "CO: not read while a Core Cycler run is going - read at Start"), and **not while another SMU
+most about 3 seconds). The tab reads it by itself at most once a minute, never while a Core Cycler run is in progress (here or
+in another SRS window: "CO: not read during a Core Cycler run - read at Start"), and **not while another SMU
 program runs** - see the next paragraph. The run keeps the CO each core runs at: it is saved in the run record, the
 summary file, **Copy report** and `sysreport-search cycle`'s report, and a failed core is named with it ("core 2 failed at
 CO -25"). At **Resume** SRS reads again: the cores that had finished (Pass or FAIL - also the core a crash just failed)
@@ -7027,8 +7027,8 @@ happened, in one of these ways:
 
 - **The PC restarted** (a crash): "The last Core Cycler run ended while core 2 was running AVX-512 - probably a
   crash: that core is not stable at its CO." **Resume** marks that core **FAIL** ("crash") and goes on with the next.
-- **SRS stopped without Stop** (closed by force or crashed itself; the PC did not restart): "SRS stopped without Stop
-  while core 2 was running AVX-512 (the PC did not restart). If you did not close SRS, that core may be unstable."
+- **SRS ended without Stop being pressed** (closed by force or crashed itself; the PC did not restart): "SRS ended while
+  core 2 was running AVX-512, without Stop being pressed (the PC did not restart). If you did not close SRS, that core may be unstable."
   **Resume** tests that core again. If SRS goes down a second time on the same core, that core is marked failed
   ("SRS itself stopped twice while this core was tested") and the run goes on with the next.
 - **SRS cannot tell whether the PC restarted** (for example the clock was changed): "... SRS cannot tell whether the
@@ -7060,7 +7060,7 @@ record (the crash verdict is lost) and loads the CPU again right away. To only l
   "the Core Cycler is running; wait for it or press Stop on its tab" - in any SRS window, and on the command line
   `burner search` does not start either (exit 2, "the Core Cycler is running; wait for it or stop it in its window or
   terminal"; `--plan`, which changes nothing, still works). On the command line `cycle` refuses (exit 2) while another
-  Core Cycler run or an SRS Burner search is going; when another SRS benchmark runs it asks first, as the other load
+  Core Cycler run or an SRS Burner search is running; when another SRS benchmark runs it asks first, as the other load
   commands do (`--yes` warns and starts).
 - **Stop** keeps the results so far; the core being tested then shows "not tested" ("stopped before the end of its
   turn") - in an Overnight round after the first, a core that passed an earlier round keeps its Pass - and the
@@ -7071,7 +7071,7 @@ record (the crash verdict is lost) and loads the CPU again right away. To only l
   ignored). If SRS is killed or crashes, the next start shows "SRS stopped
   without Stop". If the desktop itself goes away before SRS is told to end, SRS cannot stop the run either: press
   Stop before you log out or shut down. Such a run then reads like one SRS did not stop: on the same boot the next
-  start shows "SRS stopped without Stop", and after a restart it reads as a probable crash of the core under test -
+  start shows "SRS ended without Stop being pressed", and after a restart it reads as a probable crash of the core under test -
   where **Resume** would mark that core failed. If you know the run was cut short by a logout or shutdown, use
   **Dismiss** or **Start over** in that case, not Resume.
 - **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab
@@ -7348,7 +7348,7 @@ reference](CLI-REFERENCE.md#memtest---memory-test)). In the classic view the Mem
 line.
 
 **Before the first run SRS asks once** whether you agree to use its stress tests and benchmarks at your own risk
-([9.0](#90-use-at-your-own-risk)). Then **Start** asks whenever something needs a word from you (a warning, below). **Save
+([9.0](#90-use-at-your-own-risk)). Then **Start** asks whenever something needs your OK (a warning, below). **Save
 your work and close other programs first:** the test locks most of the free memory, and a memory setting that is not
 stable can freeze or restart the PC.
 
@@ -7359,7 +7359,7 @@ stable can freeze or restart the PC.
 | **Profile** | What to run: SRS's five built-in profiles (Quick, Light, Standard, Heavy, Extreme), **Extreme, until Stop** (Extreme with no cycle limit), your own `.srsmt` files from `~/.config/srs/memtest/` (an until-Stop run, **Extreme, until Stop** or Cycles 0, is orange at best, because it never finishes: use a cycle count for a pass), the TestMem5 files you opened lately (the last 10, newest first), **Open TM5 profile...** and **Open SRS profile...**. Greyed while a test runs. | Standard |
 | **(i)** | The profile's steps; for a TestMem5 file, how SRS reads each setting. **Duplicate** copies a built-in profile into `~/.config/srs/memtest/` to edit; **Open folder** shows it. | |
 | **Guide** | In the top row, next to **Open TM5 profile...**: opens this guide at this section (also **F1**). | |
-| **Start** / **Stop** | Start (asks first when something needs a word from you) / stop the run; the results so far are kept. | |
+| **Start** / **Stop** | Start (asks first when something needs your OK) / stop the run; the results so far are kept. | |
 | **Skip the wait** | Ends the wait for late error reports at the end of a run ([below](#the-wait-for-late-errors)). Enabled only during that wait. | |
 | **More options** | **Memory** in GB (0 = Auto: the free memory less a margin for the desktop; a figure above that asks for your OK), **Cycles** (instead of the profile's own number; 0 = until Stop, which can only end orange: use a count for a pass), **Stop at first error**, **Leave one thread for the desktop** (one worker fewer). | Auto |
 | **Processor** box | The CPU and how many workers (threads) the test uses. | |
@@ -7543,7 +7543,7 @@ apart:
 - **Cut short, the PC restarted** (a crash): "The last memory test ended while step 3 (Wide move, cycle 1) was running
   - probably a crash." **Resume** marks that step **red for good** ("PC restarted during this test", in every cycle and
   every later Resume) and carries on with the **next** step.
-- **Cut short, SRS stopped without Stop** (the PC did not restart): **Resume** runs that step again, as a whole. If SRS
+- **Cut short, SRS ended without Stop being pressed** (the PC did not restart): **Resume** runs that step again, as a whole. If SRS
   stops a second time during it, the step fails ("SRS itself stopped twice during this test").
 - **Cut short, SRS cannot tell** whether the PC restarted: handled like the case above, and the result says so.
 - **Finished or stopped:** nothing to resume; the report is the last result.
@@ -7570,7 +7570,7 @@ note.
 - "EDAC not watched across the restart": after a PC restart the ECC counts of the time before are gone;
 - "the installed memory or CPU could not be compared at Resume": **MemTotal** or the CPU name could not be read (now
   or when the run began), so that check was skipped and said so; a changed DIMM count still stops the Resume;
-- "step N ran again after SRS ended during it", "the PC went down outside a test step", "SRS ended without Stop outside a test step" and "the run was cut short".
+- "step N ran again after SRS ended during it", "the PC went down outside a test step", "SRS ended outside a test step without Stop being pressed" and "the run was cut short".
 
 The **largest-cache size** (used to decide when to flush the cache) is shown as **information only** when SRS could not
 read it and used a fallback of 1 GB: it is not a reason a pass is less certain.
@@ -7589,7 +7589,7 @@ before you Resume: right after a crash the memory setting may still be unstable.
   Compute) and every benchmark** (CPU Benchmarks, IPI Delay, Memory Latency, SRS Pi, Crypto, Prime Sieve, Cache &
   Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network) **do not start** and say so. In the window their
   **Start / Run buttons are greyed**, with the reason as the tooltip ("Memory Test is running"), and so is the Start of
-  every other page of the same window; on the command line they exit 2 with "not started - a Memory Test run is going
+  every other page of the same window; on the command line they exit 2 with "not started - a Memory Test run is in progress
   in this or another SRS window; wait for it or press Stop on its page". Only a command that is just asking a question
   still works: `gpu --list`, `gpu-burn --list`, and `<command> --help` when `--help` is the **only** argument.
 - **The other way round**, the Memory Test does not start while another SRS load that must not run beside it is going: Stress & Burnin and the GPU tests, and also a Core Cycler run, a CO search, a CPU check or an SRS Burner search (the reason names it and where
@@ -7893,7 +7893,7 @@ administrator step, another SMU program, another program's benchmark, the machin
 "Live changes since 10:02: core 3 CO -12".
 
 **When the table is greyed** the line under it says why, in the same words as the Limits tab: SRS's GPU service is missing or older,
-this CPU is read-only for SRS, another SRS load runs (for example "Change CPU settings between tests: a CO search is going ..."), or
+this CPU is read-only for SRS, another SRS load runs (for example "Change CPU settings between tests: a CO search is running ..."), or
 another window or command holds live changes. Back to BIOS values is never greyed for your own changes.
 
 **Check this CO.** It runs, on the ticked cores and the values in use now:
@@ -7947,7 +7947,7 @@ search, Memory Test, the Core Cycler ...). It does not start beside a benchmark 
 
 **In plain words:** a profile is a named set of CPU values kept in a file: the Curve Optimizer per core, the four limits, boost, the
 energy preference (EPP) and the highest clocks. Saving one changes nothing on the CPU. **Profiles are applied only when you press
-Apply. Nothing is applied at start-up; for values every start, type them into the BIOS.** An applied profile is live, like every other
+Apply. Nothing is applied at start-up; to have these values at every start, type them into the BIOS.** An applied profile is live, like every other
 change on these tabs: it goes when you press **Back to BIOS values**, close the window, quit SRS or restart the PC.
 
 **Values in effect now** (at the top) is read when the window opens and kept current: the Curve Optimizer per core, the four limits,

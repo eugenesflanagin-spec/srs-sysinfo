@@ -1076,7 +1076,7 @@ int bc_keep_say(const bc_snap *now, const bc_snap *good, const char *const *keys
             continue;
         }
         int part = it ? it->part : g ? g->part : 0;
-        if (!(good->parts & part)) { say_add(msg, mn, lab, "your good settings do not have that part yet; nothing kept (marking all of this start-up's settings as good takes it)."); continue; }
+        if (!(good->parts & part)) { say_add(msg, mn, lab, "your good settings do not have that part yet; nothing kept (to include it, mark all of this start-up's settings as good)."); continue; }
         if (!(now->parts & part)) { say_add(msg, mn, lab, "not stored for this start-up yet; nothing kept."); continue; }
         take[nt++] = k;
     }

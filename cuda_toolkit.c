@@ -117,9 +117,9 @@ const char *ctk_not_offered(const ctk_state *s)
 {
     if (s->nvidia_gpu) return NULL;
     return s->cu.zluda ? "not offered: this PC has no NVIDIA graphics card. ZLUDA provides its own CUDA libraries, and SRS uses NVIDIA's "
-                         "runtime compiler (NVRTC) only with an NVIDIA card, so installing the toolkit here would not be used (and could break ZLUDA)."
+                         "runtime compiler (NVRTC) only with an NVIDIA card, so the toolkit would not be used here (and installing it could break ZLUDA)."
                        : "not offered: this PC has no NVIDIA graphics card. SRS uses NVIDIA's CUDA libraries, the runtime compiler (NVRTC) "
-                         "included, only with an NVIDIA card, so installing the toolkit here would not be used.";
+                         "included, only with an NVIDIA card, so the toolkit would not be used here.";
 }
 
 /* ---------------------------------------------------------------- the install command */
