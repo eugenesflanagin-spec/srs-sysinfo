@@ -21,7 +21,7 @@ SRS has four programs:
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
 > **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `co-search`, `memtest`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain`, `resets` (4.2.1) and `boot-check` (4.3).
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` and `cpu-tune` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain`, `sensors`, `resets` (4.2.1) and `boot-check` (4.3).
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -882,7 +882,7 @@ The JSON object (one line; shown wrapped here, with example values):
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "nvidia":null,
  "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.3.3","build":"4.3.3",
-            "mode":"read-only","protocol":"1.9","message":null,"code":null,"test_build":false,"serves_this_card":true,
+            "mode":"read-only","protocol":"1.10","message":null,"code":null,"test_build":false,"serves_this_card":true,
             "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",
          "active_values":{"voltage_offset_mv":-110,"sclk_offset_mhz":300,"mclk_max_mhz":1375,"power_cap_w":374},
@@ -3794,6 +3794,7 @@ or one of these tool names:
 | `gpucompare` | GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL |
 | `gputune` | The SRS Burner (GPU Tuning) tab on Benchmarks & Stress (2.6; 3.0: seven pages - Try a setting, Undervolt, Overclock, Efficiency, VRAM speed, Profiles, Report); the item name `gpu-tuning` does the same |
 | `gputune-vrm` | (3.0) The SRS Burner tab on its expert page **Power stages (VRM)** - after its large warning (OK only, greyed for its first 2 seconds), as on every visit; while the expert GPU pages are off (Options -> Show expert GPU pages in SRS Burner) it opens the SRS Burner tab on Try a setting (no expert page, no warning) |
+| `cputune` | The **CPU Tuning** window (4.0); opening it changes nothing |
 | `cudatoolkit` | The **Options -> NVIDIA CUDA toolkit for GPU tests...** window |
 | `lists` | Update hardware lists (asks first) (2.4) |
 | `acpieval` | ACPI method evaluation (the one-time warning first, if not accepted yet) (2.4) |
@@ -4122,6 +4123,9 @@ prints:
 Report written to: /home/you/sysreports/sysreport-20261017-050453
 Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DDDD)
 ```
+
+The root part collects in a folder of its own and your account unpacks the files, so root never writes into your folder
+(4.3.3). If you decline, or it does not finish, `root-sections-skipped.txt` says so.
 
 ## Exit codes (sysreport-search)
 

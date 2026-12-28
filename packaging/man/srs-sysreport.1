@@ -9,7 +9,11 @@ Writes a dated folder
 with one text file per section (inxi, lscpu, sensors, lspci, lsusb, dmidecode,
 lshw, hwinfo and more, as far as the tools are installed) and an
 .I index.html
-linking them, then opens it. Sections that need root note this in the index.
+linking them, then opens it. The sections that need root ask for your password once (pkexec); that part collects in a
+folder of its own and your account unpacks the files, so root never writes into your folder (4.3.3). If it is declined or
+does not finish,
+.I root\-sections\-skipped.txt
+says so.
 The folder can be searched with
 .BR sysreport-search (1)
 and from the Find panel of

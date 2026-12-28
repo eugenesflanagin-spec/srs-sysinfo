@@ -49,16 +49,16 @@ The groups are in the same order as SRS's Menu.
 
 | Group | Items | Page | Main-window page |
 |---|---|---|---|
-| Processors | 46 | [processors.md](processors.md) | Processor |
-| Machine / BIOS / Memory | 58 | [machine.md](machine.md) | Memory; Motherboard & BIOS |
+| Processors | 49 | [processors.md](processors.md) | Processor |
+| Machine / BIOS / Memory | 60 | [machine.md](machine.md) | Memory; Motherboard & BIOS |
 | Sensors / Cooling / Power | 34 | [sensors.md](sensors.md) | Sensors |
 | Volumes / Drives | 28 | [storage.md](storage.md) | Storage |
 | Network | 36 | [network.md](network.md) | Network |
-| Linux (SIV's Windows items) | 79 | [linux-os.md](linux-os.md) | Operating system |
+| Linux (SIV's Windows items) | 81 | [linux-os.md](linux-os.md) | Operating system |
 | Graphics / Monitors / Audio | 52 | [graphics.md](graphics.md) | Graphics & Audio |
 | Buses / Devices (part 1) | 65 | [buses-1.md](buses-1.md) | USB & PCI devices |
 | Buses / Devices (part 2) | 63 | [buses-2.md](buses-2.md) | USB & PCI devices |
-| Tools | 44 | [tools.md](tools.md) | Benchmarks & Stress; Tools |
+| Tools | 45 | [tools.md](tools.md) | Benchmarks & Stress; Tools |
 | SRS (SIV items) | 60 | [srs-items.md](srs-items.md) | Tools |
 
 ## Every item
@@ -299,6 +299,9 @@ The groups are in the same order as SRS's Menu.
 
 | Item | id | Badge |
 |---|---|---|
+| [Problems and errors](linux-os.md#problems-and-errors) | `problems` | Linux data |
+| [Reset history](linux-os.md#reset-history) | `resets` | Linux data |
+| [Boot Check](linux-os.md#boot-check) | `bootcheck` | Linux data |
 | [ASUS control service](linux-os.md#asus-control-service) | `acs-srv` | Not present on most PCs |
 | [Boot mode options](linux-os.md#boot-mode-options) | `boot-mode` | Linux data |
 | [Corsair Link 4 service](linux-os.md#corsair-link-4-service) | `cl4-srv` | Not present on most PCs |

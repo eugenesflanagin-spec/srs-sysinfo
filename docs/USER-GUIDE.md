@@ -376,7 +376,7 @@ Fedora `.rpm` from the release page (`sudo dnf install ./srs-sysinfo-<version>-1
 
 ## 4. First launch
 
-Open your application menu. SRS installs four entries (category System / Monitor):
+Open your application menu. SRS installs five entries (category System):
 
 | Menu entry | Opens |
 |---|---|
@@ -384,6 +384,7 @@ Open your application menu. SRS installs four entries (category System / Monitor
 | **SRS Stress & Burnin** | The Stress & Burnin tab (CPU and GPU load; nothing starts until you press Start). |
 | **SRS Benchmark** | The Benchmark, IPI Delay and Latency windows (nothing runs until you press Run). |
 | **SRS Full System Report** | A terminal that writes a full text report folder (see [13.3](#133-full-system-report-srs-sysreport)). |
+| **SRS User Guide (PDF)** | This guide as a PDF. |
 
 Or type `srs-gui` in a terminal.
 
@@ -580,8 +581,8 @@ as **Sensor status** or **SMART drives**; there are 573 of them.
 | **Sensors** | Temperatures, fans, voltages, power | Sensor status, Hardware status, Cooling status (fans), Power status |
 | **Power & Cost** | How much power the PC uses, what it costs, history (estimates; see [6.11](#611-power--cost)) | Now, History, Sessions, Price, Setup, Alarms, Sources |
 | **USB & PCI devices** | Every device in or plugged into the PC | ALL Devices, PCI bus, USB bus, USB tree, HID bus, Thunderbolt, IR Blaster ([6.15](#615-ir-blaster)) |
-| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)), Boot Check (4.3, [6.19](#619-boot-check-what-changed-since-my-good-settings-43)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
-| **Benchmarks & Stress** | Measure or load the CPU, memory, drives, network and GPU | CPU Benchmarks, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency, Benchmark History (the last results) |
+| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Drivers, Processes, Startup programs, Installed software, Environment, Users. Under **All N items** (tabs of their own in the Expert lineup): Reset history (4.2.1, [6.18](#618-reset-history-why-did-my-pc-restart-421)) and Boot Check (4.3, [6.19](#619-boot-check-what-changed-since-my-good-settings-43)) |
+| **Benchmarks & Stress** | Measure or load the CPU, memory, drives, network and GPU | Stress & Burnin (with GPU Burnin), SRS Burner (GPU Tuning), Core Cycler, CO Search, Memory Test, CPU Benchmarks, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency, Benchmark History (the last results) |
 | **Tools** | Look-ups, reports and SRS's own items; buttons for The Big Top ([6.13](#613-the-big-top-live-pc-and-gpu-activity)), Device ID Lookup, Find and more | About SRS, Help |
 
 The tabs above are the standard ones (the **Enthusiast** lineup; SRS's default is **Expert**). You can change
@@ -805,6 +806,7 @@ To search a full text report on disk, use **Find in System Report** (**Ctrl+Shif
 | **Lineup** | Switch between tab lineups, save, export or import one ([6.7](#67-arranging-the-tabs-and-lineups)). |
 | **Options** | See [10](#10-options). |
 | **Run as root (srs-root)...** | Collect the root-only data ([5](#5-root-only-data-srs-root)). |
+| **ACPI method evaluation (experts)...** | Runs one ACPI method of the BIOS as root, after a warning ([9.22](#922-acpi-method-evaluation-experts)). |
 | **Find in System Report...** (Ctrl+Shift+F) / **Device ID Lookup...** (Ctrl+L) | The tools of [9.6](#96-find-search-a-full-system-report) and [9.5](#95-device-id-lookup). |
 | **Explain an Error...** (3.1) | Opens Operating system > Problems and errors with the cursor in its **Explain a line** box: paste a log line and press Explain ([6.17](#617-problems-and-errors-31)). |
 | **Classic View** | Opens the classic main window ([6.6](#66-classic-view-the-siv-style-windows)). |
@@ -1353,7 +1355,8 @@ change a clock, a voltage, a fan or a power limit.
 
 There is one Big Top window; opening it again brings it to the front. It opens on the Performance
 tab. Without a graphics card it still opens: the Performance tab works and the GPU tab says that no
-card was found. Hiding SRS to the tray hides The Big Top too, and **Show** brings it back.
+card was found. **Hide to Tray** hides The Big Top too, and **Show SRS** brings it back; closing or minimising the main
+window to the tray leaves The Big Top open.
 
 **Tabs:** **Performance** | **GPU** | **SMI** | **DRM Info** | **PowerPlay Table** | **NPU (XDNA)**.
 A **Guide** button at the right end of the tab row (also **F1**) opens this guide at the section of
@@ -2415,8 +2418,9 @@ Classic Menu** in the main window. It has:
 1. **Benchmarks & Stress** (a submenu): Stress & Burnin (CPU / GPU)..., Benchmark..., IPI Delay...,
    Latency..., SRS Pi..., Crypto Benchmark..., Prime Sieve..., Cache & Memory..., Storage
    Benchmark..., OS Latency..., CPU Compute..., Everyday Work..., Network Benchmark..., GPU
-   Benchmark... and GPU Comparison...; then **Device ID Lookup...**, **Find in
-   Report...**, **Explain an Error (Kernel and Service Logs)...** (3.1: opens the new main window on Problems and errors,
+   Benchmark..., GPU Comparison (Vulkan, HIP, CUDA, OpenCL)... and SRS Burner (GPU Tuning)... (and SRS Burner: Power stages
+   (VRM), expert... while the expert GPU pages are on); then **Device ID Lookup...**, **Find in
+   Report...**, **The Big Top (Live GPU and System Activity)...**, **Explain an Error (Kernel and Service Logs)...** (3.1: opens the new main window on Problems and errors,
    [6.17](#617-problems-and-errors-31)), and **Classic view** (from the main window) or **Open the new main window** (when SRS
    started in the classic view). Every entry has its own underlined letter (Alt + letter).
 
@@ -2660,7 +2664,7 @@ these tools. This is a plain-English summary, not legal advice; the licence text
   leaves no file behind ([9.12](#912-storage)).
 
 **Tools as tabs (new main window, 2.3.1).** On the **Benchmarks & Stress** page every tool is a tab
-of its own - Stress & Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
+of its own - Stress & Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler, (4.0) CO Search and Memory Test, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
 Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and
 Memory latency - with its controls and live results in the page itself, no pop-up window. The small
 sections at the top of the page (one line each) jump to a tool's tab. The controls are compact and
@@ -6731,7 +6735,7 @@ in `fw_version` and `ip_discovery` on other cards, a real patched kernel's debug
 root, real VRM sensors of board drivers, RDNA 3 and older cards, other boards and NVIDIA cards. If a page shows
 something odd, please open an issue with what it showed and which card and board it was.
 
-**Not in 3.0:** GPU Burnin's VRAM pattern load is not in the Stress & Burnin window yet (command line and the VRAM search only). (A fixed fan speed is not offered and
+**Not in the window:** GPU Burnin's VRAM pattern load is not in the Stress & Burnin window (command line and the VRAM search only). (A fixed fan speed is not offered and
 not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only a curve.)
 
 **Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video memory)*,
@@ -8137,7 +8141,7 @@ saved in `~/.config/srs/SRSDEF.ini` and apply at once to every open window.
 | **Update interval** | How often live panels refresh: **Default** (each panel's own rate; the classic main window every 2 s; the Overview checks and the key-fact tiles always every 3 s), 0.5, 1, 2, 3, 5 or 10 seconds, or **Paused** (press F5 to refresh by hand). Stress & Burnin always updates every second. | Default |
 | **System tray icon** | Show the tray icon. | on |
 | **Close button hides to tray** | Closing the main window hides it instead of exiting. The first time, a notice says SRS is still running in the tray and how to quit (right-click the tray icon > Quit SRS, or Menu > Quit / Ctrl+Q), with **Don't show this again**. | off |
-| **Minimize hides to tray (X11 / XWayland)** | Minimising hides it to the tray. Native Wayland apps are not told when they are minimised, so this works only on X11 / XWayland. | off |
+| **Minimize hides to tray (X11 / XWayland)** | Minimising hides it to the tray. Native Wayland apps are not told when they are minimised, so this works only on X11 / XWayland. | on |
 | **Start hidden in tray** | Start with no window, just the tray icon. | off |
 | **Start with the desktop (autostart)** | Writes `~/.config/autostart/srs-gui.desktop`, which runs `srs-gui --gui-tray` at login. Untick to remove it. 4.3: SRS says so when the entry cannot be written or removed (the tick goes back and a box says why); after an update while SRS runs, the entry is written for the new program file at the same path. | off |
 | **Refresh root data at boot** | See [5.3](#53-refresh-root-data-at-boot). | off |
@@ -8172,7 +8176,7 @@ KDE Plasma, XFCE, and GNOME with the AppIndicator extension).
 
 - **Tooltip:** CPU temperature and load, GPU temperature and load, updated every 2 seconds.
 - **Middle-click:** show / hide SRS.
-- **Tray menu:** Show SRS / Hide to Tray, Sensors, Processors, Stress & Burnin (CPU / GPU)...,
+- **Tray menu:** Show SRS / Hide to Tray, The Big Top (Task Manager), Sensors, Processors, Stress & Burnin (CPU / GPU)...,
   Benchmark..., Find..., Explain an Error... (3.1, [6.17](#617-problems-and-errors-31)), **SRS Menu** (the full menu), **Quit SRS** (called Exit before 2.5).
   Quit SRS really ends SRS (it asks first while a stress test or benchmark runs). Sensors and
   Processors open their page in the main window (or their panel in the classic view).
@@ -8399,8 +8403,8 @@ Run: the menu entry **SRS Full System Report**, or `srs-sysreport` in a terminal
   `/proc/meminfo`, `lsblk -O`, mounts, kernel and command line, and SRS's own `devices.txt`
   (every PCI/USB device resolved to a name).
 - With **one** `pkexec` password prompt: `dmidecode`, `decode-dimms`, `hwinfo --all`, `lshw -html`
-  and `smartctl -x` for each NVMe and SATA disk. If you cancel the prompt, those are skipped and a
-  note file says so.
+  and `smartctl -x` for each NVMe and SATA disk. If you cancel the prompt, or that part does not
+  finish, `root-sections-skipped.txt` says that those are skipped or incomplete.
   4.3.3: the part that runs as root collects in a folder of its own and your account unpacks the
   files, so root never writes into your folder.
 - Missing tools just leave a short error in that section's file.
@@ -8510,6 +8514,7 @@ hand is fine while SRS is closed.
 | `Check Empty Items` | `true` / `false` | Options -> Check daily which items have nothing to show (default `false`) |
 | `Ask CUDA Toolkit` | `1` / `0` | `0` = "Don't ask again" in the NVIDIA CUDA toolkit question; Options -> NVIDIA CUDA toolkit -> **Ask me again** or `sysreport-search cuda-toolkit --ask-again` sets `1` (default `1`) |
 | `CPU Tuning Agreement` | the accepted version | (4.0) the CPU agreement you accepted in the CO Search tab, at the first Apply in CPU Tuning, or with `sysreport-search co-search agree` / `cpu-tune agree` ([9.25](#925-co-search), [9.27.8](#9278-the-cpu-agreement-and-limits)); version 2 since 4.0, and an older acceptance unlocks nothing; `agree --withdraw` removes it |
+| `GPU Tuning Agreement` | `1, <date>` | (3.0) the GPU tuning agreement you accepted with **Unlock GPU tuning...** or `sysreport-search burner agree`: its version and the day; no key = not accepted ([9.23](#923-srs-burner-gpu-tuning)) |
 | `SIO Sensors` | e.g. `nct6799:AUXTIN1` | Super-I/O inputs the burner should treat as connected |
 
 Section `[Memory Test]` (4.0) holds the Memory Test tab's choices: `Profile` (the profile last picked) and `Recent TM5 1` to
@@ -8703,8 +8708,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   clock offset and memory clock back to factory while the driver's file (and SRS) still show them. After such a
   change, apply your undervolt, clock offset and memory clock again (*Try a setting* or your profile). *Go back to
   factory settings* while LACT or CoolerControl controls the card's fan is done line by line and can likewise put
-  the memory clock back to factory although the file still shows the old value. The answers say so; staging the
-  values again before a fan commit is planned for SRS's fan release. On Linux 7.3.9 and newer this does not happen.
+  the memory clock back to factory although the file still shows the old value. The answers say so. On Linux 7.3.9 and newer this does not happen.
 
 ## 17. Privacy: before you share a report
 

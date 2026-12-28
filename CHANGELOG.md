@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.3.3 - 2026-12-XX
+## 4.3.3 - 2026-12-28
 
 A speed update to SRS 4.3.2, with one security fix in `srs-sysreport`.
 
@@ -30,6 +30,8 @@ Benchmarks and their scores are unchanged, so earlier results stay comparable.
 - **An identifier on a very long line is masked before the line is cut**, so its first part can no longer stay readable.
 - **The tray menu says Hide to Tray as soon as a page chosen there has brought SRS up**; it still said Show SRS, and hiding
   took two clicks.
+- **The guide and the command-line reference match the program again** in about twenty places: the lists of tabs and menu
+  entries, the default of **Minimize hides to tray** (it is on), and the `burn` options in the manual page.
 
 ## 4.3.2 - 2026-12-26
 

@@ -545,8 +545,8 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
 
 Like SIV's Icon Tray, SRS shows a tray icon (needs `libayatana-appindicator`; KDE Plasma, XFCE,
 GNOME with the AppIndicator extension) with a live CPU / GPU temperature and load tooltip and a
-menu (Show / Hide to Tray, Sensors, Processors, Stress & Burnin, Benchmark, Find, Explain an Error
-(3.1), the SRS Menu, Exit; middle-click toggles). The first time the close button only hides SRS to the tray, a
+menu (Show SRS / Hide to Tray, The Big Top (Task Manager), Sensors, Processors, Stress & Burnin,
+Benchmark, Find, Explain an Error (3.1), the SRS Menu, Quit SRS; middle-click toggles). The first time the close button only hides SRS to the tray, a
 notice says how to quit. **Menu -> Options** sets: tray icon, Close button hides to
 tray, Minimize hides to tray (X11/XWayland), Start hidden in tray, and Start with the desktop
 (autostart into the tray). `srs-gui --gui-tray` (or `--tray`, 2.5) starts hidden. The tray menu and the
@@ -1046,6 +1046,8 @@ window page has two entries with the same Alt+letter.
 | `tests/bench-work-test.sh` | Everyday Work known answers, round trips, "not installed" path, Stop, CLI (ASan + UBSan) |
 | `tests/bench-os-test.sh` | OS Latency engine and CLI test (tiny runs, throw-away HOME; `make test-bench` runs all bench tests) |
 | `tests/report-clinfo-test.sh` | (4.0) `make test-reports`: on a made-up /sys with an RDNA4 card the OpenCL page runs only `clinfo -l` and says why and the DirectX page none, and with no RDNA4 card plain `clinfo` runs; a stand-in clinfo, never the real one |
+| `tests/report-engine-test.sh` | (4.3.3) `make test-reports`: the shared and combined program calls of one report, with stand-in programs |
+| `tests/sysreport-root-test.sh` | (4.3.3) `make test-reports`: the root part of `srs-sysreport` never writes into the user's folder |
 | `tests/item-count-check.sh` | `make check-items` (also in `make test-reports`, 3.1.1): the number of items the docs and the package descriptions name is the one `sysreport-search --list` gives |
 | `gui_gtk.c` | the GTK GUI; `core.c` / `cli.c` the lookup / find engine and CLI |
 | `mem_timings.c` | Memory Timings (2.4): AMD UMC, PM table, AOD and SPD decoding, Intel memory controller reading (experimental) |

@@ -64,8 +64,9 @@ Exit 0; any other argument after it is a usage error (exit 2).
 open the user guide at \fIITEM\fR's section (PDF viewer, else the HTML guide);
 \fB\-\-print\fR only shows the section and the command that would run.
 .TP
-\fBburn\fR [\fB\-\-threads\fR \fIN\fR | \fB\-\-cpus\fR \fILIST\fR] [\fB\-\-seconds\fR \fIS\fR] [\fB\-\-mode\fR same|swap] [\fB\-\-limit\fR \fIC\fR] [\fB\-\-accept\-high\-limit\fR] [\fB\-\-cool\fR \fIS\fR] [\fB\-\-cycles\fR \fIN\fR]
+\fBburn\fR [\fB\-\-threads\fR \fIN\fR | \fB\-\-cpus\fR \fILIST\fR] [\fB\-\-seconds\fR \fIS\fR] [\fB\-\-mode\fR same|swap] [\fB\-\-load\fR whetstone|matmul|sha256|sqrt] [\fB\-\-limit\fR \fIC\fR] [\fB\-\-accept\-high\-limit\fR] [\fB\-\-cool\fR \fIS\fR] [\fB\-\-cycles\fR \fIN\fR] [\fB\-\-memory\fR \fIN\fR [\fB\-\-memory\-mb\fR \fIMB\fR]] [\fB\-\-sync\fR \fIN\fR] [\fB\-\-disk\fR \fIN\fR [\fB\-\-disk\-mb\fR \fIMB\fR]] [\fB\-\-disk\-dir\fR \fIDIR\fR]
 CPU burn-in with a temperature limit (default 10 s, limit 90 C; \fB\-\-limit\fR 50..100, or 101..110 together with \fB\-\-accept\-high\-limit\fR: above 100 C many CPUs and GPUs are already at or near their own maximum, and using it means you accept that risk; any other value exits 2 without starting).
+Optional memory, sync and disk\-write loads run beside it.
 The summary of each run is saved to \fI~/.cache/srs/burnin\-YYYYMMDD\-HHMMSS.txt\fR.
 .TP
 \fBcycle\fR [\fB\-\-preset\fR quick|standard|overnight] [\fB\-\-minutes\fR \fIN\fR] [\fB\-\-loads\fR int,fp,avx2,avx512,sha,steps] [\fB\-\-threads\fR one|both|cycle] [\fB\-\-cores\fR \fILIST\fR] [\fB\-\-resume\fR] [\fB\-\-skip\-late\-wait\fR] [\fB\-\-no\-redact\fR] [\fB\-\-yes\fR]
