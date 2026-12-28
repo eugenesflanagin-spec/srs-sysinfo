@@ -215,7 +215,9 @@ expect "374 W down to 214 W: suggested 278 W (checked) - not 342 W, the most eff
 [ "$(pwrites)" = "342 310 278 246 214 278 374" ] && ok "  ... written: 342 310 (above factory: the service writes them only with above_factory_power) 278 246 214, the suggestion, the return to 374" || bad "  ... power writes: $(pwrites)"
 over=0; for w in $(pwrites); do [ "$w" -gt 374 ] && over=1; done
 [ $over = 0 ] && ok "  ... no power limit above 374 W was ever written" || bad "  ... above 374 W: $(pwrites)"
-writes | tr '|' '\n' | grep -qE '^(vo|s|m|c|r)( |$)' && bad "  ... an OverDrive line was written: $(writes)" || ok "  ... only the power limit was written (no OverDrive line, no commit)"
+# (since 4.2.1, drm/amd 5935, a power limit is a re-commit on a card with OverDrive lines: its own values staged again as they
+# are, the power limit, "c" - so those lines may be there, but no VALUE may differ from the card's, and never an "r")
+writes | tr '|' '\n' | grep -E '^(vo|s|m|c|r)( |$)' | grep -qvE '^(vo 0|s 0|m 1 1375|c)$' && bad "  ... an OverDrive value was changed: $(writes)" || ok "  ... only the power limit was changed (the card's own OverDrive lines only staged again as they are, and committed)"
 js "$REC" 'd["plan"]["start"] == 374 and d["plan"]["values"] == [374, 342, 310, 278, 246, 214] and d["plan"]["start_above_factory_confirmed"] is True and d["plan"]["origin"] == 304 and d["card_returned"] is True' \
     && ok "  ... the run record: the typed start above factory, the six rows, the card back on its 374 W" || { bad "  ... run record"; cat "$REC"; }
 js "$REC" '[s["value"] for s in d["steps"] if not s["final"] and s["verdict"] == "pass"] == [374, 342, 310, 278, 246, 214]' && ok "  ... every row ran and passed (342 W read back as 340 W: whole percent steps above factory are taken)" || { bad "  ... rows"; cat "$REC"; }

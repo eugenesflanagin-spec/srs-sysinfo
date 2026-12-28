@@ -13,7 +13,7 @@
 #      it just checked), not -150 mV; the core clock offset (+400 MHz) stays as it was;
 #   D. with no checked value known, a stress test at -150 mV that crashes ends in factory settings, not -150 mV;
 #   E. a start value that never crashed the card is put back as before.
-# 3.1.1 (review F2 of 3.1.0): the safe return writes the memory clock only when the search changed it (B, C, G).
+# 3.1.1 (review F2 of 3.1.0): the safe return changes the memory clock only when the search changed it (B, C, G).
 #   I. (3.1.1, review F3) a crash at an offset of 0 (factory) blames no offset.
 #
 #   tests/burner-safe-return-test.sh SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
@@ -71,6 +71,9 @@ sclk() { sed -n '/^OD_SCLK_OFFSET:/{n;p}' "$(od)"; }
 vo() { sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$(od)"; }
 cap() { echo $(( $(cat "$H0/power1_cap") / 1000000 )); }
 writes() { grep -v $'\tforeign' "$LOG" | cut -f2 | paste -sd'|'; }
+# (since 4.2.1 every commit stages the card's other OverDrive values again as they are, burner_plan.h: such a line may be there,
+# but never with another value) true = no memory clock but the card's own 1375 MHz was written
+mclk_same() { ! writes | tr '|' '\n' | grep '^m ' | grep -qvx 'm 1 1375'; }
 # the clock offsets written, in order: "0 25 50 ..."
 swrites() { grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^s ' | cut -d' ' -f2 | paste -sd' '; }
 # the power limits written (W), in order
@@ -178,7 +181,7 @@ grep -q "The start values were NOT put back: -150 mV crashed the card in this ru
     && ok "  ... and it says so plainly: what crashed, what was put back and where that value comes from" || { bad "  ... the words"; show; }
 js "$REC" 'd["card_returned"] is True and "NOT put back: -150 mV crashed the card" in d["summary"]' && ok "  ... the run record: returned (to the safe values), the reason in its summary" || { bad "  ... run record"; cat "$REC"; }
 # 3.1.1 (review F2 of 3.1.0): the safe return wrote the start memory clock again ("m 1 1375") though the search never changed it
-! writes | tr '|' '\n' | grep -q '^m ' && ok "  ... the memory clock was not written: the search never changed it (3.1.1)" || bad "  ... memory clock written: $(writes)"
+mclk_same && ok "  ... the memory clock was not changed: only the card's own 1375 MHz staged again with the commit" || bad "  ... another memory clock written: $(writes)"
 noblock
 
 echo "== C. a search that begins on -150 mV: warned first; at its end -140 mV (its own checked value), not -150 mV"
@@ -194,7 +197,7 @@ grep -q "CAUTION: the card is on a value that crashed it" "$TMP/out.$N" && ok " 
 grep -q "The start values were NOT put back: -150 mV crashed the card at [0-9:]* (GPU reset in the kernel log; run $PLANRUN). So SRS put back -140 mV, the value this search just checked" "$TMP/out.$N" \
     && ok "  ... said plainly: -150 mV crashed the card at that time, so -140 mV, the value the search just checked" || { bad "  ... the words"; show; }
 [ "$(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | tail -1)" = "vo -140" ] && ok "  ... the last voltage written is -140 mV (never -150 mV after the crash)" || bad "  ... vo writes: $(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | paste -sd' ')"
-! writes | tr '|' '\n' | grep -q '^m ' && ok "  ... the memory clock was not written: the search never changed it (3.1.1)" || bad "  ... memory clock written: $(writes)"
+mclk_same && ok "  ... the memory clock was not changed: only the card's own 1375 MHz staged again with the commit" || bad "  ... another memory clock written: $(writes)"
 noblock
 
 grep -q '"event":"search_end".*"safe_return":true,"safe_text":"The start values were NOT put back' "$RUNS/f$N.jsonl" \
@@ -270,8 +273,8 @@ fixture 0 450; start
 printf '{"format":"srs-burner-run","format_version":1,"run":"overclock-20261201-120000-w1","kind":"overclock","started":"2026-12-01T12:00:00-0500","card":{"pci":"0000:03:00.0"},"plan":{"start":0,"stop":50,"values":[0,25,50]},"first_fail":50,"failure":"kernel-reset","ending":"failure","summary":"made up for the test"}\n' >| "$RUNS/overclock-20261201-120000-w1.json"
 : >"$LOG"
 search overclock "450 speed 100\n475 speed 101\n500 speed 102\n" --to 500
-[ "$(sclk)" = "450Mhz" ] && [ "$(vo)" = "0mV" ] && ! grep -q "NOT put back" "$TMP/out.$N" && [ "$(swrites)" = "450 475 500 450" ] && ! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -q '^vo ' \
-    && ok "a search from +450 MHz (an older crash at +50 MHz) that checks +450 MHz: the card stays on +450 MHz, nothing \"NOT put back\", no voltage line, clock writes 450 475 500 450" \
+[ "$(sclk)" = "450Mhz" ] && [ "$(vo)" = "0mV" ] && ! grep -q "NOT put back" "$TMP/out.$N" && [ "$(swrites)" = "450 475 500 450" ] && ! writes | tr '|' '\n' | grep '^vo ' | grep -qvx 'vo 0' \
+    && ok "a search from +450 MHz (an older crash at +50 MHz) that checks +450 MHz: the card stays on +450 MHz, nothing \"NOT put back\", no voltage but its own 0 mV, clock writes 450 475 500 450" \
     || { bad "H: $(sclk) / $(vo), writes $(writes)"; show; }
 rm -f "$RUNS/overclock-20261201-120000-w1.json"
 noblock

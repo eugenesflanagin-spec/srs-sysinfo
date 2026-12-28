@@ -386,7 +386,9 @@ sect "$L" 9 >"$TMP/e9"; has "$TMP/e9" "  row: shown" "  ... the row is shown"
 ini_on
 
 echo "== (phase 12 triple check) a screen smaller than the warning (1024 x 600): it fits, OK is reachable"
-Xvfb -displayfd 4 -screen 0 1024x600x24 -nolisten tcp 4>"$TMP/xvfb2.fd" >"$TMP/xvfb2.log" 2>&1 & XPID2=$!
+# (-extension RANDR: Xvfb 26.1 describes its one monitor as 1280 x 1024 whatever -screen says, so the window would be told
+# of a bigger screen than it has; without RANDR, GDK takes the screen's own size - on every Xvfb version)
+Xvfb -displayfd 4 -screen 0 1024x600x24 -extension RANDR -nolisten tcp 4>"$TMP/xvfb2.fd" >"$TMP/xvfb2.log" 2>&1 & XPID2=$!
 for i in $(seq 1 100); do [ -s "$TMP/xvfb2.fd" ] && break; kill -0 "$XPID2" 2>/dev/null || break; sleep 0.1; done
 dn2=$(head -n1 "$TMP/xvfb2.fd" 2>/dev/null | tr -cd '0-9')
 if [ -n "$dn2" ]; then

@@ -26,6 +26,7 @@ export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home
 . "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME" "$TMP/sysroot"
 export SRS_TEST_SYSFS_ROOT=$TMP/sysroot DISABLE_MANGOHUD=1
+unset VK_LOADER_DRIVERS_DISABLE   # a PC that hides lavapipe from its own programs (environment.d) must not hide it from this test
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
