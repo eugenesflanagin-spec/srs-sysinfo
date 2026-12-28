@@ -27,7 +27,8 @@ Benchmarks and their scores are unchanged, so earlier results stay comparable.
   your own account could have placed a link there before you typed the password, and the root part would have overwritten
   the file it pointed to. It now collects in a folder of its own and your account unpacks the files. If you do not use
   `srs-sysreport` (the menu entry **SRS Full System Report**), you were not affected.
-- **An identifier on a very long line is masked before the line is cut**, so its first part can no longer stay readable.
+- **An identifier on a very long line of a file or a program's output is masked before the line is cut**, so its first
+  part can no longer stay readable.
 - **The tray menu says Hide to Tray as soon as a page chosen there has brought SRS up**; it still said Show SRS, and hiding
   took two clicks.
 - **Memory Test: the messages about swap are in plainer English.** They say at once whether the result is affected.
