@@ -1044,7 +1044,7 @@ static void take_record(const mtk_msg *m)
         if (m->u.ready.llc_fallback) g.st.llc_fallback = 1;
         pthread_mutex_unlock(&g_mu);
         if (m->u.ready.why[0]) mlog("%s", m->u.ready.why);
-        if (swap_pre > 0) mlog("Linux moved %ld KB of the engine's memory to swap while the area was set up, and the area is not all locked: those pages may be the area's and are not tested", swap_pre);
+        if (swap_pre > 0) mlog("Linux moved %ld KB of the memory test's memory to swap during setup. The test area is not fully locked in RAM, so that part of it may not be tested", swap_pre);
         if (m->u.ready.llc_fallback) mlog("The last-level cache size could not be read: 1 GB is assumed (the test flushes more)");
         break;
     case MTK_PROGRESS:
@@ -1150,13 +1150,13 @@ static void swap_sample(long swap_kb, long lck_kb)
         pthread_mutex_unlock(&g_mu);
         if (own && !ce.own_swap_noted) {
             ce.own_swap_noted = 1;
-            mlog("Linux moved %ld KB of SRS's own memory to swap (the test area is all locked, so none of it): the result is not affected", swap_kb);
+            mlog("Linux moved %ld KB of SRS's own working memory to swap. This does not affect the result: all of the memory being tested is locked in RAM", swap_kb);
         }
         return;
     }
     g.st.swapped_seen = 1;
     pthread_mutex_unlock(&g_mu);
-    mlog("Linux moved %ld KB of the test area to swap (not all of it is locked): those pages are not tested", swap_kb);
+    mlog("Linux moved %ld KB of the test area to swap, because the area is not fully locked in RAM. That part is not tested", swap_kb);
 }
 
 static void sample_1s(void)
