@@ -172,7 +172,7 @@ f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w"
     for _ in $(seq 1 50); do [ -e "$TMP/lock.ready" ] && break; sleep 0.1; done
     want 2 "$word" -- --cores 0 --loads int --skip-late-wait
     out=$("$BIN" burner search undervolt --yes </dev/null 2>&1); rc=$?
-    [ $rc = 2 ] && grep -q "burner search: not started - a.* $word .*is going in this or another SRS window" <<<"$out" \
+    [ $rc = 2 ] && grep -qE "burner search: not started - a.* $word .*is (running|in progress) in this or another SRS window" <<<"$out" \
         && ok "burner search undervolt during a $word run -> 2, names the $word (the CLI pre-check)" \
         || bad "burner search during a $word run -> $rc: $out"
     out=$("$BIN" burner search undervolt --plan </dev/null 2>&1)
